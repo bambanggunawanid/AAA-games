@@ -52,9 +52,9 @@ ROOFV = View((0, .35, 1))                         # sees roof, screen pillars an
 # side view (y, z)
 DOOR = rpoly([(-.845, .335), (.292, .335), (.292, 1.545), (-.845, 1.545)], [.050, .035, .01, .01])
 W_D = rpoly([(-.655, 1.003), (.216, 1.003), (.216, 1.470), (-.198, 1.470)], [.035, .032, .032, .055])
-_d = rpoly([(-.830, .930), (-.236, 1.510), (.430, 1.514), (.500, .930)], [0, .10, .075, 0], step=.01)
-DRIP = _d[:np.argmin(np.linalg.norm(_d - (.500, .930), axis=1)) + 1]
-UNDER_DRIP = dense(np.vstack([DRIP, [(.500, .80), (-.830, .80)]]), .01)
+_d = rpoly([(-.786, .930), (-.240, 1.508), (.362, 1.513), (.432, .930)], [0, .10, .060, 0], step=.01)         # rain gutter: runs where the side starts to turn
+DRIP = _d[:np.argmin(np.linalg.norm(_d - (.432, .930), axis=1)) + 1]
+UNDER_DRIP = dense(np.vstack([DRIP, [(.432, .80), (-.786, .80)]]), .01)
 
 
 def screen(x0, z0, x1, z1, r, top, low):
@@ -136,7 +136,7 @@ def body_paint(car):
     dl = GREEN.on("+x", DRIP); t = np.linspace(-1, 1, 40); fr = GREEN.on("-y", np.stack([t * dl[0, 0], np.full(40, .932)], 1)); rr_ = GREEN.on("+y", np.stack([-t * dl[-1, 0], np.full(40, .932)], 1))
     z, w = panel(GREEN, ROOFV, [dense(np.vstack([fr[1:-1], dl, rr_[1:-1], (dl * (-1, 1, 1))[::-1]]), .015)], cut=[GREEN.on("-y", WSH), GREEN.on("+y", RGL)], fit=False, bare_k="all", bare_c="all", ang=q.ang * 1.2, **kw); car.add(z[0], "paint", "paint", "roof", False, dens=.7)
     ud = side(GREEN, UNDER_DRIP); z, w = panel(GREEN, UP, [side(GREEN, offset2(DOOR, -G2)), ud], cut=[side(GREEN, W_D)], fit=False, bare_k=(1,), bare_c=(0,), ang=q.ang * 1.8, l1=.4, l2=.3, **kw); car.add(z[0], "paint", "paint", "frame_d"); car.add(w, "trim", "gap", sw("gap"))
-    z, w = panel(GREEN, UP, [side(GREEN, rpoly([(.297, .8), (.70, .8), (.70, 1.7), (.297, 1.7)], 0)), ud], fit=False, bare_k=(1,), ang=q.ang * 1.8, l1=.4, l2=.3, **kw); car.add(z[0], "paint", "paint", "pillar"); car.add(w, "trim", "gap", sw("gap"))
+    z, w = panel(GREEN, UP, [side(GREEN, rpoly([(.297, .8), (.60, .8), (.60, 1.7), (.297, 1.7)], 0)), ud], fit=False, bare_k=(1,), ang=q.ang * 1.8, l1=.4, l2=.3, **kw); car.add(z[0], "paint", "paint", "pillar"); car.add(w, "trim", "gap", sw("gap"))
 
 
 def cab_back(car):

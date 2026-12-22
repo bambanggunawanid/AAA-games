@@ -23,10 +23,13 @@ export interface Kernels {
   limiter(ceiling: number): (inp: Float32Array[], out: Float32Array[], n: number) => void;
 }
 
-export function kernels(sr: number, cars: number, riders: number): Kernels {
+/** `sr` is the rate at which the voices compute.  With ratio = 0.5 that is half the rate of the output: cars, riders, surf and grass have
+ *  nothing to say above 10 kHz, and it halves their cost. */
+export function kernels(sr: number, cars: number, riders: number, ratio = 1): Kernels {
   const PI = Math.PI, TAU = PI * 2, { exp, sin, cos, abs, min, max, pow, sqrt, tan, floor, ceil, log } = Math;
   const clamp = (x: number, a: number, b: number) => x < a ? a : x > b ? b : x;
   const ramp = (x: number, a: number, b: number) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+  const DENSE = sqrt(sr / 48000);              // white noise times this is equally loud at every rate
   const TINY = 1e-10;                          // a trace of noise keeps filter states out of the denormal range when a source falls silent
 
   /** White noise and random numbers. */
@@ -111,7 +114,7 @@ export function kernels(sr: number, cars: number, riders: number): Kernels {
     let pos = 0, on = false;
     const next = (p: ArrayLike<number>) => { for (const b of buf) { b[0] = b[N]; b[1] = b[N + 1]; b[2] = b[N + 2]; b[3] = b[N + 3]; } inner(view, N, p); };
     return (out, n, p) => {
-      const rate = clamp(p[0], 0.1, 1);
+      const rate = clamp(p[0], 0.1, 1) * ratio;
       if (rate > 0.9995 && !on) {
         inner(out, n, p);
         for (let c = 0; c < channels; c++) for (let i = 0; i < 4; i++) buf[c][N + i] = out[c][n - 4 + i];      // so that slow motion starts without a step
@@ -375,7 +378,7 @@ export function kernels(sr: number, cars: number, riders: number): Kernels {
       this.sr += (xr + (ring[(w - bi - 1) & 63] - xr) * (b - bi) - this.sr) * this.kr;
       L[i] += this.sl * this.l; R[i] += this.sr * this.r;
     }
-    get silent() { return this.l < 1e-5 && this.r < 1e-5; }
+    below(level: number) { return this.l < level && this.r < level; }
   }
 
   /* ------------------------------------------------------------------ cars and other riders */
@@ -403,31 +406,33 @@ export function kernels(sr: number, cars: number, riders: number): Kernels {
       const q = smooth(p, n), L = out[0], R = out[1];
       L.fill(0, 0, n); R.fill(0, 0, n);
       for (let c = 0; c < cars; c++) {
-        const C = car[c], o = 1 + c * CP, gain = q[o], dist = q[o + 3], horn = q[o + 6];
-        if (gain < 1e-5 && C.at.silent) { C.kind = q[o + 5]; continue; }
+        const C = car[c], o = 1 + c * CP, dist = q[o + 3], horn = q[o + 6];
+        let gain = q[o];
+        if (C.kind !== q[o + 5]) { if (C.at.below(0.004)) C.kind = q[o + 5]; else gain = 0; }      // another kind of car takes over once the last one is out of hearing
+        if (gain < 1e-5 && C.at.below(1e-5)) continue;
         const K = kinds[C.kind | 0] ?? kinds[0], d = q[o + 2], v = q[o + 4], N = K.fire.length, rnd = C.rand;
         C.at.aim(gain, q[o + 1], dist, n);
         const inc = (K.idle + K.rev * v) * (1 + 0.012 * C.load.step(0.7, n)) / 120 * N * d / sr, dec = exp(-d / (0.0024 * sr));
         C.pipe[0].set(K.pipe[0] * d, 1.7); C.pipe[1].set(K.pipe[1] * d, 1.5); C.pipe[2].set(K.pipe[2] * d, 1.2); C.tick.set(1850 * d, 1.1);
         C.roar.set(980 * d, 0.75); C.hum.set(360 * d, 1); C.rush.set(520 * d, 0.6);
-        const tyre = K.tyre * pow(v / 14, 1.6) * 0.62, tread = tyre * K.tread, near = clamp(3.4 / (dist + 0.4), 0, 1), rush = near * near * K.air * 2.1;
-        const [m0, m1, m2] = K.mix, tk = K.clatter * 2.4;
+        const tyre = K.tyre * pow(v / 14, 1.6) * 0.62 * DENSE, tread = tyre * K.tread, near = clamp(3.4 / (dist + 0.4), 0, 1), rush = near * near * K.air * 2.1 * DENSE;
+        const [m0, m1, m2] = K.mix, tk = K.clatter * 2.4 * DENSE, rough = 0.35 * DENSE, lag = 192 / sr;
         let { ph, env, slow } = C, [q0, q1] = C.hp, [e0, e1] = C.he;
-        const i0 = K.horn[0] * d / sr, i1 = K.horn[1] * d / sr, hd = exp(-d / (0.0004 * sr));
+        const i0 = K.horn[0] * d / sr, i1 = K.horn[1] * d / sr, hd = exp(-d / (0.0004 * sr)), mean = (i0 + i1) * hd / (1 - hd);
         if (horn > 1e-3) { C.h1.set(2350 * d, 1.1); C.h2.set(820 * d, 0.9); }
         for (let i = 0; i < n; i++) {
           const w = rnd.n(), z = rnd.n();
           ph += inc;
           if (ph >= 1) { ph -= 1; C.cyl = (C.cyl + 1) % N; env += K.fire[C.cyl] * (1 + 0.07 * w); }
-          env *= dec; slow += (env - slow) * 0.004;
-          const e = env - slow + z * env * 0.35;
+          env *= dec; slow += (env - slow) * lag;
+          const e = env - slow + z * env * rough;
           let x = C.pipe[0].bp(e) * m0 + C.pipe[1].bp(e) * m1 + C.pipe[2].bp(e) * m2 + C.tick.bp(z * env * env) * tk;
           x = x * 0.42 + C.roar.bp(w) * tyre * (1 + 0.5 * near) + C.hum.bp(w) * tread + C.rush.lp(z) * rush;
           if (horn > 1e-3) {
             q0 += i0; if (q0 >= 1) { q0 -= 1; e0 += 1 + 0.05 * w; }
             q1 += i1; if (q1 >= 1) { q1 -= 1; e1 += 1 + 0.05 * z; }
             e0 *= hd; e1 *= hd;
-            const b = e0 + e1 - 0.35;
+            const b = e0 + e1 - mean;
             x += (C.h1.bp(b) * 1.5 + C.h2.bp(b) * 1.1 + b * 0.2) * horn * 0.62;
           }
           C.at.add(x, L, R, i);
@@ -436,12 +441,12 @@ export function kernels(sr: number, cars: number, riders: number): Kernels {
       }
       for (let c = 0; c < riders; c++) {
         const S = rider[c], o = base + c * RP, gain = q[o], rnd = S.rand;
-        if (gain < 1e-5 && S.at.silent) continue;
+        if (gain < 1e-5 && S.at.below(1e-5)) continue;
         const d = q[o + 2], dist = q[o + 3], v = max(q[o + 4], 0.3), slide = clamp(q[o + 5], 0, 1), roll = pow(v / 20, 1.1);
         S.at.aim(gain, q[o + 1], dist, n);
-        const rate = v / 0.0125, per = sr / rate, stone = roll * sqrt(per) * 0.34, bang = slide > 0.01;
+        const rate = v / 0.0125, per = sr / rate, stone = roll * sqrt(per) * 0.34 * DENSE, wood = roll * 0.16 * DENSE, bang = slide > 0.01;
         S.patch.set(rate * 1.15 * d, 0.95); S.wood.set(195 * d, 1.1);
-        const howl = ramp(slide, 0.15, 0.8) * min(1, v / 9) * 0.9, hiss = slide * pow(v / 16, 0.7) * 0.6, grip = clamp(1 + 0.4 * S.grip.step(5, n), .2, 1.8), h = TAU * (320 + 22 * v) * (0.86 + 0.14 * grip) * d / sr;
+        const howl = ramp(slide, 0.15, 0.8) * min(1, v / 9) * 0.9, hiss = slide * pow(v / 16, 0.7) * 0.6 * DENSE, grip = clamp(1 + 0.4 * S.grip.step(5, n), .2, 1.8), h = TAU * (320 + 22 * v) * (0.86 + 0.14 * grip) * d / sr;
         if (bang) { S.mouth.set((320 + 22 * v) * 1.5 * d, 0.8); S.hiss.set((1900 + 45 * v) * d, 0.6); }
         const hop = (34 + 3.1 * v) * d / sr;
         for (let i = 0; i < n; i++) {
@@ -449,7 +454,7 @@ export function kernels(sr: number, cars: number, riders: number): Kernels {
           let hit = z * TINY;
           if (--S.next <= 0) { S.next += per * max(0.05, 1 + 0.7 * w); hit += z * (0.5 + z * z * 1.5) * stone; }
           const f = S.patch.lp(hit);
-          let x = f + S.wood.bp(f * 1.6 + w * roll * 0.16) * 0.9;
+          let x = f + S.wood.bp(f * 1.6 + w * wood) * 0.9;
           if (bang) {
             S.hop += hop; if (S.hop >= 1) S.hop -= 1;
             const g = 1 - 0.45 * S.hop, N = (0.3 + 0.35 * slide) * grip * g;
@@ -481,7 +486,7 @@ export function kernels(sr: number, cars: number, riders: number): Kernels {
       const g0 = gust.step(0.12, n), g1 = lull.step(0.45, n);
 
       if (sea > 0.003) {
-        const near = pow(sea, 1.35), clear = 0.3 + 0.7 * sea;
+        const near = pow(sea, 1.35) * DENSE, clear = 0.3 + 0.7 * sea;
         for (const W of wave) {
           W.age += T;
           if (W.age < 0) continue;
@@ -509,13 +514,13 @@ export function kernels(sr: number, cars: number, riders: number): Kernels {
 
       for (let e = 0; e < 2; e++) {
         const E = ear[e], o = out[e], rnd = E.rand, lift = 0.42 * g0 + 0.22 * g1 + 0.18 * E.gust.step(0.6, n), g = exp(lift);
-        const wash = pow(sea, 1.35) * 0.2 * (1 + 0.25 * E.breath.step(0.2, n)), grass = field * 0.034 * g, leaves = trees * 0.06 * g;
+        const wash = pow(sea, 1.35) * 0.2 * DENSE * (1 + 0.25 * E.breath.step(0.2, n)), grass = field * 0.034 * g * DENSE, leaves = trees * 0.06 * g * DENSE;
         if (wash + grass + leaves < 1e-5 && E.ga + E.gb + E.gc < 1e-5) continue;
         E.grass.set(2500 * exp(0.3 * lift), 0.6); E.leaf.set(1250 * exp(0.35 * lift), 0.5); E.stalk.set(4700, 1.3);
-        const da = (wash - E.ga) / n, db = (grass - E.gb) / n, dc = (leaves - E.gc) / n, few = 1 - 2 * clamp(g * g * 260 / sr, 0, 0.3);
+        const da = (wash - E.ga) / n, db = (grass - E.gb) / n, dc = (leaves - E.gc) / n, few = 1 - 2 * clamp(g * g * 260 / sr, 0, 0.3), tick = 4.5 * DENSE;
         for (let i = 0; i < n; i++) {
           const x = rnd.n(), y = rnd.n(), a = E.ga += da, b = E.gb += db, c = E.gc += dc;
-          o[i] += E.wash.bp(x) * a + E.grass.bp(y) * b + E.leaf.bp(y) * c + E.stalk.bp(y > few ? x * 4.5 : x * TINY) * (b + c * 0.35);      // stalks and leaves ticking together
+          o[i] += E.wash.bp(x) * a + E.grass.bp(y) * b + E.leaf.bp(y) * c + E.stalk.bp(y > few ? x * tick : x * TINY) * (b + c * 0.35);      // stalks and leaves ticking together
         }
       }
 

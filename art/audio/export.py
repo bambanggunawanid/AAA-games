@@ -1,6 +1,8 @@
 """Renders everything and writes the compressed files: public/assets/audio/*.ogg (Opus), *.m4a (AAC for browsers without Opus) and audio.json.
 
-    DK_TAKES=<cache folder> /opt/blenv/bin/python art/audio/export.py <folder for the wav masters> [only-encode]
+    DK_TAKES=<cache folder> /opt/blenv/bin/python art/audio/export.py <folder for the wav masters> [ride title short cues encode]
+
+Without names everything is made.  DK_TAKES keeps the single recordings, so that a new mix takes seconds and not minutes.
 
 A loop file holds a little of the end before the start and a little of the start after the end, so the loop points lie inside the sound
 and no encoder delay can open a seam.  A sheet of one-shots starts with a click that tells the player how late its decoder is."""
@@ -8,7 +10,7 @@ from __future__ import annotations
 import json, os, subprocess, sys
 import numpy as np
 from look import read_wav, write_wav
-from studio import SR, db, fade
+from studio import SR
 
 HERE = os.path.dirname(os.path.abspath(__file__)); OUT = os.path.join(HERE, "../../public/assets/audio")
 ROLL, CLICK, GAP = 0.3, 0.05, 0.12
@@ -40,24 +42,57 @@ def encode(wav, name):
     run("-ar", str(rate), "-c:a", "aac", "-b:a", f"{aac}k", "-aac_coder", "twoloop", "-movflags", "+faststart", f"{OUT}/{name}.m4a")
 
 
-def main(folder, fresh=True):
+STAGES = {}
+
+
+def stage(fn):
+    STAGES[fn.__name__] = fn
+    return fn
+
+
+@stage
+def ride(folder):
+    import ride as m
+    for k, x in m.build().items(): write_wav(f"{folder}/ride-{k}.wav", loop(x))
+    return {"files": ["ride-beat", "ride-guitars", "ride-lead"], "rates": [48000, 24000, 24000], "start": ROLL, "length": m.LEN, "bpm": m.BPM}
+
+
+@stage
+def title(folder):
+    import title as m
+    write_wav(f"{folder}/title.wav", loop(m.build()[0]))
+    return {"files": ["title"], "start": ROLL, "length": m.LEN, "bpm": m.BPM}
+
+
+@stage
+def short(folder):
+    import short as m
+    x, takes = sheet({"results": [m.results()], "finish": [m.finish()], "win": [m.win()]}, 2)
+    write_wav(f"{folder}/short.wav", x)
+    return {"file": "short", "takes": takes, "downbeat": m.U}
+
+
+@stage
+def cues(folder):
+    import cues as m
+    x, takes = sheet(m.build(), 1)
+    write_wav(f"{folder}/cues.wav", x)
+    return {"file": "cues", "takes": takes}
+
+
+def main(folder, wanted):
     os.makedirs(OUT, exist_ok=True); os.makedirs(folder, exist_ok=True)
-    meta = os.path.join(folder, "audio.json")
-    if fresh:
-        import cues, ride, short, title
-        for k, x in ride.build().items(): write_wav(f"{folder}/ride-{k}.wav", loop(x))
-        write_wav(f"{folder}/title.wav", loop(title.build()[0]))
-        a, short_at = sheet({"results": [short.results()], "finish": [short.finish()], "win": [short.win()]}, 2); write_wav(f"{folder}/short.wav", a)
-        b, cue_at = sheet(cues.build(), 1); write_wav(f"{folder}/cues.wav", b)
-        json.dump({"click": CLICK, "cues": {"file": "cues", "takes": cue_at}, "short": {"file": "short", "takes": short_at, "downbeat": short.U},
-                   "title": {"files": ["title"], "start": ROLL, "length": title.LEN, "bpm": title.BPM},
-                   "ride": {"files": ["ride-beat", "ride-guitars", "ride-lead"], "rates": [48000, 24000, 24000], "start": ROLL, "length": ride.LEN, "bpm": ride.BPM}}, open(meta, "w"))
+    note = lambda k: os.path.join(folder, k + ".json")
+    for k in wanted or STAGES:
+        if k in STAGES:
+            with open(note(k), "w") as f: json.dump(STAGES[k](folder), f)
+    if wanted and "encode" not in wanted: return
     for name in RATES: encode(f"{folder}/{name}.wav", name)
-    json.dump(json.load(open(meta)), open(f"{OUT}/audio.json", "w"), separators=(",", ":"))
-    total = sum(os.path.getsize(f"{OUT}/{f}") for f in os.listdir(OUT))
-    for f in sorted(os.listdir(OUT)): print(f"{f:22s} {os.path.getsize(f'{OUT}/{f}') / 1000:8.1f} kB")
+    with open(f"{OUT}/audio.json", "w") as f: json.dump({"click": CLICK, **{k: json.load(open(note(k))) for k in STAGES}}, f, separators=(",", ":"))
+    files = sorted(os.listdir(OUT)); total = sum(os.path.getsize(f"{OUT}/{f}") for f in files)
+    for f in files: print(f"{f:22s} {os.path.getsize(f'{OUT}/{f}') / 1000:8.1f} kB")
     print(f"together {total / 1e6:.2f} MB")
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], "only-encode" not in sys.argv)
+    main(sys.argv[1], sys.argv[2:])

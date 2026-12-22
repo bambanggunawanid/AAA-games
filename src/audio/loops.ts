@@ -1,7 +1,7 @@
 /** For pages without AudioWorklet: the same kernels run once on this thread and their sound is kept as loops, which are then bent
  *  by pitch, level and filters.  Coarser than the real thing, but everything is there. */
 import { CAR_VOICES, MOVERS, PLACE, RIDE, RIDER_VOICES, kernels, type Voice } from './dsp.ts';
-import { fader, type Desk } from './desk.ts';
+import { calm, fader, type Desk } from './desk.ts';
 
 export interface Synth { ride(v: Float32Array): void; movers(v: Float32Array): void; place(v: Float32Array): void; stop(): void }
 const N = 128, C = 7, R = 6;
@@ -37,7 +37,7 @@ export async function createLoops(ctx: BaseAudioContext, desk: Desk): Promise<Sy
     src.buffer = buffer; src.loop = true; air.type = 'lowpass'; air.frequency.value = hz; gain.gain.value = 0;
     src.connect(air).connect(gain); if (placed) gain.connect(pan).connect(to); else gain.connect(to);
     src.start(0, Math.random() * (buffer?.duration ?? 0)); sources.push(src);
-    return { src, gain: fader(ctx, gain.gain, .04), rate: fader(ctx, src.playbackRate, .05), air: fader(ctx, air.frequency, .06), pan: fader(ctx, pan.pan, .03) };
+    return { src, gain: fader(ctx, gain.gain, .04), rate: fader(ctx, src.playbackRate, .05), air: fader(ctx, calm(air.frequency), .06), pan: fader(ctx, pan.pan, .03) };
   };
   const roads = road.map(b => strip(b, desk.contact)), slide = strip(howl, desk.contact), puck = strip(scrape, desk.contact), gale = strip(wind, desk.wind), lands = land.map(b => strip(b, desk.place));
   const traffic = Array.from({ length: CAR_VOICES }, () => cars.map(b => strip(b, desk.movers, 20000, true)));

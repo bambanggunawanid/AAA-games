@@ -3,13 +3,13 @@ import { existsSync, readFileSync } from 'node:fs';
 import { CAR_VOICES, MOVERS, PLACE, RIDE, RIDER_VOICES, kernels } from '../../src/audio/dsp.ts';
 import { workletSource } from '../../src/audio/worklet.ts';
 
-const SR = 48000, N = 128, K = kernels(SR, CAR_VOICES, RIDER_VOICES);
+const SR = 48000, N = 128, K = kernels(SR, CAR_VOICES, RIDER_VOICES), H = kernels(SR / 2, CAR_VOICES, RIDER_VOICES, 0.5);      // full rate and half rate, as in the worklet
 type Kind = 'ride' | 'movers' | 'place';
 const NAMES = { ride: RIDE, movers: MOVERS, place: PLACE }, CH = { ride: 4, movers: 2, place: 2 };
 
 /** Renders with fixed or moving values and returns what matters. */
 function run(kind: Kind, seconds: number, set: (t: number) => Record<string, number>, seed = 1) {
-  const voice = K[kind](seed), names = NAMES[kind], out = Array.from({ length: CH[kind] }, () => new Float32Array(N)), p = new Float32Array(names.length), all: Float32Array[] = [];
+  const voice = (kind === 'ride' ? K : H)[kind](seed), names = NAMES[kind], out = Array.from({ length: CH[kind] }, () => new Float32Array(N)), p = new Float32Array(names.length), all: Float32Array[] = [];
   let peak = 0, sum = 0, dc = 0, bad = 0;
   for (let i = 0; i < seconds * SR; i += N) {
     const v = set(i / SR); names.forEach((k, j) => { p[j] = v[k] ?? (k === 'rate' ? 1 : 0); }); voice(out, N, p);
@@ -42,7 +42,12 @@ describe('movers and place', () => {
     expect(run('movers', .5, () => ({})).peak).toBe(0);
     const v: Record<string, number> = {}; for (let i = 0; i < CAR_VOICES; i++) Object.assign(v, { [`c${i}gain`]: .7, [`c${i}pan`]: i / 2 - .7, [`c${i}doppler`]: 1.1, [`c${i}dist`]: 5, [`c${i}speed`]: 18, [`c${i}kind`]: i % 3, [`c${i}horn`]: i === 1 ? 1 : 0 });
     for (let i = 0; i < RIDER_VOICES; i++) Object.assign(v, { [`r${i}gain`]: .7, [`r${i}pan`]: 0, [`r${i}doppler`]: .95, [`r${i}dist`]: 4, [`r${i}speed`]: 17, [`r${i}slide`]: i / 3 });
-    const r = run('movers', 2, () => v); expect(r.bad).toBe(0); expect(r.peak).toBeGreaterThan(.05); expect(r.peak).toBeLessThan(8); expect(r.dc).toBeLessThan(2e-3);
+    const r = run('movers', 2, () => v); expect(r.bad).toBe(0); expect(r.peak).toBeGreaterThan(.05); expect(r.peak).toBeLessThan(8); expect(r.dc).toBeLessThan(.01 * r.rms);
+  });
+  it('gives every kind of car its own engine from the first moment, also on a voice that was used before', () => {
+    const start = (kind: number) => run('movers', 1.2, t => ({ c0gain: t < .4 || t > .6 ? .7 : 0, c0doppler: 1, c0dist: 4, c0speed: 6, c0kind: t < .6 ? 0 : kind })).left.slice(.7 * SR);
+    const [a, b, c] = [0, 1, 2].map(start), far = (x: Float32Array, y: Float32Array) => { let d = 0, e = 0; for (let i = 0; i < x.length; i++) { d += (x[i] - y[i]) ** 2; e += x[i] ** 2; } return d / e; };
+    expect(far(a, start(0))).toBe(0); for (const [x, y] of [[a, b], [a, c], [b, c]]) expect(far(x, y)).toBeGreaterThan(.2);
   });
   it('lets the sea come nearer', () => { const [far, near] = [.25, 1].map(sea => run('place', 6, () => ({ sea })).rms); expect(db(near / far)).toBeGreaterThan(8); });
 });

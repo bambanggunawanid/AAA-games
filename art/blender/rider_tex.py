@@ -191,12 +191,14 @@ def sample_image(img, x, y):
 
 
 # ------------------------------------------------------------------------------------------------ writing
-def save_maps(name, base, normal, rough, metal, ao, mask, alpha=None, q_base=90, q_normal=88, q_orm=85, orm_size=None, px=24):
+def save_maps(name, base, normal, rough, metal, ao, mask, alpha=None, q_base=90, q_normal=88, q_orm=85, orm_size=None, px=24, cut=None):
     """base sRGB 0..1 (H,W,3), normal tangent space, the others (H,W) 0..1. Returns the three file paths."""
     import dk
     p = lambda k, e: os.path.join(R.WORK, f"{name}_{k}.{e}"); base = spread(np.clip(base, 0, 1).astype(np.float32), mask, px); n = spread(normal.astype(np.float32), mask, px)
     if alpha is not None:
         base = np.concatenate([base, spread(np.clip(alpha, 0, 1).astype(np.float32), mask, px)[..., None]], -1)
+    if cut is not None:                                                       # cut-out: the alpha itself, not bled outwards
+        base = np.concatenate([base[..., :3], np.clip(cut, 0, 1).astype(np.float32)[..., None]], -1)
     orm = spread(np.clip(np.stack([ao, rough, metal], -1), 0, 1).astype(np.float32), mask, px)
     if orm_size and orm_size != orm.shape[0]:
         k = orm.shape[0] // orm_size; orm = orm.reshape(orm_size, k, orm_size, k, 3).mean((1, 3))

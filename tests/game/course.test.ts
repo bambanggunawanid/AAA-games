@@ -1,10 +1,11 @@
 /** The skill curve, ridden through the public Session interface: who reads the road must be clearly quicker than who drags slides. */
 import { describe, expect, it, vi } from 'vitest';
-import { newNetState } from '../../src/game/bots.ts';
+import { createBots, newNetState } from '../../src/game/bots.ts';
+import { createHazards } from '../../src/game/obstacles.ts';
 import { createSession } from '../../src/game/session.ts';
 import type { OtherRider } from '../../src/game/types.ts';
 import { createDriver, DECENT, describe1, DRAGGER, EXPERT, NOVICE, ride, type Report, type Skill } from './drivers.ts';
-import { made, madeGround, real, realGround, worlds } from './world.ts';
+import { made, madeGround, real, realGround, realThings, worlds } from './world.ts';
 
 vi.setConfig({ testTimeout: 90_000 });                         // whole races, on a machine that may be busy
 
@@ -23,11 +24,20 @@ describe.each(worlds)('drivers on the %s', (name, track, ground) => {
 
 describe.skipIf(!real)('targets on the real road', () => {
   it('novice 4:30 to 5:30 with a crash or two, decent about 3:50, expert about 3:25 at 26 to 29 m/s and without a crash', () => {
-    const go = (k: Skill, seed: number) => ride(real!, realGround!, [], { bots: 3, traffic: 1, seed }, k, '', 60, seed), mean = (r: Report[]) => r.reduce((a, b) => a + b.time, 0) / r.length;
+    const go = (k: Skill, seed: number) => ride(real!, realGround!, realThings, { bots: 3, traffic: 1, seed }, k, '', 60, seed), mean = (r: Report[]) => r.reduce((a, b) => a + b.time, 0) / r.length;
     const n = [1, 2, 3].map(i => go(NOVICE, i)), d = [1, 2, 3].map(i => go(DECENT, i)), e = [1, 2, 3].map(i => go(EXPERT, i));
     expect(mean(n)).toBeGreaterThan(265); expect(mean(n)).toBeLessThan(335); for (const r of n) expect(r.crashes.length).toBeLessThanOrEqual(3);
     expect(mean(d)).toBeGreaterThan(220); expect(mean(d)).toBeLessThan(242); expect(mean(e)).toBeGreaterThan(198); expect(mean(e)).toBeLessThan(213);
     for (const r of e) { expect(r.top).toBeGreaterThan(25.8); expect(r.top).toBeLessThan(29.5); expect(r.crashes.length).toBe(0); }
+  });
+});
+
+describe.skipIf(!realThings.length)('what stands beside the real road', () => {
+  it('leaves the asphalt clear, and no rival touches any of it', () => {
+    const track = real!, solid = createHazards(realThings), bots = createBots(track, 9, 11), st = newNetState(); let near = 99, touched = 0;
+    for (const o of realThings) { const p = track.project(o.x, o.z, 2000); if (p.s > 2 && p.s < track.length - 2) near = Math.min(near, Math.abs(p.d) - track.halfWidth(p.s, p.d) - o.r); }
+    for (let i = 0; i < 11; i++) for (let t = 0; t < bots.finishMs(i) + 15_000; t += 80) { bots.at(i, t, st); if (solid.hit(st.x, st.y, st.z, 0.3)) touched++; }
+    console.log(`  ${realThings.length} solid circles beside the road, the nearest ${near.toFixed(2)} m beyond the asphalt`); expect(near).toBeGreaterThan(0.24); expect(touched).toBe(0);
   });
 });
 

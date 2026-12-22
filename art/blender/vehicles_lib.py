@@ -171,8 +171,9 @@ def resample(p, n):
     return np.stack([np.interp(t, s, p[:, k]) for k in range(p.shape[1])], 1)
 
 
-def pick(p, lmax=0.1, amax=14, closed=False):
-    """Choose vertices along a dense 3D or 2D polyline: long steps on straights, short ones in bends, corners kept."""
+def pick(p, lmax=0.1, amax=14, closed=False, sag=None):
+    """Choose vertices along a dense 3D or 2D polyline: long steps on straights, short ones in bends, corners kept.
+    sag limits the chord error, which matters on long gentle curves such as the plan view of a van's nose."""
     p = np.asarray(p, float)
     q = np.vstack([p, p[:1]]) if closed else p
     d = np.diff(q, axis=0); ln = np.linalg.norm(d, axis=1)
@@ -186,19 +187,22 @@ def pick(p, lmax=0.1, amax=14, closed=False):
         corner = corner[:-1]
     ends = [0, len(q) - 1]
     if closed and corner:                                      # start at a corner
-        k = corner[0]; q = np.vstack([q[k:-1], q[:k], q[k:k + 1]]); return pick_open(q, lmax, amax)[:-1]
-    r = pick_open(q, lmax, amax)
+        k = corner[0]; q = np.vstack([q[k:-1], q[:k], q[k:k + 1]]); return pick_open(q, lmax, amax, sag)[:-1]
+    r = pick_open(q, lmax, amax, sag)
     return r[:-1] if closed else r
 
 
-def pick_open(q, lmax, amax):
+def pick_open(q, lmax, amax, sag=None):
     d = np.diff(q, axis=0); ln = np.linalg.norm(d, axis=1); t = nrm(d)
     turn = np.zeros(len(q)); turn[1:-1] = np.degrees(np.arccos(np.clip((t[:-1] * t[1:]).sum(1), -1, 1)))
     cor = np.where(turn > 25)[0]
     marks = np.unique(np.concatenate([[0, len(q) - 1], cor]))
     out = [q[0]]
     for a, b in zip(marks[:-1], marks[1:]):
-        c = np.concatenate([[0], np.cumsum(ln[a:b] / lmax + np.where(np.arange(a, b) > a, turn[a:b], 0) / amax)])
+        tb = np.where(np.arange(a, b) > a, turn[a:b], 0); cost = ln[a:b] / lmax + tb / amax
+        if sag:
+            tb = np.convolve(np.pad(tb, 4, mode="edge"), np.ones(9) / 9, "valid"); cost = np.maximum(cost, np.sqrt(ln[a:b] * np.radians(tb) / (8 * sag)))
+        c = np.concatenate([[0], np.cumsum(cost)])
         n = max(1, int(math.ceil(c[-1] - 1e-6)))
         for k in range(1, n):
             v = c[-1] * k / n; i = np.searchsorted(c, v) - 1; i = max(0, min(i, b - a - 1))
@@ -347,10 +351,11 @@ class View:
         return s.lift(F, q[0] * (1 - t) + q[1] * t, **k)
 
 
-# quality levels: l1 / l2 grid spacing along and across, ang = max normal change per cell, lloop / aloop outline sampling
-LOD0 = NS(lod=0, l1=0.34, l2=0.20, ang=20, terr=2.3, lloop=0.18, aloop=15, tol=0.004, roll=0.0028, skirt=0.010, trim=1.0)
-LOD1 = NS(lod=1, l1=0.55, l2=0.30, ang=30, terr=5.0, lloop=0.45, aloop=30, tol=0.012, roll=0.0, skirt=0.0, trim=0.5)
-LOD2 = NS(lod=2, l1=1.3, l2=0.6, ang=60, terr=30.0, lloop=1.0, aloop=60, tol=0.04, roll=0.0, skirt=0.0, trim=0.25)
+# quality levels: l1 / l2 grid spacing along and across, ang = max normal change per cell, sag = allowed chord error (m),
+# terr = allowed error of interpolated normals (degrees), lloop / aloop outline sampling
+LOD0 = NS(lod=0, l1=0.34, l2=0.20, ang=20, terr=2.3, sag=.0022, lloop=0.18, aloop=15, tol=0.004, roll=0.0028, skirt=0.010, trim=1.0)
+LOD1 = NS(lod=1, l1=0.55, l2=0.30, ang=30, terr=5.0, sag=.008, lloop=0.45, aloop=30, tol=0.012, roll=0.0, skirt=0.0, trim=0.5)
+LOD2 = NS(lod=2, l1=1.3, l2=0.6, ang=60, terr=30.0, sag=.03, lloop=1.0, aloop=60, tol=0.04, roll=0.0, skirt=0.0, trim=0.25)
 
 
 def _pick_loop(L, st, fl, q, lloop=None, lift=None, fine=1.0):
@@ -380,7 +385,8 @@ def _pick_loop(L, st, fl, q, lloop=None, lift=None, fine=1.0):
             kept.append(e[0])
     kept = sorted(kept) or [0.0]
     lloop = lloop or q.lloop
-    cost = np.concatenate([[0], np.cumsum(l3 / lloop + np.where(np.roll(turn, -1) > 25, 0, np.roll(turn, -1)) / (q.aloop * fine))])
+    tn = np.where(np.roll(turn, -1) > 25, 0, np.roll(turn, -1)); tm = sum(np.roll(tn, k) for k in range(-4, 5)) / 9
+    cost = np.concatenate([[0], np.cumsum(np.maximum(l3 / lloop + tn / (q.aloop * fine), np.sqrt(l3 * np.radians(tm) / (8 * .6 * q.sag))))])
     out = []
     for a, b in zip(kept, kept[1:] + [kept[0] + tot]):
         ca = np.interp(a, s, cost); cb = np.interp(b % tot if b > tot else b, s, cost) + (cost[-1] if b > tot else 0)
@@ -415,8 +421,8 @@ def panel(F, view, keep, cut=(), guides=(), zones=(), q=LOD0, fit=True, off=0.0,
     G = [ccw(view.to2(L)) for L in guides]; Zn = [ccw(view.to2(L)) for L in zones]
     if grow:
         K = [offset2(k, grow) for k in K]; C = [offset2(c, -grow) for c in C]
-    allp = np.vstack([np.asarray(L) for L in keep]); dep = allp @ view.d
-    d0, d1 = dep.min() - 0.12, dep.max() + 0.12
+    allp = np.vstack([np.asarray(L) for L in list(keep) + list(cut) + list(guides)]); dep = allp @ view.d
+    d0, d1 = dep.min() - 0.12, dep.max() + 0.15
     lo = np.max([k.min(0) for k in K], 0); hi = np.min([k.max(0) for k in K], 0)
 
     def lift(q2, F=F):
@@ -450,7 +456,7 @@ def panel(F, view, keep, cut=(), guides=(), zones=(), q=LOD0, fit=True, off=0.0,
     w = reg[1:] & reg[:-1]; th = np.where(w, dang(N[1:], N[:-1]), 0); ds = np.where(w, np.linalg.norm(P[1:] - P[:-1], axis=2), 0)
     th = np.sort(th, 1)[:, ::-1]; cn = np.maximum(w.sum(1), 1); th = th[np.arange(S1 - 1), np.minimum((cn * 0.25).astype(int), S - 1)]
     d2 = np.where(w[1:] & w[:-1], np.abs(np.diff(np.where(w, dang(N[1:], N[:-1]), 0), axis=0)), 0); d2 = np.percentile(d2, 80, axis=1); d2 = np.maximum(np.append(d2, 0), np.append(0, d2))
-    ds = np.maximum(ds.max(1), (hi[0] - lo[0]) / (S1 - 1)); den = ds / l1 + th / ang + np.sqrt(d2 / (8 * q.terr))
+    ds = np.maximum(ds.max(1), (hi[0] - lo[0]) / (S1 - 1)); den = np.maximum(np.maximum(ds / l1, th / ang), np.sqrt(ds * np.radians(th) / (8 * q.sag))) + np.sqrt(d2 / (8 * q.terr))
     cum1 = np.concatenate([[0], np.cumsum(den)]); M = max(2, int(math.ceil(cum1[-1] - 0.1)) + 1)
     st = np.interp(np.linspace(0, cum1[-1], M), cum1, ss)
     # flow lines
@@ -458,7 +464,7 @@ def panel(F, view, keep, cut=(), guides=(), zones=(), q=LOD0, fit=True, off=0.0,
     segbad = bad[:, 1:] | bad[:, :-1]; seg[segbad] = (np.abs(b - a)[:, None] / (S - 1) * np.ones((1, S - 1)))[segbad]; dth[segbad] = 0
     # linear interpolation of normals errs with their second derivative, so transitions into a bend get extra lines
     d2 = np.abs(np.diff(dth, axis=1)); d2[segbad[:, 1:] | segbad[:, :-1]] = 0; d2 = np.maximum(np.pad(d2, ((0, 0), (0, 1))), np.pad(d2, ((0, 0), (1, 0))))
-    g = seg / l2 + dth / ang + np.sqrt(d2 / (8 * q.terr)); cum = np.concatenate([np.zeros((S1, 1)), np.cumsum(g, 1)], 1)
+    g = np.maximum(np.maximum(seg / l2, dth / ang), np.sqrt(seg * np.radians(dth) / (8 * q.sag))) + np.sqrt(d2 / (8 * q.terr)); cum = np.concatenate([np.zeros((S1, 1)), np.cumsum(g, 1)], 1)
     KK = max(2, int(math.ceil(np.percentile(cum[:, -1], 85) - 0.15)))
     fl = np.stack([np.interp(np.arange(1, KK) / KK * cum[i, -1], cum[i], vs[i]) for i in range(S1)], 1)      # (KK-1, S1)
     ker = np.array([1, 4, 6, 4, 1]) / 16.0
@@ -666,7 +672,7 @@ def sweep(P, N, prof, closed=False, cap=True, angle=35, scale=None, prof_closed=
     if cap and not closed:
         for e, sg in ((0, -1), (m - 1, 1)):
             pr = np.asarray(prof, float); c = v[e][np.append(E[:, 0], E[-1, 1])] if not prof_closed else v[e][E[:, 0]]
-            ctr = c.mean(0); r = len(c); vv = np.vstack([c, ctr[None]]); nn = np.repeat(T[min(e, len(T) - 1)][None] * sg, r + 1, 0)
+            ctr = c.mean(0) if prof_closed else .5 * (c[0] + c[-1]); r = len(c); vv = np.vstack([c, ctr[None]]); nn = np.repeat(T[min(e, len(T) - 1)][None] * sg, r + 1, 0)
             ii = np.arange(r - (0 if prof_closed else 1)); jj = (ii + 1) % r
             tri = np.stack([ii, jj, np.full(len(ii), r)], 1) if sg < 0 else np.stack([jj, ii, np.full(len(ii), r)], 1)
             pu = np.vstack([pr[:r], pr[:r].mean(0)]) if len(pr) >= r else np.zeros((r + 1, 2))

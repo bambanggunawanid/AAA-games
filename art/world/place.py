@@ -436,9 +436,10 @@ def cypress(w, x, z, rng, scale=None, room=1.8):
 
 def trees(w, seen, rng):
     r = w.r; before = w.things.count
-    # ---- the avenue: groups of two or three whose crowns meet over the road, then a gap that lets the sun through
-    for side, phase in ((-1, 0.0), (1, 9.0)):
-        s = 66.0 + phase; k = 0
+    # ---- the avenue: groups of two or three whose crowns meet over the road, then a gap that lets the sun through.  On the left it starts late and
+    # widens slowly: from the overlook the view to the hills and the sea stays open beside it
+    for side, s, opening in ((-1, 86.0, 1.0), (1, 75.0, 0.0)):
+        k = 0
         while s < 414:
             group = int(rng.choice([2, 3, 3, 4]))
             for _ in range(group):
@@ -449,7 +450,7 @@ def trees(w, seen, rng):
             s += rng.uniform(9, 17); k += 1
         q = np.arange(60, 424, 9.0) + rng.uniform(-3, 3, 41)[: len(np.arange(60, 424, 9.0))]
         for lo, hi, p in ((12, 19, 0.85), (20, 31, 0.6), (32, 48, 0.42)):
-            m = rng.random(len(q)) < p; x, z, _ = w.spot(q[m] + rng.uniform(-3, 3, int(m.sum())), side, rng.uniform(lo, hi, int(m.sum()))); f = w.taken.free(x, z, 2.5) & (w.beside(x, z)[2] > 8); oak(w, x[f], z[f], rng, rng.uniform(0.85, 1.25, int(f.sum())), 3.0)
+            m = (rng.random(len(q)) < p) & (q > opening * (62 + 7.4 * lo)); x, z, _ = w.spot(q[m] + rng.uniform(-3, 3, int(m.sum())), side, rng.uniform(lo, hi, int(m.sum()))); f = w.taken.free(x, z, 2.5) & (w.beside(x, z)[2] > 8); oak(w, x[f], z[f], rng, rng.uniform(0.85, 1.25, int(f.sum())), 3.0)
     # ---- trees with a job in the picture: (s, side, e, scale)
     for s, side, e, sc in ((8, -1, 21.5, 1.35), (52, 1, 9.5, 1.15), (596, -1, 17, 1.3), (640, 1, 21, 1.1), (742, 1, 14, 1.2), (858, -1, 13, 1.25), (888, 1, 19, 1.0), (1062, -1, 9, 1.05), (1210, -1, 12, 1.2), (1345, 1, 17, 1.1), (1392, -1, 13, 1.25), (1558, 1, 14, 1.2),
                            (1572, 1, 21, 1.05), (1690, -1, 12, 1.25), (1802, 1, 15, 1.15), (1790, 1, 22, 1.0), (1950, -1, 11, 1.2), (2050, -1, 26, 1.1), (2205, 1, 30, 1.25), (2352, -1, 16, 1.2), (2366, -1, 24, 1.0), (2448, -1, 20, 1.15), (3690, -1, 15, 1.1), (3705, -1, 24, 0.95)):
@@ -468,7 +469,8 @@ def trees(w, seen, rng):
     calm = np.ones(len(X)); sN, dN, eN = w.beside(X, Z)
     for s0, s1, side, k, wide in ((430, 900, 0, 0.35, 70), (900, 1350, 0, 0.55, 45), (1350, 1900, 0, 0.18, 60), (1900, 2470, 1, 0.02, 240), (1900, 2470, -1, 0.22, 60), (2470, 2720, 0, 0.6, 50), (2720, 3850, 1, 0.0, 200), (2720, 3850, -1, 0.15, 60), (3850, 4460, 0, 0.0, 170), (0, 66, -1, 0.0, 120)):
         q = (sN >= s0) & (sN < s1) & (eN < wide) & ((side == 0) | (np.sign(dN) == side)); calm[q] = np.minimum(calm[q], k)
-    p = (grove + lone) * calm * (d > 60) * (eN > 7) * (m < 1.2) * (a("sand") < 0.1) * (a("rock") < 0.5) * np.where(vis > 0.5, 1, 0.55) * (np.maximum(np.abs(X), np.abs(Z)) < HALF - 14)
+    ox, _, oz = r.point(6.0, -4.0); far_ = np.hypot(X - ox, Z - oz); way = np.degrees(np.arctan2(Z - oz, ox - X)); calm = np.where((way > 25) & (way < 72) & (far_ < 330), np.minimum(calm, 0.08), calm)      # the window of the overlook
+    p = (grove + lone) * calm * (d > 60) * (eN > 7) * (m < 1.2) * (a("sand") < 0.1) * (a("rock") < 0.5) * np.where(vis > 0.5, 1, 0.35) * (np.maximum(np.abs(X), np.abs(Z)) < HALF - 14)
     f = rng.random(len(X)) < p; x, z = X[f], Z[f]; lonely = (lone[f] > grove[f]); size = np.where(lonely, rng.uniform(0.95, 1.35, len(x)), np.clip(rng.normal(0.86, 0.17, len(x)), 0.5, 1.25)); k = spaced(x, z, 3.1 * size, rng) & w.taken.free(x, z, 3.0); oak(w, x[k], z[k], rng, size[k], 2.4 * size[k])
     # ---- cypresses along the tops of the sea cliffs
     q = np.exp(-((d - 38) / 34) ** 2) * sstep(0.12, 0.45, fbm(X, Z, 210, 2, seed=302) + 0.35 * fbm(X, Z, 60, 2, seed=303)) * 0.30 + 0.004 * (d > 20) * (d < 320); y = w.y(X, Z)
@@ -479,7 +481,7 @@ def trees(w, seen, rng):
 # ================================================================ shrubs
 def shrubs(w, seen, rng):
     before = w.things.count
-    for reach0, reach1, c, dens in ((0, 55, 1.9, 0.52), (55, 150, 3.3, 0.42), (150, 460, 6.4, 0.36)):
+    for reach0, reach1, c, dens in ((0, 55, 1.9, 0.66), (55, 150, 3.1, 0.56), (150, 480, 5.6, 0.50)):
         n = int(2 * HALF / c); g = (np.arange(n) + 0.5) * c - HALF; near_ = np.zeros((n, n), bool); r = w.r; k = max(1, int(6 / c)); i, j = ((r.x + HALF) / c).astype(int), ((r.z + HALF) / c).astype(int); near_[np.clip(j, 0, n - 1), np.clip(i, 0, n - 1)] = True
         from scipy.ndimage import distance_transform_edt
         dist = distance_transform_edt(~near_) * c; jj, ii = np.nonzero((dist >= reach0) & (dist < reach1)); x = g[ii] + rng.uniform(-0.48, 0.48, len(ii)) * c; z = g[jj] + rng.uniform(-0.48, 0.48, len(jj)) * c; a = lambda q: w.at(q, x, z)

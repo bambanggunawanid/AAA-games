@@ -7,7 +7,7 @@ from texlib import *
 from packing import pack_discs
 
 T = 3.0
-N = 2048
+N = int(os.environ.get("TEX_N", 2048))        # TEX_N=1024: quick trial into DK_WORK/prev
 HRANGE = 0.030
 WIND = math.radians(24)                                                    # from the u axis; crests run across it
 
@@ -67,16 +67,16 @@ def build():
         col = pal[rng.choice(6, m, p=(0.24, 0.24, 0.18, 0.12, 0.12, 0.10))] * np.exp(rng.normal(0, 0.08, m))[:, None]
         c = mix(c, col[np.maximum(idx, 0)], (0.86 * on)[..., None]); rough = mix(rough, 0.62 + 0.22 * rng.random(m)[np.maximum(idx, 0)], on)
     # bits of dry weed and stem
-    X, Y = grid(N); m = 46; x, y, ok = pack_discs(np.full(m, 0.13), T, 1.0, 400, 3)
+    X, Y = grid(N); m = 30; x, y, ok = pack_discs(np.full(m, 0.19), T, 1.0, 400, 3)
     for k in np.nonzero(ok)[0]:
-        L = rng.uniform(0.015, 0.060); a = rng.uniform(0, 2 * np.pi); bend = rng.normal(0, 1.2); q = np.linspace(-0.5, 0.5, int(L / px * 1.5) + 4)
+        L = rng.uniform(0.025, 0.095); a = rng.uniform(0, 2 * np.pi); bend = rng.normal(0, 0.45); q = np.linspace(-0.5, 0.5, int(L / px * 1.5) + 4)
         an = a + bend * q; xs, ys = x[k] + np.cumsum(np.cos(an)) * L / len(q), y[k] + np.cumsum(np.sin(an)) * L / len(q)
         i, j = (((1 - ys / T) * N).astype(int)) % N, ((xs / px).astype(int)) % N; mk = np.zeros((N, N), np.float32); mk[i, j] = 1
         r0 = int(L / px) + 8; sl = np.ix_(np.arange(int((1 - y[k] / T) * N) - r0, int((1 - y[k] / T) * N) + r0) % N, np.arange(int(x[k] / px) - r0, int(x[k] / px) + r0) % N)
-        z = ndi.gaussian_filter(ndi.maximum_filter(mk[sl], 2 if rng.random() < 0.6 else 3), 0.6)
-        h[sl] += 0.0013 * z; c[sl] = mix(c[sl], (rgb8(116, 92, 64) * rng.uniform(0.7, 1.4))[None, None], (0.85 * z)[..., None])
+        z = np.clip(1.5 * ndi.gaussian_filter(mk[sl], 0.75 * N / 2048), 0, 1)              # a stem about 2 mm thick
+        h[sl] += 0.0011 * z; c[sl] = mix(c[sl], (rgb8(138, 112, 78) * rng.uniform(0.6, 1.5))[None, None], (0.85 * z)[..., None])
     c = np.clip(c, 1e-3, 1).astype(np.float32); h = highpass_gain(h, 0.9, T, 0.2)
-    f = 2; sx, su = soft_limit(*slopes(h, px), 1.0); L = 1 / np.sqrt(1 + sx ** 2 + su ** 2)
+    f = N // 1024; sx, su = soft_limit(*slopes(h, px), 1.0); L = 1 / np.sqrt(1 + sx ** 2 + su ** 2)
     n = np.dstack([down(-sx * L, f), down(-su * L, f), down(L, f)]); ln = np.linalg.norm(n, axis=2)
     R = np.clip(np.clip(down(rough, f), 0.4, 0.97) ** 4 + 0.3 * (1 - ln) / ln, 0, 1) ** 0.25
     c = tame(flatten_color(down(c, f), 0.45, T, 0.10), T); c = match_mean(c, (196, 172, 136))

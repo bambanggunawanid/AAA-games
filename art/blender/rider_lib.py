@@ -223,8 +223,8 @@ class Rig:
         """Skinning matrices that turn every bone of this rig to the rest rotation of `other` (own bone lengths are kept)."""
         G = np.zeros((len(self.names), 4, 4)); H = np.zeros((len(self.names), 3))
         for i, n in enumerate(self.names):
-            Rn = other.M[other.idx[n], :3, :3] if n in other.idx else self.M[i, :3, :3]
-            p = self.parent[i]; h0 = self.M[i, :3, 3]
+            p = self.parent[i]; Rn = other.M[other.idx[n], :3, :3] if n in other.idx and p >= 0 else self.M[i, :3, :3]          # the root stays put
+            h0 = self.M[i, :3, 3]
             H[i] = h0 if p < 0 else (G[p] @ np.append(h0, 1))[:3]
             D = Rn @ self.M[i, :3, :3].T
             G[i] = np.eye(4); G[i, :3, :3] = D; G[i, :3, 3] = H[i] - D @ h0

@@ -7,8 +7,8 @@ from texlib import *
 import numba as nb
 
 T = 6.0
-N = 2048
-HRANGE = 0.42
+N = int(os.environ.get("TEX_N", 2048))        # TEX_N=1024: quick trial into DK_WORK/prev
+HRANGE = 0.50
 
 
 # ---------------------------------------------------------------- beds and joints
@@ -181,8 +181,8 @@ def build():
     tc = np.stack([rgb8(*tone[int(q)][int(r4.integers(0, len(tone[int(q)])))]) for q in kind]).astype(np.float32); c = tc[bed]
     facet = r4.normal(0, 1, ib.max() + 1)[ib] * 0.9 + r4.normal(0, 1, ic.max() + 1)[ic] * 0.7 + r4.normal(0, 1, ia.max() + 1)[ia] * 0.4
     # old faces carry a brown-grey skin, fresh ones show the pale grain
-    skin = np.clip(0.55 * old + 0.16 * facet + 0.10 * band(N, 12, 80, 1.0, 40), 0, 1)
-    c = mix(c * 1.10, c * (rgb8(148, 121, 90) / rgb8(180, 150, 112))[None, None], (0.85 * skin)[..., None])
+    skin = np.clip(0.60 * old + 0.24 * facet + 0.12 * band(N, 12, 80, 1.0, 40), 0, 1)
+    c = mix(c * 1.12, c * (rgb8(134, 107, 78) / rgb8(180, 150, 112))[None, None], (0.85 * skin)[..., None])
     c *= np.exp(0.050 * lam * (0.4 + worked) + 0.045 * band(N, 60, 400, 0.4, 41) + 0.060 * band(N, 300, 1000, 0.0, 42) + 0.030 * r4.normal(0, 1, J)[blk])[..., None].astype(np.float32)
     c *= np.exp((0.45 * band(N, 3, 14, 1.2, 43) + 0.3 * lam * worked)[..., None] * np.array([0.028, 0.0, -0.050])).astype(np.float32)
     # iron: whole seams gone rusty, and washes running down from them
@@ -190,7 +190,7 @@ def build():
     st = spectral_noise(N, lambda fx, fy: (1 - np.exp(-(fx / 14.0) ** 4)) * np.exp(-(fx / 150.0) ** 2) * np.maximum(fx, 6) ** -0.8 * np.exp(-(fy / 3.2) ** 2), 45)
     st = np.roll(st, 0, 0); below = np.exp(-dt / 0.22) * slot[bed] + 0.25
     wash = smooth(0.5, 2.0, st + 0.4 * band(N, 20, 160, 0.8, 46)) * np.clip(below, 0, 1) * smooth(-0.8, 1.0, band(N, 2, 8, 1.0, 47))
-    iron = np.clip(0.60 * near + 0.62 * wash, 0, 0.9)
+    iron = np.clip(0.72 * near + 0.80 * wash, 0, 0.92)
     c = mix(c, c * (rgb8(150, 104, 66) / rgb8(180, 150, 112))[None, None] * 1.04, iron[..., None])
     # what gathers in hollows and joints; bare grain on proud edges
     cav = np.clip((blur(h, 0.045 / px) - h) / 0.034, 0, 1); cav2 = np.clip((blur(h, 0.014 / px) - h) / 0.010, 0, 1)
@@ -208,7 +208,7 @@ def build():
     rough = 0.87 + 0.03 * band(N, 60, 400, 0.4, 60) - 0.08 * fresh + 0.05 * deep + 0.04 * lich - 0.04 * iron
     sx_, su_ = slopes(h, px); sx_, su_ = soft_limit(sx_, su_, 1.7)
     c = np.maximum(c, 1e-3).astype(np.float32)
-    f = 2; L = 1 / np.sqrt(1 + sx_ ** 2 + su_ ** 2)
+    f = N // 1024; L = 1 / np.sqrt(1 + sx_ ** 2 + su_ ** 2)
     n = np.dstack([down(-sx_ * L, f), down(-su_ * L, f), down(L, f)]); ln = np.linalg.norm(n, axis=2)
     gx, gy = -n[..., 0] / n[..., 2], -n[..., 1] / n[..., 2]
     k = np.clip((1 - ln) / ln, 0, 0.6)

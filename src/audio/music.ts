@@ -1,6 +1,6 @@
 /** The band.  Title and ride are seamless loops, the results are played once.  The ride has three stems that share one clock:
  *  drums and bass, guitars, lead and pads; the riding decides how much of each is heard. */
-import { fader } from './desk.ts';
+import { calm, fader } from './desk.ts';
 import type { MusicMix } from './mapping.ts';
 
 export type Mood = 'off' | 'title' | 'ride' | 'results';
@@ -13,7 +13,7 @@ export function createMusic(ctx: BaseAudioContext, out: AudioNode, book: Book, l
   // Two gentle low-passes in a row: a slide or a crash closes them like a door.
   const door = [0, 1].map(() => { const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.Q.value = 0.6; f.frequency.value = 20000; return f; }), level = ctx.createGain();
   door[0].connect(door[1]).connect(level).connect(out);
-  const cut = door.map(f => fader(ctx, f.frequency, 0.09)), levelTo = fader(ctx, level.gain, 0.12);
+  const cut = door.map(f => fader(ctx, calm(f.frequency), 0.09)), levelTo = fader(ctx, level.gain, 0.12);
   const ready: { [k in 'title' | 'ride']?: Promise<(AudioBuffer | null)[]> } = {};
   const fetchAll = (k: 'title' | 'ride') => (ready[k] ??= Promise.all(book[k].files.map((f, i) => load(f, book[k].rates?.[i]))));
   let want: Mood = 'off', turn = 0, deck: Deck | null = null, playing: Mood = 'off', stems: ((v: number) => void)[] = [], last = 0, rate = 1, sent = 1, after = Infinity;

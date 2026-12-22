@@ -1,6 +1,6 @@
 /** One-shots from one sheet of takes, and the life of the place that does not repeat: gulls by the sea, birds inland. */
 import type { AudioFrame, Cue } from './types.ts';
-import { fader, type Desk } from './desk.ts';
+import { calm, fader, type Desk } from './desk.ts';
 import { fade, hear, type Heard } from './space.ts';
 
 export type Shot = Cue | 'pass' | 'dove' | 'quail' | 'finch' | 'hawk';
@@ -46,7 +46,7 @@ export function createCues(ctx: BaseAudioContext, desk: Desk, sheets: { buffer: 
     const pitch = rate * (1 + (random() * 2 - 1) * w.vary), level = w.gain * (o.gain ?? 1) * (w.vary ? 0.88 + 0.24 * random() : 1);
     const v: Voice = {
       src, gain, pan, air, level, rate: pitch, way: w, x: o.x ?? NaN, y: o.y ?? 0, z: o.z ?? 0, ends: Infinity,
-      aim: (() => { let first = true; const g = fader(ctx, gain.gain, 0.03), p = fader(ctx, pan.pan, 0.03), f = fader(ctx, air.frequency, 0.05), s = fader(ctx, src.playbackRate, 0.03);
+      aim: (() => { let first = true; const g = fader(ctx, gain.gain, 0.03), p = fader(ctx, pan.pan, 0.03), f = fader(ctx, calm(air.frequency), 0.05), s = fader(ctx, src.playbackRate, 0.03);
         return (a, b, c, d) => { if (first) { first = false; gain.gain.value = a; pan.pan.value = b; air.frequency.value = c; } g(a); p(b); f(c); s(pitch * d * (w.ui ? 1 : tempo)); }; })(),
     };
     src.playbackRate.value = pitch * (w.ui ? 1 : tempo);

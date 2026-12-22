@@ -64,7 +64,7 @@ def preview_tints(look=None):
             continue
         src = s.links[0].from_node; c = look[key]; lin = [float(dk.to_linear(((c >> k) & 255) / 255)) for k in (16, 8, 0)]
         mx = nt.nodes.new("ShaderNodeMix"); mx.name = "pv_mix"; mx.data_type = "RGBA"; mx.inputs["A"].default_value = (1, 1, 1, 1); mx.inputs["B"].default_value = (*lin, 1)
-        if src.type == "TEX_IMAGE" and not m.get("dk_cut"):
+        if src.type == "TEX_IMAGE" and not any(n.type == "MATH" and n.operation == "ROUND" for n in nt.nodes):
             nt.links.new(src.outputs["Alpha"], mx.inputs["Factor"])
         else:
             mx.inputs["Factor"].default_value = 1.0
@@ -97,3 +97,17 @@ def decimate(part, target, names, keep_border=True):
     from scipy.spatial import cKDTree
     n = part["n"][cKDTree(part["v"]).query(v)[1]]; g = R.vertex_normals(v, f); g = np.where(((g * n).sum(1) < 0)[:, None], n, g)
     out = dict(part); [out.pop(k, None) for k in ("st", "pid", "ref")]; out.update(v=v, f=f, uv=uv.reshape(-1, 3, 2).astype(float), W=W / np.maximum(W.sum(1, keepdims=True), 1e-9), n=g, **ex); return out
+
+
+def pose(arm, rig: R.Rig, turns, move=None):
+    """Poses the armature. turns: {bone: [(axis, degrees), ...]} about world axes in the rest pose, as in R.Rig.fk."""
+    P = {}
+    for b, seq in turns.items():
+        m = np.eye(3)
+        for ax, a in seq:
+            m = R.rot(ax, a) @ m
+        P[b] = m
+    G = rig.fk(P, move)
+    for i, n in enumerate(rig.names):
+        arm.pose.bones[n].matrix = Matrix((G[i] @ rig.M[i]).tolist()); bpy.context.view_layer.update()
+    return G

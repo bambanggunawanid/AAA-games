@@ -97,7 +97,7 @@ def colour_young(f, w, h, pal):
 
 PAL = dict(
     oak=dict(top=lin(140, 126, 107), mid=lin(104, 91, 75), deep=lin(44, 37, 31), inner=lin(92, 66, 48), lichen=lin(150, 148, 126), moss=lin(90, 92, 54), y_light=lin(140, 130, 114), y_dark=lin(98, 87, 72)),
-    cypress=dict(top=lin(156, 143, 125), mid=lin(120, 105, 88), deep=lin(54, 43, 35), inner=lin(108, 72, 50), lichen=lin(168, 164, 138), moss=lin(160, 120, 60), y_light=lin(134, 118, 98), y_dark=lin(96, 80, 64)))
+    cypress=dict(top=lin(130, 121, 109), mid=lin(98, 89, 78), deep=lin(46, 38, 33), inner=lin(92, 66, 50), lichen=lin(146, 146, 126), moss=lin(136, 106, 60), y_light=lin(118, 108, 95), y_dark=lin(84, 73, 62)))
 
 
 def make(kind, out):

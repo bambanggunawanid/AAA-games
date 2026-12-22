@@ -156,10 +156,21 @@ describe('rooms of a hosted page', () => {
       let said = '';
       p.tab.refuse = code;
       p.mp.join('x', { name: 'Ann', look: LOOK }).catch((e) => { said = e.message; });
-      await world.run(500);
+      await world.run(words === 'Sign in' ? 500 : 7000);
       expect(said).toContain(words);
       expect(p.mp.status).toBe('offline');
     }
+  });
+
+  it('are asked for again when the site is only not ready yet', { timeout: LIMIT }, async () => {
+    const { world, people: [ann], guest } = await visit(['Ann'], 10), bo = guest('Bo');
+    bo.tab.refuse = 'upstream_error';
+    void bo.mp.join('amber-gull-42', { name: 'Bo', look: LOOK });
+    await world.run(1200);
+    bo.tab.refuse = '';
+    await world.run(5000);
+    expect([bo.mp.status, bo.tab.joins > 1]).toEqual(['online', true]);
+    for (const p of [ann, bo]) expect([...p.mp.players.values()].map((v) => v.name)).toEqual(['Ann', 'Bo']);
   });
 
   it('survive leaving and joining in a hurry', { timeout: LIMIT }, async () => {

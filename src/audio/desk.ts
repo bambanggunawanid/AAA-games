@@ -11,6 +11,9 @@ export function fader(ctx: BaseAudioContext, p: AudioParam, tau: number, start =
   return to => { if (Math.abs(to - last) > 1e-3 * (Math.abs(last) + 1e-3)) { last = to; p.setTargetAtTime(to, ctx.currentTime, tau); } };
 }
 
+/** For the frequency of a filter: worked out once per block.  Left alone, browsers calculate the whole filter anew for every sample. */
+export function calm(p: AudioParam): AudioParam { try { p.automationRate = 'k-rate'; } catch { /* then it stays as it is */ } return p; }
+
 /** Echo of a cutting in rock: a few hard reflections, then a short dull tail.  Made here, so it costs no download. */
 function cutting(ctx: BaseAudioContext, seconds: number): AudioBuffer {
   const sr = ctx.sampleRate, n = Math.round(seconds * sr), b = ctx.createBuffer(2, n, sr);
@@ -48,16 +51,16 @@ export function createDesk(ctx: BaseAudioContext, worklet: boolean): Desk {
   for (const g of [contact, wind, movers, place, cues]) g.connect(ride);
   ride.connect(effects); ui.connect(effects); effects.connect(master); music.connect(master);
 
-  // Rock on both sides: each wall throws the sound back to its own ear and across to the other wall.
-  const feed = gain(), merge = ctx.createChannelMerger(2), wall = [0, 1].map(() => ({ send: gain(0), delay: ctx.createDelay(0.12), soft: filter('lowpass', 3400), cross: gain(0.34) }));
-  contact.connect(feed); movers.connect(feed); cues.connect(feed);
-  const thin = filter('highpass', 190); feed.connect(thin);
-  wall.forEach((w, i) => {
-    w.delay.delayTime.value = i ? 0.043 : 0.036;
-    thin.connect(w.send).connect(w.delay).connect(w.soft); w.soft.connect(merge, 0, i); w.soft.connect(w.cross); w.cross.connect(wall[1 - i].delay);
+  // Rock on both sides: each wall throws the sound back to its own ear, and once more by way of the other wall.  No feedback loop, so it sleeps in the open.
+  const feed = gain(), merge = ctx.createChannelMerger(2), thin = filter('highpass', 190);
+  contact.connect(feed); movers.connect(feed); cues.connect(feed); feed.connect(thin);
+  const wall = [0, 1].map(i => {
+    const send = gain(0), near = ctx.createDelay(0.12), soft = filter('lowpass', 3400), cross = gain(0.36), back = ctx.createDelay(0.12);
+    thin.connect(send).connect(near).connect(soft).connect(merge, 0, i); soft.connect(cross).connect(back).connect(merge, 0, 1 - i);
+    return { send, near, back };
   });
   merge.connect(ride);
-  const hall = ctx.createConvolver(), hallSend = gain(0); hall.normalize = false; hall.buffer = cutting(ctx, 0.8);
+  const hall = ctx.createConvolver(), hallSend = gain(0); hall.normalize = false; hall.buffer = cutting(ctx, 0.6);
   thin.connect(hallSend).connect(hall).connect(ride);
 
   // Out: rumble that no speaker plays is cut, then the limiter.
@@ -72,13 +75,15 @@ export function createDesk(ctx: BaseAudioContext, worklet: boolean): Desk {
   out.connect(gate).connect(ctx.destination);
 
   const sendL = fader(ctx, wall[0].send.gain, 0.12), sendR = fader(ctx, wall[1].send.gain, 0.12), hallTo = fader(ctx, hallSend.gain, 0.15);
-  const placeTo = fader(ctx, place.gain, 0.3), contactTo = fader(ctx, contact.gain, 0.2), d0 = fader(ctx, wall[0].delay.delayTime, 0.5), d1 = fader(ctx, wall[1].delay.delayTime, 0.5);
+  const placeTo = fader(ctx, place.gain, 0.3), contactTo = fader(ctx, contact.gain, 0.2);
+  const span = (t: number) => Math.min(0.1, Math.max(0.012, t));
+  let far = 0;
   return {
     contact, wind, movers, place, cues, ui, music,
     walls(l, r, distance) {
       const both = Math.sqrt(l * r), t = 2 * distance / SOUND_SPEED;
       sendL(0.6 * l); sendR(0.6 * r); hallTo(0.18 * (l + r) / 2 + 0.32 * both);
-      d0(Math.min(0.1, Math.max(0.012, t * 0.92))); d1(Math.min(0.1, Math.max(0.012, t * 1.1)));
+      if (l + r < 0.02 && Math.abs(t - far) > 0.002) { far = t; wall.forEach((w, i) => { w.near.delayTime.value = span(t * (i ? 1.1 : 0.92)); w.back.delayTime.value = span(t * (i ? 0.92 : 1.1)); }); }      // moved only while nobody hears it
       placeTo(BED * (1 - 0.35 * (l + r) / 2 - 0.35 * both)); contactTo(BED * (1 + 0.12 * (l + r) / 2 + 0.16 * both));          // the rock keeps the sea out and the road in
     },
     effects: fader(ctx, ride.gain, 0.18), effectsVolume: fader(ctx, effects.gain, 0.03), musicVolume: fader(ctx, music.gain, 0.03),

@@ -2,7 +2,7 @@
 import { U, bind, buffer, layout, shader, write } from './gpu.ts';
 import type { FrameContext, Layer, Shared } from './engine.ts';
 import { FRAME, MATHS, POSITION, SKY } from './wgsl/common.ts';
-import { DEPTH, GBUFFER, G_FORMATS } from './wgsl/gbuffer.ts';
+import { DEPTH } from './wgsl/gbuffer.ts';
 import { BRDF, SHADOW } from './wgsl/light.ts';
 import { OBJECTS } from './wgsl/objects.ts';
 import { SKIN_LAYOUT, VERTEX_LAYOUT } from './models.ts';
@@ -36,18 +36,28 @@ export function createGlass(s: Shared): Layer {
 }
 
 /* ---------- wires ---------- */
+// thinner than a pixel most of the time, so each one is a soft line with exactly as much weight as it covers
 const WIRES = /* wgsl */`${FRAME}${MATHS}
 struct View { viewProj: mat4x4f, opts: vec4f }
 @group(1) @binding(0) var<uniform> view: View;
-${GBUFFER}
-struct VO { @builtin(position) pos: vec4f, @location(0) n: vec3f, @location(1) prev: vec4f, @location(2) @interpolate(flat) cover: f32 }
+@group(2) @binding(0) var skyLut: texture_2d<f32>;
+@group(2) @binding(1) var volTex: texture_2d<f32>;
+${SKY_ONLY}
+const RADIUS = 0.011;
+struct VO { @builtin(position) pos: vec4f, @location(0) prev: vec4f, @location(1) wp: vec3f, @location(2) x: f32, @location(3) @interpolate(flat) along: vec3f }
 @vertex fn vs(@builtin(vertex_index) v: u32, @location(0) a: vec4f, @location(1) b: vec4f) -> VO {
   let e = f32(v & 1u); let side = select(-1.0, 1.0, (v >> 1u) == 1u); let m = mix(a, b, e);
   let p = m.xyz + vec3f(frame.wind.x, 0.0, frame.wind.y) * sin(frame.sun.w * 0.9 + m.x * 0.05 + m.z * 0.03) * 0.06 * m.w; let to = frame.cam.xyz - p; let d = length(to); let along = normalize(b.xyz - a.xyz); let across = normalize(cross(along, to / d));
-  let px = d * frame.lens.y * 2.0 * frame.res.w; let r = 0.011; let w = max(r, px * 0.6); let q = p + across * side * w;
-  return VO(view.viewProj * vec4f(q, 1.0), normalize(across * side * 0.9 + to / d * 0.6), frame.prevViewProj * vec4f(q, 1.0), r / w);
+  let w = RADIUS + 1.2 * d * frame.lens.y * 2.0 * frame.res.w; let q = p + across * side * w; return VO(view.viewProj * vec4f(q, 1.0), frame.prevViewProj * vec4f(q, 1.0), q, side * w, along);
 }
-@fragment fn fs(i: VO) -> GOut { if (i.cover < ign(i.pos.xy, frame.lens.z)) { discard; } return gOut(vec3f(0.035, 0.034, 0.033), 1.0, normalize(i.n), 0.55, vec4f(0.0, 0.0, M_STANDARD, 0.0), i.pos, i.prev); }`;
+struct Out { @location(0) c: vec4f, @location(1) v: vec2f }
+@fragment fn fs(i: VO) -> Out {
+  let to = frame.cam.xyz - i.wp; let d = length(to); let px = d * frame.lens.y * 2.0 * frame.res.w; let cover = sat((max(RADIUS, 0.5 * px) - abs(i.x)) / px + 0.5) * min(1.0, 2.0 * RADIUS / px);
+  let S = frame.sun.xyz; let v = to / d; let h = normalize(S + v); let gleam = pow(sqrt(max(0.0, 1.0 - sq(dot(h, i.along)))), 60.0); let round = sqrt(max(0.0, 1.0 - sq(dot(S, i.along))));
+  var c = 0.035 * (frame.sunE.rgb * round * 0.22 * (0.5 + 0.5 * dot(S, v)) + shIrradiance(vec3f(0.0, 0.3, 0.0))) + frame.sunE.rgb * gleam * 0.012; let t = airExtinction(frame.cam.y, i.wp.y, d); c = c * t + airLight(-v) * (1.0 - t);
+  let vol = textureSampleLevel(volTex, sLinear, i.pos.xy * frame.res.zw, 0.0); c = c * vol.a + vol.rgb;
+  return Out(vec4f(c * cover, cover), i.pos.xy * frame.res.zw - frame.jitter.xy - (i.prev.xy / i.prev.w * vec2f(0.5, -0.5) + 0.5));
+}`;
 export function createWires(s: Shared): Layer {
   const { g } = s, D = g.device, f = s.scene.instances.file, seg: number[] = [], ends: V3[] = [[-0.95, 9.1, 0], [0, 9.55, 0], [0.95, 9.1, 0]], N = 14;
   const top = (i: number, e: V3): V3 => { const k = f.scale[i] / 1000, q = quat.norm([f.quat[i * 4], f.quat[i * 4 + 1], f.quat[i * 4 + 2], f.quat[i * 4 + 3]]), r = quat.rot(q, [e[0] * k, e[1] * k, e[2] * k]); return [f.pos[i * 3] / 100 + r[0], f.pos[i * 3 + 1] / 100 + r[1], f.pos[i * 3 + 2] / 100 + r[2]]; };
@@ -56,11 +66,11 @@ export function createWires(s: Shared): Layer {
     for (let k = 0; k < N; k++) { const t = k / N; const u = (k + 1) / N; seg.push(...at(t), 4 * t * (1 - t), ...at(u), 4 * u * (1 - u)); }
   }
   if (!seg.length) return {}; const vb = buffer(g, 'wires', new Float32Array(seg), U.vertex), module = shader(g, 'wires', WIRES), n = seg.length / 8;
-  const pipe = D.createRenderPipeline({
-    label: 'wires', layout: D.createPipelineLayout({ bindGroupLayouts: [s.frameLayout, s.viewLayout] }), vertex: { module, entryPoint: 'vs', buffers: [{ arrayStride: 32, stepMode: 'instance', attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }, { shaderLocation: 1, offset: 16, format: 'float32x4' }] }] },
-    fragment: { module, entryPoint: 'fs', targets: G_FORMATS.map(format => ({ format })) }, primitive: { topology: 'triangle-strip' }, depthStencil: { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: true },
-  });
-  return { opaque(p) { p.setPipeline(pipe); p.setVertexBuffer(0, vb); p.draw(4, n); } };
+  const l = layout(g, 'wires', ['tex', 'tex'], 2), pipe = D.createRenderPipeline({
+    label: 'wires', layout: D.createPipelineLayout({ bindGroupLayouts: [s.frameLayout, s.viewLayout, l] }), vertex: { module, entryPoint: 'vs', buffers: [{ arrayStride: 32, stepMode: 'instance', attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }, { shaderLocation: 1, offset: 16, format: 'float32x4' }] }] },
+    fragment: { module, entryPoint: 'fs', targets: [{ format: s.targets.hdrFormat, blend: OVER }, { format: 'rg16float' }] }, primitive: { topology: 'triangle-strip' }, depthStencil: { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: false },
+  }); let group: GPUBindGroup;
+  return { resize(c) { group = bind(g, l, [c.tex.skyLut, c.targets.vol], 'wires'); }, forward(p) { p.setBindGroup(2, group); p.setPipeline(pipe); p.setVertexBuffer(0, vb); p.draw(4, n); } };
 }
 
 /* ---------- smoke, dust, grit, pollen ---------- */

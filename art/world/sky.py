@@ -76,16 +76,22 @@ def low_cover(x, z, sunward):
     """Groups of fair-weather clouds with gaps between them, closing up to a bank in the distance; the sun keeps a clear window."""
     r = math.sqrt(x * x + z * z); bank = .5 + .5 * f2(x / 15500. + 3.7, z / 15500. - 1.9, 3, 41, .55) * 1.55; group = .5 + .5 * f2(x / 5200. - 6.1, z / 5200. + 2.4, 4, 47, .58) * 1.6
     k = smooth(9000., 26000., r); c = (group * .72 + bank * .28) * (1 - k) + bank * k
-    return smooth(.515 + .20 * sunward, .86, c) * smooth(2300., 5200., r)
+    return smooth(.515 + .20 * sunward, .86, c) * smooth(3400., 8000., r)
 
 
 @njit(cache=True, fastmath=True)
 def low_density(x, h, z, cov, fine):
     top = BASE + 140 + 1050 * cov ** 1.25; a = (h - BASE) / (top - BASE)
-    if a <= 0 or a >= 1.15 or cov < .02: return 0.0
-    b = 0.0; amp = 1.0; t = 0.0; f = 1 / 1450.; o = 5 if fine else 3
-    for i in range(o): b += amp * (1 - 2 * abs(n3(x * f, h * f * 1.25, z * f, 60 + i))); t += amp; amp *= .52; f *= 2.13
-    b = .5 + .5 * b / t; edge = smooth(0, .07, a) * (1 - smooth(.35, 1.12, a)); return min(1.0, max(0.0, (b * .82 + .55 * edge * (.45 + .55 * cov) - .80) * 5.2)) * edge
+    if a <= -.05 or a >= 1.15 or cov < .02: return 0.0
+    # the wind has pulled the outlines about a little
+    q = 1 / 620.; x += 95 * n3(x * q, h * q, z * q, 71); z += 95 * n3(x * q + 5, h * q, z * q, 72); h2 = h + 45 * n3(x * q, h * q + 9, z * q, 73)
+    b = 0.0; amp = 1.0; t = 0.0; f = 1 / 1450.
+    for i in range(4 if fine else 3): b += amp * (1 - 2 * abs(n3(x * f, h2 * f * 1.25, z * f, 60 + i))); t += amp; amp *= .50; f *= 2.13
+    b = .5 + .5 * b / t; edge = smooth(-.02, .09, a) * (1 - smooth(.35, 1.12, a)); d = b * .82 + .55 * edge * (.45 + .55 * cov) - .80
+    if d <= -.02: return 0.0
+    if fine:                                                      # wisps: small billows eat into the skin, less towards the core
+        w = (.5 + .5 * n3(x / 150., h2 / 120., z / 150., 81)) * .5 + (.5 + .5 * n3(x / 66., h2 / 54., z / 66., 82)) * .3 + (.5 + .5 * n3(x / 29., h2 / 25., z / 29., 83)) * .2; d -= w * .17 * (1 - smooth(.02, .30, d))
+    return min(1.0, max(0.0, d * 3.0)) * edge
 
 
 # ---- altocumulus ------------------------------------------------------------------------------------------------
@@ -129,7 +135,7 @@ def render(W, H, sx, sy, sz, seed, j0, j1):
                     if d <= .003: continue
                     od = 0.0; st = 70.; tt = 0.0
                     for m in range(6): tt += st; px, pz = x + sx * tt, z + sz * tt; od += low_density(px, h + sy * tt, pz, low_cover(px, pz, sunward), m < 1) * st; st *= 1.8
-                    od *= .020; sun = .60 * math.exp(-od) + .28 * math.exp(-od * .3) + .12 * math.exp(-od * .08); a = min(1.0, (h - BASE) / 900.); e = math.exp(-d * .020 * dt * .8); w = T * (1 - e); cr += w * sun; cg += w * (.42 + .58 * a); T *= e
+                    od *= .030; sun = .60 * math.exp(-od) + .28 * math.exp(-od * .3) + .12 * math.exp(-od * .08); a = min(1.0, (h - BASE) / 900.); e = math.exp(-d * .030 * dt * .8); w = T * (1 - e); cr += w * sun; cg += w * (.42 + .58 * a); T *= e
                     if T < .01: break
                 haze = math.exp(-t0 / 60000.); cr *= haze; cg = cg * haze + (1 - T) * (1 - haze) * .6; T = 1 - (1 - T) * (.35 + .65 * haze)
             # altocumulus: a thin layer, shaded by looking a little way towards the sun

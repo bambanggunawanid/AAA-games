@@ -20,6 +20,8 @@ class Head:
         e = np.vstack([near((.846, .625), .030), near((.846, .340), .030) * (-1, 1, 1)]); self.ear_lo, self.ear_hi = e.min(0), e.max(0); m = hw > 0.5; h = v[m]; self.top = h[:, 2].max(); zc = self.eye[2] + 0.038; ed = R.edges_of(f)
         p, q = v[ed[:, 0]], v[ed[:, 1]]; k = ((p[:, 2] - zc) * (q[:, 2] - zc) < 0) & m[ed[:, 0]]; s = p[k] + (q[k] - p[k]) * ((zc - p[k, 2]) / (q[k, 2] - p[k, 2]))[:, None]; self.sx = (s[:, 0].max() - s[:, 0].min()) / 2; self.y0, self.y1 = s[:, 1].min(), s[:, 1].max(); self.cy = (self.y0 + self.y1) / 2; self.sy = (self.y1 - self.y0) / 2; self.mask = hw
         c = v[(np.abs(v[:, 0]) < 0.012) & (hw > 0.3) & (v[:, 1] < self.cy - 0.03)]; self.chin = c[np.argmin(c[:, 2] + 0.35 * np.abs(c[:, 1] - (self.y0 + 0.030)))]; self.skin = Surface(v, f)
+        if "braid" in z:                                                    # centre line laid out by stage braid
+            b = z["braid"]; self.braid_path = lambda t: np.stack([np.interp(t, np.linspace(0, 1, len(b)), b[:, k]) for k in range(3)], 1)
 
 
 # ------------------------------------------------------------------------------------------------ helmet
@@ -124,17 +126,23 @@ def build_helmet(kit: Kit, H: Head, lod=0, paint=False):
         i = len(tt) // 2; o, m = band[i], no[i]; ex = np.array([1.0, 0, 0]); ey = np.cross(m, ex); a = np.linspace(0, 2 * math.pi, 20 if lod == 0 else 9, endpoint=False); ring = lambda r, z: o + r * (np.cos(a)[:, None] * ex + np.sin(a)[:, None] * ey) + m * z; G = np.stack([ring(0.0150, 0.0), ring(0.0150, 0.0065), ring(0.0132, 0.0088)], 1); kit.grid("dial", G, (HR["dial"][0], HR["dial"][1], HR["dial"][2], HR["dial"][1] + 0.028), hd, wrap=True); kit.fan("dial_top", G[:, -1], o + m * 0.0084, (HR["dial"][0], HR["dial"][1] + 0.032, HR["dial"][2], HR["dial"][3]), hd, plane=(o, ex, ey, 0.030))
 
 
-def paint_helmet(C: Canvas, name, S: Shell):
+def paint_helmet(C: Canvas, name, S: Shell, style="road"):
     """Satin shell with the orange road stripe, decals, scratches, rubber rim, webbing."""
     X = C.X; ss = X.smoothstep; from PIL import Image, ImageDraw
     n1, n2, n3 = C.noise(1.6, 1), C.noise(9, 2, 3), C.noise(70, 3, 3); i = C.sel("shell"); x, y = C.st[i, 0], C.st[i, 1]; g = np.arctan2(y, x); edge = np.interp(g, S.th, S.arim) - np.hypot(x, y)
-    C.col[i] = (0.93 + 0.012 * n3[i])[:, None]; C.rough[i] = 0.40 + 0.05 * n3[i] + 0.03 * n2[i]; C.h[i] += 0.000022 * C.noise(5.5, 9, 2)[i]                          # fine orange peel
+    C.col[i] = (0.93 + 0.012 * n3[i])[:, None]; C.rough[i] = 0.30 + 0.05 * n3[i] + 0.03 * n2[i]; C.h[i] += 0.000022 * C.noise(5.5, 9, 2)[i]                          # fine orange peel
     half = 0.0240 - 0.030 * np.clip(y / 0.21, 0, 1) ** 1.3 * 0.25 + 0.004 * np.clip(-y / 0.17, 0, 1); ax = np.abs(x); aa = 0.00045
     def paint(m, c, r=None, hgt=0.00005):
         m = np.clip(m, 0, 1); C.col[i] = C.col[i] * (1 - m[:, None]) + m[:, None] * np.asarray(c, float); C.alpha[i] *= 1 - m; C.h[i] += hgt * m
         if r is not None: C.rough[i] = C.rough[i] * (1 - m) + r * m
-    paint(ss(aa, -aa, ax - half), (0.835, 0.262, 0.100), 0.36); paint(ss(aa, -aa, np.abs(ax - half - 0.0032) - 0.0013), (0.93, 0.88, 0.76), 0.36)                                  # stripe and cream pinstripe
-    dash = ss(aa, -aa, ax - 0.0014) * ((y / 0.034 + 0.2) % 1 < 0.55); paint(dash * (edge > 0.012), (0.93, 0.88, 0.76), 0.36)                                                            # centre line of the road
+    if style == "road":
+        paint(ss(aa, -aa, ax - half), (0.835, 0.262, 0.100), 0.36); paint(ss(aa, -aa, np.abs(ax - half - 0.0032) - 0.0013), (0.93, 0.88, 0.76), 0.36)                              # stripe and cream pinstripe
+        dash = ss(aa, -aa, ax - 0.0014) * ((y / 0.034 + 0.2) % 1 < 0.55); paint(dash * (edge > 0.012), (0.93, 0.88, 0.76), 0.36)                                                        # centre line of the road
+    else:                                                                                             # a low sun that sets into the back rim, rings of light over the crown
+        r = np.hypot(x, y - 0.168); hot, deep, cream = (0.900, 0.420, 0.120), (0.800, 0.215, 0.095), (0.93, 0.88, 0.76); t = ss(0.052, 0.0, r)[:, None]
+        paint(ss(aa, -aa, r - 0.050), np.array(deep) * (1 - t) + np.array(hot) * t, 0.36)
+        for k, (r0, w) in enumerate(((0.0605, 0.0052), (0.0745, 0.0042), (0.0875, 0.0033), (0.0995, 0.0025), (0.1105, 0.0018), (0.1205, 0.0012))):
+            paint(ss(aa, -aa, np.abs(r - r0) - w), cream if k % 2 else np.array(deep) * (1 - k / 7) + np.array(hot) * (k / 7), 0.36)
     n = 700; im = Image.new("L", (n, n // 5), 0); d = ImageDraw.Draw(im); X.spaced_text(d, (n / 2, n // 10), "DUSKLINE", X.font(int(n * 0.135), "Black"), 255, n * 0.018); txt = np.asarray(im, np.float32) / 255
     _, cov = X.emblem(360, seed=5); cov = cov[: int(360 * 0.70)]
     for s in (1, -1):                                                                                 # word on the flanks, sun on the back
@@ -184,9 +192,9 @@ def build_glasses(kit: Kit, H: Head, lod=0):
             o = np.array([s * 0.0085, bridge - 0.0030, e[2] - 0.0045]); a2 = np.linspace(0, 2 * math.pi, 8, endpoint=False); nx = np.array([s * 0.80, -0.60, 0.0]); ex = np.cross(up, nx); kit.fan("pad", o + 0.0032 * np.cos(a2)[:, None] * ex + 0.0068 * np.sin(a2)[:, None] * up, o + nx * 0.0016, (0.45, 0.255, 0.50, 0.30), "head", flip=s > 0, plane=(o, ex, up, 0.02))
 
 
-def paint_glasses(C: Canvas, name):
+def paint_glasses(C: Canvas, name, style="amber"):
     X = C.X; ss = X.smoothstep; n2, n3 = C.noise(8, 2, 2), C.noise(60, 3, 3); i = C.sel("lens"); u, v = C.st[i, 0], C.st[i, 1]; t = np.clip(v + 0.05 * np.sin(u * 5), 0, 1)
-    stops = np.array([[0.34, 0.115, 0.085], [0.62, 0.230, 0.095], [0.80, 0.420, 0.130], [0.52, 0.330, 0.310]]); C.col[i] = np.stack([np.interp(t, [0, 0.38, 0.72, 1], stops[:, k]) for k in range(3)], 1); C.metal[i] = 1.0; C.rough[i] = 0.055 + 0.05 * ss(0.2, 0.9, n3[i]) + 0.02 * n2[i]; e = np.minimum(np.minimum(v * 0.045, (1 - v) * 0.045), np.minimum(u, 1 - u) * 0.16); C.col[i] *= (0.45 + 0.55 * ss(0, 0.0022, e))[:, None]
+    stops = np.array([[0.34, 0.115, 0.085], [0.62, 0.230, 0.095], [0.80, 0.420, 0.130], [0.52, 0.330, 0.310]] if style == "amber" else [[0.42, 0.120, 0.180], [0.66, 0.230, 0.270], [0.72, 0.400, 0.400], [0.38, 0.330, 0.500]]); C.col[i] = np.stack([np.interp(t, [0, 0.38, 0.72, 1], stops[:, k]) for k in range(3)], 1); C.metal[i] = 1.0; C.rough[i] = 0.055 + 0.05 * ss(0.2, 0.9, n3[i]) + 0.02 * n2[i]; e = np.minimum(np.minimum(v * 0.045, (1 - v) * 0.045), np.minimum(u, 1 - u) * 0.16); C.col[i] *= (0.45 + 0.55 * ss(0, 0.0022, e))[:, None]
     k = C.sel("lens_back", "edge"); C.col[k] = np.array([0.055, 0.050, 0.050]); C.rough[k] = 0.25; C.ao[k] = 0.6
     k = C.sel("frame", "temple", "pad"); C.col[k] = np.array([0.075, 0.070, 0.068]) * (1 + 0.15 * n2[k])[:, None]; C.rough[k] = 0.42 + 0.06 * n3[k]
     k = C.sel("temple"); u, v = C.st[k, 0], C.st[k, 1]; m = ss(0.006, 0.0, np.abs(v - 0.5) - 0.035) * (u > 0.16) * (u < 0.34); C.col[k] = C.col[k] * (1 - m[:, None]) + m[:, None] * np.array([0.80, 0.27, 0.11]); C.h[k] += 0.0002 * m
@@ -239,7 +247,7 @@ def paint_hair(name, size=1024, seed=3, curl=1.0):
     Hs = np.where(cov > 0, Hm, 0); ref = ndi.gaussian_filter(Hs, 6 * ss) / np.maximum(ndi.gaussian_filter(cov, 6 * ss), 1e-3); ao = np.clip(0.80 + 0.030 * (Hs - ref) / ss, 0.30, 1.0); Hf = np.where(cov > 0, ndi.gaussian_filter(Hs, 0.7) / np.maximum(ndi.gaussian_filter(cov, 0.7), 1e-3), 0); gx = (np.roll(Hf, -1, 1) - np.roll(Hf, 1, 1)) / 2; gy = (np.roll(Hf, 1, 0) - np.roll(Hf, -1, 0)) / 2; e = ndi.binary_erosion(cov > 0); gx, gy = np.where(e, gx, 0) * 0.62, np.where(e, gy, 0) * 0.62
     down = lambda q: q.reshape(size, ss, size, ss, -1).mean((1, 3)).squeeze(); A = down(cov); w = np.maximum(A, 1e-3); C = down(Cm * cov) / w; O = down(ao * cov) / w; N = np.stack([-down(np.clip(gx, -1.6, 1.6) * cov) / w, -down(np.clip(gy, -1.6, 1.6) * cov) / w, np.ones((size, size))], -1); N /= np.linalg.norm(N, axis=-1, keepdims=True); mask = A > 0.02
     alpha = np.clip(A * 1.45 - 0.05, 0, 1); C = X.spread(C[..., None], mask, 40)[..., 0]; col = np.clip(C[..., None] * np.array([1.0, 0.975, 0.94]) * 1.02, 0, 1); rough = np.clip(0.50 - 0.10 * (C - 0.7), 0.35, 0.7)
-    return X.save_maps(name, col, N.astype(np.float32), rough, np.zeros_like(rough), O * (0.55 + 0.45 * C), mask, None, q_base=90, q_normal=86, q_orm=82, px=40) + (alpha,)
+    return X.save_maps(name, col, N.astype(np.float32), rough, np.zeros_like(rough), O * (0.55 + 0.45 * C), mask, None, q_base=90, q_normal=86, q_orm=82, px=40, cut=alpha)
 
 
 class Scalp:
@@ -309,7 +317,7 @@ def braid(kit: Kit, H: Head, sc: Scalp, rim, lod, rng, length=0.335):
     """Three-strand braid from the nape, on its own bones so that it can swing."""
     e = H.eye[2]; p0, n0 = sc.at(0.0, e - 0.060); root = p0 + n0 * 0.010; hb = [i for i, n in enumerate(kit.bones) if str(n).startswith("hair_")]; ns = [44, 20, 9][lod]; na = [7, 5, 4][lod]; t = np.linspace(0, 1, ns); mid = H.braid_path(t) if hasattr(H, "braid_path") else root + np.stack([0 * t, 0.030 * np.sin(t * 1.6) + 0.018 * t, -length * t], 1); T = np.gradient(mid, axis=0); T /= np.linalg.norm(T, axis=1, keepdims=True); X_ = np.tile([1.0, 0, 0], (ns, 1)); Y_ = np.cross(X_, T); Y_ /= np.linalg.norm(Y_, axis=1, keepdims=True); r = np.interp(t, [0, 0.12, 0.7, 0.92, 1], [0.0125, 0.0165, 0.0125, 0.0075, 0.0060])
     s = t * length; W = np.zeros((ns, len(kit.bones)))
-    ks = np.clip(t * 3 - 0.35, 0, 2.0); W[:, hb[0]] = np.clip(1 - ks, 0, 1); W[:, hb[1]] = np.clip(1 - np.abs(ks - 1), 0, 1); W[:, hb[2]] = np.clip(ks - 1, 0, 1); W /= W.sum(1, keepdims=True)
+    ks = np.clip((t - 0.40) / 0.30 + 0.5, 0, 2.0); W[:, hb[0]] = np.clip(1 - ks, 0, 1); W[:, hb[1]] = np.clip(1 - np.abs(ks - 1), 0, 1); W[:, hb[2]] = np.clip(ks - 1, 0, 1); W /= W.sum(1, keepdims=True); hd = 1 - np.clip((t - 0.03) / 0.14, 0, 1); W *= 1 - hd[:, None]; W[:, list(kit.bones).index("head")] += hd
     for k in range(3):
         ph = s / 0.030 * np.pi + k * 2 * np.pi / 3; cen = mid + X_ * (np.sin(ph) * r * 0.78)[:, None] + Y_ * (np.sin(2 * ph) * r * 0.42)[:, None]; tg = np.gradient(cen, axis=0); tg /= np.linalg.norm(tg, axis=1, keepdims=True); u = np.cross(tg, Y_); u /= np.linalg.norm(u, axis=1, keepdims=True); w = np.cross(tg, u); a = np.linspace(0, 2 * np.pi, na, endpoint=False); ring = cen[:, None] + u[:, None] * (np.cos(a)[None, :, None] * (r * 0.62)[:, None, None]) + w[:, None] * (np.sin(a)[None, :, None] * (r * 0.50)[:, None, None]); N = ring - cen[:, None]; N /= np.linalg.norm(N, axis=2, keepdims=True); G = np.swapaxes(ring, 0, 1); kit.grid("braid", G, (0.02 + 0.33 * k, 0.72, 0.31 + 0.33 * k, 0.985), np.tile(W, (na, 1)), wrap=True, n=np.swapaxes(N, 0, 1), swap=False)
         p = kit.pieces[-1]

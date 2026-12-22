@@ -41,20 +41,22 @@ def ray_hidden(p, n, solids, reach=0.25):
     return np.array([bvh.ray_cast((q + m * 0.0004).tolist(), m.tolist(), reach)[0] is not None for q, m in zip(p, n)])
 
 
-def occlusion(p, n, solids, rays=64, reach=0.35, power=0.6, bias=0.002, seed=1, floor=None):
-    """Ambient occlusion at points by cosine-weighted rays against triangle meshes: 1 open, 0 closed."""
+def occlusion(p, n, solids, rays=64, reach=0.35, power=0.6, bias=0.002, seed=1, short=0.0):
+    """Ambient occlusion at points by cosine-weighted rays against triangle meshes: 1 open, 0 closed. With `short`, the part that a
+    texture already holds (hits nearer than short) is divided out again."""
     from mathutils.bvhtree import BVHTree
     v = np.vstack([a for a, _ in solids]); off = np.cumsum([0] + [len(a) for a, _ in solids]); t = np.vstack([R.tri_of(b) + o for (_, b), o in zip(solids, off)]); bvh = BVHTree.FromPolygons(v.tolist(), t.tolist(), all_triangles=True)
     k = np.arange(rays) + 0.5; r = np.sqrt(k / rays); a = k * math.pi * (3 - math.sqrt(5)); L = np.stack([r * np.cos(a), r * np.sin(a), np.sqrt(1 - r * r)], 1); out = np.zeros(len(p))
-    h = np.where(np.abs(n[:, 2:3]) < 0.9, [[0, 0, 1.0]], [[1.0, 0, 0]]); tx = np.cross(n, h); tx /= np.maximum(np.linalg.norm(tx, axis=1, keepdims=True), 1e-9); ty = np.cross(n, tx); ph = np.random.default_rng(seed).uniform(0, 6.28, len(p))
+    h = np.where(np.abs(n[:, 2:3]) < 0.9, [[0, 0, 1.0]], [[1.0, 0, 0]]); tx = np.cross(n, h); tx /= np.maximum(np.linalg.norm(tx, axis=1, keepdims=True), 1e-9); ty = np.cross(n, tx); ph = np.random.default_rng(seed).uniform(0, 6.28, len(p)); near = np.zeros(len(p))
     for i in range(len(p)):
-        c, s = math.cos(ph[i]), math.sin(ph[i]); d = (L[:, :1] * c - L[:, 1:2] * s) * tx[i] + (L[:, :1] * s + L[:, 1:2] * c) * ty[i] + L[:, 2:] * n[i]; o = (p[i] + n[i] * bias).tolist(); acc = 0.0
+        c, s = math.cos(ph[i]), math.sin(ph[i]); d = (L[:, :1] * c - L[:, 1:2] * s) * tx[i] + (L[:, :1] * s + L[:, 1:2] * c) * ty[i] + L[:, 2:] * n[i]; o = (p[i] + n[i] * bias).tolist(); acc = 0.0; ac2 = 0.0
         for q in d.tolist():
             hit = bvh.ray_cast(o, q, reach)
             if hit[3] is not None:
                 acc += (1 - hit[3] / reach) ** power
-        out[i] = 1 - acc / rays
-    return out
+                if hit[3] < short: ac2 += (1 - hit[3] / short) ** 0.5
+        out[i] = 1 - acc / rays; near[i] = 1 - ac2 / rays
+    return np.clip(out / np.maximum(near, 0.15), 0, 1) if short else out
 
 
 # ------------------------------------------------------------------------------------------------ skin
@@ -123,7 +125,7 @@ def strokes(X, p, direction, length, width, seed, thr=0.35, sharp=0.25):
     q = np.stack([(p * d).sum(1) / length, (p * a).sum(1) / width, (p * b).sum(1) / width], 1); n = X.noise3(q, 1.0, seed, 2, 0.6); return X.smoothstep(thr, thr + sharp, n)
 
 
-def paint_skin(C: Canvas, name, P: Person, H, part, occ=None):
+def paint_skin(C: Canvas, name, P: Person, H, part, occ=None, beard=1.0):
     """Neutral light skin for the tint: pores, creases, redness, stubble, brows, forearm hair and veins."""
     X = C.X; ss = X.smoothstep; p = C.pos; nT = len(C.pid); red = np.zeros(nT, np.float32); mul = np.ones((nT, 3), np.float32); hair = np.zeros(nT, np.float32); und = C.ras.flat(part["under"][part["f"]][C.T])
     # true texel size per texel: the face island is much finer than the scalp
@@ -152,7 +154,7 @@ def paint_skin(C: Canvas, name, P: Person, H, part, occ=None):
         crease(hd, np.where(y < -0.03, z - (e[2] + dz - 0.030) - 0.012 * np.clip(x / 0.06, 0, 1.3) ** 2 + wob(0.03, 61 + i, 0.0030), 9), 0.0022, 0.00030 * a, 0.015)
     # brows, and two days without a razor
     bx = (x - 0.0125) / 0.0440; bz = e[2] + 0.0165 + 0.0095 * np.sin(np.clip(bx, 0, 1) * 2.25) - 0.0052 * np.clip(bx - 0.62, 0, 1) / 0.38; bw = 0.0056 * (1 - 0.72 * np.clip(bx, 0, 1) ** 1.6); inb = ss(1.25, 0.55, np.abs(z - bz) / bw) * ss(-0.10, 0.06, bx) * ss(1.06, 0.92, bx) * (front > 0.3); sgn = np.sign(q[:, 0] + 1e-9); dirb = np.stack([sgn * (0.35 + 0.65 * np.clip(bx, 0, 1)), 0.25 * np.clip(bx, 0, 1), np.where(z < bz, 0.75, 0.10) * (1 - 0.7 * np.clip(bx, 0, 1))], 1); br = inb * np.maximum(strokes(X, q, dirb, 0.0065, 0.00042, 71, -0.35, 0.35), 0.35)
-    jaw = np.interp(-y, [0.040, 0.075, 0.100, 0.130, 0.150, 0.175], [e[2] - 0.010, e[2] - 0.022, e[2] - 0.047, e[2] - 0.056, e[2] - 0.050, e[2] - 0.0475]); beard = ss(0.004, -0.010, z - jaw) * ss(e[2] - 0.170, e[2] - 0.140, z + 0.25 * (y + 0.09)) * ss(-0.045, -0.070, y) * (1 - lip) * (1 - ear); beard *= 1 - 0.75 * np.exp(-((x / 0.020) ** 2 + ((z - (e[2] - 0.0905)) / 0.0035) ** 2)); beard *= 0.72 + 0.28 * big[hd]
+    jaw = np.interp(-y, [0.040, 0.075, 0.100, 0.130, 0.150, 0.175], [e[2] - 0.010, e[2] - 0.022, e[2] - 0.047, e[2] - 0.056, e[2] - 0.050, e[2] - 0.0475]); amount = beard; beard = ss(0.004, -0.010, z - jaw) * ss(e[2] - 0.170, e[2] - 0.140, z + 0.25 * (y + 0.09)) * ss(-0.045, -0.070, y) * (1 - lip) * (1 - ear); beard *= 1 - 0.75 * np.exp(-((x / 0.020) ** 2 + ((z - (e[2] - 0.0905)) / 0.0035) ** 2)); beard *= amount * (0.72 + 0.28 * big[hd])
     dots = ss(0.10, 0.42, X.noise3(q, 0.00095, 81, 1)); stub = np.clip(beard, 0, 1) * (0.34 + 0.66 * dots); mul[hd] *= 1 - stub[:, None] * np.array([0.300, 0.285, 0.250]); C.h[hd] += 0.00007 * stub * dots
     # short hair fading out under the helmet: painted roots so that no bald skin shows between the strands
     hl_ = np.where(y > -0.030, e[2] - 0.088 + 0.030 * np.clip((x - 0.035) / 0.03, 0, 1), np.where(y > -0.080, e[2] + 0.012, e[2] - 0.012 + np.clip((-y - 0.082) / 0.010, 0, 1) * 0.052)); root = ss(-0.010, 0.012, z - hl_ + wob(0.006, 91, 0.0035)) * (1 - ear) * ss(-0.128, -0.112, y + 0.4 * np.clip(z - e[2] - 0.05, 0, 1)); root = np.clip(root, 0, 1) * (0.55 + 0.45 * strokes(X, q, np.tile([0, 0.25, -1.0], (len(q), 1)), 0.006, 0.00055, 92, -0.3, 0.4))

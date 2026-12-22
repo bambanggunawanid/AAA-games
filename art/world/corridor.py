@@ -25,9 +25,9 @@ def turnout(s, side):
 
 
 def edge_height(r, s, side):
-    """Height of the outer shoulder edge."""
+    """Height of the outer shoulder edge: the banked plane of the road runs on, the shoulder falls away from it."""
     hw = np.where(side > 0, np.interp(s, r.s, r.hwr), np.interp(s, r.s, r.hwl))
-    return np.interp(s, r.s, r.y) - side * hw * np.tan(np.interp(s, r.s, r.bank)) - FALL * SHOULDER, hw
+    return np.interp(s, r.s, r.y) - side * (hw + SHOULDER) * np.tan(np.interp(s, r.s, r.bank)) - FALL * SHOULDER, hw
 
 
 def coast_profile(h, d, cl, X, Z):
@@ -93,14 +93,16 @@ def detail():
 def settle(h, r, X, Z, D):
     """Moves the land gently (wide, smooth field) so that on average it meets the road; what is left over becomes cuts and fills."""
     gap = r.y - h_at(h, r); b = (r.s > roadmod.DECK0 - 12) & (r.s < roadmod.DECK1 + 12); w = np.where(b, 0.0, 1.0)
-    g = gaussian_filter1d(gap * w, 24, mode="nearest") / np.maximum(gaussian_filter1d(w, 24, mode="nearest"), 1e-3)
+    low = np.min([sample(h, r.x + sd * r.rx * (hw + BLEND), r.z + sd * r.rz * (hw + BLEND)) for sd, hw in ((-1, r.hwl), (1, r.hwr))], 0)
+    want = 0.5 * gap + 0.3 * np.maximum(h_at(h, r) - low, 0)                              # on a side slope the road is dug into the hill rather than banked up on the low side
+    g = gaussian_filter1d(want * w, 24, mode="nearest") / np.maximum(gaussian_filter1d(w, 24, mode="nearest"), 1e-3)
     c = 8.0; n = int(2 * HALF / c); i, j = ((r.x + HALF) / c).astype(int), ((r.z + HALF) / c).astype(int)
     num = np.zeros((n, n)); den = np.zeros((n, n)); np.add.at(num, (j, i), g); np.add.at(den, (j, i), 1.0)
     A = np.zeros((n, n)); B = np.zeros((n, n))
     for sig, wt in ((18, 1.0), (45, 0.05), (110, 0.002)):                                  # near passes win, far ones carry the field on
         A += wt * gaussian_filter(num, sig / c, truncate=6); B += wt * gaussian_filter(den, sig / c, truncate=6)
-    f = 0.5 * resample(A / np.maximum(B, 1e-12), N) * (1 - sstep(20, 130, np.minimum(np.abs(D[..., 0]), 1e3)))
-    log(f"settle: gap before {np.abs(gap[~b]).mean():.1f} m mean, {np.abs(gap[~b]).max():.1f} max, after {np.abs((gap - g * 0.5)[~b]).mean():.1f} / {np.abs((gap - g * 0.5)[~b]).max():.1f}")
+    f = resample(A / np.maximum(B, 1e-12), N) * (1 - sstep(20, 130, np.minimum(np.abs(D[..., 0]), 1e3)))
+    log(f"settle: gap before {np.abs(gap[~b]).mean():.1f} m mean, {np.abs(gap[~b]).max():.1f} max, after {np.abs((gap - g)[~b]).mean():.1f} / {np.abs((gap - g)[~b]).max():.1f}, low side raised {g[~b].mean():.1f}")
     return h + f
 
 
@@ -121,22 +123,22 @@ def corridor(h, r, X, Z, S, D, d):
         gone = np.maximum(np.minimum(s - roadmod.DECK0, roadmod.DECK1 - s), 0) * 0.75                # the embankment ends in a cone at the bridge
         flat = hw + BLEND + 0.4 + wide + 0.5 * n14 * (wide < 1); out = np.maximum(a - flat, 0)
         rock = np.where(side > 0, np.interp(s, r.s, c["cut_r"]), np.interp(s, r.s, c["cut_l"]))
-        ca = np.tan(np.radians(np.clip(np.maximum(lerp(43 + 8 * n40, 61 + 4 * n40, rock), steep + 13), 34, 64))); fa = np.tan(np.radians(np.clip(33 + 4 * n40, 26, 37)))
+        ca = np.tan(np.radians(np.clip(np.maximum(lerp(43 + 8 * n40, 61 + 4 * n40, rock), steep + 13), 34, 64))); fa = np.tan(np.radians(np.clip(np.maximum(33 + 4 * n40, steep + 9), 26, 38)))
         apron = E - 0.10 - 0.028 * np.maximum(a - hw - BLEND, 0) * (wide > 0.5)
-        u = apron + out * ca + (n14 * 0.9 + n6 * 0.35) * sstep(1.5, 7, out) * (0.6 + 0.8 * rock); l = apron - out * fa - 0.022 * np.maximum(out - 9, 0) ** 2 + n14 * 0.5 * sstep(1, 8, out)
-        u = np.where(ok, u + gone * 0.8, 1e9); l = np.where(ok, l - gone, -1e9); prep.append((ok, s, a, side, E, hw, wide, deck, flat))
+        u = apron + out * ca + (n14 * 0.9 + n6 * 0.35) * sstep(1.5, 7, out) * (0.6 + 0.8 * rock); l = apron - out * fa - 0.03 * np.maximum(out - 22, 0) ** 2 + n14 * 0.5 * sstep(1, 8, out)
+        u = np.where(ok, u + gone * 0.8, 1e9); l = np.where(ok, l - gone, -1e9); prep.append((ok, s, dd, a, side, E, hw, wide, deck, flat))
         up = np.minimum(up, u); lo = np.maximum(lo, l)
     k = 1.6
     h = np.where(lo > -1e8, smax(h, lo, k), h); h = np.where(up < 1e8, smin(h, up, k), h)
     for m in (1, 0):
-        ok, s, a, side, E, hw, wide, deck, flat = prep[m]
+        ok, s, dd, a, side, E, hw, wide, deck, flat = prep[m]
         # strip between shoulder and slope: nearly flat, a shallow ditch, small bumps
         t = (a - hw - SHOULDER) / (BLEND - SHOULDER); far_ = np.maximum(a - hw - BLEND, 0)
         strip = E - 0.10 - 0.05 * np.sin(np.pi * np.clip(t, 0, 1)) - 0.028 * far_ + 0.045 * n6 + 0.03 * n14
         w = (1 - sstep(flat - 0.6, flat + 1.6, a)) * ok * ~deck
         end = (s <= 0.01) | (s >= r.n - 1.01)                                              # past the ends of the road the strip fades out
         w = np.where(end, 0, w); h = lerp(h, strip, w)
-        bed = np.interp(s, r.s, r.y) - side * np.minimum(a, hw) * np.tan(np.interp(s, r.s, r.bank)) - FALL * np.clip(a - hw, 0, SHOULDER) - 0.35
+        bed = np.interp(s, r.s, r.y) - dd * np.tan(np.interp(s, r.s, r.bank)) - FALL * np.clip(a - hw, 0, SHOULDER) - 0.35
         inside = ok & ~deck & (a <= hw + SHOULDER) & ~end; h = np.where(inside, bed, h)
     return h
 
@@ -203,13 +205,14 @@ def bridge(h, r, X, Z):
     s = b["s0"] + u; dep = L.canyon_depth(s); sec = b["y"] + u * np.tan(b["pitch"]) - dep - v * 0.17 * sstep(6, 40, dep)
     q = np.clip(np.minimum(u, roadmod.DECK1 - roadmod.DECK0 - u), 0, 45) / 45
     w = (1 - sstep(5 + 13 * q, 13 + 50 * q, np.abs(v))) * sstep(0.5, 4, np.minimum(u, roadmod.DECK1 - roadmod.DECK0 - u))
-    h = lerp(h, sec, w); m = slope(gaussian_filter(h, 3), 2.0)[2]                           # ledges on the steep walls up and down the canyon
-    return h + (fbm(X, Z, 23, 4, seed=120, mode=1) - 0.45) * 3.2 * sstep(0.62, 0.95, m) * sstep(3, 12, dep) * (1 - sstep(60, 210, np.abs(v))) * (u > 0) * (u < roadmod.DECK1 - roadmod.DECK0)
+    h = lerp(h, sec, w); m = slope(gaussian_filter(h, 3), 2.0)[2]; zone = sstep(0.42, 0.72, m) * sstep(3, 12, dep) * (1 - sstep(70, 240, np.abs(v))) * (u > 0) * (u < roadmod.DECK1 - roadmod.DECK0)
+    f = (h + 2.2 * fbm(X, Z, 60, 3, seed=120)) / 8.4; f = f - np.floor(f); bands = (sstep(0.18, 0.62, f) - f) * 8.4                       # beds of hard rock: a step, then a ledge with scrub
+    return h + zone * (bands * np.clip(0.42 + 0.5 * fbm(X, Z, 38, 3, seed=121), 0.05, 0.75) + (fbm(X, Z, 30, 3, seed=122, mode=1) - 0.45) * 1.5)
 
 
 def join_border(h, fh, X, Z):
     """The last metres carry the far map's own bilinear surface, so both maps agree on the line."""
-    m = np.maximum(np.abs(X), np.abs(Z)); cx, cz = np.where(np.abs(X) > HALF - 5, np.sign(X) * HALF, X), np.where(np.abs(Z) > HALF - 5, np.sign(Z) * HALF, Z)
+    m = np.maximum(np.abs(X), np.abs(Z)); cx, cz = np.where(np.abs(X) > HALF - 2, np.sign(X) * HALF, X), np.where(np.abs(Z) > HALF - 2, np.sign(Z) * HALF, Z)
     return lerp(h, sample(fh, cx, cz, FHALF), sstep(HALF - 130, HALF - 6, m))
 
 

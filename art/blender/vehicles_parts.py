@@ -22,7 +22,7 @@ def sw(surf):
 def strip(car, F, P, prof, surf="chrome", chart=None, closed=False, lmax=.30, mirror=True, off=0.0, cap=True, angle=60, scale_ends=False, fine=1.0):
     """Moulding that follows a dense curve lying on F."""
     q = car.q; k = {0: 1, 1: 2.2, 2: 5}[q.lod]
-    path = pick(P, lmax * k, q.aloop * 1.15 * fine, closed); N = F.normal(path)
+    path = pick(P, lmax * k, q.aloop * 1.15 * fine, closed, q.sag * .5); N = F.normal(path)
     sc = None
     if scale_ends and not closed and len(path) > 2:
         sc = np.ones(len(path)); sc[0] = sc[-1] = .45
@@ -45,7 +45,7 @@ def window_trim(car, F, P, surf="chrome", mirror=True, glass_depth=.008, w=.010,
     if q.lod == 2:
         return
     pr = [(-w, -.001), (-w * .45, h), (0, h * .35)] if q.lod == 0 else [(-w, 0), (0, h * .3)]
-    path = pick(P, .32 if q.lod == 0 else .9, 24 if q.lod == 0 else 46, True); N = F.normal(path)
+    path = pick(P, .32 if q.lod == 0 else .9, 24 if q.lod == 0 else 46, True, q.sag * .5); N = F.normal(path)
     if surf:
         car.add(sweep(path, N, pr, True, angle=70), "trim", surf, sw(surf), mirror)
     car.add(sweep(path, N, [(0, h * .35 if surf else .001), (rub, -glass_depth)], True, angle=70), "trim", "rubber", sw("rubber"), mirror)

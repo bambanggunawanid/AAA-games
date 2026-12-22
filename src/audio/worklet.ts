@@ -2,17 +2,19 @@
  *  or data URL, so it needs no extra file and also works in a sandboxed page. */
 import { CAR_VOICES, MOVERS, PLACE, RIDE, RIDER_VOICES, kernels } from './dsp.ts';
 
-const NODES = { ride: [RIDE, 4], movers: [MOVERS, 2], place: [PLACE, 2] } as const;
+const NODES = { ride: [RIDE, 4, 'K'], movers: [MOVERS, 2, 'H'], place: [PLACE, 2, 'H'] } as const;
 type Name = keyof typeof NODES;
 
+// The kernels stand there twice, for the full and for half the sample rate: one text for both would make the compiler mix up what it learns about them.
 export const workletSource = () => `"use strict";
 const K = (${kernels.toString()})(sampleRate, ${CAR_VOICES}, ${RIDER_VOICES});
+const H = (${kernels.toString()})(sampleRate / 2, ${CAR_VOICES}, ${RIDER_VOICES}, 0.5);
 const seed = o => (o.processorOptions && o.processorOptions.seed) || 1;
-const voice = (kind, params, channels) => registerProcessor('dk-' + kind, class extends AudioWorkletProcessor {
+const voice = (from, kind, params, channels) => registerProcessor('dk-' + kind, class extends AudioWorkletProcessor {
   static get parameterDescriptors() { return params.map(name => ({ name, automationRate: 'k-rate', defaultValue: name === 'rate' ? 1 : 0 })); }
   constructor(o) {
     super();
-    this.run = K[kind](seed(o)); this.p = new Float32Array(params.length); this.o = []; this.live = true;
+    this.run = from[kind](seed(o)); this.p = new Float32Array(params.length); this.o = []; this.live = true;
     this.port.onmessage = () => { this.live = false; };
   }
   process(_, outputs, values) {
@@ -23,7 +25,7 @@ const voice = (kind, params, channels) => registerProcessor('dk-' + kind, class 
     return this.live;
   }
 });
-${Object.entries(NODES).map(([k, [params, ch]]) => `voice('${k}', ${JSON.stringify(params)}, ${ch});`).join('\n')}
+${Object.entries(NODES).map(([k, [params, ch, from]]) => `voice(${from}, '${k}', ${JSON.stringify(params)}, ${ch});`).join('\n')}
 registerProcessor('dk-limit', class extends AudioWorkletProcessor {
   constructor(o) { super(); this.run = K.limiter(o.processorOptions.ceiling); this.live = true; this.port.onmessage = () => { this.live = false; }; }
   process(inputs, outputs) {

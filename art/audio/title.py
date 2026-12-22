@@ -166,7 +166,7 @@ def build(solo=None):
         stems[name] = (s + loop_conv(s, hall) * sends[name]) * arc[:, None]
         out += stems[name]
     out = squash(out, -20, 1.6, 0.03, 0.25, loop=True)
-    out = ring_eq(tape(out * 1.6, 1.0) / 1.6, ("hp", 30, .7), ("ls", 180, .7, -0.5), ("hs", 7000, .6, 1.5))
+    out = ring_eq(tape(out * 1.6, 1.0) / 1.6, ("hp", 30, .7), ("ls", 180, .7, -0.5), ("pk", 2600, .5, 2.0), ("hs", 7000, .6, 1.5))
     return limit(level(out, -17.5), -1.8, 0.15, loop=True), stems
 
 

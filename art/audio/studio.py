@@ -54,7 +54,7 @@ def biquad(kind, f, q=0.707, g=0.0, sr=SR):
 
 def eq(x, *bands, sr=SR):
     """eq(x, ("hp", 80), ("pk", 400, 1.0, -4), ("hs", 6000, .7, 3))"""
-    return signal.sosfilt(np.array([biquad(*b, sr=sr) for b in bands]), x, axis=0)
+    return signal.sosfilt(np.array([biquad(*b, sr=sr) for b in bands]), x, axis=0) if bands else x
 
 
 def shape(points, n=4096, ripple=0.0, seed="shape", sr=SR):

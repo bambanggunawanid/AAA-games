@@ -12,10 +12,10 @@ export function wav(path, chans, sr = SR) {
   writeFileSync(path, data);
 }
 
-const all = {};
-/** set(t) returns a record of parameter values at time t. */
-export function render(name, names, channels, seconds, set, seed = 1) {
-  const voice = (all.k ??= kernels(SR, CAR_VOICES, RIDER_VOICES))[name](seed), N = 128, total = Math.ceil(seconds * SR / N) * N;
+const K = kernels(SR, CAR_VOICES, RIDER_VOICES), H = kernels(SR / 2, CAR_VOICES, RIDER_VOICES, 0.5);
+/** set(t) returns a record of parameter values at time t.  Cars, riders and the place run at half the rate, as in the game. */
+export function render(name, names, channels, seconds, set, seed = 1, half = true) {
+  const voice = (half && name !== 'ride' ? H : K)[name](seed), N = 128, total = Math.ceil(seconds * SR / N) * N;
   const out = Array.from({ length: channels }, () => new Float32Array(total)), block = out.map(() => new Float32Array(N)), p = new Float32Array(names.length);
   const t0 = performance.now();
   for (let i = 0; i < total; i += N) {

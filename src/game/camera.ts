@@ -214,11 +214,28 @@ export function titleShots(given: Track, shots?: readonly WorldShot[] | null, gr
   along('ahead of him', clamp(track.start + 560, 0, L - 200), 5.5, [5.2, 0.7, 0.55], [3.4, -0.8, 0.8], 0.85, 40, 0.65);
   stand('last bend', second, outside(second), 1.6, 0.7, 50, 6, 0.4, 0.35);
 
+  /** Where the rider has to be when a shot begins, so that he is in the picture, in the open and near for as long as possible. Null: never for two seconds. */
+  const cue = (p: WorldShot, seconds: number): number | null => {
+    const vx = p.tx - p.x, vy = p.ty - p.y, vz = p.tz - p.z, vl = Math.hypot(vx, vy, vz) || 1; let best = 0, most = 0;
+    for (let s0 = Math.max(0, p.s - 170); s0 <= Math.min(L - 160, p.s + 60); s0 += 10) {
+      let s = s0, sum = 0;
+      for (let t = 0; t < seconds; t += 0.5) {
+        track.at(s, road); s += 0.5 * clamp(Math.sqrt(7.5 / Math.max(1e-4, Math.abs(road.kappa))), 9, 22);
+        const x = road.x - road.tz * 1.7, y = road.y + 1, z = road.z + road.tx * 1.7, dx = x - p.x, dy = y - p.y, dz = z - p.z, l = Math.hypot(dx, dy, dz) || 1;
+        let seen = smooth(0.84, 0.95, (dx * vx + dy * vy + dz * vz) / (l * vl)) * smooth(2.5, 7, l) * (1 - 0.8 * smooth(50, 260, l));
+        if (seen > 0 && ground) for (let i = 1, n = Math.min(26, Math.ceil(l / 4)); i < n; i++) if (ground.height(lerp(p.x, x, i / n), lerp(p.z, z, i / n)) > lerp(p.y, y, i / n) - 0.2) { seen = 0; break; }
+        sum += seen * (0.5 + t / seconds);                     // better that he arrives than that he leaves
+      }
+      if (sum > most) { most = sum; best = s0; }
+    }
+    return most > 2 ? best : null;
+  };
   // shots chosen by hand in the world come in between
   (shots ?? []).filter(p => [p.x, p.y, p.z, p.tx, p.ty, p.tz, p.s].every(Number.isFinite)).forEach((p, i) => {
-    const seconds = 6.5, dx = p.tx - p.x, dz = p.tz - p.z, l = Math.hypot(dx, dz) || 1, reach = clamp(l * 0.03, 0.6, 5), sx = -dz / l * reach, sz = dx / l * reach;
+    const seconds = 6.5, start = cue(p, seconds), dx = p.tx - p.x, dz = p.tz - p.z, l = Math.hypot(dx, dz) || 1, reach = clamp(l * 0.03, 0.6, 5), sx = -dz / l * reach, sz = dx / l * reach;
+    if (start === null) return;
     const shot: TitleShot = {
-      name: p.name, seconds, s: clamp(p.s - 50, 0, L - 160),
+      name: p.name, seconds, s: start,
       pose(t, r, o = newPose()) {
         const u = glide(t, seconds) - 0.5, x = p.x + sx * u * 2, z = p.z + sz * u * 2, y = above(x, p.y + 0.15 * reach * u, z, p.s, 0.4), m = 0.35 * smooth(0, 2.5, t);
         const rx = r.x - x, ry = r.y + 1 - y, rz = r.z - z, rl = Math.hypot(rx, ry, rz) || 1, wx = p.tx - x, wy = p.ty - y, wz = p.tz - z, wl = Math.hypot(wx, wy, wz) || 1;

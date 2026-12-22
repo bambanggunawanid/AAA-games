@@ -2046,7 +2046,7 @@ def importance(name, C, N, vis):
         w *= np.where((N[:, 2] > 0.75) & (C[:, 2] > 3.2), 0.35, 1.0)
         w *= np.where(np.abs(C[:, 0]) > 3.9, 0.7, 1.0)
     else:
-        w *= np.where(C[:, 2] < a["ground"] - 0.02, 0.2, 1.0)
+        w *= np.where(C[:, 2] < a.get("water", a["ground"] - 0.02), 0.15, 1.0)
         w *= np.where(N[:, 2] < -0.6, 0.4, 1.0)
     return w
 
@@ -2149,18 +2149,18 @@ def _coverage(P, G):
 def stage_atlas(atlas):
     """Packs the charts of all assets and LODs into one square, then builds normals and tangents for the bake."""
     import dk, bpy
-    at = ATLASES[atlas]; charts = []; key = []
+    at = ATLASES[atlas]; charts = []; key = []; size = {}
     for name in at["items"]:
         z = np.load(P_(f"{name}_charts.npz")); l = np.load(P_(f"{name}_lods.npz"))
         for i in range(len(ASSETS[name]["lods"])):
-            ch, uv, W = z[f"ch{i}"], z[f"uv{i}"], l[f"W{i}"]; A = face_normals(l[f"V{i}"], l[f"T{i}"])[1]
+            ch, uv, W = z[f"ch{i}"], z[f"uv{i}"], l[f"W{i}"]; A = face_normals(l[f"V{i}"], l[f"T{i}"])[1]; size[name, i] = len(ch)
             for c in range(ch.max() + 1):
                 f = np.where(ch == c)[0]; w = float((W[f] * A[f]).sum() / A[f].sum()); sc = LOD_SCALE[i] * (0.42 + 0.58 * min(1.0, w * 1.15)) * at.get("density", {}).get(name, 1.0)
                 charts.append(uv[f] * sc); key.append((name, i, f))
     res, den = pack(charts, at["size"])
     UV = {}
     for (name, i, f), r in zip(key, res):
-        UV.setdefault((name, i), np.zeros((len(np.load(P_(f"{name}_lods.npz"))[f"T{i}"]), 3, 2)))[f] = r
+        UV.setdefault((name, i), np.zeros((size[name, i], 3, 2)))[f] = r
     dk.reset()
     for name in at["items"]:
         l = np.load(P_(f"{name}_lods.npz")); z = np.load(P_(f"{name}_charts.npz")); out = {}
@@ -2295,9 +2295,10 @@ def stage_paint(atlas):
         col[i] = c; nrm[i] = z["Nt"]; orm[i, 0] = o; orm[i, 1] = r; has[i] = True
         say(f"{name}: painted, mean colour {np.round(c.mean(0) * 255)}, occlusion {o.mean():.2f}")
     m = has.reshape(W, W); col, nrm, orm = (gutter_fill(q.reshape(W, W, 3), m) for q in (col, nrm, orm))
-    nrm /= np.linalg.norm(nrm, axis=2, keepdims=True) + 1e-9
-    dk.save_img(P_(f"{atlas}_b.webp"), col, at.get("qb", 84)); dk.save_normal(P_(f"{atlas}_n.jpg"), nrm, at.get("qn", 86))
-    small = orm.reshape(W // 2, 2, W // 2, 2, 3).mean((1, 3)); dk.save_img(P_(f"{atlas}_o.jpg"), small, at.get("qo", 86))
+    from scipy.ndimage import gaussian_filter                     # the last texel of grain belongs to the engine's tiling detail and only costs bytes here
+    nrm = 0.35 * nrm + 0.65 * gaussian_filter(nrm, (at.get("soft", 0.55),) * 2 + (0,)); nrm /= np.linalg.norm(nrm, axis=2, keepdims=True) + 1e-9
+    dk.save_img(P_(f"{atlas}_b.webp"), col, at.get("qb", 80)); dk.save_normal(P_(f"{atlas}_n.jpg"), nrm, at.get("qn", 78))
+    small = orm.reshape(W // 2, 2, W // 2, 2, 3).mean((1, 3)); dk.save_img(P_(f"{atlas}_o.jpg"), small, at.get("qo", 80))
     say(atlas, *[f"{k}: {os.path.getsize(P_(atlas + '_' + k)) / 1e6:.2f} MB" for k in ("b.webp", "n.jpg", "o.jpg")])
 
 
@@ -2310,12 +2311,49 @@ def load_lods(items, lods=None, mats=None):
             if name not in items:
                 continue
             if atlas not in mats:
-                mats[atlas] = dk.material(at.get("material", atlas), P_(f"{atlas}_b.webp"), P_(f"{atlas}_n.jpg"), P_(f"{atlas}_o.jpg"), shader="rock")
+                mats[atlas] = dk.material(at.get("material", atlas), P_(f"{atlas}_b.webp"), P_(f"{atlas}_n.jpg"), P_(f"{atlas}_o.jpg"), shader="rock", tint=True)
             z = np.load(P_(f"{name}_uv.npz"))
             for i in range(len(ASSETS[name]["lods"])):
                 if lods is None or i in lods:
                     ob = build_lod(f"{name}_LOD{i}", z[f"V{i}"], z[f"T{i}"], z[f"uv{i}"], z[f"nc{i}"]); dk.set_material(ob, mats[atlas]); obs.append(ob)
     return obs
+
+
+def export_all(out, items, step=9.0):
+    """The GLB with identity transforms, then an editable .blend with every asset in its own collection."""
+    import dk, bpy
+    dk.reset(); obs = load_lods(items); dk.export_glb(f"{out}.glb", obs); root = bpy.context.scene.collection; x = 0.0
+    for n in items:
+        co = bpy.data.collections.new(n); root.children.link(co); lo, hi = ASSETS[n]["box"]; x -= lo[0]
+        for ob in [o for o in obs if o.name.rsplit("_LOD", 1)[0] == n]:
+            for c in list(ob.users_collection):
+                c.objects.unlink(ob)
+            co.objects.link(ob); ob.location.x = x; ob.hide_set(not ob.name.endswith("LOD0"))
+        x += hi[0] + 0.1 * (hi[0] - lo[0])
+    bpy.data.texts.new("README").write(f"{out}: built by art/blender/{out}.py (block soup, distance field, ray-marched bake).\nEvery LOD has its own charts in the shared atlas.  Assets are spread along X for viewing: "
+                                       "set the location back to 0 before exporting.  LOD1 and LOD2 are hidden.\n")
+    dk.save_blend(f"{out}.blend")
+
+
+def load_glb(path):
+    """Imports a finished GLB into an empty scene, the honest check of UVs, normals and tangents."""
+    import dk, bpy
+    dk.reset(); bpy.ops.import_scene.gltf(filepath=path); obs = {o.name: o for o in bpy.data.objects if o.type == "MESH"}
+    for o in obs.values():
+        o.hide_render = True
+    return obs
+
+
+def strip(path, glb, order=("cliff_a", "cliff_c", "cliff_b", "cliff_d", "cliff_a"), gap=7.0, lod=0, res=(1280, 560), samples=16):
+    """The cuts side by side along a road with the bank behind them, seen from the board."""
+    import dk, bpy
+    obs = load_glb(glb); n = len(order)
+    for i, q in enumerate(order):
+        o = obs[f"{q}_LOD{lod}"].copy(); bpy.context.scene.collection.objects.link(o); o.hide_render = False; o.location = ((i - (n - 1) / 2) * gap, 0.12 * math.sin(i * 2.3), 0)
+    L = gap * n; soil = dk.material("bank", color=(0.33, 0.24, 0.14), rough=0.95); road = dk.material("road", color=(0.105, 0.100, 0.092), rough=0.8)
+    bl = bl_mesh("bank", np.array([(-L, 0.10, 0.0), (L, 0.10, 0.0), (L, 2.3, 4.7), (-L, 2.3, 4.7), (L, 22, 11.0), (-L, 22, 11.0)]), np.array([(0, 1, 2), (0, 2, 3), (3, 2, 4), (3, 4, 5)]), smooth=False); dk.set_material(bl, soil)
+    rd = bl_mesh("road", np.array([(-L, -3.4, 0.012), (-L, -10.4, 0.012), (L, -10.4, 0.012), (L, -3.4, 0.012)]), np.array([(0, 1, 2), (0, 2, 3)]), smooth=False); dk.set_material(rd, road)
+    look(path, [((-11.5, -4.6, 1.3), (2.0, -1.4, 1.9), 24, 40), ((11.5, -4.6, 1.3), (-2.0, -1.4, 1.9), 24, 48), ((-9.0, -5.4, 1.3), (4.0, -1.2, 1.9), 24, -58)], res=res, samples=samples, cols=1)
 
 
 def stage_clay(name, h=None, mode=1, crop=None, sharp=0.0):
@@ -2388,7 +2426,7 @@ if __name__ == "__main__":
             look(P_(f"{n}_close.png"), [((-3.0, -4.0, 1.3), (-0.6, -0.9, 1.35), 38, 58), ((-0.4, -3.9, 1.3), (-0.6, -0.9, 1.35), 38, -40)], res=(800, 560), samples=12)
             sys.exit()
         a_ = ASSETS[n]; stage_clay(n, h=a_["voxel"] * 1.35)
-        look(P_(f"{n}_clay.png"), shots_of(n)[:3], res=(720, 450), samples=8, cols=3)
+        look(P_(f"{n}_clay.png"), shots_of(n)[:3], res=(600, 380), samples=6, cols=3)
     elif cmd == "sculpt":
         stage_blocks(arg[0]); stage_sculpt(arg[0])
     elif cmd == "lods":
@@ -2410,3 +2448,16 @@ if __name__ == "__main__":
     elif cmd == "close":
         import dk
         dk.reset(); load_lods([arg[0]], [0]); look(P_(f"{arg[0]}_near.png"), CLOSE, res=(1280, 720), samples=16, cols=1)
+    elif cmd == "export":
+        export_all("rocks", list(ASSETS))
+    elif cmd == "strip":
+        import dk
+        strip(P_("strip.png"), os.path.join(dk.MODELS, "rocks.glb"))
+    elif cmd == "check":                                           # check <asset> ...: renders the assets as they come out of the GLB
+        import dk
+        for n in arg:
+            obs = load_glb(os.path.join(dk.MODELS, "rocks.glb")); obs[f"{n}_LOD0"].hide_render = False; look(P_(f"{n}_glb.png"), shots_of(n), res=(800, 500), samples=16)
+    elif cmd == "all":
+        for q in ATLASES:
+            make(q)
+        export_all("rocks", list(ASSETS))

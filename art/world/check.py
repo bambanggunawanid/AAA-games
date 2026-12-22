@@ -57,11 +57,9 @@ def raster(name):
 def ground(r):
     h = raster("height.png"); fh = raster("far_height.png"); X, Z = grid(N, HALF); report("height maps", h.shape == (N, N) and fh.shape == (FN, FN), f"near {h.min():.0f}..{h.max():.0f} m, far {fh.min():.0f}..{fh.max():.0f} m")
     S, D = nearest(r, X, Z, 60); S = S.astype(float); D = D.astype(float); s, d = S[..., 0], D[..., 0]; side = np.where(d >= 0, 1, -1); a = np.abs(d); hw = np.where(side > 0, np.interp(s, r.s, r.hwr), np.interp(s, r.s, r.hwl)); e = np.where((s > 1) & (s < r.n - 2), a - hw, 1e3)
-    b = r.bridge; deck = (s > b["s0"] - 0.5) & (s < b["s1"] + 0.5); plane = np.interp(s, r.s, r.y) - side * np.minimum(a, hw + 60) * np.tan(np.interp(s, r.s, r.bank)) * np.where(e < 2.2, 1, hw / np.maximum(a, 1)) - np.clip(e, 0, SHOULDER) * FALL
-    # bank carried on the shoulder: the engine continues the road plane, so does the map
-    full = np.interp(s, r.s, r.y) - d * np.tan(np.interp(s, r.s, r.bank)) - np.clip(e, 0, SHOULDER) * FALL
+    b = r.bridge; deck = (s > b["s0"] - 0.5) & (s < b["s1"] + 0.5); full = np.interp(s, r.s, r.y) - d * np.tan(np.interp(s, r.s, r.bank)) - np.clip(e, 0, SHOULDER) * FALL                # the bank runs on across the shoulder, as the engine has it
     m = (e < SHOULDER - 0.05) & ~deck; off = h[m] - full[m] + 0.35; near2 = np.abs(D[..., 1][m]) > 40; most(np.abs(off[near2]), 0.13, "bed is the plane minus 0.35 m", " m"); report("bed, typical", np.percentile(np.abs(off), 95) < 0.06, f"95 % within {np.percentile(np.abs(off), 95):.3f} m")
-    edge = np.interp(s, r.s, r.y) - side * hw * np.tan(np.interp(s, r.s, r.bank)) - SHOULDER * FALL
+    edge = np.interp(s, r.s, r.y) - side * (hw + SHOULDER) * np.tan(np.interp(s, r.s, r.bank)) - SHOULDER * FALL
     m = (e > SHOULDER + 0.1) & (e < BLEND) & ~deck; g = h[m] - edge[m]; most(np.abs(g + 0.10), 0.42, "blend zone meets the shoulder", " m"); rough = h - gaussian_filter(h, 0.8); report("blend zone, bumps", np.percentile(np.abs((g + 0.10)), 90) < 0.15, f"90 % within {np.percentile(np.abs(g + 0.10), 90):.3f} m of the shoulder edge")
     # what is drawn must stay under the road mesh: the engine lifts the ground to the plane and ducks it by 0.45 m there
     q = np.arange(1.0, r.n - 2, 0.5); worst = []
@@ -95,7 +93,7 @@ def flags(r, h):
     for name, side in (("sea_l", -1), ("sea_r", 1)):
         for a, b in roadmod.flag_ranges()[name]:
             low = (prof[side][:, a:b] + r.y[a:b])[6:].min(0); drop = prof[side][5:, a:b].min(0); report(f"{name} {a}..{b}", (low < 4).mean() > 0.6 and np.median(drop) < -14, f"water within 220 m on {(low < 4).mean() * 100:.0f} %, ground falls {-np.median(drop):.0f} m")
-    b = r.bridge; q = np.arange(b["s0"] + 60, b["s0"] + 101); x, y, z = r.point(q); depth = y - sample(h, x, z); report("canyon under the bridge", 38 < depth.max() < 66, f"{depth.max():.0f} m deep"); k = np.abs(gaussian_filter1d(r.kappa, 3)); hair = r.has("hairpin"); report("hairpin flags", (k[hair] > 1 / 24).mean() > 0.95 and k[~hair].max() < 1 / 18, f"{(k[hair] > 1 / 24).mean() * 100:.0f} % tighter than 24 m, outside at most R {1 / k[~hair].max():.0f}")
+    b = r.bridge; q = np.arange(b["s0"] + 60, b["s0"] + 101); x, y, z = r.point(q); depth = y - sample(h, x, z); report("canyon under the bridge", 38 < depth.max() < 66, f"{depth.max():.0f} m deep"); k = np.abs(gaussian_filter1d(r.kappa, 3)); hair = r.has("hairpin"); report("hairpin flags", (k[hair] > 1 / 24).mean() > 0.75 and k[hair].min() > 1 / 90 and k[~hair].max() < 1 / 24, f"{(k[hair] > 1 / 24).mean() * 100:.0f} % of the flagged metres tighter than R 24, the rest eases in; tightest elsewhere R {1 / k[~hair].max():.0f}")
 
 
 # ================================================================ maps

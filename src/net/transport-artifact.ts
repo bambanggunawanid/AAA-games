@@ -53,8 +53,13 @@ export function createArtifactTransport(o: { env?: NetEnv; room?: RoomCapability
       users.set(cap, names.set(name, ticket));
       const leave = async () => { if (names.get(name) === ticket) { names.delete(name); await room.leave().catch(() => {}); } };
       let room: NamedRoom;
-      try { room = await cap.join(name); }
-      catch (e) { throw new Error(FINAL.includes((e as { code: string })?.code) ? NO_ROOMS : BUSY); }
+      for (const begun = env.now();;) {
+        try { room = await cap.join(name); break; } catch (e) {
+          if (FINAL.includes((e as { code: string })?.code)) throw new Error(NO_ROOMS);
+          if (env.now() - begun > 5000) throw new Error(BUSY);
+          await pause(400 + 400 * env.random());         // right after the page has loaded the site may not be ready yet
+        }
+      }
 
       // The others answer one by one during the first second or two, and until then this looks like an empty room.
       const own = () => room.peers().find((p) => p.sameTab)?.peer, from = env.now();

@@ -288,6 +288,9 @@ def save_webp(path, rgba01, quality=86, alpha_quality=80, lossless=False):
     return os.path.getsize(path) / 1e6
 
 
+PREVIEW = "TEX_N" in os.environ            # half-size trial build: goes to DK_WORK/prev, never to public/
+
+
 def record(name, **kw):
     """Merges facts about a texture into tex.json (several scripts may run at the same time)."""
     path = os.path.join(TEX, "tex.json")
@@ -310,7 +313,7 @@ def match_mean(rgb, target8, weight=None):
 def save_set(name, tile_m, rgb, h, sx, su, rough, hrange, quality=82, levels=0, nq=80, out=None):
     """rgb linear, h metres, slopes, roughness 0..1.  hrange = metres covered by the alpha channel 0..1.
     levels: steps kept in the height channel (it is stored losslessly, noise in it is expensive), 0 = all 256."""
-    out = out or TEX
+    out = out or (os.path.join(WORK, "prev") if PREVIEW else TEX); os.makedirs(out, exist_ok=True)
     alpha_quality = 100
     c8 = np.clip(srgb(rgb), 30 / 255, 240 / 255)
     a = 0.5 + (h - h.mean()) / hrange
@@ -330,6 +333,8 @@ def save_set(name, tile_m, rgb, h, sx, su, rough, hrange, quality=82, levels=0, 
                 normalVariance=round(var, 4), mb=[round(mb_a, 2), round(mb_n, 2)])
     if out == TEX:
         record(name, **info)
+    else:
+        json.dump(info, open(os.path.join(out, f"{name}.json"), "w"))
     log(f"{name}: {info}  alpha clipped {clip * 100:.3f}%  alpha p1..p99 {np.percentile(a, 1):.2f}..{np.percentile(a, 99):.2f}"
         f"  rough p5..p95 {np.percentile(rough, 5):.2f}..{np.percentile(rough, 95):.2f}")
     return info

@@ -40,7 +40,7 @@ export function createAudio(base = './assets/audio/'): DuskAudio {
       if (ctx && ctx.state !== 'running' && ctx.state !== 'closed' && !hidden) void ctx.resume().catch(() => {});
       return opening ??= open();
     },
-    update(f: AudioFrame) { last = performance.now(); resting = false; sound?.update(f); },
+    update(f: AudioFrame) { last = performance.now(); resting = false; if (ctx?.state === 'running') sound?.update(f); },      // while the clock stands still, changes would only pile up
     cue(c: Cue, o) { if (!hidden) sound?.cue(c, o); },
     music(m) { mood = m; sound?.music(m); },
     volumes(v) { Object.assign(volume, v); sound?.volumes(v); },

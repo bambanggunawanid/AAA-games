@@ -110,9 +110,9 @@ def cover():
     rail = lambda k: np.interp(s, r.s, gaussian_filter1d(r.has(k).astype(float), 3)); cutf = np.where(side > 0, rail("cut_r"), rail("cut_l")) * (e < 34)
     # ---------------------------------------------------------------- rock
     cliff = sstep(0.98, 1.4, m + 0.22 * n10 + 0.12 * n28); sea_cliff = (d > -8) * (d < 90) * sstep(0.75, 1.1, m + 0.15 * n10)
-    crown = sstep(0.32, 0.62, n28 * 0.6 + n10 * 0.55 + 0.25 * ridge) * sstep(0.45, 0.72, m) * ridge                                        # outcrops on steep spurs
+    crown = sstep(0.50, 0.74, n28 * 0.8 + n10 * 0.6 + 0.25 * ridge) * sstep(0.45, 0.72, m) * ridge                                         # outcrops on steep spurs
     walls = cutf * sstep(5.6, 7.4, e + 0.5 * n5) * sstep(0.55, 0.95, m) * sstep(-0.55, 0.1, n10 + 0.5)
-    canyon = np.where((s > roadmod.DECK0 - 5) & (s < roadmod.DECK1 + 5) & (a < 168), sstep(0.7, 1.0, m + 0.2 * n10), 0)
+    canyon = np.where((s > roadmod.DECK0 - 5) & (s < roadmod.DECK1 + 5) & (a < 168), sstep(0.72, 1.0, m + 0.22 * n10 + 0.12 * n28), 0)
     rock = np.clip(np.maximum.reduce([cliff, sea_cliff, crown * 0.9, walls, canyon * 0.9]), 0, 1)
     # ---------------------------------------------------------------- bare ground
     p, t, n_, _, _ = lot_frame(r); lu = (X - p[0]) * t[0] + (Z - p[1]) * t[1]; lv = (X - p[0]) * n_[0] + (Z - p[1]) * n_[1]
@@ -124,22 +124,23 @@ def cover():
     toe = np.where(e < 40, sstep(3.0, 5.0, e) * (1 - sstep(7.0, 11.0, e + 2.5 * n10)) * sstep(0.8, 3.0, sample_out(gr, r, s, side, hw)), 0) * (0.75 + 0.5 * n5)
     soil = bank * sstep(0.62, 0.86, m) * (1 - sstep(12, 30, e)) * (0.62 + 0.55 * n10) * (1 - walls)
     fill = (h - y0 < -0.8) * (e < 26) * sstep(0.5, 0.64, m) * (0.42 + 0.5 * n10 + 0.3 * n5)
-    scar = sstep(0.42, 0.7, n28 * 0.7 + n10 * 0.45 + 0.30 * sstep(0.6, 1.0, m)) * sstep(0.45, 0.75, m) * (1 - shade * 0.7)
-    bald = sstep(0.3, 0.75, ridge * 0.7 + n10 * 0.5 + n28 * 0.3) * 0.55
+    scar = sstep(0.52, 0.78, n28 * 0.95 + n10 * 0.55 + 0.22 * sstep(0.62, 0.92, m) - 0.25 * shade) * sstep(0.55, 0.80, m) * 0.85                       # where the turf has slipped
+    bald = sstep(0.50, 0.80, ridge * 0.42 + n10 * 0.75 + n28 * 0.55) * 0.62
     small = half_size(h); tr, ways = paths(r, small, half_size(m)); tr = np.clip(gaussian_filter(tr, 0.55) * 1.6, 0, 1); tr = resample(tr, N) * (0.75 + 0.5 * n10); log("trails")
     terr = resample(g["terraces"], N) * (0.16 + 0.2 * n10)
     dirt = np.clip(np.maximum.reduce([lot, look, bays, np.clip(toe, 0, 1), np.clip(soil, 0, 1), np.clip(fill, 0, 1), scar * 0.8, bald, np.clip(tr, 0, 1), np.clip(terr, 0, 1)]), 0, 1) * (1 - rock)
     # ---------------------------------------------------------------- scrub, in patches with firm edges
-    coast = np.exp(-np.maximum(d - 15, 0) / 95); verge = (1 - sstep(4, 13, e)) * (e < 60); mile = (s > 1930) * (s < 2470) * (1 - sstep(14, 60, e)) * (e < 80)
-    field = shade * 0.98 + 0.34 * np.minimum(gully, 1.2) + 0.40 * coast + 0.16 * sstep(3.6, 4.6, flow) - 0.30 * ridge + 0.62 * n90 + 0.50 * n28 + 0.30 * n10 + 0.12 * n5
-    field = field - 0.55 * verge - 0.75 * mile - 0.35 * (s > 0) * (s < 430) * (e < 40); scrub = sstep(0.66, 0.94, field) * (0.72 + 0.28 * sstep(-0.3, 0.4, n10)); thin = sstep(0.38, 0.7, field) * 0.25
+    coast = np.exp(-np.maximum(d - 15, 0) / 95); ragged = np.where(e < 200, e + 26 * n28 + 9 * n10, 1e3); verge = 1 - sstep(3, 14, ragged); along = lambda s0, s1: sstep(s0 - 30, s0 + 30, s) * (1 - sstep(s1 - 30, s1 + 30, s))
+    mile = along(1930, 2480) * (1 - sstep(10, 90, ragged)); n240 = fbm(X, Z, 240, 3, seed=204)
+    field = 0.86 * shade + 0.42 * np.minimum(gully, 1.2) + 0.42 * coast + 0.12 * sstep(3.6, 4.6, flow) - 0.34 * ridge + 0.75 * n240 + 0.62 * n90 + 0.52 * n28 + 0.32 * n10 + 0.12 * n5
+    field = field - 0.5 * verge - 0.7 * mile - 0.3 * along(0, 430) * (1 - sstep(18, 70, ragged)); scrub = sstep(0.92, 1.16, field) * (0.72 + 0.28 * sstep(-0.3, 0.4, n10)); thin = sstep(0.62, 0.95, field) * 0.22
     beach_h = np.where(g["beach"] > 0.35, 1.0, 0.0)
     sand = beach_h * (1 - sstep(3.0, 5.6, h + 1.0 * n10 + 1.6 * n28 + 0.6 * n5)) * (d > -40); blow = beach_h * sstep(0.12, 0.42, n10 + 0.4 * n28) * (1 - sstep(5, 10, h)) * (d < 130) * 0.7
     sand = np.clip(np.maximum(sand, blow) * (1 - sstep(0.75, 1.05, m)), 0, 1) * (1 - 0.8 * lot); sand = np.maximum(sand, np.where((d <= 0) & (h < 0.4), 0.85 * beach_h, 0))
     keep = (1 - rock) * (1 - 0.92 * dirt); scrub = np.maximum(scrub, thin) * keep * (1 - 0.95 * sand) * (d > 0)
     # ---------------------------------------------------------------- grass
-    lush = 0.80 + 0.22 * n90 + 0.20 * n28 + 0.16 * n10 - 0.22 * ridge - 0.45 * sstep(0.72, 1.05, m) + 0.35 * verge + 0.35 * mile + 0.1 * sstep(3.4, 4.4, flow)
-    grass = np.clip(lush, 0.12, 1) * (1 - rock) * (1 - 0.9 * dirt) * (1 - 0.62 * scrub) * (1 - sand) * (d > 0)
+    lush = 0.84 + 0.24 * n90 + 0.22 * n28 + 0.18 * n10 - 0.14 * ridge - 0.42 * sstep(0.75, 1.1, m) + 0.28 * verge + 0.24 * mile + 0.1 * sstep(3.4, 4.4, flow)
+    grass = np.clip(lush, 0.15, 1) * (1 - rock) * (1 - 0.9 * dirt) * (1 - 0.62 * scrub) * (1 - sand) * (d > 0)
     # towards the border the maps turn into what the engine paints on the far land
     w = sstep(HALF - 260, HALF - 20, far_); big = np.clip(shade + 0.75 * n90, 0, 1); far_rock = sstep(0.34, 0.55, 1 - up); inland = d > 0
     grass, scrub, dirt, rock = (lerp(x, y * inland, w) for x, y in ((grass, 1 - big), (scrub, big * 0.9), (dirt, 0.12), (rock, far_rock)))

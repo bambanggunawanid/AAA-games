@@ -1,9 +1,12 @@
 """Coast live oaks and Monterey cypresses for Duskline.
 
-    python art/blender/trees.py atlas oak|cypress      twigs -> $DK_WORK/cells_<kind>.npz
-    python art/blender/trees.py bark                    bark maps -> $DK_WORK (see trees_bark.py)
-    python art/blender/trees.py build oak_a [...]       skeleton, limbs, cards, LODs, far cards -> GLB + .blend
-    python art/blender/trees.py cycles oak_a            golden-hour contact sheet
+First the maps (once):   trees_twigs.py oak cypress      twigs leaf by leaf -> $DK_WORK/cells_<kind>.npz
+                         trees_bark.py oak cypress       bark -> $DK_WORK/bark_<kind>_{b.webp,n.jpg,o.jpg}
+Then the trees:          trees.py build oak_a [...]      skeleton, limbs, cards, four levels -> GLB + .blend  (add "noblend" to skip the .blend)
+To look at them:         trees.py look | near | lods     the exported file in game light, by the engine's own cut-out rule and leaf lighting (trees_view.py)
+                         trees.py match                  cover and light of every level against LOD0 where the engine switches
+                         trees.py cycles                 golden hour, path traced
+(The last five also work as extra words after "build oak_a".)
 
 Every tree is a recipe: limbs placed by hand, leaf masses placed by hand, then space colonisation grows the branches that
 join the two.  Blender space: Z up, metres.  Wind-shaped trees lean toward +X.
@@ -81,43 +84,44 @@ RECIPES = {
             (4.3, 0.0, 5.1, 1.65, 1.45, 0.85), (5.8, -1.3, 4.6, 1.4, 1.25, 0.8), (5.7, 1.5, 4.6, 1.4, 1.25, 0.8), (6.9, 0.2, 4.3, 1.1, 1.25, 0.75), (2.9, -3.0, 3.3, 1.3, 0.9, 0.65), (3.2, 3.0, 3.6, 1.3, 0.9, 0.7),
             (5.0, -2.6, 3.4, 1.2, 0.9, 0.65), (5.3, 2.8, 3.5, 1.2, 0.9, 0.65), (7.1, -0.7, 3.25, 0.8, 0.9, 0.55), (0.1, -1.1, 2.0, 0.8, 0.9, 0.5), (6.6, 1.6, 3.2, 0.8, 0.8, 0.5),
         ]),
-    # Monterey cypress, 11 m tall, 12 m wide: bare forked trunk, flat pads in layers
+    # Monterey cypress, 11 m tall, 12 m wide: bare forked trunk, writhing limbs, flat pads in tiers with sky between them
     "cypress_a": dict(
-        kind="cypress", seed=41, trunk_r=0.43, tip_r=0.0052, clusters=1000, cards=(3, 4), size=(0.46, 0.76), clear=(1.6, 5.2), droop=-0.10, elbow=0.30, lumps=1.3, flare=0.9, burls=3, old_r=0.07, spacing=0.56, per=8, tropism=(0.02, 0, 0.10),
-        crown=((0.9, 0.0, 7.6), (6.4, 5.6, 3.6)), look=(21.0, 5.2), normal_z=0.62, up_shade=0.10, own=0.46, mass_edge=1.18, dead=0.22, card_opts=dict(up=0.62, out=0.40, spread=0.72, sag=0.0, bend=(0.12, 0.34)), card_opts_far=dict(up=0.55, out=0.40, sag=0.0),
+        kind="cypress", seed=41, trunk_r=0.46, tip_r=0.0100, clusters=1000, cards=(3, 4), size=(0.46, 0.76), clear=(1.6, 5.0), droop=-0.06, elbow=0.42, jitter=0.09, writhe=0.09, lumps=1.6, flare=0.9, burls=4, old_r=0.06, spacing=0.54, per=8, tropism=(0.03, 0, 0.08),
+        crown=((1.1, 0.0, 6.9), (6.6, 5.8, 3.8)), look=(21.0, 5.2), normal_z=0.62, up_shade=0.10, own=0.26, mass_edge=1.15, dead=0.22, card_opts=dict(up=0.42, out=0.52, spread=0.80, sag=0.0, bend=(0.14, 0.34)), card_opts_far=dict(up=0.38, out=0.50, sag=0.0),
         limbs=[
-            (None, [(0, 0, -0.55), (0, 0, 0), (0.08, 0.03, 0.6), (0.22, 0.02, 1.2), (0.42, -0.03, 1.8)]),
-            (0, [(0.42, -0.03, 1.8), (0.75, 0.1, 2.8), (0.8, 0.3, 3.9), (1.15, 0.35, 5.0), (1.3, 0.1, 6.2), (1.1, -0.1, 7.4), (1.3, 0.0, 8.6), (1.2, 0.1, 9.8)]),
-            (0, [(0.36, -0.02, 1.6), (1.05, -0.3, 2.5), (1.9, -0.45, 3.6), (2.45, -0.2, 4.7), (3.2, 0.1, 5.7), (3.9, 0.2, 6.9), (4.7, 0.3, 7.7)]),
-            (0, [(0.24, 0.0, 1.3), (-0.35, 0.2, 2.3), (-1.0, 0.3, 3.5), (-1.35, 0.0, 4.7), (-2.0, -0.2, 5.9), (-2.5, 0.0, 7.1), (-3.2, 0.2, 7.8)]),
-            (1, [(0.78, 0.2, 3.3), (0.9, 1.1, 4.3), (0.7, 1.9, 5.4), (0.92, 2.7, 6.6), (1.2, 3.5, 7.3)]),
-            (2, [(1.5, -0.4, 3.0), (1.5, -1.3, 4.1), (1.1, -2.1, 5.2), (1.2, -2.9, 6.3), (0.8, -3.7, 7.0)]),
-            (3, [(-1.2, 0.15, 4.1), (-1.9, -0.9, 5.2), (-2.3, -1.8, 6.2), (-2.9, -2.5, 6.8)]),
-            (2, [(2.5, -0.2, 4.7), (3.1, 0.9, 5.5), (3.5, 1.8, 6.4), (4.1, 2.4, 7.0)]),
-            (1, [(1.15, 0.35, 5.0), (0.5, 0.9, 6.0), (-0.2, 1.3, 7.2), (-0.7, 1.6, 8.4)]),
-            (1, [(1.3, 0.1, 6.2), (2.1, -0.4, 7.1), (2.6, -0.8, 8.3), (2.9, -0.9, 9.2)]),
+            (None, [(0, 0, -0.55), (0, 0, 0), (0.10, 0.04, 0.55), (0.06, 0.10, 1.1), (0.26, 0.04, 1.7)]),
+            (0, [(0.26, 0.04, 1.7), (0.75, -0.10, 2.5), (0.70, 0.25, 3.5), (1.25, 0.45, 4.4), (1.35, 0.10, 5.5), (0.85, -0.25, 6.5), (1.15, -0.15, 7.7), (1.9, 0.1, 8.7), (2.3, 0.15, 9.5)]),
+            (0, [(0.20, 0.06, 1.45), (0.95, -0.35, 2.2), (2.05, -0.55, 2.9), (2.6, -0.25, 3.9), (3.1, 0.15, 5.0), (4.0, 0.25, 5.9), (5.1, 0.2, 6.6), (6.0, 0.3, 7.1)]),
+            (0, [(0.08, 0.08, 1.15), (-0.55, 0.35, 2.0), (-1.35, 0.35, 3.0), (-1.45, -0.05, 4.2), (-2.1, -0.35, 5.3), (-2.9, -0.1, 6.3), (-3.3, 0.25, 7.3)]),
+            (1, [(0.72, 0.2, 3.2), (1.0, 1.15, 4.0), (0.65, 1.95, 5.0), (0.95, 2.7, 6.0), (1.5, 3.5, 6.8)]),
+            (2, [(1.5, -0.48, 2.5), (1.5, -1.4, 3.5), (1.0, -2.1, 4.6), (1.25, -2.9, 5.7), (0.8, -3.8, 6.4)]),
+            (3, [(-1.4, 0.05, 3.9), (-2.0, -1.0, 4.8), (-2.3, -1.9, 5.7), (-3.0, -2.6, 6.2)]),
+            (2, [(2.65, -0.15, 4.2), (3.2, 1.0, 5.0), (3.6, 1.9, 5.9), (4.3, 2.5, 6.4)]),
+            (1, [(1.3, 0.35, 4.9), (0.55, 0.95, 5.9), (-0.2, 1.35, 7.1), (-0.8, 1.6, 8.0)]),
+            (1, [(1.1, -0.05, 5.9), (2.2, -0.5, 6.9), (2.9, -0.9, 7.9), (3.4, -1.0, 8.6)]),
         ],
+        snags=[(3, [(-1.4, 0.2, 3.3), (-2.2, 0.6, 3.6), (-2.9, 0.5, 4.3), (-3.3, 0.7, 4.6)], (0.050, 0.010)), (2, [(2.3, -0.45, 3.3), (3.1, -1.0, 3.45), (3.7, -1.1, 4.0)], (0.045, 0.010)), (10, [(-2.3, 0.6, 3.7), (-2.7, 0.9, 3.8), (-2.9, 1.3, 4.1)], (0.022, 0.008))],
         masses=[
-            (1.1, 0.1, 10.3, 1.9, 1.7, 0.50), (3.0, -1.0, 9.65, 1.7, 1.5, 0.46), (-0.9, 1.7, 9.0, 1.8, 1.6, 0.46), (0.3, -1.5, 9.1, 1.5, 1.3, 0.42),
-            (5.0, 0.3, 8.2, 1.85, 1.7, 0.46), (-3.6, 0.2, 8.3, 1.9, 1.7, 0.46), (1.3, 3.7, 7.9, 1.9, 1.5, 0.45), (0.7, -4.0, 7.6, 1.9, 1.5, 0.45), (4.3, 2.7, 7.45, 1.7, 1.4, 0.42), (-3.2, -2.7, 7.3, 1.7, 1.4, 0.42), (3.6, -3.0, 7.6, 1.6, 1.4, 0.42),
-            (-4.6, 1.3, 6.6, 1.2, 1.1, 0.36), (5.8, -1.3, 6.6, 1.2, 1.1, 0.36), (2.3, 1.0, 6.5, 1.1, 1.0, 0.32), (-1.5, -1.0, 6.4, 1.1, 1.0, 0.32), (-1.9, 3.2, 6.9, 1.2, 1.0, 0.36),
+            (1.9, 0.1, 10.2, 2.0, 1.7, 0.42), (3.7, -1.1, 9.3, 1.6, 1.4, 0.38), (-0.8, 1.6, 8.75, 1.7, 1.5, 0.40), (0.5, -1.5, 9.1, 1.4, 1.2, 0.34),
+            (5.7, 0.3, 7.7, 1.7, 1.6, 0.40), (-3.4, 0.3, 7.9, 1.9, 1.6, 0.42), (1.6, 3.8, 7.35, 1.8, 1.4, 0.40), (0.8, -4.1, 6.95, 1.8, 1.4, 0.40), (4.5, 2.7, 6.95, 1.5, 1.3, 0.36), (-3.3, -2.8, 6.75, 1.6, 1.3, 0.38), (3.7, -3.0, 7.2, 1.5, 1.3, 0.36),
+            (-4.6, 1.4, 6.1, 1.1, 1.0, 0.30), (6.3, -1.2, 6.2, 1.2, 1.0, 0.32), (2.5, 1.1, 6.0, 1.0, 0.9, 0.28), (-1.7, -1.1, 5.9, 1.1, 0.9, 0.28), (-2.0, 3.2, 6.4, 1.2, 1.0, 0.32), (2.2, -2.0, 5.3, 0.9, 0.8, 0.26),
         ]),
-    # Monterey cypress flagged by the wind, 8 m tall: everything streams to +X
+    # Monterey cypress flagged by the wind, 8 m tall: dead wood to windward, everything alive streams to +X
     "cypress_b": dict(
-        kind="cypress", seed=52, trunk_r=0.33, tip_r=0.0050, clusters=860, cards=(3, 4), size=(0.42, 0.70), clear=(1.3, 3.4), droop=-0.06, elbow=0.30, lumps=1.5, flare=0.95, burls=3, old_r=0.07, spacing=0.52, per=8, tropism=(0.16, 0, 0.05), bark=(7600, 2900, 440), old_width=0.68,
-        crown=((4.4, 0.0, 5.0), (4.3, 3.4, 3.2)), look=(17.0, 3.9), normal_z=0.62, up_shade=0.10, own=0.46, mass_edge=1.18, dead=0.30, blow=(0.95, 0, 0.0), card_opts=dict(up=0.40, out=0.30, spread=0.66, sag=0.0, bend=(0.12, 0.34)), card_opts_far=dict(up=0.35, out=0.30, sag=0.0),
+        kind="cypress", seed=52, trunk_r=0.37, tip_r=0.0090, clusters=860, cards=(3, 4), size=(0.42, 0.70), clear=(1.3, 3.2), droop=-0.04, elbow=0.42, jitter=0.09, writhe=0.08, lumps=1.8, flare=0.95, burls=4, old_r=0.06, spacing=0.50, per=8, tropism=(0.16, 0, 0.03), bark=(7600, 2900, 440), old_width=0.68,
+        crown=((4.5, 0.0, 4.7), (4.4, 3.4, 3.2)), look=(17.0, 3.9), normal_z=0.62, up_shade=0.10, own=0.26, mass_edge=1.15, dead=0.30, blow=(0.95, 0, 0.0), card_opts=dict(up=0.24, out=0.34, spread=0.72, sag=0.0, bend=(0.14, 0.34)), card_opts_far=dict(up=0.22, out=0.34, sag=0.0),
         limbs=[
-            (None, [(0, 0, -0.5), (0, 0, 0), (0.15, 0.0, 0.7), (0.5, 0.03, 1.5), (1.0, 0.0, 2.2)]),
-            (0, [(1.0, 0.0, 2.2), (1.5, 0.15, 3.1), (1.8, 0.05, 4.0), (2.4, -0.1, 4.9), (3.2, 0.0, 5.6), (4.2, 0.1, 6.2), (5.4, 0.1, 6.5)]),
-            (1, [(1.6, 0.12, 3.35), (1.7, -0.3, 4.3), (1.95, -0.2, 5.3), (2.5, 0.05, 6.2), (3.3, 0.1, 6.95), (4.3, 0.1, 7.3)]),
-            (0, [(0.72, 0.02, 1.85), (1.3, -0.6, 2.7), (2.1, -1.2, 3.4), (3.1, -1.6, 4.1), (4.3, -1.9, 4.6), (5.5, -2.1, 4.9)]),
-            (1, [(1.2, 0.05, 2.6), (1.7, 0.9, 3.4), (2.4, 1.5, 4.1), (3.4, 1.9, 4.7), (4.6, 2.2, 5.05)]),
-            (1, [(2.1, -0.05, 4.5), (3.0, -0.8, 5.2), (4.0, -1.2, 5.7), (5.1, -1.3, 6.0)]),
+            (None, [(0, 0, -0.5), (0, 0, 0), (0.2, 0.03, 0.6), (0.35, -0.08, 1.3), (0.85, 0.0, 2.0)]),
+            (0, [(0.85, 0.0, 2.0), (1.5, 0.2, 2.7), (1.65, 0.05, 3.7), (2.2, -0.2, 4.5), (3.1, -0.05, 5.1), (4.1, 0.15, 5.55), (5.3, 0.1, 5.8)]),
+            (1, [(1.6, 0.1, 3.3), (1.65, -0.3, 4.3), (1.85, -0.15, 5.3), (2.5, 0.1, 6.2), (3.5, 0.1, 6.75), (4.7, 0.1, 7.0)]),
+            (0, [(0.6, -0.04, 1.7), (1.25, -0.65, 2.4), (2.1, -1.2, 3.0), (3.1, -1.6, 3.5), (4.3, -1.9, 3.9), (5.4, -2.0, 4.1)]),
+            (1, [(1.2, 0.1, 2.4), (1.7, 0.95, 3.1), (2.4, 1.5, 3.7), (3.4, 1.85, 4.2), (4.6, 2.1, 4.5)]),
         ],
-        snags=[(0, [(0.42, 0.02, 1.35), (-0.12, -0.2, 2.1), (-0.25, -0.1, 2.9), (-0.7, 0.1, 3.4)]), (2, [(1.72, -0.25, 4.5), (1.2, -0.5, 5.1), (1.1, -0.45, 5.8)])],
+        snags=[(0, [(0.32, -0.05, 1.15), (-0.12, -0.25, 1.8), (-0.35, -0.15, 2.6), (-0.9, 0.1, 3.2)], (0.080, 0.012)), (2, [(1.66, -0.25, 4.5), (1.1, -0.5, 5.0), (0.9, -0.45, 5.8)], (0.050, 0.010)), (1, [(1.55, 0.2, 3.0), (1.0, 0.55, 3.6), (0.5, 0.5, 4.4), (0.45, 0.65, 4.9)], (0.060, 0.010)), (5, [(-0.3, -0.18, 2.4), (-0.75, -0.45, 2.7), (-0.9, -0.5, 3.1)], (0.030, 0.008))],
         masses=[
-            (2.3, 0.0, 6.9, 1.3, 1.1, 0.38), (3.6, 0.1, 7.45, 1.9, 1.3, 0.42), (5.2, 0.1, 7.05, 1.9, 1.3, 0.40), (4.8, -1.3, 6.2, 1.9, 1.1, 0.38), (6.4, 0.2, 6.35, 1.6, 1.2, 0.38), (4.2, 1.6, 6.0, 1.8, 1.1, 0.38),
-            (5.4, 2.3, 5.3, 1.7, 1.0, 0.36), (5.6, -2.3, 5.2, 1.8, 1.0, 0.36), (3.4, -1.7, 4.65, 1.4, 0.9, 0.33), (3.0, 1.5, 4.75, 1.3, 0.9, 0.33), (7.2, -0.8, 5.55, 1.2, 1.0, 0.33), (6.9, 1.4, 5.2, 1.1, 0.9, 0.33),
+            (2.6, 0.0, 6.8, 1.1, 1.0, 0.34), (4.0, 0.1, 7.3, 1.7, 1.2, 0.38), (5.8, 0.15, 7.1, 1.6, 1.1, 0.34),
+            (4.6, -1.0, 5.85, 1.6, 1.0, 0.32), (6.3, 0.4, 5.95, 1.6, 1.1, 0.34), (3.6, 1.3, 5.6, 1.3, 0.9, 0.30),
+            (5.0, 2.0, 4.95, 1.6, 0.9, 0.32), (5.4, -2.0, 4.5, 1.7, 0.95, 0.32), (3.4, -1.6, 4.0, 1.1, 0.7, 0.27), (3.1, 1.6, 4.3, 1.0, 0.7, 0.26), (7.1, -1.1, 4.8, 1.0, 0.9, 0.28), (6.9, 1.6, 4.6, 0.9, 0.8, 0.27),
         ]),
 }
 
@@ -133,11 +137,11 @@ def recipe(name):
 def limb_nodes(R, step=0.15):
     """The hand-placed limbs as a node list, each limb joined to the nearest node of its parent limb."""
     X, par, of = [], [], []; rng = np.random.default_rng(R["seed"])
-    for li, (p, pts) in enumerate(R["limbs"] + R.get("snags", [])):
+    for li, (p, pts, *_) in enumerate(R["limbs"] + R.get("snags", [])):
         C = catmull(pts, step); n = len(C)
         w = np.stack([np.interp(np.arange(n), np.linspace(0, n - 1, max(n // 4, 3)), rng.normal(size=max(n // 4, 3))) for _ in range(3)], 1)
         fade = np.minimum(np.arange(n) / 6.0, 1)[:, None]
-        C = C + w * fade * (0.02 if li == 0 else 0.05)
+        C = C + w * fade * (0.02 if li == 0 else R.get("writhe", 0.05))
         if p is None:
             base, start = -1, 0
         else:
@@ -167,10 +171,12 @@ def leaf_points(R):
 
 
 def skeleton(R):
-    X, par, of = limb_nodes(R); P, _ = leaf_points(R); hand = len(X); tr = np.nonzero(of == 0)[0]; of = of >= len(R["limbs"])
+    X, par, of = limb_nodes(R); P, _ = leaf_points(R); hand = len(X); limb = np.r_[of]; tr = np.nonzero(of == 0)[0]; of = of >= len(R["limbs"])
     X, par = grow(X, par, P, step=0.15, reach=R.get("reach", 1.7), kill=R.get("kill", 0.23), tropism=R.get("tropism", (0, 0, 0.06)), wander=R.get("wander", 0.16), seed=R["seed"])
     tn = int(tr[np.argmin(np.abs(X[tr, 2] - 0.7))])      # a node of the trunk itself: low forks can pass closer to its axis
     r, e, order, ch = pipe_radii(X, par, R["tip_r"], R["trunk_r"], tn)
+    for li in range(len(R["limbs"]), len(R["limbs"]) + len(R.get("snags", []))):
+        k = np.nonzero(limb == li)[0]; a, b = R["snags"][li - len(R["limbs"])][2] if len(R["snags"][li - len(R["limbs"])]) > 2 else (0.055, 0.012); r[k] = np.linspace(a, b, len(k)) * np.interp(np.arange(len(k)), np.arange(0, len(k) + 4, 4), np.random.default_rng(li).uniform(0.85, 1.2, len(np.arange(0, len(k) + 4, 4))))
     X = droop_and_elbow(X, par, r, order, ch, droop=R.get("droop", 0.42), elbow=R.get("elbow", 0.38), jitter=R.get("jitter", 0.07), seed=R["seed"] + 1)
     print(f"  skeleton: {len(X)} nodes, {sum(1 for c in ch if not c)} tips, pipe exponent {e:.2f}, trunk r {r[tn]:.2f}", flush=True)
     R["snag_nodes"] = np.r_[of, np.zeros(len(X) - hand, bool)]; return X, par, r, order, ch
@@ -204,11 +210,17 @@ def limbs_mesh(X, par, r, ch, budget, sway, detail=1.0, min_r=0.0, seed=0, lumps
         first = len(runs) == 0
         if not first and len(run) < 3:
             continue
-        rad = r[run].copy()
+        rad = r[run].copy(); path, sw_, heel = X[run], sway[run], None
         if not first:
-            rad[0] = min(rad[0], rad[1] * 1.12)
+            rad[0] = min(rad[0], rad[1] * 1.12); b = q_ = run[0]; rb = r[b]; back = 0.0
+            while par[q_] >= 0 and back < 2.6 * rb:
+                back += np.linalg.norm(X[q_] - X[par[q_]]); q_ = par[q_]
+            if rad[1] > 0.30 * rb and rb > 0.03 and q_ != b:      # a thick limb runs up inside its parent, flush with the bark, before it leaves: no heel below the fork
+                t = norm(X[b] - X[q_]); o = X[run[min(4, len(run) - 1)]] - X[b]; o = o - t * (o @ t); lo = np.linalg.norm(o); f1 = max(rb - rad[1] * 1.02, 0.0); far = np.nonzero((X[run[1:]] - X[b]) @ (o / max(lo, 1e-9)) > 1.15 * f1 + 0.01)[0]
+                if lo > 1e-6 and len(far) and len(run) - 1 - far[0] >= 2:
+                    k = 1 + far[0]; o = o / lo; heel = o; path = np.vstack([X[q_] + o * 0.85 * max(0.98 * r[q_] - 0.95 * rad[1], 0), X[b] + o * f1, X[run[k:]]]); rad = np.r_[0.92 * rad[1], rad[1], r[run[k:]]]; sw_ = np.r_[sway[q_], sway[b], sway[run[k:]]]
         owner[run if first else run[1:]] = len(runs)
-        runs.append(dict(P=X[run], r=rad, base=-1 if first else run[0], sw=sway[run], w=1e9 if first else rad[1] ** 1.1 * np.linalg.norm(np.diff(X[run], axis=0), axis=1).sum()))
+        runs.append(dict(P=path, r=rad, base=-1 if first else run[0], sw=sw_, heel=heel, w=1e9 if first else rad[1] ** 1.1 * np.linalg.norm(np.diff(X[run], axis=0), axis=1).sum()))
     order = sorted(range(len(runs)), key=lambda q: -runs[q]["w"]); rank = {}
     # dense centre lines and the distance-field segments of every run (parents are always available this way)
     SA, SB, RA, RB, cs = [], [], [], [], [0]
@@ -267,7 +279,7 @@ def limbs_mesh(X, par, r, ch, budget, sway, detail=1.0, min_r=0.0, seed=0, lumps
             D = np.cos(th)[None, :, None] * cu[:, None] + np.sin(th)[None, :, None] * cw[:, None]; Q = c[:, None] + D * Rk[:, None, None]
             if pr >= 0:                                 # collar: the limb widens where its skin meets the parent's
                 dv = chain_distance(Q.reshape(-1, 3), np.full(m * k, pr), SA, SB, RA, RB, cs).reshape(m, k) / Rk[:, None]
-                Q = Q + D * (0.5 * Rk[:, None] * np.where(dv > 0, np.exp(-dv / 0.55), np.exp(np.maximum(dv, -9) * 3.0)) * smoothstep(0.012, 0.04, Rk)[:, None])[..., None]
+                heel = runs[qi]["heel"]; Q = Q + D * ((0.5 if heel is None else 0.36 * (1 - 0.92 * smoothstep(-0.35, 0.45, D @ heel))) * Rk[:, None] * np.where(dv > 0, np.exp(-dv / 0.55), np.exp(np.maximum(dv, -9) * 3.0)) * smoothstep(0.012, 0.04, Rk)[:, None])[..., None]
             web, fN = web_normals(Q.reshape(-1, 3), D.reshape(-1, 3), np.repeat(Rk, k), np.full(m * k, qi), np.full(m * k, pr), SA, SB, RA, RB, cs, 1.8)
             F, web, fN = Q, web.reshape(m, k), fN.reshape(m, k, 3)
             nz = np.stack([np.repeat(np.cos(th)[None], m, 0) * 1.5, np.repeat(np.sin(th)[None], m, 0) * 1.5, np.repeat(eta[idx][:, None], k, 1)], -1).reshape(-1, 3) + (qi % 97) * 7.3
@@ -465,12 +477,12 @@ def facing(a, want, rng, avoid=None, tries=14, views=0.9):
     return n[int(np.argmax(sc))]
 
 
-def twig_cards(R, X, sites, dirs, rng, per=(3, 4), size=(0.42, 0.68), cells=range(8), up=0.18, spread=0.92, bend=(0.14, 0.40), twist=0.50, sag=0.10, back=0.10, style_p=0.68, out=0.45):
+def twig_cards(R, X, sites, dirs, rng, per=(3, 4), size=(0.42, 0.68), cells=range(8), up=0.18, spread=0.92, bend=(0.18, 0.42), twist=0.45, sag=0.10, back=0.10, style_p=0.85, out=0.45):
     C = Cards(); O, depth = dome_normal(X[sites], R); weights = np.array(R.get("cell_w", [1, 1, 1, .7, 1, 1, 1, .6]), float)[:len(list(cells))]; weights /= weights.sum(); cells = list(cells)
     for i, s in enumerate(sites):
         m = rng.integers(per[0], per[1] + 1); ph = rng.random(); prev = []; main = norm(dirs[i] * 0.55 + O[i] * out + (0, 0, up) + np.array(R.get("blow", (0, 0, 0))))
         for j in range(m):
-            side = norm(np.cross(main, rng.normal(size=3))); a = norm(main + side * spread * (0.25 if j == 0 else rng.uniform(0.6, 1.25)))
+            side = norm(np.cross(main, rng.normal(size=3))); a = norm(main + side * spread * (0.25 if j == 0 else rng.uniform(0.6, 1.25))); a = norm(a + (0, 0, 0.9 * max(-0.32 - a[2], 0)))      # no card hangs like a curtain
             want = norm(O[i] + (0, 0, 0.25) + rng.normal(size=3) * 0.35); n = facing(a, want, rng, prev or None); prev.append(n); L = rng.uniform(*size) * (1.0 if j else 1.06)
             C.add(X[s] - a * L * back * rng.uniform(0.3, 1.4), a, n, L, int(rng.choice(cells, p=weights)), 1 if rng.random() < style_p else 0, rng.uniform(-twist, twist), rng.uniform(*bend), sag * rng.uniform(0.3, 1.4), s, ph)
     return C
@@ -721,6 +733,47 @@ def look(name, out, views=((0, 20), (180, 20), (90, 20), (270, 20)), dist=18.0, 
     return V.grid(ims, cols, out, lab)
 
 
+def leaf_preview(m):
+    """Cycles stand-in for the engine's leaf shader: diffuse, light coming through (ORM.B) and a waxy sheen, cut out by alpha."""
+    nt = m.node_tree; im = {}
+    for n in nt.nodes:
+        if n.type == "TEX_IMAGE":
+            to = {l.to_node.type for l in n.outputs["Color"].links}; im["normal" if "NORMAL_MAP" in to else "base" if n.image.colorspace_settings.name == "sRGB" else "orm"] = n.image
+    nt.nodes.clear(); new = nt.nodes.new; ln = nt.links.new; T = {}
+    for k, i in im.items():
+        T[k] = new("ShaderNodeTexImage"); T[k].image = i
+    out, nm, sep, cut = new("ShaderNodeOutputMaterial"), new("ShaderNodeNormalMap"), new("ShaderNodeSeparateColor"), new("ShaderNodeMath"); cut.operation = "GREATER_THAN"; cut.inputs[1].default_value = 0.45
+    ln(T["normal"].outputs[0], nm.inputs["Color"]); ln(T["orm"].outputs[0], sep.inputs[0]); ln(T["base"].outputs[1], cut.inputs[0])
+    dif, tra, glo, hue, m1, m2, m3, clear, f = new("ShaderNodeBsdfDiffuse"), new("ShaderNodeBsdfTranslucent"), new("ShaderNodeBsdfAnisotropic"), new("ShaderNodeMix"), new("ShaderNodeMixShader"), new("ShaderNodeMixShader"), new("ShaderNodeMixShader"), new("ShaderNodeBsdfTransparent"), new("ShaderNodeMath")
+    hue.data_type = "RGBA"; hue.blend_type = "MULTIPLY"; hue.inputs[0].default_value = 1; c = [q for q in hue.inputs if q.type == "RGBA"]; ln(T["base"].outputs[0], c[0]); c[1].default_value = (1.9, 1.75, 0.9, 1); hc = [q for q in hue.outputs if q.type == "RGBA"][0]
+    ln(T["base"].outputs[0], dif.inputs["Color"]); ln(hc, tra.inputs["Color"]); f.operation = "MULTIPLY"; f.inputs[1].default_value = 0.55; ln(sep.outputs[2], f.inputs[0]); ln(sep.outputs[1], glo.inputs["Roughness"])
+    for q in (dif, tra, glo):
+        ln(nm.outputs[0], q.inputs["Normal"])
+    ln(f.outputs[0], m1.inputs[0]); ln(dif.outputs[0], m1.inputs[1]); ln(tra.outputs[0], m1.inputs[2]); m2.inputs[0].default_value = 0.05; ln(m1.outputs[0], m2.inputs[1]); ln(glo.outputs[0], m2.inputs[2]); ln(cut.outputs[0], m3.inputs[0]); ln(clear.outputs[0], m3.inputs[1]); ln(m2.outputs[0], m3.inputs[2]); ln(m3.outputs[0], out.inputs["Surface"])
+
+
+def cycles(file, spots, out, views=((20, 1.4), (200, 1.4)), dist=18.0, aim=3.7, res=(640, 440), samples=16, lens=34, sun=20, cols=2):
+    """Golden-hour path traced sheet of finished GLB nodes. spots = [(node, x, y, turn)], Blender axes; views = (azimuth, eye height); the sun stands behind a camera at azimuth `sun`."""
+    import dk, bpy
+    dk.reset(); bpy.ops.import_scene.gltf(filepath=os.path.join(dk.MODELS, file)); keep = {}
+    for o in list(bpy.data.objects):
+        if o.type == "MESH" and o.name in {q[0] for q in spots}:
+            keep[o.name] = o.data
+        bpy.data.objects.remove(o)
+    for n, x, y, r in spots:
+        o = dk.link(bpy.data.objects.new(n, keep[n])); o.location = (x, y, 0); o.rotation_euler = (0, 0, math.radians(r))
+    for m in bpy.data.materials:
+        if m.name.startswith("leaves"):
+            leaf_preview(m)
+        elif m.name.startswith("bark"):
+            b = next(q for q in m.node_tree.nodes if q.type == "BSDF_PRINCIPLED")
+            for l in list(b.inputs["Metallic"].links):
+                m.node_tree.links.remove(l)
+            b.inputs["Metallic"].default_value = 0
+    dk.golden_hour(sun_azimuth=sun, sun_elevation=11.5); c = bpy.context.scene.cycles; c.transparent_max_bounces = 24
+    return dk.preview(out, target=(0, 0, aim), dist=dist, views=[(a, math.degrees(math.asin((e - aim) / dist))) for a, e in views], res=res, lens=lens, samples=samples, cols=cols)
+
+
 def match(name, res=(420, 300)):
     """How each lower level compares with LOD0 where the engine switches: covered pixels and mean light, sun behind the camera, beside and behind the tree."""
     import trees_view as V, dk
@@ -749,6 +802,8 @@ if __name__ == "__main__":
             look(nm, f"{WORK}/{nm}_near.png", views=((20, 60), (200, 40), (110, 130), (300, 100)), dist=RECIPES[nm].get("look", (18.0, 3.7))[0] * 0.47, aim=RECIPES[nm].get("look", (18.0, 3.7))[1] * 0.8, fov=52)
         if cmd == "match" or "match" in opt:
             match(nm)
+        if cmd == "cycles" or "cycles" in opt:          # sun behind the camera, sun behind the tree
+            d, h = RECIPES[nm].get("look", (18.0, 3.7)); q = RECIPES[nm]["crown"][0]; cycles(nm + ".glb", [(nm + "_LOD0", -0.75 * q[0], -0.75 * q[1], 0)], f"{WORK}/{nm}_cycles.png", dist=d, aim=h)
         if cmd == "lods" or "lods" in opt:
             import trees_view as V                      # each pair at its switching distance, enlarged: left the level above, right the next one
             ims, lab = [], []

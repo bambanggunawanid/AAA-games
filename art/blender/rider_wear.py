@@ -243,6 +243,7 @@ def report(C, G, frame, verbose=False):
 
 JEANS_FIT = {
     "rider_a": dict(rise_f=0.160, rise_b=0.195, rise_side=0.200, waist_ease=0.004, hip_ease=0.062, thigh_ease=0.070, hem=0.430, knee=0.440, inseam=0.835, rise_ease=0.095),
+    "rider_b": dict(rise_f=0.178, rise_b=0.208, rise_side=0.210, waist_ease=0.004, hip_ease=0.055, thigh_ease=0.078, hem=0.420, knee=0.425, inseam=0.757, rise_ease=0.090),
 }
 
 
@@ -300,7 +301,12 @@ def shoe_parts(z):
     return out, soup
 
 
-def drape_jeans(who, h=0.0075, snapshot=None):
+def drape_jeans(who, h=0.0075, coarse=0.0110):
+    """Folds are found on a coarse cloth, which bends like heavy denim; the fine cloth then only adds the small creases."""
+    z, G, info, C, soup = _drape_jeans(who, coarse); return _drape_jeans(who, h, start=(G, C.x))
+
+
+def _drape_jeans(who, h, snapshot=None, start=None):
     z = R.load_npz(f"{who}_body.npz"); names = list(z["names"]); extra, soup = shoe_parts(z); mv, rig0 = make_mover(who, z, extra, region=z["v0"][:, 2] < Tape(z["v0"], z["f"], z["W"], names).crotch + 0.33)
     t = Tape(z["v0"], z["f"], z["W"], names); fit = JEANS_FIT[who]; pat, info = jeans_pattern(t, fit)
     G = pat.sample(h); x = jeans_place(G, info, t, fit); ring = waist_ring(info, t, fit, 0); loop, pp = pin_waist(G, ring)
@@ -323,6 +329,9 @@ def drape_jeans(who, h=0.0075, snapshot=None):
     #         frames  pose from,to  clearance from,to   damping  self-collision  substeps  leg length from,to  shoe friction
     phases = [(22, 0, 0, -0.012, 0.0035, 6.0, False, 14, s_ini, s_ini, 0.05), (50, 0, 1, 0.0035, 0.0035, 2.0, True, 16, s_ini, s_ini + 0.02, 0.05),
               (56, 1, 1, 0.0035, 0.0035, 2.5, True, 18, s_ini + 0.02, 1, 0.12), (26, 1, 1, 0.0035, 0.0035, 2.0, True, 18, 1, 1, 0.4), (24, 1, 1, 0.0035, 0.0035, 9.0, True, 22, 1, 1, 0.5)]
+    if start is not None:
+        G0, x0 = start; t0, b0 = G0.locate(G.uv, G.pan); C.x[:] = G.weld(G0.sample_attr(x0[G0.sv], t0, b0)); frame = 200; C.pin1 = pins.at(1.0)
+        phases = [(16, 1, 1, 0.0035, 0.0035, 4.0, True, 18, 1, 1, 0.4), (22, 1, 1, 0.0035, 0.0035, 9.0, True, 22, 1, 1, 0.5)]
     for n, s0, s1, c0, c1, damp, selfc, nsub, l0, l1, mus in phases:
         for k in range(n):
             C.lengthwise(1 + below * (l0 + (l1 - l0) * (k + 1) / n - 1))
@@ -341,6 +350,7 @@ def drape_jeans(who, h=0.0075, snapshot=None):
 SHIRT_FIT = {
     # half chest, length from the high shoulder point, half shoulder width, shoulder drop, armhole depth, half sleeve at the biceps, half sleeve opening, sleeve length
     "rider_a": dict(chest=0.292, length=0.690, shoulder=0.258, drop=0.050, armhole=0.262, biceps=0.222, opening=0.196, sleeve=0.215, cap=0.080, neck=0.094, front=0.098, back=0.030, rib=0.021, rib_len=0.90),
+    "rider_b": dict(chest=0.274, length=0.628, shoulder=0.232, drop=0.047, armhole=0.243, biceps=0.203, opening=0.182, sleeve=0.198, cap=0.074, neck=0.089, front=0.092, back=0.028, rib=0.020, rib_len=0.90),
 }
 
 

@@ -207,6 +207,8 @@ def sheet(images, cols, path, labels=None):
 
 
 def meta(name, folder=None):
+    if folder and os.path.exists(os.path.join(folder, f"{name}.json")):
+        return json.load(open(os.path.join(folder, f"{name}.json")))
     p = os.path.join(folder or TEX, "tex.json")
     return json.load(open(p))[name]
 

@@ -246,9 +246,14 @@ def pads():
     return ensemble(ev, LEN, 2300)
 
 
-STEMS = {"beat": {"drums": (drums, -17.0, None, .02), "bass": (bass, -20.0, 0.0, 0.0)},
-         "guitars": {"baritone": (baritone, -20.5, -0.22, .06), "chops": (chops, -28.0, 0.52, .06)},
-         "lead": {"lead": (lead, -21.0, 0.12, .10), "stabs": (stabs, -30.0, -0.5, .10), "pads": (pads, -30.0, None, .08)}}
+STEMS = {"beat": {"drums": (drums, -17.5, None, .02), "bass": (bass, -19.5, 0.0, 0.0)},
+         "guitars": {"baritone": (baritone, -20.0, -0.22, .06), "chops": (chops, -27.5, 0.52, .06)},
+         "lead": {"lead": (lead, -19.0, 0.12, .10), "stabs": (stabs, -29.0, -0.5, .10), "pads": (pads, -29.5, None, .08)}}
+
+
+# What the engineer turns on the desk: the bass gets its growl, so that it is still there on a small speaker.
+TONE = {"bass": (("pk", 95, .8, -1.5), ("pk", 760, .6, 6), ("pk", 1900, .6, 8), ("lp", 5000, .7)), "drums": (("pk", 190, .8, -1.5), ("hs", 3000, .6, 1.5)), "baritone": (("pk", 260, .8, -1.5),),
+        "lead": (("pk", 1600, .7, 1.5), ("hs", 3000, .7, 2)), "chops": (("hs", 2500, .7, 2),)}
 
 
 def build():
@@ -256,12 +261,12 @@ def build():
     for stem, parts in STEMS.items():
         out[stem] = np.zeros((N, 2))
         for name, (fn, loud, where, send) in parts.items():
-            x = level(take("ride-" + name, fn), loud)
+            x = level(ring_eq(take("ride-" + name, fn), *TONE.get(name, ())), loud)
             x = pan(x, where) if where is not None else x
             out[stem] += x + (loop_conv(x, hall) * send if send else 0)
     out["beat"] = squash(out["beat"], -16, 2, 0.012, 0.12, loop=True)
     total = sum(out.values())
-    lift = db(-14.5 - lufs_(total)); ear = lambda x: ring_eq(x * lift, ("hp", 30, .7), ("ls", 120, .7, -0.5), ("pk", 2800, .5, 1.0), ("hs", 8000, .6, 1.0))
+    lift = db(-15.5 - lufs_(total)); ear = lambda x: ring_eq(x * lift, ("hp", 30, .7), ("ls", 120, .7, -0.5), ("pk", 2800, .5, 1.0), ("hs", 8000, .6, 1.0))
     out = {k: ear(x) for k, x in out.items()}
     total = sum(out.values())
     held = limit(total, -1.5, 0.08, loop=True)                                   # one gain curve for all stems: together they are the finished mix

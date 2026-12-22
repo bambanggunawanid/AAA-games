@@ -59,11 +59,11 @@ def feather(name, h, w, seed):
             c = ink(c, WHITE, band(0.800, 0.905, 0.008, -0.05) * 0.95)
         c = ink(c, WHITE, sstep(0.45, 0.1, u) * 0.4)
     lum = c.mean(-1)
-    c = c * (1 + 0.030 * barb + 0.055 * broad)[..., None]; z = 0.20 * barb + 0.40 * broad
+    c = c * (1 + 0.030 * barb + 0.055 * broad)[..., None]; z = 0.09 * barb + 0.16 * broad
     for _ in range(int(r.integers(2, 5))):                              # vanes part where the barbules let go
-        x0, up_, ln = (0.35 + 0.55 * r.random()) * w, r.random() < 0.45, 0.45 + 0.5 * r.random(); side = (dy < 0) if up_ else (dy > 0); d = np.abs(ph - x0) * 0.6; g = np.exp(-(d / (0.5 + 1.5 * ad / h)) ** 2) * side * sstep((1 - ln) * h * 0.4, h * 0.45, ad); c = mixc(c, c * 0.45, g * 0.8); z -= 1.6 * g
-    sh = np.exp(-(dy / 1.1) ** 2) * sstep(1.0, 0.86, u); c = mixc(c, np.where(lum[..., None] > 0.5, rgb(168, 160, 146), rgb(38, 36, 36)) if not under else np.full(3, 0.62, F32), sh * 0.8); z += (2.2 if under else 1.5) * np.exp(-(dy / 1.7) ** 2) * sstep(1.0, 0.8, u); tr *= 1 - 0.5 * sh
-    z -= 0.0011 * dy * dy * (1 if not under else -0.4)                                          # each vane curls down from its shaft
+        x0, up_, ln = (0.35 + 0.55 * r.random()) * w, r.random() < 0.45, 0.45 + 0.5 * r.random(); side = (dy < 0) if up_ else (dy > 0); d = np.abs(ph - x0) * 0.6; g = np.exp(-(d / (0.5 + 1.5 * ad / h)) ** 2) * side * sstep((1 - ln) * h * 0.4, h * 0.45, ad); c = mixc(c, c * 0.45, g * 0.8); z -= 0.8 * g
+    sh = np.exp(-(dy / 1.1) ** 2) * sstep(1.0, 0.86, u); c = mixc(c, np.where(lum[..., None] > 0.5, rgb(168, 160, 146), rgb(38, 36, 36)) if not under else np.full(3, 0.62, F32), sh * 0.8); z += (1.0 if under else 0.6) * np.exp(-(dy / 1.9) ** 2) * sstep(1.0, 0.8, u); tr *= 1 - 0.5 * sh
+    z -= 0.0005 * dy * dy * (1 if not under else -0.4)                                          # each vane curls down from its shaft
     c = mixc(c, c * 0.80, np.exp(-((yy + 0.5) / 2.0) ** 2) * 0.6 + np.exp(-((h - yy - 0.5) / 2.0) ** 2) * 0.35); fr = sstep(0.988, 1.0, u) * 0.4; c = mixc(c, c * 0.8, fr)
     return z.astype(F32), np.clip(c, 0, 1), (0.52 + 0.03 * broad + 0.10 * (lum > 0.6)).astype(F32), np.clip(tr, 0.05, 0.85)
 
@@ -106,7 +106,7 @@ def atlas():
         z, e, ids, sh = (q.T[:, ::1] for q in scales(w, h, lambda px, py: cellr(py, px), sd, 1.0)); z, e, ids, sh = (np.ascontiguousarray(q) for q in (z, e, ids, sh)); n1 = fbm(h, w, 7, 2, sd + 2, 5, 0.6)
         c = np.empty((h, w, 3), F32)
         if top:
-            c[:] = SLATE; c = c * (0.95 + 0.13 * ids[..., None] + 0.05 * n1[..., None]); c = mixc(c, lerp(SLATE, WHITE, 0.42), e ** 3 * 0.42); c = mixc(c, WHITE, sstep(0.975, 0.995, v) * 0.5); t = 0.0
+            c[:] = SLATE; c = c * (0.95 + 0.13 * ids[..., None] + 0.05 * n1[..., None]); c = mixc(c, lerp(SLATE, WHITE, 0.42), e ** 3 * 0.42); c = mixc(c, WHITE, sstep(0.975, 0.995, v) * 0.5 * sstep(0.80, 0.70, xx / w)); t = 0.0
         else:
             c[:] = WHITE; c = c * (0.965 + 0.05 * ids[..., None] + 0.02 * n1[..., None]); c = mixc(c, rgb(190, 187, 180), sstep(0.35, 0.0, v) * 0.35); z = z * 0.45; t = 0.0
         c = mixc(c, c * 0.66, np.clip(sh, 0, 1) * (0.45 if top else 0.16)); put(name, z * (0.42 if top else 1), c, 0.64 + 0.05 * n1, t)
@@ -188,6 +188,14 @@ def body(mb, lod):
         for sx in (-1, 1):
             pts = [(-0.070, 0.0052, 0.0050, -0.046), (-0.110, 0.0038, 0.0038, -0.0415), (-0.150, 0.0036, 0.0036, -0.0285), (-0.166, 0.0055, 0.0042, -0.0225), (-0.188, 0.0128, 0.0022, -0.0140), (-0.206, 0.0118, 0.0016, -0.0085), (-0.220, 0.0030, 0.0010, -0.0055)]
             mb.next(); loft(mb, [np.stack([sx * 0.0165 + a * np.cos(an), y + b * np.sin(an), np.full(m, z)], 1) for z, a, b, y in pts], lambda i, j: (u0 + (u1 - u0) * i / 6, v0 + (v1 - v0) * (1 - abs(2 * j / m - 1))), BODY, True, True, True, cap_uv=lambda q: ((u0 + u1) / 2, (v0 + v1) / 2))
+
+
+def smooth_feathers(o, keep=0.22):
+    """Flight feathers are shaded as one wing: every corner takes the normal of the wing sheet (tail: of the fan) and only a little of
+    its own.  Otherwise a sun near the horizon turns the slight tilt of each feather into zebra stripes."""
+    me = o.data; nl = len(me.loops); vi = np.empty(nl, np.int32); me.loops.foreach_get("vertex_index", vi); n = np.empty(nl * 3, F32); me.corner_normals.foreach_get("vector", n); n = n.reshape(-1, 3).astype(float); lt = np.empty(len(me.polygons), np.int32); me.polygons.foreach_get("loop_total", lt); mi = np.empty(len(me.polygons), np.int32); me.polygons.foreach_get("material_index", mi); fn = np.empty(len(me.polygons) * 3, F32); me.polygons.foreach_get("normal", fn); up = np.sign(np.repeat(fn.reshape(-1, 3)[:, 2], lt)); wing = np.repeat(mi, lt) == WING
+    v = verts_of(o)[vi].astype(float); x, z = np.abs(v[:, 0]), -v[:, 1]; e = 0.004; X = np.maximum(x, 0.03); dx, dz = (wing_y(X + e, z) - wing_y(X - e, z)) / (2 * e), (wing_y(X, z + e) - wing_y(X, z - e)) / (2 * e); tail_ = (z < -0.13) & (x < 0.12); dx, dz = np.where(tail_, -0.15 * x / 0.06, np.clip(dx, -0.6, 0.6)), np.where(tail_, -0.03, np.clip(dz, -0.5, 0.5))
+    N = np.stack([-dx * np.sign(v[:, 0]), dz, np.ones(nl)], 1); N = N / np.linalg.norm(N, axis=1, keepdims=True) * up[:, None]; q = np.where(wing[:, None], N * (1 - keep) + n * keep, n); q /= np.linalg.norm(q, axis=1, keepdims=True); me.normals_split_custom_set(q.tolist())
 
 
 def coverts(mb, lod):
@@ -303,7 +311,7 @@ def stage_build():
             coverts(mb, 0); wing_feathers(mb); tail(mb)
         else:
             far_wing(mb)
-        o = mb.to_object(f"gull_LOD{lod}", mats, crease=60); v = verts_of(o); w = np.clip((np.abs(v[:, 0]) - 0.050) / (SPAN - 0.050), 0, 1); ao = np.clip(0.25 + 0.85 * vertex_ao(o, 32, 0.35), 0, 1); set_colors_from_vertex(o.data, np.stack([w, w * 0, ao, w * 0 + 1], 1)); objs.append(o); log(o.name, tris(o), "tris", len(o.data.vertices), "verts")
+        o = mb.to_object(f"gull_LOD{lod}", mats, crease=60); smooth_feathers(o); v = verts_of(o); w = np.clip((np.abs(v[:, 0]) - 0.050) / (SPAN - 0.050), 0, 1); ao = np.clip(0.25 + 0.85 * vertex_ao(o, 32, 0.35), 0, 1); set_colors_from_vertex(o.data, np.stack([w, w * 0, ao, w * 0 + 1], 1)); objs.append(o); log(o.name, tris(o), "tris", len(o.data.vertices), "verts")
     export_glb("gull.glb", objs); save_blend("gull.blend")
 
 
