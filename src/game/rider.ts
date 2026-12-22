@@ -3,10 +3,10 @@
  *  Signs: lean, steer, d and the slide angle are positive to the right; yaw grows to the LEFT (rotation about +Y). */
 import type { Surface } from '../audio/types.ts';
 import { RiderFlags } from '../net/types.ts';
-import type { Controls, CrashCause, GameEvent, Ground, Obstacle, RiderState } from './types.ts';
+import type { Controls, CrashCause, GameEvent, Ground, RiderState } from './types.ts';
 import { TrackFlag } from './types.ts';
 import { clamp, clamp01, hash, lerp, noise, smooth, TAU, wrap } from './math.ts';
-import type { Hazards } from './obstacles.ts';
+import type { Hazards, Solid } from './obstacles.ts';
 import { BLEND, SHOULDER, SHOULDER_FALL, newSample, type Road } from './track.ts';
 import { DT, G, T } from './tuning.ts';
 
@@ -15,8 +15,8 @@ const enum Slide { None, Kick, Hold, Release }
 const PUSH_ON = 0.22, PUSH_OFF = 0.58;                        // the part of a stride in which the foot drives
 const BODY = 0.3;                                             // radius of the rider for posts, rails and cars
 const PASS = 12;                                              // a jump along the road this long within one step means another pass of it
-/** Metres from the asphalt edge to the face of a guard rail, unless the placed ones say otherwise, and to the kerb of the bridge. */
-export const RAIL = 1.1, PARAPET = 0.9;
+/** Metres from the asphalt edge to the face of the guard rails, there and where they close up to the bridge, and to the kerb of the bridge. The world is built to the same numbers. */
+const RAIL = 1.1, RAIL_AT_BRIDGE = 0.5, PARAPET = 0.9;
 const k = (tau: number) => 1 - Math.exp(-DT / tau);
 const K_DOWN = k(0.15), K_UP = k(0.1), K_ARMS = k(0.12), K_NORMAL = k(0.05), K_DRAFT = k(0.2);
 
@@ -35,7 +35,7 @@ export const blankRider = (): RiderState => ({
 
 export type Rider = ReturnType<typeof createRider>;
 
-export function createRider(track: Road, ground: Ground, hazards: Hazards, assist: number, hooks: RiderHooks, railAt = RAIL) {
+export function createRider(track: Road, ground: Ground, hazards: Hazards, assist: number, hooks: RiderHooks) {
   const st = blankRider(), road = newSample(), at = { s: 0, d: 0 };
   // everything that lives between steps and is nobody else's business
   const q = {
@@ -45,13 +45,17 @@ export function createRider(track: Road, ground: Ground, hazards: Hazards, assis
     phase: Slide.None as Slide, ang: 0, angV: 0, dir: 1, slideT: 0, mix: 0, kick: 0, held: false, fromHold: false, metres: 0, widest: 0, dirty: false,
     air: 0, up: false, airWait: 0, off: 0, idle: 0, safe: 0, wildT: 0, railT: 0,
     bend: 0, tooFast: false, outTuck: false,                  // how the asphalt was left, for the words after a crash
-    tx: 0, tz: 0, spin: 0, asked: false,                      // tumbling
+    tx: 0, tz: 0, spin: 0, asked: false, what: '',            // tumbling, and after hitting what
     auto: false, stopS: 0, stopD: 0,
     outside: false,                                           // came along behind a guard rail, seen from the road
     goodT: 0, good: 0, fresh: false,                          // fresh: put back on the road during this very step
   };
   const goodS = new Float64Array(64), goodD = new Float64Array(64);
   const coast: Controls = { steer: 0, tuck: false, brake: true, slide: false };
+
+  const deck = track.data.bridge, spans = deck.s1 > deck.s0;
+  /** Metres beyond the asphalt at which rail or parapet stands at s. */
+  const fenceAt = (s: number, bridge: boolean) => (bridge ? PARAPET : spans ? lerp(RAIL_AT_BRIDGE, RAIL, smooth(0, 9, Math.max(deck.s0 - s, s - deck.s1))) : RAIL);
 
   /** Height of whatever is under (x, z). Beyond the shoulder the land already meets the road; the short ease hides what little is left. */
   function heightAt(x: number, z: number, s: number, d: number, bridge: boolean): number {
@@ -266,10 +270,10 @@ export function createRider(track: Road, ground: Ground, hazards: Hazards, assis
 
     if (q.off > T.offroadTime) return crash(q.tooFast ? 'bend' : 'offroad');
     if (q.wildT > 0.6) return crash('highside');
-    // stuck in the grass, or lost far from the road
-    if (over > SHOULDER && !bridge && (q.v < 1.5 || over > 5)) { if ((q.idle += q.v < 1.5 ? DT : DT * 0.6) > 2.4) return respawn(); } else q.idle = 0;
+    // stuck beside the road, or lost far from it
+    if (!bridge && over > (q.v < 1.5 ? 0 : 5)) { if ((q.idle += q.v < 1.5 ? DT : DT * 0.6) > 2.4) return respawn(); } else q.idle = 0;
 
-    const rail = (road.flags & (q.d < 0 ? TrackFlag.RailLeft : TrackFlag.RailRight)) !== 0, line = hw + (bridge ? PARAPET : railAt);
+    const rail = (road.flags & (q.d < 0 ? TrackFlag.RailLeft : TrackFlag.RailRight)) !== 0, line = hw + fenceAt(q.s, bridge);
     if (!rail && !bridge) q.outside = Math.abs(q.d) > line;
     else if (q.outside && bridge) return q.v > 5 ? crash('offroad') : respawn();                      // beside the deck there is only air
     else {
@@ -277,8 +281,8 @@ export function createRider(track: Road, ground: Ground, hazards: Hazards, assis
       if ((Math.abs(q.d) - face) * side < 0) {
         const p = q.d - out * face, tx = road.tx, tz = road.tz, l = 1 / Math.sqrt(tx * tx + tz * tz);
         q.x += tz * l * p; q.z -= tx * l * p; q.d = out * face;
-        const into = -Math.sin(e) * out * side;                // sine of the angle toward the rail
-        if (into > 0 && touch(into, 'rail')) q.yaw = Math.atan2(tx, tz) - side * out * 0.035;         // leaves it at two degrees
+        const into = -Math.sin(e) * out * side, way = Math.cos(e) < 0 ? -1 : 1;                       // sine of the angle toward the rail; up or down the road
+        if (into > 0 && touch(into, 'rail')) deflect(into, Math.atan2(tx * way, tz * way) - side * out * way * 0.035);        // leaves it at two degrees
       }
     }
     const o = hazards.hit(q.x, q.y, q.z, BODY);
@@ -286,31 +290,45 @@ export function createRider(track: Road, ground: Ground, hazards: Hazards, assis
   }
 
   /** Contact with something solid at an angle whose sine is `into`. True: a scrape, go on along it. */
-  function touch(into: number, cause: CrashCause): boolean {
+  function touch(into: number, cause: CrashCause, soft = false): boolean {
     const hard = into * q.v;
-    if ((into > T.glance || hard > T.glanceSpeed) && q.v > 5) { crash(cause); return false; }
-    q.v = Math.max(Math.min(q.v, 2), q.v - 0.55 * hard - (q.railT > 0 ? 3 * DT : 0.9));
+    if ((soft ? hard > T.softSpeed : into > T.glance || hard > T.glanceSpeed) && q.v > 5) { crash(cause); return false; }
+    q.v = Math.max(Math.min(q.v, 2), q.v - (soft ? 0.7 : 0.55) * hard - (q.railT > 0 ? 3 * DT : 0.9) * clamp01(q.v / 6));
     if (hard > 0.6) q.wob = Math.min(0.8, q.wob + 0.05 * hard);
-    if (q.railT <= 0) { hooks.emit({ type: 'rail', strength: clamp01(0.25 + hard / 5) }); q.railT = 0.22; }
+    if (q.railT <= 0) { hooks.emit({ type: soft ? 'bump' : 'rail', strength: clamp01(0.25 + hard / 5) }); q.railT = soft ? 0.4 : 0.22; }
     return true;
   }
 
-  function strike(o: Obstacle): void {
-    let nx = q.x - o.x, nz = q.z - o.z; const l = Math.hypot(nx, nz) || 1; nx /= l; nz /= l;
+  /** A knock turns the way he travels at once; the board still points where it did and swings after it. Square to it he just stands, and turns round on one foot. */
+  function deflect(into: number, yaw: number): void {
+    if (into > 0.75) { q.v = Math.min(q.v, 0.4); return; }
+    const turn = wrap(yaw - q.yaw);
+    q.yaw += turn; q.ang = clamp(q.ang + turn, -1.5, 1.5);
+  }
+
+  function strike(o: Solid): void {
+    const dx = q.x - o.x, dz = q.z - o.z, l = Math.hypot(dx, dz) || 1, reach = o.r + BODY;
+    let nx = dx / l, nz = dz / l;
+    const t = Math.hypot(road.tx, road.tz), out = Math.sign(q.d) || 1, rx = out * road.tz / t, rz = -out * road.tx / t;                 // toward the road
+    // cliffs, bales and parked cars are walls along the road, not strings of beads
+    if ((o.kind === 'cliff' || o.kind === 'prop' || o.kind === 'sign') && dx * rx + dz * rz > 0.5 * l) { nx = rx; nz = rz; }
     const into = -(Math.sin(q.yaw) * nx + Math.cos(q.yaw) * nz);
-    q.tx = nx; q.tz = nz;
-    if (into > 0 && !touch(into, o.kind === 'rock' ? 'rock' : o.kind === 'tree' ? 'tree' : o.kind === 'cliff' ? 'cliff' : 'pole')) return;
-    const p = o.r + BODY - l; q.x += nx * p; q.z += nz * p;
+    q.tx = nx; q.tz = nz; q.what = o.what ?? '';
+    if (into > 0 && !touch(into, o.kind === 'rock' ? 'rock' : o.kind === 'tree' ? 'tree' : o.kind === 'cliff' ? 'cliff' : 'pole', o.soft)) return;
+    const along = dx * nx + dz * nz, p = Math.sqrt(Math.max(0, reach * reach - l * l + along * along)) - along; q.x += nx * p; q.z += nz * p;
+    if (q.v < 2.5) {                                           // walks the board round it, on the side of the road
+      const w = (nx * rz - nz * rx > 0 ? 1.2 : -1.2) * DT; q.x -= nz * w; q.z += nx * w;
+    }
     if (into > 0) {                                            // turn along the tangent, just off it
       const side = Math.sin(q.yaw) * nz - Math.cos(q.yaw) * nx > 0 ? 1 : -1;
-      q.yaw = Math.atan2(nz * side + nx * 0.05, -nx * side + nz * 0.05);
+      deflect(into, Math.atan2(nz * side + nx * 0.05, -nx * side + nz * 0.05));
     }
   }
 
   function crash(cause: CrashCause, nx = q.tx, nz = q.tz): void {
     if (st.crash || q.auto) return;
     endSlideDirty();
-    const [title, hint] = words(cause, q.tooFast, q.outTuck);
+    const [title, hint] = words(cause, q.tooFast, q.outTuck, q.what);
     st.crash = { cause, time: 0, speed: q.v, x: q.x, y: q.y, z: q.z, spin: 0 };
     const solid = cause !== 'bend' && cause !== 'offroad' && cause !== 'highside';
     let vx = Math.sin(q.yaw) * q.v, vz = Math.cos(q.yaw) * q.v;
@@ -334,7 +352,7 @@ export function createRider(track: Road, ground: Ground, hazards: Hazards, assis
     }
     track.projectTo(q.x, q.z, q.s, at); if (Math.abs(at.s - q.s) < PASS) { q.s = at.s; q.d = at.d; }
     const flags = track.flagsAt(q.s), rail = (flags & (q.d < 0 ? TrackFlag.RailLeft : TrackFlag.RailRight)) !== 0;
-    const face = track.halfWidth(q.s, q.d) + (bridge ? PARAPET : railAt) - 0.4;
+    const face = track.halfWidth(q.s, q.d) + fenceAt(q.s, bridge) - 0.4;
     if (!rail && !bridge) q.outside = Math.abs(q.d) > face + 0.4;
     if ((rail || bridge) && !q.outside && Math.abs(q.d) > face) {                                     // rails catch the body
       track.at(q.s, road); const l = 1 / Math.hypot(road.tx, road.tz), p = q.d - Math.sign(q.d) * face, along = (q.tx * road.tx + q.tz * road.tz) * l;
@@ -365,7 +383,7 @@ export function createRider(track: Road, ground: Ground, hazards: Hazards, assis
     q.vy = 0; q.lean = 0; q.leanV = 0; q.crouch = 0; q.arms = 0; q.draft = 0; q.wob = 0; q.bump = 0; q.bumpV = 0; q.nx = road.nx; q.ny = road.ny; q.nz = road.nz;
     q.stride = -1; q.pushes = 0; q.phase = Slide.None; q.ang = 0; q.angV = 0; q.mix = 0; q.kick = 0; q.held = true; q.metres = 0; q.widest = 0; q.dirty = false; q.up = false; q.airWait = 0;
     q.off = 0; q.idle = 0; q.wildT = 0; q.railT = 0; q.bend = 0; q.tooFast = false; q.asked = false; q.goodT = 0; q.auto = false;
-    q.outside = Math.abs(d) > track.halfWidth(s, d) + railAt; q.good = 0; goodS[0] = s; goodD[0] = d;                 // nothing from before counts as a good spot any more
+    q.outside = Math.abs(d) > track.halfWidth(s, d) + RAIL; q.good = 0; goodS[0] = s; goodD[0] = d;                 // nothing from before counts as a good spot any more
     st.crash = null; publish('asphalt', 0, null);
   }
 
@@ -399,7 +417,7 @@ export function createRider(track: Road, ground: Ground, hazards: Hazards, assis
   }
 
   return {
-    st, q, step, place, respawn, crash, touch,
+    st, q, step, place, respawn, crash, touch, deflect,
     ask() { q.asked = true; },
     start() { q.pushes = T.startPushes; },
     parkAt(s: number, d: number) { q.auto = true; q.stopS = s; q.stopD = d; },
@@ -416,14 +434,14 @@ function slideBrake(a: number): number {
   return deg < 55 ? T.brakeLow * Math.pow(deg / 55, 0.6) : T.brakeLow + (T.brakeHigh - T.brakeLow) * Math.min(1, (deg - 55) / 25);
 }
 
-function words(cause: CrashCause, tooFast: boolean, tucked: boolean): [string, string] {
+function words(cause: CrashCause, tooFast: boolean, tucked: boolean, what: string): [string, string] {
   if (cause === 'bend') return ['Too fast for the bend', tucked ? 'Stand up before you turn, a tuck has less grip' : 'Hold space sooner'];
   const lesson = 'You were too fast for the bend, hold space sooner';
   switch (cause) {
     case 'rock': return ['Into the rock', tooFast ? lesson : 'Stay off the gravel'];
     case 'cliff': return ['Into the rock face', tooFast ? lesson : 'Leave room on the inside of the bend'];
     case 'tree': return ['Into a tree', tooFast ? lesson : 'Look where you want to go, not at the tree'];
-    case 'pole': return ['Into a post', tooFast ? lesson : 'Stay off the gravel'];
+    case 'pole': return [`Into ${what || 'a post'}`, tooFast ? lesson : 'Stay off the gravel'];
     case 'rail': return ['Into the guard rail', 'Slide before the bend, not in it'];
     case 'car': return ['Hit by traffic', 'Stay right of the yellow line'];
     case 'rider': return ['Tangled wheels', 'Leave half a metre when you pass'];

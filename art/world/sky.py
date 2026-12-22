@@ -68,18 +68,20 @@ def puffs(x, y, s):
 
 
 # ---- low clouds, only from a few kilometres out ----------------------------------------------------------------
-BASE = 820.
+BASE = 1150.
 
 
 @njit(cache=True, fastmath=True)
 def low_cover(x, z, sunward):
-    c = .5 + .5 * f2(x / 15500. + 3.7, z / 15500. - 1.9, 3, 41, .55) * 1.55; far = smooth(6500., 21000., math.sqrt(x * x + z * z))
-    return smooth(.50 + .16 * sunward, .86, c) * far
+    """Groups of fair-weather clouds with gaps between them, closing up to a bank in the distance; the sun keeps a clear window."""
+    r = math.sqrt(x * x + z * z); bank = .5 + .5 * f2(x / 15500. + 3.7, z / 15500. - 1.9, 3, 41, .55) * 1.55; group = .5 + .5 * f2(x / 5200. - 6.1, z / 5200. + 2.4, 4, 47, .58) * 1.6
+    k = smooth(9000., 26000., r); c = (group * .72 + bank * .28) * (1 - k) + bank * k
+    return smooth(.515 + .20 * sunward, .86, c) * smooth(2300., 5200., r)
 
 
 @njit(cache=True, fastmath=True)
 def low_density(x, h, z, cov, fine):
-    top = BASE + 160 + 1150 * cov; a = (h - BASE) / (top - BASE)
+    top = BASE + 140 + 1050 * cov ** 1.25; a = (h - BASE) / (top - BASE)
     if a <= 0 or a >= 1.15 or cov < .02: return 0.0
     b = 0.0; amp = 1.0; t = 0.0; f = 1 / 1450.; o = 5 if fine else 3
     for i in range(o): b += amp * (1 - 2 * abs(n3(x * f, h * f * 1.25, z * f, 60 + i))); t += amp; amp *= .52; f *= 2.13
@@ -117,9 +119,9 @@ def render(W, H, sx, sy, sz, seed, j0, j1):
         for i in range(W):
             r = h3(i, j, 7, seed); az = ((i + (r % 101) / 101.) / W - .5) * 2 * math.pi; dx, dy, dz = ce * math.sin(az), se, -ce * math.cos(az); daz = math.atan2(math.sin(az - saz), math.cos(az - saz)); sunward = math.exp(-(daz / .50) ** 2)
             cosv = dx * sx + dy * sy + dz * sz; T = 1.0; cr = cg = 0.0; b0 = -R * se; b1 = R * R * se * se - R * R
-            t0 = b0 + math.sqrt(b1 + (RE + BASE) ** 2); t1 = min(b0 + math.sqrt(b1 + (RE + BASE + 1350) ** 2), t0 + 34000.)
-            if t0 < 90000. and t1 > 5000.:
-                n = 90; dt = (t1 - t0) / n; jit = ((r >> 8) % 1009) / 1009.
+            t0 = b0 + math.sqrt(b1 + (RE + BASE) ** 2); t1 = min(b0 + math.sqrt(b1 + (RE + BASE + 1250) ** 2), t0 + 34000.)
+            if t0 < 90000. and t1 > 2300.:
+                n = 64 + int(40 * smooth(2000., 12000., t1 - t0)); dt = (t1 - t0) / n; jit = ((r >> 8) % 1009) / 1009.
                 for k in range(n):
                     t = t0 + (k + jit) * dt; x, z = dx * t, dz * t; h = math.sqrt(R * R + t * t + 2 * R * t * se) - RE; cov = low_cover(x, z, sunward)
                     if cov <= .02: continue

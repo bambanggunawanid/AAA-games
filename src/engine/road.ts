@@ -42,7 +42,7 @@ fn stripe(d: f32, centre: f32, half: f32, aa: f32) -> f32 { let w = max(aa, 1e-4
   col *= 1.0 - 0.10 * wheel + 0.05 * (nf - 0.5); rough = clamp(rough - 0.07 * wheel + 0.05 * worn, 0.3, 0.95);
   let patchy = cr.b * smoothstep(0.55, 0.62, fbm2(vec2f(floor(d / 4.0), floor(s / 23.0)) * 3.7)); col = mix(col, col * 0.62 + 0.004, patchy * 0.8); rough = mix(rough, rough * 0.92, patchy);
   let crack = cr.r * smoothstep(0.35, 0.6, nb + 0.12); col *= 1.0 - 0.78 * crack; xy *= 1.0 - 0.5 * crack; rough = mix(rough, 0.95, crack);
-  let seal = cr.g * smoothstep(0.42, 0.52, fbm2(vec2f(3.0, s * 0.02))); col = mix(col, vec3f(0.018, 0.0175, 0.017), seal * 0.88); rough = mix(rough, 0.42, seal); xy *= 1.0 - 0.75 * seal;
+  let seal = cr.g * smoothstep(0.42, 0.52, fbm2(vec2f(3.0, s * 0.02))); col = mix(col, vec3f(0.018, 0.0175, 0.017), seal * 0.88); rough = mix(rough, 0.60, seal); xy *= 1.0 - 0.45 * seal;
   col *= 1.0 - 0.22 * cr.a * (0.4 + 0.6 * wheel);
   // paint sits on the stones and wears off where tyres cross it
   let wob = (vnoise(vec2f(s * 0.35, 4.0)) - 0.5) * 0.02; let chips = vnoise(i.uv * vec2f(31.0, 23.0)) * 0.55 + vnoise(i.uv * vec2f(9.0, 2.7) + 7.0) * 0.45;

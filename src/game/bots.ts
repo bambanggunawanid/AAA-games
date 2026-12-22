@@ -160,7 +160,10 @@ function race(track: Road, pilots: Pilot[]): Run[] {
     let shelter = 0, room = 0, leader = 99, dodge = 0;
     for (let j = 0; j < n; j++) if (j !== i) {
       const o = pilots[j], ds = o.s - s, dd = o.d - p.d;
-      if (done && ds > 0 && ds < 3.4) leader = Math.min(leader, o.v + (ds - 2) * 0.9);                  // down the parking lot one after the other
+      if (done) {                                              // down the parking lot one after the other, everyone in his own column
+        if (ds > 0 && ds < 3.4 && Math.abs(dd) < 0.95) leader = Math.min(leader, o.v + (ds - 2) * 0.9);
+        continue;
+      }
       if (ds > 0.8 && ds < 9) shelter = Math.max(shelter, (1 - smooth(4, 9, ds)) * (1 - smooth(0.5, 1.1, Math.abs(dd))));
       const reach = 3.2 + Math.max(0, v - o.v) * 1.3;
       if (ds > -1.6 && ds < reach && Math.abs(dd) < 1.25) {

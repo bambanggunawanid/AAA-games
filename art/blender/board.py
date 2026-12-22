@@ -1605,16 +1605,16 @@ def stage_paint():
     tr = pt == TREAD
     # contact patch: matte, dusted, with slide marks across and grinder lines around
     lip = 30 - np.abs(xh); band = sst(0.6, 6.0, lip + 1.5 * nz(np.stack([np.cos(th) * 5, np.sin(th) * 5, xh * 0.02], 1), 1.0, 3, 202))
-    around = nz(np.stack([np.cos(th) * 1.3, np.sin(th) * 1.3, xh * 1.7], 1), 1.0, 4, 203)
-    across = nz(np.stack([np.cos(th) * 58, np.sin(th) * 58, xh * 0.10], 1), 1.0, 3, 204)
-    diag = nz(np.stack([np.cos(th + xh * 0.010) * 40, np.sin(th + xh * 0.010) * 40, xh * 0.06], 1), 1.0, 3, 214)
-    blot = nz(ring, 55, 4, 215)
-    pit = sst(0.30, 0.44, nz(ring, 560, 3, 205))
-    film = np.clip(0.26 + 0.34 * around + 0.34 * sst(0.0, 0.5, across) + 0.20 * sst(0.1, 0.5, diag) + 0.30 * blot, 0, 0.86) * band * tr
-    lay.over(mix(C(124, 104, 88), C(66, 56, 50), sst(-0.3, 0.5, across + 0.5 * around)), film * 0.78)
+    around = nz(np.stack([np.cos(th) * 1.3, np.sin(th) * 1.3, xh * 0.42], 1), 1.0, 3, 203)
+    fam = lambda sl, f, sd_: nz(np.stack([np.cos(th + xh * sl) * f, np.sin(th + xh * sl) * f, xh * 0.03], 1), 1.0, 4, sd_, gain=0.62)
+    across = mix(fam(0.003, 20, 204), fam(-0.015, 17, 214), sst(-0.06, 0.06, nz(ring, 26, 3, 216)))   # every slide had its own angle; no two patches agree, or it reads as cloth
+    here = sst(-0.22, 0.30, nz(ring, 15, 3, 217)); blot = nz(ring, 48, 5, 215)
+    pit = sst(0.26, 0.40, nz(ring, 430, 3, 205)) * sst(-0.1, 0.3, nz(ring, 40, 3, 218)); st_ = sst(0.02, 0.34, across) * here
+    film = np.clip(0.30 + 0.22 * around + 0.44 * st_ + 0.46 * blot, 0, 0.86) * band * tr
+    lay.over(mix(C(128, 108, 92), C(64, 55, 50), sst(-0.2, 0.5, st_ - 0.3 + 0.8 * blot)), film * 0.78)
     lay.over(C(204, 186, 160), 0.20 * band * tr * sst(-0.1, 0.6, around - 0.4 * blot))
-    rr = np.where(tr, mix(0.40, 0.76 + 0.07 * across, band), rr)
-    hh = np.where(tr, (-0.000110 * pit - 0.000022 * sst(0.0, 0.5, across) - 0.000018 * sst(0.1, 0.5, diag) + 0.000014 * around) * band, 0)
+    rr = np.where(tr, mix(0.40, 0.76 + 0.08 * blot - 0.05 * st_, band), rr)
+    hh = np.where(tr, (-0.000150 * pit - 0.000030 * st_ + 0.000030 * blot) * band, 0)
     # side walls: smooth cast urethane, scuffed at the lip, dust towards the core
     sd = (pt == SIDE_O) | (pt == SIDE_I)
     dustk = np.clip(0.03 + 0.26 * sst(26, 19, r) + 0.24 * sst(0.0, 0.6, nz(q, 60, 4, 206)), 0, 0.55) * sd

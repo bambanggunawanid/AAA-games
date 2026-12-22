@@ -9,14 +9,19 @@ const COLORS = Array.from({ length: STEPS + 1 }, (_, i) => {
   return `rgb(${mix(t < .5 ? WHITE : YELLOW, t < .5 ? YELLOW : RED, t < .5 ? t * 2 : t * 2 - 1).join()})`;
 });
 
+/** Canvas units per pixel. Whole numbers go into the canvas calls as they are, fractions would leave 7 KB of garbage a frame. */
+const FINE = 32;
+
 export function createAhead() {
   const el = h('canvas', { class: 'ahead' }), g = el.getContext('2d')!;
-  let w = 0, hgt = 0, dpr = 1, unit = 16, x0 = 0, y0 = 0, scale = 0, last = 0;
+  let w = 0, hgt = 0, dpr = 1, unit = 16, x0 = 0, y0 = 0, scale = 0, last = 0, xs = new Int32Array(64), ys = new Int32Array(64);
   const size = new ResizeObserver(() => {
     dpr = Math.min(3, devicePixelRatio || 1); w = el.clientWidth; hgt = el.clientHeight; unit = hgt / 11; scale = 0;
     el.width = Math.round(w * dpr); el.height = Math.round(hgt * dpr);
   });
   size.observe(el);
+  const wide = (v: number) => { g.lineWidth = Math.round(unit * v * FINE); };
+  const spot = (r: number, color: string) => { g.fillStyle = color; g.beginPath(); g.arc(xs[0], ys[0], Math.round(unit * r * FINE), 0, 7); g.fill(); };
 
   return {
     el,
@@ -30,31 +35,32 @@ export function createAhead() {
       const wantX = Math.min(w - pad - maxX * fit, Math.max(pad - minX * fit, w * .62)), wantY = hgt - pad + minY * fit;
       const k = scale ? 1 - Math.exp(-Math.min(.1, (now - last) / 1000) * 3.5) : 1;
       last = now; scale += (fit - scale) * k; x0 += (wantX - x0) * k; y0 += (wantY - y0) * k;
+      if (xs.length < n) { xs = new Int32Array(n); ys = new Int32Array(n); }
+      for (let i = 0; i < n; i++) { xs[i] = Math.round((x0 + road[2 * i] * scale) * FINE); ys[i] = Math.round((y0 - road[2 * i + 1] * scale) * FINE); }
 
-      g.setTransform(dpr, 0, 0, dpr, 0, 0);
-      g.clearRect(0, 0, w, hgt);
+      g.setTransform(dpr / FINE, 0, 0, dpr / FINE, 0, 0);
+      g.clearRect(0, 0, (w + 1) * FINE, (hgt + 1) * FINE);
       g.lineCap = g.lineJoin = 'round';
       // a soft dark bed first, so that white holds on a white sky. It ends before the line does, like the line it fades
       g.strokeStyle = 'rgba(24,14,6,.1)';
       for (let pass = 0; pass < 5; pass++) {
         const end = Math.round(n * (.96 - pass * .05));
-        g.lineWidth = unit * (.62 - pass * .09);
-        g.beginPath(); g.moveTo(x0 + road[0] * scale, y0 - road[1] * scale);
-        for (let i = 1; i < end; i++) g.lineTo(x0 + road[2 * i] * scale, y0 - road[2 * i + 1] * scale);
+        wide(.62 - pass * .09);
+        g.beginPath(); g.moveTo(xs[0], ys[0]);
+        for (let i = 1; i < end; i++) g.lineTo(xs[i], ys[i]);
         g.stroke();
       }
       // then runs of one colour, thinner and fainter with distance like a real road
       for (let i = 0; i < n - 1;) {
         const c = tone(heat[i]), part = i * 6 / n | 0, from = i;
-        g.beginPath(); g.moveTo(x0 + road[2 * i] * scale, y0 - road[2 * i + 1] * scale);
-        do { i++; g.lineTo(x0 + road[2 * i] * scale, y0 - road[2 * i + 1] * scale); } while (i < n - 1 && tone(heat[i]) === c && (i * 6 / n | 0) === part);
+        g.beginPath(); g.moveTo(xs[i], ys[i]);
+        do { i++; g.lineTo(xs[i], ys[i]); } while (i < n - 1 && tone(heat[i]) === c && (i * 6 / n | 0) === part);
         const far = (from + i) / 2 / n;
-        g.lineWidth = unit * (.21 - .09 * far); g.globalAlpha = far < .7 ? 1 : 1 - (far - .7) * 2; g.strokeStyle = COLORS[c];
+        wide(.21 - .09 * far); g.globalAlpha = far < .7 ? 1 : 1 - (far - .7) * 2; g.strokeStyle = COLORS[c];
         g.stroke();
       }
       g.globalAlpha = 1;
-      g.fillStyle = 'rgba(24,14,6,.35)'; g.beginPath(); g.arc(x0, y0, unit * .4, 0, 7); g.fill();
-      g.fillStyle = '#fff'; g.beginPath(); g.arc(x0, y0, unit * .28, 0, 7); g.fill();
+      spot(.4, 'rgba(24,14,6,.35)'); spot(.28, '#fff');
     },
     dispose: () => size.disconnect(),
   };

@@ -72,3 +72,28 @@ def preview_tints(look=None):
         nt.links.new(src.outputs["Color"], ml.inputs["A"]); nt.links.new(mx.outputs["Result"], ml.inputs["B"]); nt.links.new(ml.outputs["Result"], s)
         if m.get("dk_shader") == "skin":                                       # what the engine's skin model adds: soft red light under the surface
             b.inputs["Subsurface Weight"].default_value = 0.18; b.inputs["Subsurface Radius"].default_value = (1.0, 0.35, 0.18); b.inputs["Subsurface Scale"].default_value = 0.008
+
+
+def decimate(part, target, names, keep_border=True):
+    """Edge-collapse copy of a part (dict v, n, W, f, uv, ...) with about `target` triangles; uv, weights and extra per-vertex fields follow."""
+    if len(part["f"]) <= target:
+        return part
+    extra = [k for k in ("under", "ao", "wind") if k in part]; me = bpy.data.meshes.new("dec"); me.from_pydata(part["v"].tolist(), [], part["f"].tolist()); me.update(); me.uv_layers.new(name="UVMap").data.foreach_set("uv", part["uv"].reshape(-1).astype(np.float32)); me.polygons.foreach_set("use_smooth", np.ones(len(part["f"]), bool)); o = bpy.data.objects.new("dec", me); dk.link(o)
+    used = np.where(part["W"].sum(0) > 1e-6)[0]
+    for j in used:
+        g = o.vertex_groups.new(name=names[j]); i = np.nonzero(part["W"][:, j])[0]
+        for a, w in zip(i.tolist(), part["W"][i, j].tolist()):
+            g.add([a], w, "REPLACE")
+    for k in extra:
+        g = o.vertex_groups.new(name="x_" + k); [g.add([a], w, "REPLACE") for a, w in enumerate(np.clip(part[k], 0, 1).tolist())]
+    m = o.modifiers.new("d", "DECIMATE"); m.ratio = target / len(part["f"]); m.use_collapse_triangulate = True; dk.apply_mods(o); me = o.data; nv, nf = len(me.vertices), len(me.polygons)
+    v = np.zeros(nv * 3, np.float32); me.vertices.foreach_get("co", v); f = np.zeros(nf * 3, np.int32); me.polygons.foreach_get("vertices", f); uv = np.zeros(len(me.loops) * 2, np.float32); me.uv_layers.active.data.foreach_get("uv", uv); W = np.zeros((nv, len(names))); ex = {k: np.zeros(nv) for k in extra}; gi = {g.index: g.name for g in o.vertex_groups}
+    for q in me.vertices:
+        for g in q.groups:
+            n = gi[g.group]
+            if n.startswith("x_"): ex[n[2:]][q.index] = g.weight
+            else: W[q.index, names.index(n)] = g.weight
+    v = v.reshape(-1, 3).astype(float); f = f.reshape(-1, 3); bpy.data.objects.remove(o); bpy.data.meshes.remove(me)
+    from scipy.spatial import cKDTree
+    n = part["n"][cKDTree(part["v"]).query(v)[1]]; g = R.vertex_normals(v, f); g = np.where(((g * n).sum(1) < 0)[:, None], n, g)
+    out = dict(part); [out.pop(k, None) for k in ("st", "pid", "ref")]; out.update(v=v, f=f, uv=uv.reshape(-1, 3, 2).astype(float), W=W / np.maximum(W.sum(1, keepdims=True), 1e-9), n=g, **ex); return out

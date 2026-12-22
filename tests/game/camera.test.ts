@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createChaseCamera, titleShots } from '../../src/game/camera.ts';
 import { createFilm } from '../../src/game/film.ts';
+import { blankRider } from '../../src/game/rider.ts';
 import { createSession } from '../../src/game/session.ts';
 import type { CameraPose } from '../../src/game/types.ts';
 import { createDriver, DECENT } from './drivers.ts';
@@ -24,6 +25,12 @@ describe.each(worlds)('camera on the %s', (_, track, ground) => {
     const s = createSession(track, ground, [], { seed: 3, bots: 0, traffic: 0, gridIndex: 0, assist: 0.5, solo: true }), cam = createChaseCamera(track, ground), o = { fovScale: 1, shake: 1, reduced: true };
     for (let i = 1; i < 600; i++) { const moved = s.update(i / 0.06, { steer: i % 90 < 20 ? 0.5 : 0, tuck: false, brake: false, slide: false }, []).some(e => e.type === 'reset'), p = cam.update(1 / 60, s.rider, o); expect(p.roll).toBe(0); expect(cam.cut).toBe(i === 1 || moved); }
     s.respawn(true); cam.update(1 / 60, s.rider, o); expect(cam.cut).toBe(true);
+  });
+  it('circles a fallen rider on the side of the road, not through the cliff beside him', () => {
+    for (const side of [-1, 1]) for (const turn of [-0.5, 0, 0.5]) {
+      const r = blankRider(), p = track.at(600), d = side * 8, l = Math.hypot(p.tx, p.tz), cam = createChaseCamera(track, ground); Object.assign(r, { s: 600, d, x: p.x - p.tz / l * d, y: track.surfaceY(600, d), z: p.z + p.tx / l * d, yaw: Math.atan2(p.tx, p.tz) - side * 0.5 + turn, crash: { cause: 'cliff', time: 0, speed: 10, x: 0, y: 0, z: 0, spin: 0 } });
+      let first = 0, far = 0; for (let i = 0; i < 150; i++) { const c = cam.update(1 / 60, r, { fovScale: 1, shake: 0, reduced: true }), q = Math.abs(track.project(c.x, c.z, 600).d); if (!i) first = q; far = Math.max(far, q); } expect(far).toBeLessThan(first + 0.7);
+    }
   });
   it('has title shots of 5 to 7 seconds that keep the rider in the picture', () => {
     const film = createFilm(track, ground, 5), seen = new Set<string>(); let shot = '', out = 0, n = 0;

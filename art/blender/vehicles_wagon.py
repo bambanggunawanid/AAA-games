@@ -136,7 +136,7 @@ def tail_lamp():
 
 # ------------------------------------------------------------------------------------------------ painted panels
 def body_paint(car):
-    q = car.q; gr = 0 if q.roll else G2; kw = dict(q=q, grow=gr, Fg=BODY0); up = dict(q=q, grow=gr)
+    q = car.q; gr = 0 if q.roll else G2; kw = dict(q=q, grow=gr, Fg=BODY0, dbg="body"); up = dict(q=q, grow=gr, dbg="green")
     arch_f, arch_r = side(BODY, close(ARCH_F)), side(BODY, close(ARCH_R))
     rg = (.014,) if q.lod == 0 else ()
     rings_f = [side(BODY, offset2(close(ARCH_F), d)) for d in rg]; rings_r = [side(BODY, offset2(close(ARCH_R), d)) for d in rg]
@@ -165,14 +165,14 @@ def body_paint(car):
     for k, (z, w) in out.items():
         car.add(z[0], "paint", "paint", k)
         if len(z) > 1:
-            car.add(z[1], "paint", "wood", k + "_wood")
-        car.add(w, "trim", "gap", "gap")
+            car.add(z[1], "paint", "wood", k + "_wood", dens=1.15)
+        car.add(w, "trim", "gap", sw("gap"))
     # hood, both halves in one go so dirt is not mirrored
     x = np.linspace(-1, 1, 60); hf = np.stack([x * (hood_x(-2.54) - G2), hood_f(x * .8) + G2], 1); hr = np.stack([x[::-1] * (hood_x(-1.0) - G2), hood_r(x * .8) - G2], 1)
     ys = np.linspace(hf[-1, 1], hr[0, 1], 40)[1:-1]
     hl = np.vstack([hf, np.stack([hood_x(ys) - G2, ys], 1), hr, np.stack([-hood_x(ys[::-1]) + G2, ys[::-1]], 1)])
     z, w = panel(BODY, TOP, [BODY.on("+z", rpoly(hl, [.012 if i in (0, 59, 98, 157) else 0 for i in range(len(hl))]))], **kw)
-    car.add(z[0], "paint", "paint", "hood", False); car.add(w, "trim", "gap", "gap", False)
+    car.add(z[0], "paint", "paint", "hood", False, dens=.75); car.add(w, "trim", "gap", sw("gap"), False)
     # front face, half and mirrored
     cl = BODY.polar((0, -2.3, .55), -Y, Z, -2, 90, 200); hy = hood_f(0) - G2; cl = cl[(cl[:, 2] > .550) & (cl[:, 1] < hy)]
     xs = np.linspace(0, hood_x(-2.54) + G2, 30); a = BODY.on("+z", np.stack([xs, hood_f(xs) - G2], 1))
@@ -181,19 +181,19 @@ def body_paint(car):
     e = BODY.on("-y", np.stack([np.linspace(.44, 0, 14), np.full(14, .550)], 1))
     face = dense(np.vstack([cl, a[1:], b[1:], c, d, e]), .015); f = lambda L: BODY.on("-y", offset2(L, .003))
     z, w = panel(BODY, FACE, [face], cut=[f(GRILLE), f(HEADL), f(TURN), corner_lamp()], fit=False, open_at=lambda m: (m[:, 0] < 1e-3) | (m[:, 2] < .553), **kw)
-    car.add(z[0], "paint", "paint", "face"); car.add(w, "trim", "gap", "gap")
+    car.add(z[0], "paint", "paint", "face"); car.add(w, "trim", "gap", sw("gap"))
     # tailgate
     tx = .72 - G2; sd = BODY.polar((tx, 2.2, .60), Y, Z, -20, 80, 200); sd = sd[(sd[:, 2] > .574) & (sd[:, 1] > 2.458)]
     lowc = arcpts((tx - .012, .574), .012, -90, 0, 6); xs = np.linspace(-tx + .012, tx - .012, 40); xt = np.linspace(tx, -tx, 40)[1:-1]
     tl = np.vstack([BODY.on("+y", np.vstack([np.stack([xs, np.full(40, .562)], 1), lowc])), sd, BODY.on("+z", np.stack([xt, np.full(38, sd[-1, 1])], 1)), (sd * (-1, 1, 1))[::-1], BODY.on("+y", lowc[::-1] * (-1, 1))])
     z, w = panel(BODY, REAR, [dense(tl, .015)], zones=[BODY.on("+y", GWOOD)], open_at=lambda m: (m[:, 2] < .565) | (m[:, 1] < 2.462), **kw)
-    car.add(z[0], "paint", "paint", "gate", False); car.add(z[1], "paint", "wood", "gate_wood", False); car.add(w, "trim", "gap", "gap", False)
+    car.add(z[0], "paint", "paint", "gate", False); car.add(z[1], "paint", "wood", "gate_wood", False); car.add(w, "trim", "gap", sw("gap"), False)
     # roof shell with pillars: everything inside the drip rails
     dl = GREEN.on("+x", DRIP); n = 40; t = np.linspace(-1, 1, n)
     fr = GREEN.on("-y", np.stack([t * dl[0, 0], np.full(n, .925)], 1)); rr = GREEN.on("+y", np.stack([-t * dl[-1, 0], np.full(n, .925)], 1))
     rl = np.vstack([fr[1:-1], dl, rr[1:-1], (dl * (-1, 1, 1))[::-1]])
     z, w = panel(GREEN, TOP, [dense(rl, .015)], cut=[GREEN.on("-y", WSH), GREEN.on("+y", RGL)], fit=False, bare_k="all", bare_c="all", ang=q.ang * 1.2, **up)
-    car.add(z[0], "paint", "paint", "roof", False, dens=.6); car.add(w, "trim", "gap", "gap", False)
+    car.add(z[0], "paint", "paint", "roof", False, dens=.6); car.add(w, "trim", "gap", sw("gap"), False)
     # window frames
     ud = side(GREEN, UNDER_DRIP)
     for k, L, wn, cut in (("frame_f", FD, W_FD, ()), ("frame_r", RD, W_RD, ()), ("frame_q", None, W_CG, (RD,))):
@@ -202,7 +202,7 @@ def body_paint(car):
             K = K[::-1]
         z, w = panel(GREEN, UP, K, cut=[side(GREEN, wn)] + [side(GREEN, offset2(c, G2)) for c in cut], fit=False,
                      bare_k=(1,) if L is not None else "all", bare_c=(0,), ang=q.ang * 1.8, l1=.4, l2=.3, **up)
-        car.add(z[0], "paint", "paint", k); car.add(w, "trim", "gap", "gap")
+        car.add(z[0], "paint", "paint", k); car.add(w, "trim", "gap", sw("gap"))
 
 
 def glass(car):
@@ -257,7 +257,7 @@ def ccw_from(P, d):
 
 def bumper(car, front=True):
     q = car.q; sg = -1 if front else 1; zc = .455
-    n = {0: 9, 1: 4, 2: 2}[q.lod]; X1, Y0, Y1, R = .978, 2.752, 2.31, .125
+    n = {0: 7, 1: 4, 2: 2}[q.lod]; X1, Y0, Y1, R = .978, 2.752, 2.31, .125
     bow = lambda x: Y0 - .045 * (x / .85) ** 2
     xs = np.linspace(0, X1 - R, {0: 5, 1: 3, 2: 2}[q.lod]); yc = bow(X1 - R) - R; a = np.radians(np.linspace(90, 0, n + 1))[1:]
     arc = np.stack([X1 - R + R * np.cos(a) ** .9, yc + R * np.sin(a) ** .9], 1); half = np.vstack([np.stack([xs, bow(xs)], 1), arc, [(X1 - .004, 2.45), (X1 - .016, Y1)]])
@@ -312,7 +312,7 @@ def front_end(car):
     G = []
     for z, k in ((.212, .075), (.30, .030), (.545, .022)):
         a = zring(z, 9, 88, 9 if q.lod == 0 else 5); a = np.vstack([a, BODY.on("-y", np.array([[.30, z], [0, z]]))]); a[:, 1] = np.minimum(a[:, 1], -2.452); G.append(a - BODY.normal(a) * k * np.array([1, 1, 0]))
-    G = np.stack(G, 1); G[0, :, 1] = -2.452; car.add(surf(G), "trim", "plastic", "valance_f", dens=.4)
+    G = np.stack(G, 1); G[0, :, 1] = -2.452; car.add(surf(G, flip=True), "trim", "plastic", "valance_f", dens=.4)
     xs = np.linspace(-.93, .93, 9); V = np.array([[(x, yf(x, .54) + s + .06 * sstep(.8, .93, abs(x)), .541) for s in (-.075, .02)] for x in xs]); car.add(surf(V), "trim", "plastic", sw("plastic"), False)
     if q.lod == 0:
         n = nrm(np.array([0, -1, 0])); plate(car, face_frame((0, -2.752 - .0205, .466), n), "plate")
@@ -360,7 +360,7 @@ def roof_load(car):
         car.add(sweep(P, Z, pr, prof_closed=True, angle=90, cap=q.lod == 0), "trim", "chrome", sw("chrome"))
         if q.lod < 2:
             for y in (.12, 1.12, 2.12):
-                zz = ztop(.575, y); car.add(rbox((.040, .100, zb - zz), .012 if q.lod == 0 else .004, faces="xXyYZ", seg=1 if q.lod == 0 else 0).move((.575, y, (zb + zz) / 2 - .012)), "trim", "plastic", sw("plastic"))
+                zz = ztop(.575, y); car.add(rbox((.040, .100, zb - zz), .004, faces="xXyYZ", seg=0).move((.575, y, (zb + zz) / 2 - .012)), "trim", "plastic", sw("plastic"))
     bars = (.46, 1.74)
     if q.lod < 2:
         for y in bars:
@@ -386,7 +386,7 @@ def cabin(car):
     # shells: trim panels, headlining, inside of the pillars
     ys = np.linspace(-.78, 2.42, 9 if q.lod == 0 else 5); S = np.array([[(float(wp(y)) - k, y, z) for k, z in ((.105, .26), (.110, .86), (.090, .945), (.070, .962))] for y in ys]); A(surf(S, flip=True), "vinyl", "cards")
     ud = side(GREEN, UNDER_DRIP); W = [side(GREEN, offset2(L, .012)) for L in (W_FD, W_RD, W_CG)]
-    A(panel(GREEN, UP, [ud], cut=W, q=lo, off=-.036, roll=0, fit=False, ang=60, l1=.8, l2=.5)[0][0].flip(), "vinyl", "pillars")
+    A(panel(GREEN, UP, [ud], cut=W, q=lo if q.lod else LOD1, off=-.036, roll=0, fit=False, ang=90, l1=1.2, l2=.6)[0][0].flip(), "vinyl", "pillars")
     dl = GREEN.on("+x", DRIP); n = 40; t = np.linspace(-1, 1, n); fr = GREEN.on("-y", np.stack([t * dl[0, 0], np.full(n, .925)], 1)); rr = GREEN.on("+y", np.stack([-t * dl[-1, 0], np.full(n, .925)], 1))
     rl = dense(np.vstack([fr[1:-1], dl, rr[1:-1], (dl * (-1, 1, 1))[::-1]]), .015)
     A(panel(GREEN, TOP, [rl], cut=[GREEN.on("-y", offset2(WSH, .012)), GREEN.on("+y", offset2(RGL, .012))], q=lo, off=-.034, roll=0, fit=False, ang=50, l1=.7, l2=.5)[0][0].flip(), "headliner", "lining", False)
@@ -399,7 +399,7 @@ def cabin(car):
     for x in (.375, -.375):
         seat(car, x, .02, .54, .33, .62, 15, True, "seat_f")
     seat(car, 0, .93, 1.36, .33, .56, 14, False, "seat_r")
-    driver(car, (.375, .16, .545), hub, 27)
+    driver(car, (.375, .16, .545), hub, 27, target=1150)
     if q.lod == 0:                                                # luggage behind the back seat
         A(rbox((.56, .36, .36), .03, faces="xXyYZ").xf(place((.30, 1.95, .60), rz=8)), "cooler", "cooler", False, .5)
         A(rbox((.62, .34, .26), .09, faces="xXyYZ").xf(place((-.35, 1.85, .62), rz=-12)), "cloth", "duffel", False, .4)
@@ -421,10 +421,10 @@ def underside(car):
 
 def wheel(car_q=LOD0):
     """Left wheel, hub at the origin, outer face +x: white wall tyre and a full bright cover with vents."""
-    c = Car(car_q); i, t, o = tyre(.343, .216, .192, .150, 48)
+    c = Car(car_q); i, t, o = tyre(.343, .216, .192, .150, 40)
     c.add(i, "trim", "rubber", sw("rubber"), False); c.add(fold(t, 2 * math.pi * .343 / 8), "trim", "tread", "tread", False, dens=1.0); c.add(fold(o, 2 * math.pi * .343 / 2), "trim", "sidewall", "sidewall", False, dens=1.0)
-    cover = [(.083, .1935), (.0905, .200), (.0965, .1955), (.094, .184), (.083, .172), (.078, .160), (.074, .112), (.083, .098), (.088, .078), (.090, .060), (.100, .052), (.1045, .036), (.106, 0)]
-    g = lathe(cover, 48, angle=42); g.uv = g.v[:, 1:] + .21; c.add(g, "trim", "hubcap", "hubcap", False, dens=1.7)
+    cover = [(.083, .1935), (.0905, .200), (.0965, .1955), (.092, .180), (.078, .160), (.074, .112), (.086, .093), (.090, .060), (.1035, .045), (.106, 0)]
+    g = lathe(cover, 40, angle=42); g.uv = g.v[:, 1:] + .21; c.add(g, "trim", "hubcap", "hubcap", False, dens=1.7)
     c.add(lathe([(-.080, 0), (-.080, .15), (-.055, .19), (-.082, .194)][::1], 16, angle=80).flip() if False else lathe([(-.05, .0), (-.06, .15), (-.083, .196)], 16, angle=80), "trim", "blackmetal", sw("blackmetal"), False)
     return c
 

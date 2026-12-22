@@ -29,8 +29,7 @@ Open the address in a current Chrome, Edge or Safari. **Ride** starts a race aga
 A room holds up to 16 riders. The host picks rivals and traffic and starts the race; rivals and cars follow from the race's
 seed and clock, so everybody sees the same ones.
 
-* **On your own computer or network:** `npm run play`, then send friends the address of your machine on port 8787.
-* **On the internet:** run the `Dockerfile` (or `npm run build && npm start`) on any host with Node 20 or newer; it serves the game and the rooms on one port. Put it behind HTTPS, because browsers only offer WebGPU on secure pages.
+* **On the internet:** run it on any host with Node 20 or newer, `docker build -f server/Dockerfile -t duskline .` works too. One program serves the game and the rooms on one port. It has to sit behind HTTPS, because browsers only offer WebGPU on `https://` pages and on `localhost`; [`server/README.md`](server/README.md) has ready recipes, including a tunnel from your own computer.
 * **As a hosted Claude artifact:** `npm run artifact -- --page <address of the page>` writes `dist-artifact/`, which uses the page's own rooms instead of a server.
 
 ## How it is made

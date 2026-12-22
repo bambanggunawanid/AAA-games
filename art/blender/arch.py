@@ -392,7 +392,7 @@ def corner_block(mb, R, c):
 
 def banner(mb, kind):
     P = np.load(f"{OUTA}/cloth_{kind}.npy")[::2, ::4]; ny, nx, _ = P.shape; V = P.reshape(-1, 3) + (-BW / 2, BY0, TZ); x, y, w, h = A[kind]
-    gx, gy = np.meshgrid(np.linspace(0, 1, nx), np.linspace(0, 1, ny)); u = gx.ravel(); v = 1 - (y + 0.7 + (h - 1.4) * (1 - gy.ravel())) / H; F = [[j * nx + i, j * nx + i + 1, (j + 1) * nx + i + 1, (j + 1) * nx + i] for j in range(ny - 1) for i in range(nx - 1)]
+    gx, gy = np.meshgrid(np.linspace(0, 1, nx), np.linspace(0, 1, ny)); u = gx.ravel(); v = 1 - (y + 0.7 + (h - 1.4) * (1 - gy.ravel())) / H; F = cut([[j * nx + i, j * nx + i + 1, (j + 1) * nx + i + 1, (j + 1) * nx + i] for j in range(ny - 1) for i in range(nx - 1)])
     du, dv = np.gradient(P, axis=1), np.gradient(P, axis=0); N = np.cross(du, dv); N = (N / np.linalg.norm(N, axis=-1, keepdims=True)).reshape(-1, 3) * 0.002      # two skins, 4 mm apart
     U = 0.0004 + u * 0.9992; mb.next(); mb.add(V + N, F, np.stack([U, v], 1), BAN)                                    # front, faces +z
     mb.next(); mb.add(V - N, [f[::-1] for f in F], np.stack([1 - U, v], 1), BAN)                                          # back prints the right way round too
@@ -414,7 +414,7 @@ def flag(mb, R, base, top, k, yaw, size=(1.0, 0.56)):
         for i in range(nx):
             f = i / (nx - 1); hh = size[1] * (1 - 0.72 * f); q = (j / (ny - 1) - 0.5) * hh; a = 0.115 * f ** 0.8; wv = a * math.sin(ph + f * 7.2 - q * 2.0) + 0.3 * a * math.sin(ph * 2 + f * 13 + q * 5)
             V.append(np.array([base[0], y1 - 0.03 - size[1] / 2 + q - 0.10 * f * f - 0.03 * f * math.sin(ph + f * 5), base[2]]) + d * (size[0] * f * 0.97) + s * wv); U.append((u0 + (u1 - u0) * f, v0 + (v1 - v0) * (0.5 + (j / (ny - 1) - 0.5) * (1 - 0.72 * f))))
-    F = [[j * nx + i, j * nx + i + 1, (j + 1) * nx + i + 1, (j + 1) * nx + i] for j in range(ny - 1) for i in range(nx - 1)]; s = s * 0.0015; mb.next(); mb.add(np.array(V) + s, F, np.array(U), BAN); mb.next(); mb.add(np.array(V) - s, [f[::-1] for f in F], np.array(U), BAN)
+    F = cut([[j * nx + i, j * nx + i + 1, (j + 1) * nx + i + 1, (j + 1) * nx + i] for j in range(ny - 1) for i in range(nx - 1)]); s = s * 0.0015; mb.next(); mb.add(np.array(V) + s, F, np.array(U), BAN); mb.next(); mb.add(np.array(V) - s, [f[::-1] for f in F], np.array(U), BAN)
 
 
 def pad(mb, R, x):

@@ -109,16 +109,16 @@ def build():
     r2 = np.random.default_rng(3)
     s1u, s1v, s2u, s2v = [r2.uniform(0, 1, K)[bed] for _ in range(4)]
     w = lambda a, b, amp, sd: (amp * band(N, a, b, 1.1, sd), amp * band(N, a, b, 1.1, sd + 1))
-    A, ia = scallop((7, 8), 21, 0.75, 0.30, warp((u, v), *w(5, 60, 0.010, 61)))
-    q = w(9, 90, 0.0055, 63); B, ib = scallop((15, 23), 22, 0.85, 0.34, (np.float32((u + s1u + q[0]) % 1), np.float32((v + s1v * 0.35 + q[1]) % 1)))
-    q = w(18, 150, 0.0024, 65); C, ic = scallop((43, 60), 23, 0.90, 0.36, (np.float32((u + s2u + q[0]) % 1), np.float32((v + s2v + q[1]) % 1)))
-    D, _ = scallop((118, 160), 24, 0.90, 0.36, warp((u, v), *w(60, 300, 0.0010, 67)))
+    A, ia = scallop((6, 8), 21, 1.05, 0.17, warp((u, v), *w(5, 60, 0.0045, 61)))
+    q = w(9, 90, 0.0022, 63); B, ib = scallop((12, 19), 22, 1.15, 0.17, (np.float32((u + s1u + q[0]) % 1), np.float32((v + s1v * 0.35 + q[1]) % 1)))
+    q = w(18, 150, 0.0009, 65); C, ic = scallop((34, 52), 23, 1.20, 0.20, (np.float32((u + s2u + q[0]) % 1), np.float32((v + s2v + q[1]) % 1)))
+    D, _ = scallop((104, 150), 24, 1.10, 0.25, warp((u, v), *w(60, 300, 0.0004, 67)))
     E, _ = scallop((34, 150), 25, 0.80, 0.36, warp((u, v), *w(30, 200, 0.0014, 69)))                      # flakes, for the shale
     fresh = smooth(-0.9, 0.8, band(N, 2.5, 10, 1.2, 13) + 0.35 * np.random.default_rng(6).normal(0, 1, ib.max() + 1)[ib])  # broken lately, crisp
     crisp = 0.45 + 0.55 * fresh
-    h = 0.170 * A
-    h += mas * (0.125 * B * crisp + 0.040 * C * (0.3 + 0.7 * fresh)) + fla * (0.075 * B * crisp + 0.040 * C * crisp) + sha * (0.030 * B + 0.030 * E)
-    h += 0.0115 * D * (0.35 + 0.65 * fresh)
+    h = 0.215 * A
+    h += mas * (0.165 * B * crisp + 0.056 * C * (0.25 + 0.75 * fresh)) + fla * (0.085 * B * crisp + 0.050 * C * crisp) + sha * (0.030 * B + 0.030 * E)
+    h += 0.0120 * D * (0.25 + 0.75 * fresh)
     # ---- beds: how far each stands out changes along the face
     along = band(N, 1.5, 6, 1.3, 70)
     pro = np.where(kind == SHALE, rng.uniform(-0.070, -0.030, K), np.where(kind == FLAGGY, rng.normal(0, 0.022, K), rng.normal(0.012, 0.020, K)))
@@ -167,8 +167,8 @@ def build():
         d = np.sqrt(dx * dx + dy * dy) * jag[I]
         hol[I] = np.maximum(hol[I], np.clip(1 - d ** 2.2, 0, 1) * r[k] * rng.uniform(0.35, 0.8))
     h -= hol
-    pit = np.clip(band(N, 90, 340, 0.3, 17) - 1.3, 0, 1.6); h -= 0.0040 * pit * (0.35 + old)
-    h += 0.0012 * band(N, 60, 300, 0.7, 18) + 0.0006 * band(N, 250, 900, 0.1, 19)
+    pit = np.clip(band(N, 90, 340, 0.3, 17) - 1.3, 0, 1.6); h -= 0.0028 * pit * (0.2 + old)
+    h += 0.0008 * band(N, 60, 300, 0.7, 18) + 0.0004 * band(N, 250, 900, 0.1, 19)
     f1, f2, _ = worley(N, (11, 8), 31, 1.0, warp((u, v), 0.016 * band(N, 4, 60, 1.2, 32), 0.016 * band(N, 4, 60, 1.2, 33)))
     hair = smooth(0.026, 0.004, f2 - f1) * smooth(0.0, 0.9, band(N, 3, 12, 1.0, 34)); h -= 0.0070 * hair
     h = highpass_gain(h, 2.6, T, 0.10).astype(np.float32)
@@ -177,9 +177,9 @@ def build():
 
     # ---------------------------------------------------------------- colour
     r4 = np.random.default_rng(8)
-    tone = {MASSIVE: [(182, 152, 113), (174, 144, 106), (187, 160, 123)], FLAGGY: [(172, 140, 101), (164, 141, 112), (180, 144, 102), (176, 154, 122)], SHALE: [(138, 122, 101), (148, 121, 90), (126, 109, 88)]}
+    tone = {MASSIVE: [(182, 152, 113), (174, 144, 106), (187, 160, 123)], FLAGGY: [(174, 142, 101), (170, 147, 111), (182, 147, 104), (180, 156, 119)], SHALE: [(138, 122, 101), (148, 121, 90), (126, 109, 88)]}
     tc = np.stack([rgb8(*tone[int(q)][int(r4.integers(0, len(tone[int(q)])))]) for q in kind]).astype(np.float32); c = tc[bed]
-    facet = r4.normal(0, 1, ib.max() + 1)[ib] * 0.6 + r4.normal(0, 1, ic.max() + 1)[ic] * 0.5 + r4.normal(0, 1, ia.max() + 1)[ia] * 0.4
+    facet = r4.normal(0, 1, ib.max() + 1)[ib] * 0.9 + r4.normal(0, 1, ic.max() + 1)[ic] * 0.7 + r4.normal(0, 1, ia.max() + 1)[ia] * 0.4
     # old faces carry a brown-grey skin, fresh ones show the pale grain
     skin = np.clip(0.55 * old + 0.16 * facet + 0.10 * band(N, 12, 80, 1.0, 40), 0, 1)
     c = mix(c * 1.10, c * (rgb8(148, 121, 90) / rgb8(180, 150, 112))[None, None], (0.85 * skin)[..., None])

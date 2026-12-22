@@ -4,11 +4,12 @@
  *  race clock" of the last seconds marks an undelayed state; playback runs `delay` ms behind that.  The delay follows
  *  what the connection needs, 90 to 220 ms, by running the picture a few percent slower or faster, never by jumping.
  *  Between states: cubic Hermite on position and velocity.  Past the newest state: on along the velocity, turning as
- *  before, for 250 ms, then ease to a stop.  When late data shows that a guess was wrong, the difference melts away.
+ *  before, for 250 ms, then ease to a stop.  When late data shows that a guess was wrong, the difference melts away
+ *  without a jolt.
  *
- *  Measured at 25 m/s through bends of 70 m: 0.4 cm off the ridden line, never more than 1 cm, also with 200 ms of
- *  travel, 40 ms of jitter and every tenth update lost.  Drawn where the rider must be by now (`zero` below): 1 cm off
- *  its true place at 60 ms of travel and 15 ms of jitter, 2 cm at 100 and 30.  tests/net/riders.test.ts repeats this. */
+ *  Measured at 25 m/s through bends of 70 m: 1 mm off the ridden line, never more than 3 mm, also with 200 ms of
+ *  travel, 40 ms of jitter and every tenth update lost.  Drawn where the rider must be by now (`zero` below): 2 cm off
+ *  its true place at 60 ms of travel and 15 ms of jitter, 3 cm at 100 and 30.  tests/net/riders.test.ts repeats this. */
 import { createFloor, approach } from './clock.ts';
 import { wrapAngle } from './protocol.ts';
 import type { RiderNetState } from './types.ts';
@@ -109,9 +110,11 @@ export function createPlayback(): Playback {
       if (last && head.t <= last.t) return;
       floor.add(now, now - head.t);
       if (last) adapt(now, now - floor.get(now) - last.t);
-      if (before && before.t < head.t - 2 && before.t > head.t - RESTART && (!last || before.t > last.t + 2)) states.push(before);
-      if (last && leapt(states[states.length - 1], head)) drawn = false;  // put back on the road: a cut, not a glide
-      states.push(head);
+      const missed = before && before.t < head.t - 2 && before.t > head.t - RESTART && (!last || before.t > last.t + 2);
+      for (const s of missed ? [before, head] : [head]) {
+        if (last && leapt(last, s)) drawn = false;       // put back on the road: a cut, not a glide
+        states.push(last = s);
+      }
       if (states.length > KEEP) states.splice(0, states.length - KEEP);
       arrived = now;
     },

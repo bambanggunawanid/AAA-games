@@ -348,7 +348,7 @@ class View:
 
 
 # quality levels: l1 / l2 grid spacing along and across, ang = max normal change per cell, lloop / aloop outline sampling
-LOD0 = NS(lod=0, l1=0.30, l2=0.18, ang=20, terr=2.0, lloop=0.17, aloop=15, tol=0.004, roll=0.0028, skirt=0.010, trim=1.0)
+LOD0 = NS(lod=0, l1=0.34, l2=0.20, ang=20, terr=2.3, lloop=0.18, aloop=15, tol=0.004, roll=0.0028, skirt=0.010, trim=1.0)
 LOD1 = NS(lod=1, l1=0.55, l2=0.30, ang=30, terr=5.0, lloop=0.45, aloop=30, tol=0.012, roll=0.0, skirt=0.0, trim=0.5)
 LOD2 = NS(lod=2, l1=1.3, l2=0.6, ang=60, terr=30.0, lloop=1.0, aloop=60, tol=0.04, roll=0.0, skirt=0.0, trim=0.25)
 
@@ -547,7 +547,7 @@ def panel(F, view, keep, cut=(), guides=(), zones=(), q=LOD0, fit=True, off=0.0,
     P = lift(q2)
     miss = np.isnan(P[:, 0])
     if miss.any():
-        log(f"panel: {miss.sum()} of {len(P)} vertices miss the surface {dbg or ''}")
+        log(f"panel {dbg or str()}: {miss.sum()} of {len(P)} vertices miss, around {np.round(q2[miss].mean(0) @ np.stack([view.e1, view.e2]), 2).tolist()}, worst {np.nanmax([np.linalg.norm(q2[~miss] - q2[i], axis=1).min() for i in np.where(miss)[0]]):.3f} m")
         for i in np.where(miss)[0]:
             j = np.where(~miss)[0][np.argmin(((q2[~miss] - q2[i]) ** 2).sum(1))]
             P[i] = P[j] + (q2[i, 0] - q2[j, 0]) * view.e1 + (q2[i, 1] - q2[j, 1]) * view.e2
@@ -901,7 +901,3 @@ def zebra_world(k=14.0):
     L = nt.links.new; L(tc.outputs["Generated"], sep.inputs[0]); L(sep.outputs["Z"], at.inputs[0]); L(sep.outputs["X"], at.inputs[1])
     L(at.outputs[0], mu.inputs[0]); L(mu.outputs[0], si.inputs[0]); L(si.outputs[0], gt.inputs[0]); L(gt.outputs[0], bg.inputs[0]); L(bg.outputs[0], o.inputs[0])
 
-
-def studio_world():
-    """Sky dome with a horizon, soft boxes and a dark floor: shows how a glossy body reads."""
-    s = bpy.context.scene; w = s.world or bpy.data.worlds.new("World"); s.world = w; w.use_nodes = True

@@ -107,7 +107,7 @@ export function kernels(sr: number, cars: number, riders: number): Kernels {
 
   /** Tape-style slow motion: the inner voice renders its own time, the output reads it at `rate` (p[0]). */
   const varispeed = (inner: Voice, channels: number): Voice => {
-    const N = 128, buf = Array.from({ length: channels }, () => new Float32Array(N + 4)), view = buf.map(b => b.subarray(4));
+    const N = 128, buf = Array.from({ length: channels }, () => new Float32Array(N + 4)), view = buf.map(b => b.subarray(4)), fresh = buf.map(() => new Float32Array(N));
     let pos = 0, on = false;
     const next = (p: ArrayLike<number>) => { for (const b of buf) { b[0] = b[N]; b[1] = b[N + 1]; b[2] = b[N + 2]; b[3] = b[N + 3]; } inner(view, N, p); };
     return (out, n, p) => {
@@ -118,8 +118,6 @@ export function kernels(sr: number, cars: number, riders: number): Kernels {
         return;
       }
       if (!on) { on = true; pos = N + 2; }
-      // Back at full speed: ease the read position onto a whole sample, then run direct again.
-      const f0 = pos - floor(pos), step = rate > 0.9995 ? 1 + (f0 ? (1 - f0) / n : 0) : rate;
       for (let i = 0; i < n; i++) {
         if (pos >= N) { pos -= N; next(p); }
         const k = pos | 0, f = pos - k;
@@ -127,9 +125,16 @@ export function kernels(sr: number, cars: number, riders: number): Kernels {
           const b = buf[c], a0 = b[k], a1 = b[k + 1], a2 = b[k + 2], a3 = b[k + 3];
           out[c][i] = a1 + 0.5 * f * (a2 - a0 + f * (2 * a0 - 5 * a1 + 4 * a2 - a3 + f * (3 * (a1 - a2) + a3 - a0)));
         }
-        pos += step;
+        pos += rate;
       }
-      if (rate > 0.9995) pos = Math.round(pos * 1e6) / 1e6;
+      if (rate > 0.9995) {                                                                                   // full speed again: fade over to the direct way within this block
+        on = false; inner(fresh, n, p);
+        for (let c = 0; c < channels; c++) {
+          const o = out[c], q = fresh[c];
+          for (let i = 0; i < n; i++) o[i] += (q[i] - o[i]) * (i + 1) / n;
+          for (let i = 0; i < 4; i++) buf[c][N + i] = q[n - 4 + i];
+        }
+      }
     };
   };
 
@@ -187,7 +192,7 @@ export function kernels(sr: number, cars: number, riders: number): Kernels {
       knock(wait, amp, skew, len); knock(wait + WHEELBASE / v * sr, amp * rear, skew, len);
     };
 
-    const spread = [1, 1.33, 1.17, 1.62], load = [0, 0];
+    const spread = [1, 1.33, 1.17, 1.62];
     let chirp = 0, was = 0, gh = 0, gs = 0, hop = 0, hopLen = 1, hopDeep = 0;
     let gg = 0, puck = 0, flapNext = 0, flapSide = 0, idle = 0;
     const nail = new Modes([1840, 2620, 3350, 5100, 6900], [9, 8, 10, 8, 7], [1, .8, .8, .6, .35]);
@@ -306,7 +311,7 @@ export function kernels(sr: number, cars: number, riders: number): Kernels {
           o[i] = x * ld;
         }
         S.next[0] = n0; S.next[1] = n1; S.phase[0] = p0; S.phase[1] = p1; S.slow = slow; S.far = far; S.dull = dull; S.load = load1; S.h[0] = h0; S.h[1] = h1;
-        load[e] = hp; if (e) { hop = hp; hopLen = hl; hopDeep = hd; gh = a; gs = b; }
+        if (e) { hop = hp; hopLen = hl; hopDeep = hd; gh = a; gs = b; }
       }
 
       /* the glove's puck */

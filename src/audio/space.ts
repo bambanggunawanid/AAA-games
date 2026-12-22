@@ -65,7 +65,7 @@ export function allocator(voices: number, reach: number, rest = 0.2) {
     }
     for (let v = 0; v < voices; v++) {
       slot[v] = -1;
-      if (ids[v] !== null) for (let k = 0; k < count; k++) if (list[near[k]].id === ids[v]) { slot[v] = near[k]; near[k] = -1; break; }
+      if (ids[v] !== null) for (let k = 0; k < count; k++) if (near[k] >= 0 && list[near[k]].id === ids[v]) { slot[v] = near[k]; near[k] = -1; break; }
       if (slot[v] < 0) { if (ids[v] !== null) { ids[v] = null; idle[v] = 0; } idle[v] += dt; }
     }
     for (let k = 0; k < count; k++) {

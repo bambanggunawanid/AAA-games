@@ -102,7 +102,7 @@ def headlamp(car, M, outline, name, depth=.07, rim=.009, rimh=.007, bulge=.010, 
     if q.lod == 0:
         car.add(rim_ring(o, rim, rimh).xf(M), "trim", "chrome", sw("chrome"), mirror)
         car.add(bowl(o, depth, .5, rings).xf(M), "trim", "reflector", "refl_" + name, mirror)
-        b = ellipsoid((0, 0, 0), (.013, .013, .020), 8, 5); b = b.move((*o.mean(0), -depth * .62)).xf(M); car.add(b, "trim", "bulb", sw("bulb"), mirror)
+        b = ellipsoid((0, 0, 0), (.013, .013, .020), 6, 4); b = b.move((*o.mean(0), -depth * .62)).xf(M); car.add(b, "trim", "bulb", sw("bulb"), mirror)
     else:
         car.add(bowl(o, depth * .5, .7, 1).xf(M), "trim", "reflector", "refl_" + name, mirror)
     car.add(lens(o, bulge, 2 if q.lod == 0 else 1).xf(M), "glass", "lens_clear", "lens_" + name, mirror, dens=1.6)
@@ -182,7 +182,7 @@ def tyre(R=.343, W=.216, rim=.190, tread=.150, seg=40, bulge=1.0):
     """Tyre section with a soft shoulder and a bulging side wall, outer face +x.  Returns (inner+tread, outer wall)."""
     h = R - rim; w = W / 2; t = tread / 2; b = w - .026
     inner = [(-b, rim + .002), (-w * bulge, rim + h * .46), (-w * .93, rim + h * .76), (-t * 1.10, R - .0145), (-t * .93, R - .0045)]
-    tr = [(-t * .93, R - .0045), (-t * .45, R - .001), (t * .45, R - .001), (t * .93, R - .0045)]
+    tr = [(-t * .93, R - .0045), (0, R - .0005), (t * .93, R - .0045)]
     out = [(t * .93, R - .0045), (t * 1.12, R - .0150), (w * .93, rim + h * .76), (w * bulge, rim + h * .50), (w * .985, rim + h * .24), (b + .006, rim + .010), (b, rim + .001)]
     return lathe(inner, max(seg // 2, 12), angle=80), lathe(tr, seg, angle=80, us=R), lathe(out, seg, angle=80, us=R)
 
@@ -206,9 +206,6 @@ def seat(car, x, y, w=.52, z=.36, back=.66, tilt=14, head=True, name="seat", dep
     A(rbox((w, depth, .16), .045, faces="xXYyZ", seg=sg).xf(place((x, y, z + .08), rx=4)))
     M = place((x, y + depth * .42, z + .12), rx=-tilt)
     A(rbox((w, .13, back), .05, seg=sg, faces="xXyYZ").move((0, 0, back / 2)).xf(M))
-    if q.lod == 0:
-        for sx in (-1, 1):
-            A(rbox((.075, .10, back * .78), .035, faces="xXyZ").move((sx * (w / 2 - .045), -.055, back * .42)).xf(M))
     if head:
         A(rbox((min(w * .52, .27), .085, .17), .035, seg=sg, faces="xXyYZz").move((0, -.01, back + .115)).xf(M))
         if q.lod == 0:

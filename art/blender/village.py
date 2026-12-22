@@ -314,7 +314,7 @@ def box(mb, c, size, regs, **kw):
 
 def sheet(mb, P, uv, mat=KIT, both=True, gap=0.003):
     """Grid of points (rows, columns, 3) as thin cloth or tin: a skin, and one for the other side."""
-    P = np.asarray(P, float); ny, nx, _ = P.shape; F = [[j * nx + i, j * nx + i + 1, (j + 1) * nx + i + 1, (j + 1) * nx + i] for j in range(ny - 1) for i in range(nx - 1)]; uv = np.asarray(uv, float).reshape(-1, 2)
+    P = np.asarray(P, float); ny, nx, _ = P.shape; F = cut([[j * nx + i, j * nx + i + 1, (j + 1) * nx + i + 1, (j + 1) * nx + i] for j in range(ny - 1) for i in range(nx - 1)]); uv = np.asarray(uv, float).reshape(-1, 2)
     N = np.cross(np.gradient(P, axis=1), np.gradient(P, axis=0)); N = N / (np.linalg.norm(N, axis=-1, keepdims=True) + 1e-9) * gap / 2; mb.next(); mb.add((P + N).reshape(-1, 3), F, uv, mat)
     if both:
         mb.next(); mb.add((P - N).reshape(-1, 3), [f[::-1] for f in F], uv, mat)

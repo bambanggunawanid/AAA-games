@@ -77,15 +77,21 @@ describe('obstacles', () => {
   });
   it('keeps what is solid and near, sized by model and scale', () => {
     const o = collectObstacles(put([{ type: 0, s: 100, d: 9, scale: 1.5 }, { type: 1, s: 110, d: 6 }, { type: 2, s: 120, d: -7, scale: 2 }, { type: 0, s: 130, d: 60 }, { type: 4, s: 140, d: 6 }]), types, track);
-    expect(o.map(p => p.kind)).toEqual(['tree', 'rock', 'pole']); expect(o[0].r).toBeCloseTo(0.51, 2); expect(o[1].r).toBeCloseTo(0.9, 2); expect(o[2].r).toBeLessThan(0.2);
+    expect(o.map(p => p.kind)).toEqual(['tree', 'rock', 'pole']); expect(o[0].r).toBeCloseTo(0.675, 2); expect(o[1].r).toBeCloseTo(0.9, 2); expect(o[2].r).toBeLessThan(0.2);
   });
   it('covers a cliff with several circles and never reaches over the asphalt', () => {
     const o = collectObstacles(put([{ type: 3, s: 200, d: 8, yaw: Math.PI / 2 }, { type: 3, s: 300, d: 5, yaw: Math.PI / 2 }, { type: 5, s: 400, d: 0 }]), types, track);
-    expect(o.filter(p => p.kind === 'cliff').length).toBe(8); expect(o.filter(p => p.kind === 'pole').length).toBe(2);
+    expect(o.filter(p => p.kind === 'cliff').length).toBe(8); expect(o.filter(p => p.kind === 'pole').length).toBe(12);
     for (const p of o) { const q = track.project(p.x, p.z, 200); expect(Math.abs(q.d) - p.r).toBeGreaterThan(3.9); }
   });
-  it('measures where the guard rails stand', () => {
-    const names = [...types, 'guardrail'], list = collectObstacles(put([0, 1, 2, 3].map(i => ({ type: 6, s: 500 + 4 * i, d: 5.3 }))), names, track); expect(list.length).toBe(0); expect(list.rail).toBeCloseTo(1.3, 1); expect(collectObstacles(put([]), names, track).rail).toBeUndefined();
+  it('leaves the road clear between the legs of the arch, and closes both sides', () => {
+    const h = createHazards(collectObstacles(put([{ type: 5, s: 400, d: 0 }]), types, track)), p = track.at(400), at = (d: number) => h.hit(p.x - p.tz * d, p.y, p.z + p.tx * d, 0.3);
+    for (let d = -5; d <= 5; d += 0.25) expect(at(d)).toBeNull(); for (const d of [-7, -6.3, -5.6, 5.6, 6.3, 7]) expect(at(d)?.kind).toBe('pole');
+  });
+  it('knows parked cars along their whole length, names what was hit, and lets riders roll over small stones', () => {
+    const names = ['wagon', 'haybale', 'rock_c'], list = collectObstacles(put([{ type: 0, s: 200, d: 11 }, { type: 1, s: 300, d: 7.6, yaw: Math.PI / 2 }, { type: 2, s: 320, d: 6, scale: 0.3 }, { type: 2, s: 330, d: 6, scale: 0.6 }]), names, track), h = createHazards(list);
+    expect(list.filter(o => o.kind === 'rock').length).toBe(1); expect(list.find(o => Math.abs(track.project(o.x, o.z, 300).s - 300) < 1)?.what).toBe('the hay bales');
+    for (let s = 197.8; s < 202.3; s += 0.3) { const p = track.at(s); expect(h.hit(p.x - p.tz * 10, p.y, p.z + p.tx * 10, 0.3)?.what).toBe('a parked car'); }
   });
   it('answers which one a body touches', () => {
     const h = createHazards(collectObstacles(put([{ type: 0, s: 100, d: 9 }, { type: 4, s: 140, d: 6 }]), types, track)), p = track.at(140);

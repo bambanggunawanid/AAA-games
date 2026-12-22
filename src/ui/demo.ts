@@ -1,5 +1,6 @@
 /** Every screen of the interface over a still picture, with made-up data. Serve the repo with vite and open /src/ui/demo.html
- *  ?screen=ride&pic=sea|oaks|hills  &touch  &still (nothing moves)  &riders=12  &guest  &solo  &crash  &paused  &note */
+ *  ?screen=ride&pic=sea|oaks|hills  &touch  &still (nothing moves)  &riders=12  &guest  &solo  &crash  &paused  &note
+ *  Keys during the ride: 1 message, 2 crash, 3 news, C recording, Esc pause. */
 import type { PlayerView } from '../net/types.ts';
 import { paint, type Picture } from './demo-picture.ts';
 import { createUi } from './index.ts';
@@ -44,7 +45,7 @@ const m: UiModel = {
   hud: {
     visible: true, speed: 21.9, clockMs: 72340, score: 4260, place: 2, of: Math.max(6, count), road, roadHeat: heat, progress: .4,
     others: NAMES.slice(0, Math.max(6, count)).map((name, i) => ({ id: String(i), name, progress: .44 - i * .037, color: color(i), self: i === 1 })),
-    section: 'Gull bends', slide: 0, tuck: 0, draft: has('draft') ? 1 : 0, hint: has('hint') ? 'Hold space before the bend to slide off speed' : '', recording: has('rec'),
+    section: 'Gull bends', slide: 0, tuck: 0, draft: has('draft') ? 1 : 0, hint: has('hint') ? q.get('hint') || 'Hold space before the bend to slide off speed' : '', recording: has('rec'),
     tags: has('notags') ? [] : [{ id: '0', name: 'Mira', x: 0, y: 0, dist: 14, color: color(0) }, { id: '2', name: 'Sun-bleached Sam', x: 0, y: 0, dist: 46, color: color(2) }],
   },
   lobby: solo ? null : {
@@ -66,11 +67,11 @@ const ui = createUi(document.querySelector<HTMLElement>('#ui')!, {
   raceSettings(s) { note(`race ${JSON.stringify(s)}`); Object.assign(m.lobby!.settings, s); },
   again() { note('again'); go('ride'); start(); }, quit() { note('quit'); go('title'); }, resume() { note('resume'); m.paused = false; }, restart() { note('restart'); m.paused = false; start(); },
   profile(name, look) { note(`profile ${name} ${JSON.stringify(look)}`); m.name = name; m.look = look; }, settings(s) { note(`settings ${JSON.stringify(s)}`); m.settings = { ...m.settings, ...s }; },
-  emote() {}, clip() { note('clip'); }, mute() { note('mute'); ui.toast('Sound off'); }, fullscreen() { note('fullscreen'); if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen(); },
+  emote(id) { note(`emote ${id}`); }, clip() { note('clip'); }, mute() { note('mute'); ui.toast('Sound off'); }, fullscreen() { note('fullscreen'); if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen(); },
   move() { note('move'); }, confirm() { note('confirm'); }, back() { note('back'); }, touch(c) { note(`touch ${JSON.stringify(c)}`); },
 });
 
-let began = performance.now() - m.hud.clockMs, s = 1310, before = performance.now();
+let began = performance.now() - m.hud.clockMs, s = 1310, before = performance.now(), scored = 0;
 function start(): void { began = performance.now() + 3000; [3, 2, 1, 0].forEach((n, i) => setTimeout(() => ui.count(n), i * 1000)); }
 addEventListener('keydown', e => {
   if (m.screen !== 'ride') return;
@@ -82,7 +83,7 @@ const still = has('still');
 function frame(now: number): void {
   const u = m.hud, dt = Math.min(.1, (now - before) / 1000);
   before = now;
-  if (!still) { u.speed = 19 + 7 * Math.sin(now / 4100); u.clockMs = now - began; s += u.speed * dt; u.score += now % 90 < 17 ? 10 : 0; for (const o of u.others) o.progress = (o.progress + dt * .004) % 1; }
+  if (!still) { u.speed = 19 + 7 * Math.sin(now / 4100); u.clockMs = now - began; s += u.speed * dt; if (now > scored) { scored = now + 4000; u.score += 150; } for (const o of u.others) o.progress = (o.progress + dt * .004) % 1; }
   lookAhead(s, u.speed);
   const w = innerWidth, h = innerHeight, sway = still ? 0 : Math.sin(now / 900) * 14;
   if (u.tags[0]) { u.tags[0].x = w * .47 + sway; u.tags[0].y = h * .47; u.tags[1].x = w * .57 - sway; u.tags[1].y = h * .43; }

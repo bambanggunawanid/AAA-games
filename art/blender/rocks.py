@@ -854,7 +854,7 @@ def sheets(F, n, step, rng, tag, jit=0.03):
 
 def make_cliff(seed, beds, joint=1.9, turn=14, master=((-1.6, 0.05), (1.5, 0.04)), shear=(), batter=78, relief=0.30, panel=0.28, hard=1.0, tilt=(15, 5),
                crush=0.18, weather=0.35, top=5.0, shape=None, hackle=0.013, pit=0.0, jitter=1.0, plate=0.012, debris=34, spall=0.35, depth=0.60,
-               socket=0.10, open_=0.22, rough=0.35, ledge=0.016):
+               socket=0.10, open_=0.22, rough=0.35, ledge=0.016, fallen=4, stones=260, columns=0.0):
     """beds: list of (thickness, kind) with kind 'hard' | 'soft', repeated from the bottom up.
     joint: joint spacing as a multiple of bed thickness;  depth: the same for the joints that run along the face;
     master: (x, half gap) of joints through every bed;  shear: (x at z=2.5, lean in degrees, half gap) of oblique ones;
@@ -876,17 +876,17 @@ def make_cliff(seed, beds, joint=1.9, turn=14, master=((-1.6, 0.05), (1.5, 0.04)
 
     lo = (-4.75, -2.3, -0.62); hi = (4.75, 1.55, 6.3)
     vol = box_poly(lo, hi); w0, w1 = extent(vol, B)
-    slabs = []; w = w0 - rng.uniform(0, beds[0][0]); k = 0; rest = vol                              # bedding
+    slabs = []; w = w0 - rng.uniform(0, beds[0][0]); k = 0; rest = vol; planes = []                 # bedding
     while rest is not None and w < w1:
         t, kind = beds[k % len(beds)]; t *= rng.uniform(0.88, 1.14); w += t
-        n = unit(B + rng.normal(0, 0.010, 3)); A, rest = split(rest, n, w * (n @ B), "bed")
+        n = unit(B + rng.normal(0, 0.010, 3)); A, rest = split(rest, n, w * (n @ B), "bed"); planes.append((n, w * (n @ B), k))
         if A is not None:
             slabs.append((A, kind, k, t))
         k += 1
     cuts = [(unit(x + np.array([0, rng.normal(0, 0.05), rng.normal(0, 0.05)])), mx, 0.0, mg) for mx, mg in master]
     for sx, lean, mg in shear:
         l = math.radians(lean); cuts.append((unit((math.cos(l), rng.uniform(-0.2, 0.2), math.sin(l))), sx, 2.5, mg))
-    blocks = []; info = []; panel_off = {}
+    blocks = []; info = []; panel_off = {}; panel_up = rng.uniform(-1, 1, 64)
     for F, kind, k, t in slabs:
         pieces = [(F, 0)]
         for mi, (n, mx, mz, mg) in enumerate(cuts):                                                  # joints that cut every bed
@@ -900,7 +900,7 @@ def make_cliff(seed, beds, joint=1.9, turn=14, master=((-1.6, 0.05), (1.5, 0.04)
                 panel_off[pid] = rng.uniform(-1, 1) * panel
             off = panel_off[pid] + rng.normal(0, 0.30) * panel
             if kind == "soft":
-                for q in sheets(P, unit(x), 0.7, rng, "J1"):
+                for q in sheets(P, unit(x), 0.55, rng, "J1"):
                     c = centre(q); rec = float(face(c[0], c[2])[0]) + off + rng.uniform(0.10, 0.26)
                     n = unit((0.0, -1.0, 1 / math.tan(math.radians(batter)))); q = clip(q, n, n @ (c[0], rec, c[2]), "J2")
                     if q is not None:
@@ -928,8 +928,10 @@ def make_cliff(seed, beds, joint=1.9, turn=14, master=((-1.6, 0.05), (1.5, 0.04)
         kind, k, t, pid, off = info[i]; c = cs[i]; e = extent(F, (0, 1, 0)); dy = min(e[1] - e[0], 0.8)
         s = c[1] - fy[i] - off - (0.03 if kind == "soft" else 0.0) + rng.normal(0, 0.07 * jitter) * dy
         endx = 4.05 + 0.7 * pn1(seed + 6, k * 0.7 + ph[0], math.copysign(3.3, c[0]), c[1] * 0.8) - (0.5 if kind == "soft" else 0)
-        crest = top + 0.75 * pn1(seed + 5, c[0] / 1.6 + ph[1], ph[2]) + 0.10 * (c[1] - 0.3)
+        crest = top + 0.75 * pn1(seed + 5, c[0] / 1.6 + ph[1], ph[2]) + 0.10 * (c[1] - 0.3) + columns * panel_up[pid % 64]
         if s < 0 or abs(c[0]) > endx or c[2] > crest or c[1] > 1.3 + 0.45 * c[2]:
+            continue
+        if abs(c[0]) > 3.1 and rng.random() < 0.42 * min(1.0, (abs(c[0]) - 3.1) / 0.8) and s < 1.0:
             continue
         keep.append(i)
     blocks = [blocks[i] for i in keep]; info = [info[i] for i in keep]
@@ -943,10 +945,30 @@ def make_cliff(seed, beds, joint=1.9, turn=14, master=((-1.6, 0.05), (1.5, 0.04)
             n = unit((rng.normal(0, 0.20), -1, rng.normal(0.08, 0.16))); q = np.array([c[0], lim, c[2]])
             blocks[i] = clip(F, n, n @ q, "brk") or F
     for i, F in enumerate(blocks):                                                                   # nothing pointed on the crest
-        c = centre(F); lim = top + 0.28 + 0.75 * pn1(seed + 5, c[0] / 1.6 + ph[1], ph[2]) + 0.10 * (c[1] - 0.3); e = extent(F, (0, 0, 1))
+        c = centre(F); lim = top + 0.28 + 0.75 * pn1(seed + 5, c[0] / 1.6 + ph[1], ph[2]) + 0.10 * (c[1] - 0.3) + columns * panel_up[info[i][3] % 64]; e = extent(F, (0, 0, 1))
         if e[1] > lim:
             n = unit((rng.normal(0.20, 0.14), rng.normal(-0.05, 0.16), 1)); g = clip(F, n, n @ (c[0], c[1], max(lim - rng.uniform(0, 0.15), e[0] + 0.3 * (e[1] - e[0]))), "brk")
             blocks[i] = g or F
+    hard_ = [(np.asarray([[*f[0], f[1]] for f in F]), pts_of(F).min(0), pts_of(F).max(0)) for F, q in zip(blocks, info) if q[0] == "hard"]
+
+    def front_at(px, pz):
+        """y where a level line of sight into the cut meets hard rock."""
+        y_ = np.arange(-2.2, 1.6, 0.03); q = np.stack([np.full_like(y_, px), y_, np.full_like(y_, pz)], 1); m = 1.5
+        for pl, a_, b_ in hard_:
+            if a_[0] <= px <= b_[0] and a_[2] <= pz <= b_[2] and a_[1] < m:
+                w_ = ((q @ pl[:, :3].T - pl[:, 3]) < 0).all(1)
+                if w_.any():
+                    m = min(m, y_[w_].min())
+        return m
+
+    for i, F in enumerate(blocks):                                                                   # shale weathers back behind the beds that hold it
+        if info[i][0] == "soft":
+            c = centre(F); e = extent(F, B); xs = extent(F, (1, 0, 0)); t = info[i][2]; ys = []
+            for X in np.linspace(xs[0] + 0.08, xs[1] - 0.08, 3):
+                zc = c[2] - (X - c[0]) * B[0] / B[2]; ys += [front_at(X, zc + t * 0.5 + 0.06), front_at(X, zc - t * 0.5 - 0.06)]
+            y_ = float(np.max(ys)) + rng.uniform(0.05, 0.16); n = unit((rng.normal(0, 0.12), -1.0, 1 / math.tan(math.radians(batter))))
+            blocks[i] = clip(F, n, n @ (c[0], y_, c[2]), "J2") if y_ < 1.4 else None
+    info = [q for F, q in zip(blocks, info) if F is not None]; blocks = [F for F in blocks if F is not None]
     ex = exposure(blocks); count = 0
     for i, F in enumerate(blocks):
         kind, k, t, pid, off = info[i]; c = centre(F); front = max(ex[i] or [0]) > 0.4
@@ -997,23 +1019,43 @@ def make_cliff(seed, beds, joint=1.9, turn=14, master=((-1.6, 0.05), (1.5, 0.04)
             if sz > 0.40 and kd < 2 and rng.random() < spall:          # a conchoidal scar on the open face
                 fr = min(P, key=lambda f: f[0][1]); q = np.asarray(fr[3]); e0 = q[rng.integers(len(q))]; s_ = e0 + (q.mean(0) - e0) * rng.uniform(-0.05, 0.45)
                 rad = rng.uniform(0.7, 2.0); dep = rng.uniform(0.015, 0.045); M.scoop(s_ + np.asarray(fr[0]) * (rad - dep), rad, 0.07, block=id_)
-    for X in np.arange(-4.0, 4.1, 0.8):                                                              # solid core: no holes through the wall
-        q = face(np.array([X - 0.4, X, X + 0.4] * 2), np.array([0.0] * 3 + [5.0] * 3)); y0 = q[:3].max() + 0.75; y1 = q[3:].max() + 0.75
-        n = unit((0, -5.0, y1 - y0)); C = box_poly((X - 0.41, -2.3, -0.62), (X + 0.41, 1.55, 4.6 - abs(X) * 0.1)); C = clip(C, n, n @ (X, y0, 0.0), "core")
-        if C is not None:
-            M.add(C, gap={"*": -0.004}, r=0.01, k1=0.0, k2=0.0, hack=0.02, plate=0.03, bed=99)
+    X = -3.75                                                                                        # solid core with the same beds: no holes through the wall
+    while X < 3.7:
+        X1 = min(X + rng.uniform(0.55, 1.55), 3.8); xm = 0.5 * (X + X1); q = face(np.array([X, xm, X1] * 2), np.array([0.0] * 3 + [5.0] * 3)); y0 = q[:3].max() + 0.74; y1 = q[3:].max() + 0.74
+        zt = top - 0.55 - 0.42 * max(0.0, abs(xm) - 2.0) ** 1.3 + 0.5 * pn1(seed + 5, xm / 1.6 + ph[1], ph[2])
+        n = unit((rng.normal(0, 0.05), -5.0, y1 - y0)); C = clip(box_poly((X - 0.01, -2.3, -0.62), (X1 + 0.01, 1.55, zt)), n, n @ (xm, y0, 0.0), "core")
+        for m, d, k in planes:
+            if C is None:
+                break
+            A, C = split(C, m, d, "bed")
+            if A is not None:
+                soft = beds[k % len(beds)][1] == "soft"
+                M.add(A, gap={"*": -0.004}, move=(np.eye(3), np.array([0, (0.10 if soft else 0.0) + rng.uniform(-0.09, 0.05), 0])), bed=k, typ=int(soft), soft=float(soft), r=0.014, R1=0.07, c1=0.27, k1=0.0 if soft else 0.4,
+                      R2=0.026, c2=0.09, k2=0.0 if soft else 0.5, hack=0.05 if soft else hackle, coarse=0.0 if soft else 0.05, plate=plate, ledge=ledge, grain=0.002)
+        X = X1
     for _ in range(debris):                                                                          # stones that came to rest at the foot
         px = rng.uniform(-3.9, 3.9); f = float(face(px, 0.0)[0]); s = float(np.clip(rng.lognormal(math.log(0.15), 0.6), 0.07, 0.6))
         at = (px, f - rng.uniform(-0.1, 0.45) * (0.5 + s), s * 0.12 - 0.04)
         M.add(replane(chunk((s, s * rng.uniform(0.6, 0.9), s * rng.uniform(0.4, 0.7)), rng, 8, at=at)), bed=int(rng.integers(0, 9)), typ=2, r=0.006, R1=0.05 * s / 0.3, c1=0.2, k1=0.5,
               hack=0.006, plate=0.004, grain=0.0018, fresh=0.5)
-    for _ in range(4):                                                                               # a few big ones fell and stayed
+    for _ in range(fallen):                                                                          # a few big ones fell and stayed
         px = rng.uniform(-3.4, 3.4); f = float(face(px, 0.0)[0]); s = rng.uniform(0.45, 0.95)
-        M.add(replane(chunk((s, s * rng.uniform(0.6, 0.9), s * rng.uniform(0.45, 0.8)), rng, 6, at=(px, f - rng.uniform(0.0, 0.35), s * 0.02))), bed=int(rng.integers(0, 9)), typ=2,
-              r=0.008, R1=0.07, c1=0.25, k1=0.5, hack=0.009, plate=0.010, ledge=0.008, fresh=0.6)
-    ledge_stones(M, (lo, hi), 260, rng)
+        boulder(M, (s, s * rng.uniform(0.6, 0.9), s * rng.uniform(0.45, 0.8)), (px, f - rng.uniform(0.0, 0.35), s * 0.02), rng, bed=int(rng.integers(0, 9)))
+    ledge_stones(M, (lo, hi), stones, rng)
     say(f"cliff: {len(M.F)} pieces in the field, {count} in the front")
     return M, axes, face
+
+
+def boulder(M, size, at, rng, cuts=7, breaks=1.4, wea=0.0, turn=True, **par):
+    """One free block: planes, stepped breaks, cracks.  Adds one to four pieces to the mass."""
+    s = np.asarray(size, float); F = replane(chunk(s, rng, cuts)); R = rot_axis(rng.normal(size=3), rng.uniform(0, 0.5 if turn else 0.12)); ax = [R[:, 0], R[:, 1], R[:, 2]]
+    parts = [P for P, _ in break_block(F, [1.0] * len(F), ax, rng, breaks)]; m = float(np.cbrt(s.prod())); sm = float(np.clip(m / 0.5, 0.3, 1.3)); o = []
+    for P in parts:
+        P = [(n, d + float(np.dot(n, at)), t, [tuple(np.asarray(q) + at) for q in v]) for n, d, t, v in P]
+        q = dict(typ=2, r=(0.006 + 0.05 * wea) * sm, R1=(0.075 + 0.07 * wea) * sm, c1=0.27 * sm, k1=0.5, R2=0.026 * sm, c2=0.085, k2=0.6, hack=0.012 * sm, coarse=0.035 * sm, plate=0.012 * sm,
+                 ledge=0.012 * sm, lam=0.003, grain=0.0019, crack=0.022 if rng.random() < 0.6 and m > 0.4 else 0.0, fresh=float(rng.random() < 0.5))
+        q.update(par); o.append(M.add(P, gap={"brk": -0.001}, move=(rot_axis(rng.normal(size=3), rng.normal(0, 0.01)), rng.normal(0, 0.004, 3) * sm), **q))
+    return o
 
 
 def ledge_stones(M, box, n, rng, med=0.055, sig=0.5, smax=0.22, h=0.04):
@@ -1036,16 +1078,246 @@ def ledge_stones(M, box, n, rng, med=0.055, sig=0.5, smax=0.22, h=0.04):
 
 
 def cliff_a():
+    """Thick and thin beds with shale partings: the classic cut."""
     beds = [(1.05, "hard"), (0.12, "soft"), (0.60, "hard"), (1.35, "hard"), (0.22, "soft"), (0.50, "hard"), (0.28, "hard"), (0.08, "soft")]
     return make_cliff(11, beds, joint=1.9, turn=15, master=((-1.9, 0.05), (1.6, 0.035)), shear=((0.6, 33, 0.04), (-3.0, -24, 0.02)))
 
 
+def cliff_b():
+    """Massive sandstone: slabs of two metres, spall scars, hollows weathering out of the upper bed."""
+    beds = [(2.10, "hard"), (0.12, "soft"), (1.55, "hard"), (2.45, "hard"), (0.26, "soft"), (0.95, "hard")]
+    return make_cliff(23, beds, joint=1.15, turn=-13, master=((-2.35, 0.06), (0.85, 0.045)), shear=((2.2, -30, 0.05), (-0.6, 38, 0.02)), relief=0.42, panel=0.36, hard=0.8,
+                      crush=-0.4, socket=0.05, spall=0.95, rough=0.5, pit=0.055, ledge=0.020, plate=0.020, depth=0.55, weather=0.5, open_=0.3, stones=170, fallen=3, batter=80)
+
+
+def cliff_c():
+    """Thin beds, much broken, with a niche where blocks have come down."""
+    beds = [(0.34, "hard"), (0.06, "soft"), (0.26, "hard"), (0.48, "hard"), (0.13, "soft"), (0.20, "hard"), (0.72, "hard"), (0.07, "soft"), (0.38, "hard"), (0.18, "soft")]
+    niche = lambda x, z: 0.75 * np.exp(-((x - 0.7) / 1.25) ** 2 - ((z - 1.5) / 1.35) ** 2)
+    return make_cliff(37, beds, joint=2.0, turn=20, master=((-2.2, 0.04), (2.3, 0.05)), shear=((-0.4, 27, 0.05),), shape=niche, relief=0.36, panel=0.30, hard=1.1, crush=0.26, socket=0.12,
+                      spall=0.2, rough=0.4, debris=70, fallen=7, stones=420, top=4.75, depth=0.75, batter=74)
+
+
+def cliff_d():
+    """Fins and columns between open vertical joints."""
+    beds = [(1.50, "hard"), (0.09, "soft"), (1.10, "hard"), (1.75, "hard"), (0.16, "soft"), (0.70, "hard")]
+    return make_cliff(52, beds, joint=0.95, turn=27, master=((-2.9, 0.06), (-1.35, 0.09), (0.35, 0.05), (2.0, 0.085)), shear=((-0.3, -16, 0.04), (3.0, 20, 0.03)), relief=0.35, panel=0.62, hard=0.9,
+                      crush=0.12, socket=0.07, spall=0.6, rough=0.45, top=4.9, columns=0.55, depth=0.60, batter=81, open_=0.35, stones=200)
+
+
+def inset(F, amount, keep=("bed",), ex=None):
+    """Moves the side faces of a block inwards (ex: only the exposed ones)."""
+    for i, f in enumerate(list(F)):
+        if f[2] not in keep and (ex is None or ex[i] > 0.4) and F is not None:
+            F = clip(F, f[0], f[1] - amount, f[2])
+    return F
+
+
+def make_outcrop(seed, beds, tilt, turn, envelope, joint=1.7, joint2=1.4, weather=0.4, hard=1.0, gapes=0.45, gap=(0.010, 0.035), fallen=5, stones=70, reach=(2.6, 1.9), hackle=0.013, pit=0.0,
+                 coarse=0.05, ledge=0.018, spall=0.3, debris=16, swing=0.014, drop=0.10, top=3.4, warp=0.06):
+    """Bedrock that stands out of a hillside: beds and joints like the cuts, envelope(x, y) gives the height of what is left."""
+    a, b = math.radians(tilt[0]), math.radians(tilt[1]); B = unit((math.sin(a), math.sin(b), math.cos(a) * math.cos(b)))
+    M = Mass(seed, B, warp=(warp, 1.7, 0.010, 0.40)); rng = M.rng; x = unit(np.array([1.0, 0, 0]) - B[0] * B); x = rot_axis(B, math.radians(turn)) @ x; y = np.cross(B, x); axes = [x, y, B]
+    rest = box_poly((-reach[0], -reach[1], -0.62), (reach[0], reach[1], top)); w0, w1 = extent(rest, B); w = w0 - rng.uniform(0, beds[0][0]); k = 0; blocks = []; info = []
+    while rest is not None and w < w1:
+        t, kind = beds[k % len(beds)]; t *= rng.uniform(0.86, 1.16); w += t; n = unit(B + rng.normal(0, 0.014, 3)); A, rest = split(rest, n, w * (n @ B), "bed")
+        if A is not None:
+            q = max(t, 0.3)
+            for F in shatter(A, [unit(x + rng.normal(0, 0.05, 3)), unit(y + rng.normal(0, 0.05, 3))], (joint * q, joint2 * q), rng, 0.07, ("J1", "J2"), 0.55):
+                blocks.append(F); info.append((kind, k, t))
+        k += 1
+    keep = []
+    for F, q in zip(blocks, info):
+        c = centre(F); e = extent(F, (0, 0, 1)); h = envelope(c[0], c[1]) + 0.10 * rng.normal() * (e[1] - e[0])
+        if c[2] < h - (0.05 if q[0] == "soft" else 0) and not (c[2] > 0.35 and rng.random() < drop and h - c[2] < 0.7):
+            keep.append((F, q))
+    ex = exposure([F for F, _ in keep]); out = []
+    for (F, q), e in zip(keep, ex):                                                                 # soft partings sit back
+        F = inset(F, rng.uniform(0.07, 0.17), ex=e) if q[0] == "soft" else F
+        if F is not None:
+            out.append((F, q))
+    ex = exposure([F for F, _ in out])
+    for (F, (kind, k, t)), e in zip(out, ex):
+        c = centre(F)
+        if max(e) < 0.3:
+            M.add(F, gap={"*": -0.006}, bed=k, r=0.01, k1=0, k2=0); continue
+        if kind == "soft":
+            M.add(F, gap={"*": -0.004}, bed=k, typ=1, soft=1.0, r=0.014, k1=0.0, k2=0.0, hack=0.045, grain=0.0024); continue
+        size = float(np.cbrt(np.prod([extent(F, q)[1] - extent(F, q)[0] for q in axes]))); wea = weather * rng.uniform(0.5, 1.3) * (0.6 + 0.4 * float(smooth01(c[2], 0, 1.4)))
+        gape = {t_: (rng.uniform(*gap) if rng.random() < gapes else -0.0015) for t_ in ("J1", "J2", "bed")}; gape["S"] = -0.0012 if rng.random() < 0.6 else 0.008; gape["*"] = -0.0015
+        R = rot_axis(rng.normal(size=3), rng.normal(0, swing)); tr = np.array([rng.normal(0, 0.014), rng.normal(0, 0.014), 0])
+        for P, _ in break_block(F, e, axes, rng, hard):
+            parts = [P]
+            if size > 0.45 and rng.random() < 0.3:
+                n = unit(axes[int(rng.choice([0, 0, 1, 2]))] + rng.normal(0, 0.3, 3)); q = extent(P, n); parts = [v for v in split(P, n, q[0] + rng.uniform(0.25, 0.75) * (q[1] - q[0]), "S") if v is not None]
+            for P in parts:
+                v = pts_of(P); sz = float(np.cbrt(max((v.max(0) - v.min(0)).prod(), 1e-6))); sm = float(np.clip(sz / 0.5, 0.3, 1.25))
+                if sz < 0.07:
+                    continue
+                fresh = float(rng.random() < 0.15 * (1 - weather))
+                i = M.add(P, gap=gape, move=(R, tr), bed=k, typ=0, fresh=fresh, r=(0.008 + 0.16 * wea * wea + 0.03 * wea) * sm, R1=(0.07 + 0.09 * wea) * sm, k1=0.42, c1=0.27 * sm, R2=0.026 * sm ** 0.5, k2=0.55, c2=0.085,
+                          coarse=coarse * rng.uniform(0.3, 1.2) * sm, hack=hackle * rng.uniform(0.6, 1.2) * sm, plate=0.014 * rng.uniform(0.2, 1.2) * sm, lam=rng.uniform(0.001, 0.0045), ledge=ledge * rng.uniform(0.3, 1.4) * sm,
+                          grain=rng.uniform(0.0015, 0.0026), crack=0.026 if rng.random() < 0.5 and sz > 0.45 else 0.0, pit=pit * float(rng.random() < 0.7))
+                if sz > 0.4 and rng.random() < spall:
+                    fr = P[int(rng.integers(len(P)))]; q = np.asarray(fr[3]); e0 = q[rng.integers(len(q))]; s_ = e0 + (q.mean(0) - e0) * rng.uniform(-0.05, 0.4); rad = rng.uniform(0.5, 1.4); dep = rng.uniform(0.015, 0.045)
+                    M.scoop(s_ + np.asarray(fr[0]) * (rad - dep), rad, 0.07, block=i)
+
+    def spot(r0, r1):
+        """A place on the ground just outside the mass."""
+        for _ in range(60):
+            q = rng.uniform(0, 2 * math.pi); d = np.array([math.cos(q) * reach[0], math.sin(q) * reach[1]]); f = 1.0
+            while f > 0.1 and envelope(*(d * f)) < 0.05:
+                f -= 0.03
+            at = d * f * (1 + rng.uniform(r0, r1))
+            if (np.abs(at) < np.array(reach) * 1.0).all():
+                return at
+        return d * 0.8
+
+    for _ in range(fallen):
+        s_ = rng.uniform(0.35, 0.8); at = spot(0.02, 0.22)
+        boulder(M, (s_, s_ * rng.uniform(0.6, 0.9), s_ * rng.uniform(0.45, 0.75)), (*at, s_ * 0.06), rng, wea=weather * 0.8, bed=int(rng.integers(0, 9)))
+    for _ in range(debris):
+        s_ = float(np.clip(rng.lognormal(math.log(0.13), 0.5), 0.06, 0.32)); at = spot(0.0, 0.30)
+        M.add(replane(chunk((s_, s_ * rng.uniform(0.6, 0.9), s_ * rng.uniform(0.45, 0.7)), rng, 8, at=(*at, s_ * 0.10 - 0.02))), bed=int(rng.integers(0, 9)), typ=2, r=0.006 + 0.03 * weather * s_, R1=0.05 * s_ / 0.3, c1=0.2, k1=0.5,
+              hack=0.006, plate=0.004, grain=0.0018, fresh=0.3)
+    ledge_stones(M, ((-reach[0], -reach[1], -0.6), (reach[0], reach[1], top)), stones, rng, med=0.05, smax=0.16); say(f"outcrop: {len(M.F)} pieces")
+    return M, axes, None
+
+
+def hump(x, y, *p):
+    """Sum of soft bumps (x, y, rx, ry, height, sharpness)."""
+    return max(h * max(0.0, 1.15 - (((x - a) / rx) ** 2 + ((y - b) / ry) ** 2) ** (q * 0.5) * 1.15) for a, b, rx, ry, h, q in p)
+
+
+def outcrop_a():
+    """Tilted beds: broken steps on one side, a long dip slope on the other."""
+    beds = [(0.52, "hard"), (0.09, "soft"), (0.34, "hard"), (0.62, "hard"), (0.13, "soft"), (0.40, "hard")]
+    env = lambda x, y: hump(x, y, (-0.55, 0.05, 1.75, 1.35, 2.45, 3.0), (0.85, 0.10, 1.45, 1.15, 1.35, 2.6)) + 0.22 * pn1(71, x / 0.7, y / 0.7) - 0.18
+    return make_outcrop(71, beds, (21, 7), 17, env, joint=2.0, joint2=1.7, weather=0.38)
+
+
+def outcrop_b():
+    """A tor: big blocks rounded by weather, stacked on each other, with hollows."""
+    beds = [(0.95, "hard"), (0.78, "hard"), (0.10, "soft"), (0.88, "hard"), (0.66, "hard")]
+    env = lambda x, y: hump(x, y, (-0.50, 0.0, 1.25, 1.10, 3.00, 4.0), (1.10, 0.20, 1.05, 0.95, 1.75, 3.5), (-1.55, -0.2, 0.75, 0.8, 0.9, 3.0)) + 0.14 * pn1(92, x / 0.8, y / 0.8) - 0.12
+    return make_outcrop(94, beds, (5, -4), -21, env, joint=1.45, joint2=1.30, weather=0.95, hard=0.55, gapes=0.8, gap=(0.012, 0.045), pit=0.060, coarse=0.03, ledge=0.024, spall=0.15, swing=0.03, drop=0.03, fallen=4, hackle=0.009)
+
+
+def free_rock(seed, size, cuts, wea, breaks=1.4, turn=None, sink=0.10, bed_tilt=(8, 5), layers=None, flat=None, **par):
+    """One boulder about a metre across.  layers: list of (thickness, inset) of beds that weather differently."""
+    a, b = math.radians(bed_tilt[0]), math.radians(bed_tilt[1]); B = unit((math.sin(a), math.sin(b), math.cos(a) * math.cos(b))); M = Mass(seed, B, warp=(0.035, 0.8, 0.007, 0.25), bin_size=0.12); rng = M.rng
+    s = np.asarray(size, float); h = s * 0.5; F = box_poly(-h, h)
+    for _ in range(cuts):                                                                            # corners go first, faces keep their joint planes
+        d = unit(rng.normal(size=3) * (1, 1, 0.8)); r = np.abs(d * h).sum(); F = clip(F, d, r * rng.uniform(0.60, 0.88), "chip") or F
+    R = rot_axis((0, 0, 1), rng.uniform(0, 6.28) if turn is None else math.radians(turn)); x = R @ np.array([1.0, 0, 0]); y = R @ np.array([0, 1.0, 0])
+    T = rot_axis(np.cross((0, 0, 1), B) + 1e-9, math.acos(min(1.0, B[2]))) @ R; F = replane([(f[0], f[1], f[2], [tuple(T @ np.asarray(p)) for p in f[3]]) for f in F]); axes = [T[:, 0], T[:, 1], T[:, 2]]
+    zmin = pts_of(F)[:, 2].min(); H = np.ptp(pts_of(F)[:, 2]); up = np.array([0, 0, -zmin - sink * H]); F = [(n, d + float(np.dot(n, up)), t, [tuple(np.asarray(p) + up) for p in v]) for n, d, t, v in F]
+    slabs = [(F, 0.0, 0)]
+    if layers:
+        slabs = []; e = extent(F, B); w = e[0]; rest = F; k = 0
+        while rest is not None and w < e[1]:
+            t, ins = layers[k % len(layers)]; w += t * rng.uniform(0.85, 1.15); n = unit(B + rng.normal(0, 0.012, 3)); A, rest = split(rest, n, n @ (B * w), "bed")
+            if A is not None:
+                A = inset(A, ins * rng.uniform(0.7, 1.2)) if ins > 0 else A
+                if A is not None:
+                    slabs.append((A, ins, k))
+            k += 1
+    m = float(np.cbrt(s.prod())); sm = m / 0.75
+    for A, ins, k in slabs:
+        for P, _ in break_block(A, [1.0] * len(A), axes, rng, breaks * (0.5 if layers else 1.0)):
+            q = dict(typ=0, bed=k, r=(0.006 + 0.03 * wea + 0.26 * wea * wea) * sm, R1=(0.07 + 0.10 * wea) * sm, c1=0.26 * sm, k1=0.45, R2=0.024, c2=0.075, k2=0.6, hack=0.012, coarse=0.045 * (1 - 0.6 * wea), plate=0.012, ledge=0.014,
+                     lam=0.0035, grain=0.0019, crack=0.022, fresh=0.0)
+            if ins > 0.02:
+                q.update(ledge=0.02, lam=0.006, crack=0.0)
+            q.update(par); M.add(P, gap={"bed": -0.0015, "brk": -0.001}, move=(rot_axis(rng.normal(size=3), rng.normal(0, 0.006)), rng.normal(0, 0.004, 3)), **q)
+    return M, axes, None
+
+
+def rock_a():
+    """Slab: bedding plane on top, broken ends."""
+    return free_rock(301, (1.35, 0.95, 0.40), 5, 0.12, breaks=2.2, bed_tilt=(9, -6), layers=[(0.17, 0.0), (0.035, 0.022), (0.24, 0.0)], sink=0.14, plate=0.016, ledge=0.012)
+
+
+def rock_b():
+    """Angular block straight from a rock fall."""
+    return free_rock(312, (1.02, 0.86, 0.86), 6, 0.06, breaks=2.6, bed_tilt=(24, 12), sink=0.12, fresh=0.6, coarse=0.06, hack=0.015)
+
+
+def rock_c():
+    """Wedge, split by a joint; one half has slipped."""
+    M, axes, _ = free_rock(327, (1.15, 0.80, 0.95), 5, 0.10, breaks=1.2, bed_tilt=(34, -15), sink=0.12, coarse=0.05); rng = M.rng; F0, P0 = M.F, M.P; M.F, M.P = [], []
+    M2, ax2, _ = free_rock(327, (1.15, 0.80, 0.95), 5, 0.10, breaks=0.0, bed_tilt=(34, -15), sink=0.12); pl, lo, hi = M2.F[0]; F = box_poly(lo - 0.05, hi + 0.05)
+    for q in pl:
+        F = clip(F, unit(q[:3]), float(q[3]), "face") or F
+    c = centre(F); n = unit(ax2[0] + 0.45 * ax2[2] + rng.normal(0, 0.05, 3)); A, C = split(F, n, n @ c + 0.09, "S"); top_ = unit((0.35, -0.25, 1.0)); A = clip(A, top_, top_ @ c + 0.24, "brk") or A
+    for P, dz in ((A, np.zeros(3)), (C, np.array([0.045, -0.03, -0.085]))):
+        for Q, _ in break_block(P, [float(f[2] != "S") for f in P], ax2, rng, 1.5):
+            M.add(Q, gap={"S": 0.007, "brk": -0.001}, move=(rot_axis((0.2, 1, 0.1), 0.05 if dz.any() else 0.0), dz), bed=int(dz.any()), r=0.010, R1=0.075, c1=0.25, k1=0.5, R2=0.024, c2=0.075, k2=0.6, hack=0.014, coarse=0.05, plate=0.014,
+                  ledge=0.014, lam=0.003, grain=0.0019, crack=0.02, fresh=0.4 if dz.any() else 0.0)
+    return M, ax2, None
+
+
+def rock_d():
+    """Layered: hard ribs, soft beds worn back."""
+    return free_rock(345, (1.12, 0.92, 0.80), 7, 0.30, breaks=1.6, bed_tilt=(17, 9), sink=0.10, layers=[(0.21, 0.0), (0.07, 0.045), (0.13, 0.008), (0.05, 0.05), (0.26, 0.0), (0.06, 0.035)], ledge=0.020, lam=0.0045)
+
+
+def rock_e():
+    """Half rounded, with weathered hollows."""
+    M, axes, _ = free_rock(368, (1.10, 0.95, 0.88), 9, 0.55, breaks=0.8, bed_tilt=(12, -10), sink=0.12, pit=0.050, coarse=0.03, hack=0.009, crack=0.014); rng = M.rng
+    for _ in range(5):
+        q = unit(rng.normal(size=3) * (1, 1, 0.6) + (0, 0, 0.25)); c = np.array([0, 0, 0.34]) + q * (0.47, 0.40, 0.38); r = rng.uniform(0.07, 0.15); M.scoop(c, r, 0.09, squash=(1, 1, rng.uniform(1.2, 1.7)))
+    return M, axes, None
+
+
+def rock_f():
+    """Weathered round, shells peeling off."""
+    M, axes, _ = free_rock(383, (1.05, 0.98, 0.90), 16, 0.86, breaks=0.0, bed_tilt=(10, 8), sink=0.14, coarse=0.018, hack=0.007, plate=0.006, ledge=0.008, crack=0.020, k1=0.25); rng = M.rng; pl, lo, hi = M.F[0]
+    c = 0.5 * (lo + hi)
+    for d, t, w in (((-0.7, -0.6, 0.45), 0.045, 0.16), ((0.55, 0.35, 0.75), 0.034, 0.10), ((0.5, -0.8, -0.1), 0.030, 0.20)):
+        F = box_poly(lo - 0.2, hi + 0.2)
+        for q in pl:
+            F = clip(F, q[:3], q[3] + t, "face") or F
+        d = unit(d); F = clip(F, -d, -(d @ c + w), "brk")
+        for _ in range(2):
+            n = unit(np.cross(d, rng.normal(size=3)) + 0.2 * d); F = clip(F, n, n @ c + rng.uniform(0.16, 0.30), "brk") or F
+        M.add(F, bed=1, r=0.20, R1=0.05, c1=0.16, k1=0.6, R2=0.02, c2=0.06, k2=0.6, hack=0.007, coarse=0.015, plate=0.006, ledge=0.006, grain=0.002, crack=0.012)
+    return M, axes, None
+
+
+def pebbles_a():
+    """Twenty-six loose stones, from slivers to fist size."""
+    M = Mass(411, (0.05, 0.03, 1), warp=(0.0, 1.0, 0.0, 0.3), unit_scale=0.16, bin_size=0.03, far=0.04); rng = M.rng; at = []; sizes = np.sort(np.clip(rng.lognormal(math.log(0.062), 0.42, 26), 0.03, 0.12))[::-1]
+    for s in sizes:
+        for _ in range(400):
+            q = rng.normal(0, 0.27, 2); q *= min(1.0, (0.60 - s * 0.6) / max(np.linalg.norm(q), 1e-6))
+            if all(np.linalg.norm(q - p) > 0.52 * (s + r) for p, r in at):
+                break
+        at.append((q, s)); round_ = float(np.clip(rng.beta(1.6, 1.8), 0.05, 0.95)); F = replane(chunk((s, s * rng.uniform(0.62, 0.92), s * rng.uniform(0.38, 0.70)), rng, 9 + int(6 * round_))); T = rot_axis((rng.normal(), rng.normal(), 0.01), rng.uniform(0, 0.35))
+        F = replane([(f[0], f[1], f[2], [tuple(T @ np.asarray(p)) for p in f[3]]) for f in F]); v = pts_of(F); up = np.array([q[0], q[1], -v[:, 2].min() - rng.uniform(0.08, 0.26) * np.ptp(v[:, 2])])
+        F = [(n, d + float(np.dot(n, up)), t, [tuple(np.asarray(p) + up) for p in w]) for n, d, t, w in F]
+        M.add(F, bed=int(rng.integers(0, 40)), typ=2, r=s * (0.025 + 0.24 * round_), R1=s * 0.10, c1=s * 0.40, k1=0.45, R2=s * 0.04, c2=s * 0.15, k2=0.4, hack=0.030 * s / 0.08 * (1 - 0.6 * round_), coarse=0.0, plate=0.02 * s / 0.08, ledge=0.03 * s / 0.08 * float(rng.random() < 0.4),
+              lam=0.004, grain=0.006, fresh=float(rng.random() < 0.3))
+    return M, [np.eye(3)[0], np.eye(3)[1], M.B], None
+
+
 CLIFF = dict(box=((-4.9, -2.45, -0.60), (4.9, 1.5, 6.2)), voxel=0.018, sculpt=((0.030, 0.022), (0.042, 0.05), (0.075, 0.15)), lods=(9000, 2250, 540), back=1.45, ground=0.0, reach=0.16)
+OUTCROP = dict(box=((-2.75, -2.05, -0.55), (2.75, 2.05, 3.35)), voxel=0.013, sculpt=((0.019, 0.014), (0.030, 0.04), (0.055, 0.12)), lods=(4000, 1000, 240), back=1e9, ground=0.0, reach=0.13, part=(0.06, 0.14, 0.35),
+               charts=(190, 60, 20), foot_h=0.35, lichen=1.25)
+BOULDER = dict(box=((-0.95, -0.95, -0.22), (0.95, 0.95, 1.15)), voxel=0.0065, sculpt=((0.0085, 0.006), (0.015, 0.02), (0.030, 0.06)), lods=(4000, 1000, 240), back=1e9, ground=0.0, reach=0.06, part=(0.02, 0.06, 0.12),
+               charts=(100, 40, 16), foot_h=0.16, lichen=1.25)
 ASSETS = {
-    "cliff_a": dict(CLIFF, make=cliff_a),
+    "cliff_a": dict(CLIFF, make=cliff_a), "cliff_b": dict(CLIFF, make=cliff_b), "cliff_c": dict(CLIFF, make=cliff_c), "cliff_d": dict(CLIFF, make=cliff_d),
+    "outcrop_a": dict(OUTCROP, make=outcrop_a), "outcrop_b": dict(OUTCROP, make=outcrop_b),
+    **{f"rock_{q}": dict(BOULDER, make=globals()[f"rock_{q}"]) for q in "abcdef"},
+    "pebbles_a": dict(box=((-0.72, -0.72, -0.03), (0.72, 0.72, 0.13)), voxel=0.0030, sculpt=((0.0030, 0.0018), (0.0045, 0.004), (0.008, 0.008)), lods=(4000, 1000, 240), back=1e9, ground=0.0, reach=0.008, part=(0.0, 0.0, 0.03), min_part=60,
+                      charts=(110, 60, 30), foot_h=0.012, lichen=0.35, make=pebbles_a),
 }
 ATLASES = {
-    "cliffs_ab": dict(size=2048, items=["cliff_a"]),
+    "cliffs_ab": dict(size=2048, items=["cliff_a", "cliff_b"]),
+    "cliffs_cd": dict(size=2048, items=["cliff_c", "cliff_d"]),
+    "outcrops": dict(size=2048, items=["outcrop_a", "outcrop_b"]),
+    "boulders": dict(size=1024, items=["rock_a", "rock_b", "rock_c", "rock_d", "rock_e", "rock_f", "pebbles_a"], density={"pebbles_a": 3.2}),
 }
 LOD_SCALE = (1.0, 0.36, 0.17)          # texel density of the lower LODs in the shared atlas
 
@@ -1985,7 +2257,7 @@ def paint_rock(name, pal=SAND):
     c = mix(c, np.minimum(c * 1.20 + 0.035, C_(222, 196, 156)), np.clip(0.60 * edge + 0.35 * edge2, 0, 0.8) * (0.55 + 0.45 * ss(mid, -0.4, 0.4)))
     # dust on ledges
     dust = ss(N[:, 2] + 0.18 * mid + 0.10 * small, 0.62, 0.93) * ss(ao, 0.05, 0.5); c = mix(c, C_(*pal["dust"]) * (1 + 0.06 * small)[:, None], 0.62 * dust)
-    foot = ss(0.55 * u + 0.35 * u * big - H[:, 2], 0.0, 0.7 * u) * float(a.get("foot", 1.0)); c = mix(c, C_(*pal["soil"]), 0.38 * foot)
+    fh = a.get("foot_h", 0.55 * u); foot = ss(fh * (1 + 0.65 * big) - H[:, 2], 0.0, 1.3 * fh) * float(a.get("foot", 1.0)); c = mix(c, C_(*pal["soil"]), 0.38 * foot)
     # lichen: tops and the shaded side
     face = np.clip(0.75 * N[:, 2] + 0.55 * -N[:, 0] + 0.15, 0, 1) if a.get("back", 1e9) < 1e6 else np.clip(0.85 * N[:, 2] + 0.45 * N[:, 1] + 0.1, 0, 1)
     li = np.zeros(len(c), np.float32); lt = np.asarray(pal["lichen"], np.float32) / 255
@@ -2077,6 +2349,28 @@ def look(path, shots, res=(800, 500), samples=16, cols=2, ground=True, ground_z=
     sheet.save(path); say("look", path)
 
 
+def shots_of(name):
+    """Cameras that suit an asset: along the road for the cuts, around it for everything else."""
+    if name.startswith("cliff"):
+        return ROAD
+    lo, hi = (np.asarray(q, float) for q in ASSETS[name]["box"]); r = 0.5 * max(hi[0] - lo[0], hi[1] - lo[1]); z = 0.42 * hi[2]; eye = (0.62 * r + 0.25) if r < 1.5 else 1.35
+    return [((2.5 * r * math.sin(math.radians(q)), -2.5 * r * math.cos(math.radians(q)), eye), (0, 0, z), 40, q + az) for q, az in ((-20, 55), (70, -50), (160, 60), (250, 165))]
+
+
+def make(atlas, steps=("shape", "atlas", "bake", "paint")):
+    at = ATLASES[atlas]
+    if "shape" in steps:
+        for n in at["items"]:
+            stage_blocks(n); stage_sculpt(n); stage_lods(n); stage_charts(n)
+    if "atlas" in steps:
+        stage_atlas(atlas)
+    if "bake" in steps:
+        for n in at["items"]:
+            stage_bake(atlas, n)
+    if "paint" in steps:
+        stage_paint(atlas)
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "all"
     arg = sys.argv[2:]
@@ -2090,8 +2384,8 @@ if __name__ == "__main__":
             stage_clay(n, h=0.0075, mode=2, crop=((-2.0, -2.2, 0.2), (0.9, -0.1, 2.5)))
             look(P_(f"{n}_close.png"), [((-3.0, -4.0, 1.3), (-0.6, -0.9, 1.35), 38, 58), ((-0.4, -3.9, 1.3), (-0.6, -0.9, 1.35), 38, -40)], res=(800, 560), samples=12)
             sys.exit()
-        stage_clay(n)
-        look(P_(f"{n}_clay.png"), ROAD, res=(720, 450), samples=12)
+        a_ = ASSETS[n]; stage_clay(n, h=a_["voxel"] * 1.35)
+        look(P_(f"{n}_clay.png"), shots_of(n)[:3], res=(720, 450), samples=8, cols=3)
     elif cmd == "sculpt":
         stage_blocks(arg[0]); stage_sculpt(arg[0])
     elif cmd == "lods":
@@ -2107,7 +2401,9 @@ if __name__ == "__main__":
     elif cmd == "look":                                            # look <asset> [lod]: the finished low poly at golden hour
         import dk
         dk.reset(); i = int(arg[1]) if len(arg) > 1 else 0; load_lods([arg[0]], [i])
-        look(P_(f"{arg[0]}_look{i}.png"), ROAD, res=(800, 500), samples=16)
+        look(P_(f"{arg[0]}_look{i}.png"), shots_of(arg[0]), res=(800, 500), samples=16)
+    elif cmd == "make":                                            # make <atlas> [steps]
+        make(arg[0], arg[1:] or ("shape", "atlas", "bake", "paint"))
     elif cmd == "close":
         import dk
         dk.reset(); load_lods([arg[0]], [0]); look(P_(f"{arg[0]}_near.png"), CLOSE, res=(1280, 720), samples=16, cols=1)

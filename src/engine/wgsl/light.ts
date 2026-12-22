@@ -86,6 +86,11 @@ fn aoAt(uv: vec2f, depth: f32) -> f32 {
   }
   return sum / w;
 }
+// shadows of the clouds lie on the far hills only, so that the light on the road never changes
+fn cloudShade(p: vec2f, d: f32) -> f32 {
+  let far = smoothstep(700.0, 2600.0, d); if (far <= 0.0) { return 1.0; }
+  return 1.0 - 0.74 * far * smoothstep(0.47, 0.63, fbm2(p / vec2f(2600.0, 1900.0) + 3.1) + 0.10 * (vnoise(p / 260.0) - 0.5));
+}
 
 @fragment fn fs(i: FS) -> @location(0) vec4f {
   let px = vec2i(i.pos.xy); let depth = textureLoad(gDepth, px, 0); let dir = viewRay(i.uv); let vol = textureSampleLevel(volTex, sLinear, i.uv, 0.0);
@@ -105,6 +110,7 @@ fn aoAt(uv: vec2f, depth: f32) -> f32 {
     else if (near) { vis *= 1.0 - 0.8 * land.g * sat(1.0 - above / 6.0); }
     if (CONTACT && vis > 0.05 && model != M_GRASS && model != M_FOLIAGE) { vis *= contact(p, n, d, noise.x); }
   }
+  vis *= cloudShade(p.xz, d);
   let ssao = aoAt(i.uv, depth); let ao = min(g0.a, 1.0) * ssao; let aoSun = mix(1.0, g0.a, 0.35);
 
   let f0 = mix(vec3f(0.04), albedo, metal); let diffCol = albedo * (1.0 - metal);
@@ -112,7 +118,7 @@ fn aoAt(uv: vec2f, depth: f32) -> f32 {
   if (model == M_FOLIAGE || model == M_GRASS) {
     // thin leaves: part of the light goes through and comes out yellower
     let wrap = select(0.35, 0.55, model == M_GRASS); let front = sat((nl0 + wrap) / (1.0 + wrap)) ; let back = sat((-nl0 + 0.45) / 1.45); let through = pow(sat(dot(-v, S)), 5.0);
-    let glow = pow(albedo, vec3f(0.72, 0.78, 1.0)) * vec3f(1.12, 1.05, 0.62);
+    let glow = pow(albedo, vec3f(0.74, 0.78, 0.94)) * select(vec3f(1.12, 1.05, 0.62), vec3f(1.06, 0.98, 0.76), model == M_GRASS);
     diffuse = E * vis * aoSun * (albedo * front * (1.0 - 0.35 * trans) + glow * trans * (0.34 * back + 0.95 * through)) / PI * 1.15;
     spec = E * vis * nl * ggx(nh, a) * smith(nl, nv, a) * schlick(vec3f(0.035), vh) * 0.5;
   } else if (model == M_FIELD) {
@@ -151,7 +157,7 @@ fn aoAt(uv: vec2f, depth: f32) -> f32 {
 fn clouds(dir: vec3f, sky: vec3f) -> vec3f {
   if (dir.y < -0.01) { return sky; }
   let k = textureSampleLevel(cloudTex, sLinear, cloudUv(dir), 0.0); let cs = dot(dir, frame.sun.xyz); let halo = 0.55 + 2.4 * pow(sat(cs), 9.0) + 0.35 * sat(-cs);
-  let lit = mix(frame.sunE.rgb, vec3f(luma(frame.sunE.rgb)), 0.28) * k.r * halo * 0.30 + frame.sh[0].rgb * k.g * 1.9; let far = exp(-max(0.0, 0.10 - dir.y) * 16.0);
+  let lit = mix(frame.sunE.rgb, vec3f(luma(frame.sunE.rgb)), 0.28) * k.r * halo * 0.46 + frame.sh[0].rgb * k.g * 1.55; let far = exp(-max(0.0, 0.10 - dir.y) * 16.0);
   return mix(sky, mix(airLight(dir), lit, 0.35 + 0.65 * far), k.b);
 }
 fn skyBehind(dir: vec3f) -> vec3f {

@@ -25,9 +25,9 @@ export function windSide(l: AudioFrame['listener']): number {
 export const timeRate = (slowmo: number) => clamp(Math.pow(clamp(slowmo, 0.05, 1), 0.62), 0.3, 1);
 
 /** Values for the ride kernel, in the order of RIDE (dsp.ts). */
-export function rideValues(f: AudioFrame, glove: number, out: Float32Array): Float32Array {
+export function rideValues(f: AudioFrame, tempo: number, glove: number, out: Float32Array): Float32Array {
   const v = clamp(f.speed, 0, 45), c = clamp(f.crouch, 0, 1), d = clamp(f.draft, 0, 1), s = f.surface;
-  out[0] = timeRate(f.slowmo); out[1] = v;
+  out[0] = tempo; out[1] = v;
   out[2] = +(s === 'asphalt'); out[3] = +(s === 'gravel'); out[4] = +(s === 'grass'); out[5] = +(s === 'concrete');
   out[6] = clamp(f.roughness, 0, 1); out[7] = f.grounded && !f.crashed ? 1 : 0;
   out[8] = f.crashed || !f.grounded ? 0 : clamp(f.slide, 0, 1); out[9] = f.slideAngle; out[10] = clamp(f.lean, -1, 1); out[11] = glove;
@@ -39,9 +39,9 @@ export function rideValues(f: AudioFrame, glove: number, out: Float32Array): Flo
 }
 
 /** Values for the place kernel, in the order of PLACE. */
-export function placeValues(f: AudioFrame, out: Float32Array): Float32Array {
+export function placeValues(f: AudioFrame, tempo: number, out: Float32Array): Float32Array {
   const sea = clamp(f.sea, 0, 1), trees = clamp(f.trees, 0, 1);
-  out[0] = timeRate(f.slowmo); out[1] = f.speed; out[2] = sea; out[3] = trees; out[4] = (1 - 0.7 * trees) * (1 - 0.6 * sea);
+  out[0] = tempo; out[1] = f.speed; out[2] = sea; out[3] = trees; out[4] = (1 - 0.7 * trees) * (1 - 0.6 * sea);
   return out;
 }
 
@@ -59,6 +59,23 @@ export function rideMix(f: AudioFrame | null, out: MusicMix): MusicMix {
   out.cutoff = mix(20000, 900, Math.pow(ramp(slide, 0.05, 0.8), 0.6));
   if (f.crashed) { out.cutoff = 240; out.level = 0.5; out.guitar *= 0.6; out.lead *= 0.6; }
   return out;
+}
+
+/** The gloved hand: down from the cue 'glove' until the rider has stopped sliding and stands up again. */
+export function scrape(): (f: AudioFrame, touch: boolean) => number {
+  let on = false, up = 0;
+  return (f, touch) => {
+    if (touch) { on = true; up = 0; }
+    up = f.slide > 0.08 || Math.abs(f.lean) > 0.55 ? 0 : up + f.dt;
+    if (up > 0.18 || f.crashed || !f.grounded || f.speed < 2) on = false;
+    return on ? 1 : 0;
+  };
+}
+
+/** What a volume slider (0..1) means.  The mix is balanced for master 0.8, effects 1 and music 0.5; the limiter comes after these. */
+export function volumeGain(kind: 'master' | 'effects' | 'music', v: number): number {
+  const x = clamp(v, 0, 1);
+  return kind === 'music' ? Math.pow(2 * x, 1.2) : Math.pow(x, 1.5) * (kind === 'master' ? 1.4 : 1);
 }
 
 /** Share of the effects and the music while riding and in the menus. */

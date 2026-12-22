@@ -54,6 +54,14 @@ def grit(n, rate, low, high, seed=(), sharp=2.0):
     return out[:n]
 
 
+def air(x, seconds, amount, seed=(), low=500, high=3500):
+    """Echoes from leaves, rock and road around an open place."""
+    n = int(seconds * SR); h = grit(n, 260, low, high, ("air",) + tuple(seed), 1) * np.exp(-6.9 * np.arange(n) / n)
+    y = conv(x, h / np.sqrt(np.sum(h ** 2)), True)
+    out = np.zeros(max(len(x), min(len(y), len(x) + n // 2))); out[:len(x)] = x; out += y[:len(out)] * amount
+    return out
+
+
 def mix(seconds, *layers):
     """mix(1.2, (at, sound, gain), ...)"""
     out = np.zeros(int(seconds * SR))
@@ -93,7 +101,7 @@ def rail(i):
     x = strike(f, a, t60, 1.6, ("rail", i), 0, n) * .34
     x += eq(puff(n, .003, .035, ("rail", i)), ("lp", 160)) * 2.2                      # the body against it
     rub = eq(puff(n, .05, .16, ("rub", i)), ("bp", 900, .4)) * (1 + .7 * eq(rng("rr", i).normal(0, 1, n), ("lp", 60)) * 12)
-    x += rub * .30 + conv(rub, strike(f[8:40], a[8:40], t60[8:40], .3, ("rail", i), 0, int(.6 * SR))) * .012
+    x += rub * .16 + conv(rub, strike(f[8:40], a[8:40], t60[8:40], .3, ("rail", i), 0, int(.6 * SR))) * .012
     t = .05
     for j in range(12):
         put(x, strike([2350, 3420, 4870, 6900], [1, .8, .6, .4], [.05, .04, .03, .02], .1, ("bolt", i, j), .06), t, .22 * .82 ** j * r.uniform(.5, 1.2)); t += r.uniform(.016, .06)
@@ -111,7 +119,7 @@ def crash(i):
     v = curve(n, (0, 0), (.07, 0), (.11, 1), (.35, .85), (.8, .45), (1.25, .12), (1.45, 0), (T, 0))                          # speed of the slide
     nz = r.normal(0, 1, n); wob = 1 + .5 * np.interp(np.arange(n) / SR, np.linspace(0, T, 46), r.normal(0, 1, 46))
     cloth = sweep(nz, 500 + 1500 * v, .5) * .55 + sweep(r.normal(0, 1, n), 1500 + 2900 * v, .7) * .22
-    x += cloth * v ** 1.4 * np.clip(wob, .2, 2) * .8 + grit(n, 900 * v ** 1.2, 900, 5200, ("skin", i)) * v * .16
+    x += cloth * v ** 1.4 * np.clip(wob, .2, 2) * .42 + grit(n, 900 * v ** 1.2, 900, 5200, ("skin", i)) * v * .10
     t, h = .17, 1.0
     for j in range(11):                                                                # bouncing board: every hop is shorter
         kind = r.random()
@@ -162,8 +170,8 @@ def thump(i):
 def block(f, v=1.0, i=0, ring=1.0, touch=.28):
     """A slit wooden block: one strong tone of the hollow, two of the walls, a dry knock."""
     s = ("block", f, i); n = int(.30 * ring * SR)
-    x = strike([f, f * 1.47, f * 2.09, f * 2.83, f * 4.1], [1, .34, .30, .16, .08], np.array([.085, .05, .035, .025, .016]) * ring, touch, s, .004, n)
-    return (x + eq(puff(n, .0004, .0022, s), ("bp", f * 2.4, .7)) * .30 + eq(puff(n, .001, .006, s + (1,)), ("bp", f * .33, .9)) * .35) * v
+    x = strike([f, f * 1.47, f * 2.09, f * 2.83, f * 4.1], [1, .55, .46, .26, .14], np.array([.075, .05, .036, .026, .016]) * ring, touch, s, .004, n)
+    return (x + eq(puff(n, .0004, .0022, s), ("bp", f * 2.4, .7)) * .55 + eq(puff(n, .001, .006, s + (1,)), ("bp", f * .33, .9)) * .35) * v
 
 
 def knock(f, v=1.0, i=0, touch=.9):
@@ -203,7 +211,7 @@ def gull(i):
         p *= base
         pts = [(0, 760 * p, 0), (d * .12, 1010 * p, .7), (d * .32, 1290 * p, 1), (d * .6, 1120 * p, .85), (d * .85, 900 * p, .5), (d, 780 * p, 0)]
         put(out, call(pts, d, harm, .42, ("gull", i, j), .010, .03, [("pk", 2700, .9, 6), ("hp", 700)]), at, v)
-    return eq(out, ("lp", 7000), ("hp", 500))
+    return air(eq(out, ("lp", 7000), ("hp", 500)), .5, .14, ("cliff", i), 700, 4000)
 
 
 def dove(i):
@@ -245,7 +253,7 @@ def cheer(i):
     """A handful of friends at the roadside: whoops, claps and one two-finger whistle."""
     T = 3.0; out = np.zeros(int(T * SR)); r = rng("cheer", i)
     for k in range(17):
-        f0 = r.choice([r.uniform(135, 210), r.uniform(230, 360)]); d = r.uniform(.6, 1.5); at = .02 + abs(r.normal(0, .30)); up = r.uniform(1.25, 1.8); q = r.uniform(.94, 1.1)
+        f0 = r.choice([r.uniform(125, 205), r.uniform(220, 350)]); d = r.uniform(.45, 1.4); at = .02 + abs(r.normal(0, .42)); up = r.uniform(1.25, 2.2); q = r.uniform(.94, 1.1)
         m = np.arange(1, 26); har = 1 / m ** 1.15
         yeah = r.random() < .45
         form = [("pk", (330 if not yeah else 680) * q, 2.2, 12), ("pk", (850 if not yeah else 1650) * q, 2.4, 11 if not yeah else 9), ("pk", 2600 * q, 2, 6), ("lp", 5200)]
@@ -255,11 +263,11 @@ def cheer(i):
         t, gap, f = r.uniform(.1, .5), r.uniform(.20, .29), r.uniform(950, 1900)
         while t < 2.55:
             m = int(.03 * SR); c = eq(puff(m, .0008, .0045, ("cl", i, k, t)), ("bp", f, .9)) + eq(puff(m, .0008, .003, ("cl2", i, k, t)), ("bp", 3300, .8)) * .5
-            put(out, c, t, r.uniform(.35, .8) * (1 if t < 1.7 else (2.6 - t) / .9)); t += gap * r.uniform(.93, 1.08)
-    put(out, call([(0, 1900, 0), (.05, 2250, .9), (.22, 2350, 1), (.30, 2050, .7), (.42, 3150, 1), (.66, 2900, .7), (.75, 2300, 0)], .75, [1, .05, .02], 0, ("wh", i), .004, .05), .55 + .2 * i, .16)
+            put(out, c, t, r.uniform(.7, 1.5) * (1 if t < 1.7 else (2.6 - t) / .9)); t += gap * r.uniform(.93, 1.08)
+    put(out, call([(0, 1900, 0), (.05, 2250, .9), (.22, 2350, 1), (.30, 2050, .7), (.42, 3150, 1), (.66, 2900, .7), (.75, 2300, 0)], .75, [1, .05, .02], 0, ("wh", i), .004, .05), .55 + .2 * i, .24)
     e = curve(len(out), (0, 1), (1.9, 1), (T - .05, 0), (T, 0))
     dry = out * e
-    return dry + conv(dry, grit(int(.16 * SR), 240, 700, 4000, ("air", i))) * .05                                       # leaves and rock around them
+    return air(dry, .5, .22, ("crowd", i))
 
 
 def horn(i=0):
@@ -270,7 +278,7 @@ def horn(i=0):
         ph = TAU * np.cumsum(f * (1 - .03 * np.exp(-t / .02)) * (1 + .0015 * eq(r.normal(0, 1, n), ("lp", 30)) * 20)) / SR
         for k in range(1, 22): x += np.sin(k * ph + k * k * .31) * (1 / (1 + (k / 6.5) ** 2.4)) * (.5 if k == 1 else 1)
     x = eq(np.tanh(x * .35) * env, ("pk", 2300, 1.1, 6), ("hp", 330), ("lp", 6500))
-    return x + conv(x, grit(int(.30 * SR), 90, 500, 3000, ("hill", i))) * .05
+    return air(x, .7, .16, ("hill", i))
 
 
 # ---------------------------------------------------------------- the sheet

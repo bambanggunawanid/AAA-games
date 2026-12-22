@@ -144,7 +144,7 @@ def cover():
     w = sstep(HALF - 260, HALF - 20, far_); big = np.clip(shade + 0.75 * n90, 0, 1); far_rock = sstep(0.34, 0.55, 1 - up); inland = d > 0
     grass, scrub, dirt, rock = (lerp(x, y * inland, w) for x, y in ((grass, 1 - big), (scrub, big * 0.9), (dirt, 0.12), (rock, far_rock)))
     c = np.stack([half_size(np.clip(v, 0, 1)) for v in (grass, scrub, dirt, rock)], -1); log("cover " + ", ".join(f"{n} {v:.2f}" for n, v in zip(("grass", "scrub", "dirt", "rock"), c[half_size(d) > 0].mean(0))))
-    Image.fromarray(np.stack([quant(c[..., i], 24) for i in range(4)], -1), "RGBA").save(os.path.join(OUT, "control.png"), optimize=True)
+    Image.fromarray(np.stack([quant(c[..., i], 24) for i in range(4)], -1)).save(os.path.join(OUT, "control.png"), optimize=True)
     green = np.clip(0.75 * sstep(4.0, 5.2, flow + 0.35 * n28) * sstep(0.0, 0.6, gully) + 0.42 * sstep(0.62, 0.95, shade + 0.2 * n28) * (1 - lit * 0.4) + 0.25 * sstep(0.5, 1.1, gully + 0.3 * n28) + 0.15 * coast * n28, 0, 1) * (d > 0) * (1 - sand)
     f = lambda v: half_size(v).astype(np.float32)
     save("cover", grass=f(grass), scrub=f(scrub), dirt=f(dirt), rock=f(rock), sand=f(sand), green=f(green), slope=f(m), gully=f(gully), ridge=f(ridge), shade=f(shade), coast=f(d), edge=f(np.minimum(e, 999)), flow=f(flow), hollow=f(wide), lit=f(lit), n90=f(n90), n28=f(n28))
@@ -200,7 +200,7 @@ def light():
     da *= 1 - 0.42 * np.clip(gaussian_filter(np.minimum(cov, 3), 0.7), 0, 1); tree = 1 - li * da
     under = sstep(0.15, 0.7, 1 - da); green = np.clip(co["green"] + 0.35 * half_size(under), 0, 1)
     c = [np.clip(sky["sky"], 0, 1), half_size(np.clip(tree, 0, 1)), co["sand"], green]
-    Image.fromarray(np.stack([quant(c[0], 40), quant(c[1], 24), quant(c[2], 20), quant(c[3], 16)], -1), "RGBA").save(os.path.join(OUT, "light.png"), optimize=True)
+    Image.fromarray(np.stack([quant(c[0], 40), quant(c[1], 24), quant(c[2], 20), quant(c[3], 16)], -1)).save(os.path.join(OUT, "light.png"), optimize=True)
     log(f"light.png: sky {c[0].mean():.2f}, shade {c[1].mean():.3f}, sand {c[2].mean():.3f}, green {c[3].mean():.2f}, {os.path.getsize(os.path.join(OUT, 'light.png')) / 1e6:.2f} MB")
     Image.fromarray((np.stack([c[0], 1 - c[1], 1 - c[3]], -1) * 255).astype(np.uint8)).save(os.path.join(WORK, "dev_light.png"))
 

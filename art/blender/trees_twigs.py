@@ -162,6 +162,35 @@ def spray(seed, twigs, size, n=9, twig_scale=1.55, stem=0.010, fan=70, col=None,
     return S
 
 
+CYP = dict(dark=lin(50, 64, 40), light=lin(78, 92, 54), tip=lin(98, 112, 60), dead=lin(112, 82, 54), under=lin(70, 82, 52), stem=lin(100, 78, 58))
+
+
+def cyp_twig(seed, h=0.30, lite=False, width=0.44, pal=CYP):
+    """Monterey cypress: scale-leaf cords 2 to 4 mm thick, branching three times into a dense upswept plume."""
+    rng = np.random.default_rng(seed); S = Soup(); cords = []; k = 1.45 if lite else 1.0
+    main = shoot((0, 0, 0), (rng.uniform(-0.1, 0.1), 1, 0.03), h * 0.84, rng, bend=0.25, wob=0.10, n=12); cords.append((main, 0.0022, 0, 0.35))
+
+    def side(P, f, ang, L, n, sg, flat):
+        x = min(f, 0.995) * (len(P) - 1); i = int(x); p = lerp(P[i], P[i + 1], x - i); t = norm(P[i + 1] - P[i]); o = norm(np.array([sg * abs(t[1]) + 0.2 * sg, -t[0] * sg, rng.uniform(-1, 1) * flat])); o = norm(o - t * (o @ t))
+        return shoot(p, t * math.cos(ang) + o * math.sin(ang), L, rng, bend=0.55, wob=0.10, n=n)
+    sg = 1
+    for f in np.arange(0.05, 0.99, 0.044 if not lite else 0.055):
+        for rep in range(2 if not lite else 1):
+            sg = -sg; L = h * width * (1.05 - 0.78 * f) * rng.uniform(0.6, 1.15); a1 = side(main, f + rng.uniform(-0.01, 0.01), math.radians(rng.uniform(32, 60)), L, 7, sg, 1.1); cords.append((a1, 0.0017, 1, rng.random())); s2 = 1
+            for g in np.arange(0.14, 0.97, 0.0095 / max(L, 0.02) * (1.6 if lite else 1.15)):
+                s2 = -s2; L2 = max(L * 0.42 * (1.05 - 0.65 * g) * rng.uniform(0.55, 1.2), 0.009); a2 = side(a1, g, math.radians(rng.uniform(30, 58)), L2, 4, s2, 0.9); cords.append((a2, 0.00135, 2, rng.random()))
+                if L2 > 0.020 and not lite:
+                    for q in np.arange(0.25, 0.9, 0.0085 / L2):
+                        cords.append((side(a2, q, math.radians(rng.uniform(30, 55)), rng.uniform(0.007, 0.014), 3, rng.choice([-1, 1]), 0.9), 0.00115, 3, rng.random()))
+    for P, r, lv, u in cords:
+        V, T, st = tube(P, np.linspace(r, r * 0.66, len(P)) * k * (1 if lv < 2 or not lite else 1.15), 4 if not lite else 3); dead = rng.random() < 0.02 and lv > 1
+        t = np.clip(0.15 + 0.55 * u + 0.45 * st[:, :1] * (lv > 0), 0, 1); c = lerp(pal["dark"], pal["light"], t); c = lerp(c, pal["tip"], 0.75 * smoothstep(0.55, 1.0, st[:, :1]) * (lv >= 2) * (u > 0.35)); c = lerp(c, pal["dead"], 0.9 if dead else 0.0)
+        if lv == 0:
+            c = lerp(pal["stem"], c, smoothstep(0.25, 0.7, st[:, :1]))
+        S.add(V, T, attrs(len(V), c * rng.uniform(0.86, 1.14), 0.62, 0.10 if dead else 0.16 + 0.14 * u, st[:, 0], st[:, 1], CORD, u))
+    return S
+
+
 def bough(seed, twigs, size, n, twig_scale, stem, half=0.47, gap=0.16, col=None, tilt=0.42, depth=0.12, lift=0.45, lean=0.5):
     """A flat bough whose twigs are spread evenly over a ragged fan, so that it reads as many small leaves and not as a few lobes."""
     rng = np.random.default_rng(seed); S = Soup(); col = OAK["stem"] if col is None else col
@@ -201,7 +230,7 @@ def shade_leaf(s, t, back, rnd, rgb, under, veins=8.0, slant=1.5):
     return c, (0.0005 * mid + 0.00022 * v) * np.where(back, 1.4, -1.0)
 
 
-def bake_cell(S, w, h, pxw, pxh, under=None, ss=4, y0=0.0, ao_strength=0.85, ao_dirs=64, seed=1, thin_pow=0.55, x0=None):
+def bake_cell(S, w, h, pxw, pxh, under=None, ss=4, y0=0.0, ao_strength=0.85, ao_dirs=64, seed=1, thin_pow=0.55, x0=None, soft=0.0, nblur=0.0):
     """Orthographic bake of a Soup into one atlas cell covering x in -w/2..w/2, y in y0..y0+h."""
     under = OAK["under"] if under is None else under
     V, T, A = S.arrays(); W, H = pxw * ss, pxh * ss
@@ -240,6 +269,11 @@ def bake_cell(S, w, h, pxw, pxh, under=None, ss=4, y0=0.0, ao_strength=0.85, ao_
         return d
     cov = m.reshape(pxh, ss, pxw, ss).mean((1, 3)); q = np.maximum(cov, 1e-6)
     rgb_, n_, r_, tr_ = down(rgb) / q[..., None], down(n), down(rough) / q, down(trans) / q
+    if nblur:                                           # cords are only a few texels wide: calm their normals so that they survive the mips and the compression
+        from scipy.ndimage import gaussian_filter
+        n_ = np.stack([gaussian_filter(n_[..., k], nblur) for k in range(3)], -1)
+    if soft:
+        n_ = n_ + np.array([0, 0, soft]) * cov[..., None]
     # occlusion at output resolution
     zc = np.where(m, zb, -1e9).reshape(pxh, ss, pxw, ss).max((1, 3)); pm = cov > 0.02
     yy, xx = np.nonzero(pm)
@@ -294,6 +328,22 @@ def oak_cells():
         S = bough(sd, tw, 0.62, n, sc, 0.0050); k, bx = fit(S, 0.62, 0.62, 0.008); c = tone(bake_cell(S, 0.62, 0.62, 512, 512, seed=sd), TONES[i]); c.update(size=0.62 / k, bx=bx / 0.62 + 0.5); out.append(c)
     for i, (n, sd) in enumerate(((46, 31), (44, 32), (48, 33), (38, 34))):
         S = bough(sd, tw, 1.25, n, 0.84, 0.0095); k, bx = fit(S, 1.25, 1.25, 0.02); c = bake_cell(S, 1.25, 1.25, 512, 512, seed=sd, ss=3, ao_strength=0.95); c.update(size=1.25 / k, bx=bx / 1.25 + 0.5); out.append(c)
+    print("sizes", [round(float(c["size"]), 2) for c in out]); return out, tw
+
+
+def cypress_cells():
+    """8 plumes (0.62 m) and 4 pads (1.25 m) of cypress."""
+    fine = [cyp_twig(200 + i, h=0.30 + 0.02 * (i % 3), width=0.40 + 0.05 * (i % 4)) for i in range(6)]; lite = [cyp_twig(230 + i, h=0.31, lite=True, width=0.40 + 0.04 * (i % 4)) for i in range(5)]; out = []; tw = []
+    for g in (fine, lite):
+        r = []
+        for S in g:
+            k, bx = fit(S, 0.34, 0.34); r.append((S, bx))
+        tw.append(r)
+    kw = dict(col=CYP["stem"], lift=1.15, tilt=0.55, depth=0.16)
+    for i, (n, sd, sc) in enumerate(((15, 71, 0.80), (14, 72, 0.84), (13, 73, 0.88), (10, 74, 0.84), (16, 75, 0.78), (14, 76, 0.84), (12, 77, 0.90), (9, 78, 0.86))):
+        S = bough(sd, tw[0], 0.62, n, sc, 0.0046, **kw); k, bx = fit(S, 0.62, 0.62, 0.008); c = tone(bake_cell(S, 0.62, 0.62, 512, 512, under=CYP["under"], seed=sd, ao_dirs=32, soft=0.7, nblur=1.2), TONES[i]); c.update(size=0.62 / k, bx=bx / 0.62 + 0.5); out.append(c)
+    for i, (n, sd) in enumerate(((40, 81), (38, 82), (42, 83), (34, 84))):
+        S = bough(sd, tw[1], 1.25, n, 1.05, 0.0095, **kw); k, bx = fit(S, 1.25, 1.25, 0.02); c = bake_cell(S, 1.25, 1.25, 512, 512, under=CYP["under"], seed=sd, ss=4, ao_strength=0.95, ao_dirs=32, soft=0.9, nblur=1.2); c.update(size=1.25 / k, bx=bx / 1.25 + 0.5); out.append(c)
     print("sizes", [round(float(c["size"]), 2) for c in out]); return out, tw
 
 

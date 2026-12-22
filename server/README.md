@@ -22,7 +22,7 @@ speaks plain http, so for everybody except yourself something in front of it has
 `GET /health` answers `{"ok":true,"seconds":…,"rooms":…,"players":…}`. Rooms are on `/ws`, which a proxy must pass on as
 a WebSocket. Limits, such as 16 riders in a room, stand at the top of `rooms.mjs`.
 
-It needs little: ten races of twelve riders at once took a sixth of one processor core, 80 MB of memory and 40 Mbit/s.
+It needs little: ten races of twelve riders at once took a sixth of one processor core, 80 MB of memory and 45 Mbit/s.
 
 Run **one** instance. Rooms live in its memory, so two instances behind a load balancer would split friends up. A restart is
 harmless: everybody is back in the room with the same rider a few seconds later, and a race goes on.

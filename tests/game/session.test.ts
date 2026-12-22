@@ -86,7 +86,7 @@ describe('a race from start to finish', () => {
 
 describe('rivals', () => {
   it.each(worlds)('ride a clean, plausible run on the %s', (_, track) => {
-    const n = 7, b = createBots(track, 21, n), o = Array.from({ length: n }, newNetState), last = Array.from({ length: n }, newNetState); let near = 99, push = 0, hand = 0, tuck = 0;
+    const n = 11, b = createBots(track, 21, n), o = Array.from({ length: n }, newNetState), last = Array.from({ length: n }, newNetState); let near = 99, push = 0, hand = 0, tuck = 0;
     const end = Math.max(...b.views.map((_, i) => b.finishMs(i)));
     for (let ms = 50; ms < end + 30_000; ms += 50) {
       for (let i = 0; i < n; i++) {
@@ -95,11 +95,20 @@ describe('rivals', () => {
         expect(Math.abs(p.lean)).toBeLessThanOrEqual(1); if (p.flags & RiderFlags.Pushing) push++; if (p.flags & RiderFlags.HandDown) { hand++; expect(p.slide).toBeGreaterThan(0.2); } if (p.crouch > 0.7) tuck++;
         Object.assign(q, p);
       }
-      if (ms < end) for (let i = 0; i < n; i++) for (let j = 0; j < i; j++) near = Math.min(near, Math.hypot(o[i].x - o[j].x, o[i].z - o[j].z));
+      for (let i = 0; i < n; i++) for (let j = 0; j < i; j++) near = Math.min(near, Math.hypot(o[i].x - o[j].x, o[i].z - o[j].z));
     }
     const t = b.views.map((_, i) => b.finishMs(i) / 1000); console.log(`  rivals: ${b.views.map((v, i) => `${v.name} ${Math.floor(t[i] / 60)}:${(t[i] % 60).toFixed(1).padStart(4, '0')}`).join('  ')}  closest ${near.toFixed(2)} m`);
     expect(near).toBeGreaterThan(0.6); expect(push).toBeGreaterThan(n * 10); expect(hand).toBeGreaterThan(100); expect(tuck).toBeGreaterThan(1000);
     expect(b.views[0].name).toBe('Nico'); expect(t[0]).toBe(Math.max(...t)); expect(t[0] / t[n - 1]).toBeGreaterThan(1.1);
+  });
+  it('leave a finished rider alone in the parking lot, and no car appears out of nowhere in front of him', () => {
+    const s = open({ bots: 11, traffic: 2 }), drive = createDriver(made, EXPERT); let close = 99, known = new Set<number>(), done = 0;
+    for (let i = 1; i < 60 * 320; i++) {
+      const t = i / 0.06; s.update(t, drive(s, t), []);
+      if (s.finished !== null) { done++; if (s.rider.speed < 0.5) for (const b of s.bots) close = Math.min(close, Math.hypot(b.state.x - s.rider.x, b.state.z - s.rider.z)); for (const c of s.cars) if (!known.has(c.id)) expect(c.s).toBeLessThan(made.finish - 280); }
+      known = new Set(s.cars.map(c => c.id));
+    }
+    expect(done).toBeGreaterThan(60 * 60); expect(close).toBeGreaterThan(0.9); expect(s.rider.speed).toBe(0); expect(s.bots.filter(b => b.finishMs !== null).length).toBe(11);
   });
   it('stay close in solo play by at most three percent, and never online', () => {
     const nominal = createBots(made, 11, 2), o = newNetState();

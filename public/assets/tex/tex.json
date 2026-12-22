@@ -98,11 +98,11 @@
    146,
    108
   ],
-  "meanRoughness": 0.861,
-  "normalVariance": 0.1816,
+  "meanRoughness": 0.839,
+  "normalVariance": 0.1721,
   "mb": [
-   0.36,
-   0.68
+   0.35,
+   0.71
   ]
  },
  "scrub": {

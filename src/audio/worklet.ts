@@ -33,13 +33,14 @@ registerProcessor('dk-limit', class extends AudioWorkletProcessor {
   }
 });`;
 
-/** Resolves to false when this browser or page has no AudioWorklet or forbids loading one. */
-export async function loadWorklet(ctx: BaseAudioContext): Promise<boolean> {
+/** Resolves to false when this browser or page has no AudioWorklet or forbids loading one.
+ *  `folder` holds a copy of the source (worklet.js, written by art/audio/worklet.mjs) for pages that only run files of their own. */
+export async function loadWorklet(ctx: BaseAudioContext, folder?: string): Promise<boolean> {
   if (!ctx.audioWorklet || typeof AudioWorkletNode === 'undefined') return false;
   const source = workletSource(), blob = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
   try {
-    for (const url of [blob, 'data:text/javascript;charset=utf-8,' + encodeURIComponent(source)]) {
-      try { await ctx.audioWorklet.addModule(url); return true; } catch { /* a content policy may allow only one of the two */ }
+    for (const url of [blob, 'data:text/javascript;charset=utf-8,' + encodeURIComponent(source), ...(folder ? [folder + 'worklet.js'] : [])]) {
+      try { await ctx.audioWorklet.addModule(url); return true; } catch { /* a content policy may allow only one of them */ }
     }
     return false;
   } finally { URL.revokeObjectURL(blob); }

@@ -1,6 +1,7 @@
 """The road: plan from bends with clothoid-like transitions, long profile from grade targets, bank, widths, racing line, flags.
 
-    python art/world/road.py          writes public/assets/world/track.json (fits the road to the land if `land.npz` exists)
+    python art/world/road.py          writes public/assets/world/track.json from the stored fit
+    python art/world/road.py --fit    fits again (some minutes; against the land when `land.npz` exists) and prints the vector to store
 
 Plan and profile are functions of a short parameter vector (turn angles, how the spare length is split between straights,
 grades), so the optimiser can move the whole road over the terrain without ever producing a kink.
@@ -31,11 +32,22 @@ PLAN = [
     ("Esses", 500, [(64, 40, 24), (-84, 34, 22), (88, 32, 22), (-86, 33, 22), (76, 36, 23), (-48, 40, 24)]),
     ("Run-out", 660, [(58, 54, 30), (-46, 80, 38), (56, 105, 44), (-12, 220, 60)]),
 ]
-# grade in % at road positions, eased between them
-GRADES = [(0, -2.5), (48, -4.5), (90, -8.0), (400, -8.6), (520, -8.6), (690, -8.6), (900, -8.8), (1330, -8.6), (1400, -8.0),
-          (2060, -8.7), (2380, -8.6), (2470, -6.6), (2505, -4.0), (2695, -4.0), (2740, -6.5), (2800, -8.4), (3280, -8.6), (3790, -8.9), (4060, -8.4),
+# grade in % at road positions, eased between them; the hairpins (centres near 1549, 1683, 1791) lie flatter
+GRADES = [(0, -2.5), (48, -4.5), (90, -8.0), (400, -8.8), (520, -8.8), (690, -8.8), (900, -9.0), (1330, -8.9), (1400, -8.7), (1488, -8.9),
+          (1514, -5.2), (1582, -4.9), (1606, -9.0), (1628, -9.0), (1652, -5.2), (1712, -4.9), (1727, -8.6), (1742, -8.6), (1758, -5.2), (1824, -4.9), (1850, -8.9),
+          (2060, -8.8), (2380, -8.8), (2470, -6.6), (2505, -4.0), (2695, -4.0), (2740, -6.5), (2800, -8.6), (3280, -8.9), (3790, -9.1), (4060, -8.6),
           (4120, -5.0), (4165, -2.0), (COUNT, -2.0)]
+EASED = [1488 < g[0] < 1845 for g in GRADES]                       # these the fit leaves alone
 CRESTS = [(655, 0.040, 9.0), (2196, 0.042, 9.0)]                  # deliberate: position, grade change, half length
+
+# the last fit: turn corrections in 10 degrees, straights, start heading in 2 degrees, grade corrections in %
+FIT = [0.0009, 0.0041, 0.731, 0.7387, 0.356, 0.264, 0.1121, -0.0343, -0.1794, -0.2935, -0.4798, -0.4461, -0.5402, -0.5526, -0.6279, 0.5678, -0.5754,
+       0.74, 0.5731, -0.2351, -0.6835, -0.8452, -1.2751, -0.8261, -0.6831, -0.4073, 0.0984, 0.3319, 0.7112, 0.9906, 0.9908, 0.993, 0.497, 0.2355, 0,
+       -0.0007, -0.0228, 0.0238, -0.0804, 0.0515, 0.0424, -0.0134, 0.0477, -0.0688, 0.0897, -0.0746, 0.0664, -0.0615, 1.9755, 2.8571, 2.7283, 2.1794,
+       2.8401, 0, 0, 0, 0, 0, 0, -0.457, 1.4252, -0.4525, -0.1642, -0.4841, -0.4869, -0.2525, -0.1817, -0.4327, 1.033, -0.4387, 0.4571, -0.4308,
+       -0.351, -0.5938, -0.5671, -0.7753, 1.467, -0.2284, -0.0253, -0.0268, -0.0406, -0.1059, -0.1345, -0.1292, -0.1752, -0.3474, -0.2825, -0.0897,
+       -0.0728, -0.002, -0.0019, -0.001, -0.0011, -0.0018, -0.0016, -0.0007, -0.0007, -0.0017, -0.002, -0.1679, -0.2868, -0.1736, 0, 0, 0, -0.0545,
+       -0.2787, -0.5741, -0.4617, -0.1797, -0.0657, -0.2309, -0.203]
 
 
 def ramp(u):
@@ -73,7 +85,7 @@ def profile(s, grades, crest=1.0):
     ps = np.array([g[0] for g in GRADES], float)
     g = np.interp(s, ps, grades)
     ds = s[1] - s[0]
-    g = gaussian_filter1d(g, 14 / ds, mode="nearest")
+    q = 1 - sstep(1470, 1500, s) * (1 - sstep(1835, 1865, s)); g = lerp(gaussian_filter1d(g, 8 / ds, mode="nearest"), gaussian_filter1d(g, 14 / ds, mode="nearest"), q)
     w = sstep(DECK0 - 26, DECK0 - 8, s) * (1 - sstep(DECK1 + 8, DECK1 + 26, s)); g = lerp(g, -0.04, w)
     for at, dg, h in CRESTS:                                      # flatter before, steeper behind: the wheels go light
         u = (s - at) / h
@@ -102,6 +114,12 @@ def nominal():
     return turns, split, 17.5, grades
 
 
+def unpack(q):
+    """Parameter vector -> turns, straights, start heading, grades.  Grades around the bridge stay as they are."""
+    t0, w0, a0, g0 = nominal(); nt, nw = len(t0), len(w0); q = np.asarray(q, float); free = np.array([not (DECK0 - 60 < s < DECK1 + 40) for s, _ in GRADES])
+    return t0 + q[:nt] * 10, w0 + q[nt:nt + nw], a0 + q[nt + nw] * 2, g0 + np.where(free, q[nt + nw + 1:], 0) * 0.01
+
+
 def pass_gap(p, step=8, skip=76.0):
     """Smallest plan distance between different passes, and where."""
     i = np.arange(0, len(p["s"]), step); x, z, s = p["x"][i], p["z"][i], p["s"][i]
@@ -124,20 +142,15 @@ def spare(turns):
 def optimise(ground=None, verbose=True, start=None, rounds=60):
     """Least squares over turn angles, straights, start heading and grades.
     ground(x, z) -> land height, when given the road also tries to lie on the land."""
-    t0, w0, a0, g0 = nominal()
-    nt, nw, ng = len(t0), len(w0), len(g0)
-    free = np.array([not (DECK0 - 60 < s < DECK1 + 40) for s, _ in GRADES])
+    t0, w0, a0, g0 = nominal(); nt, nw, ng = len(t0), len(w0), len(g0)
     x0 = np.concatenate([np.zeros(nt), np.zeros(nw), [0.0], np.zeros(ng)]) if start is None else np.array(start, float)
-
-    def unpack(q):
-        return t0 + q[:nt] * 10, w0 + q[nt:nt + nw], a0 + q[nt + nw] * 2, g0 + np.where(free, q[nt + nw + 1:], 0) * 0.01
 
     idx = np.arange(0, COUNT - 2, 12)
     keep = np.full(nt, 0.55); keep[:2] = 12                       # The Oaks stay pointed at the sun
 
     def res(q):
         turns, split, a, grades = unpack(q); p = path(turns, split, a, grades, 1.0)
-        r = [q[:nt] * keep, q[nt:nt + nw] * 0.35, [q[nt + nw] * 1.0], q[nt + nw + 1:] * (0.9 if ground is None else 0.7)]
+        r = [q[:nt] * keep, q[nt:nt + nw] * 0.35, [q[nt + nw] * 1.0], q[nt + nw + 1:] * np.where(EASED, 6, 0.9 if ground is None else 0.7)]
         r.append([(p["x"][-1] - END[0]) / 9, (p["z"][-1] - END[1]) / 9, (p["y"][-1] - END[2]) / 0.05])
         r.append(np.clip(6 - spare(turns), 0, None) * np.where([len(b[2]) > 0 for b in PLAN], 0.8, 0))
         at = int
@@ -239,13 +252,11 @@ def build(p):
 
 
 def main():
-    ground = None; start = None
-    f = os.path.join(WORK, "land.npz")
-    if os.path.exists(f) and "--flat" not in sys.argv:
-        land = load("land"); h = land["h"].astype(float); ground = lambda x, z: sample(h, x, z)
-        start = np.load(os.path.join(WORK, "road_q.npy")) if os.path.exists(os.path.join(WORK, "road_q.npy")) else None
-    p, q, _ = optimise(ground, start=start)
-    np.save(os.path.join(WORK, "road_q.npy" if ground is None else "road_q2.npy"), q)
+    if "--fit" in sys.argv:
+        ground = None
+        if os.path.exists(os.path.join(WORK, "land.npz")): h = load("land")["h"].astype(float); ground = lambda x, z: sample(h, x, z, 2560.0)
+        p, q, _ = optimise(ground, start=FIT); print("FIT =", np.round(q, 4).tolist())
+    else: p = path(*unpack(FIT))
     return build(p)
 
 

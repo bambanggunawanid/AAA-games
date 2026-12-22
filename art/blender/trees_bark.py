@@ -64,10 +64,11 @@ def oak_young(w, h):
 
 def cyp_old(w, h):
     """Monterey cypress: long fibrous strips that part and rejoin, weathered grey outside, red brown in the splits."""
-    f1, f2, cid = worley(w, h, 14, 3, 71, wf(w, h, 14, 3, 0.35, 7)); e = f2 - f1
+    fib = fbm(w, h, 60, 5, 5, 0.65, 77, wf(w, h, 60, 5, 0.06, 7)); rag = fbm(w, h, 44, 14, 4, 0.6, 81)
+    f1, f2, cid = worley(w, h, 15, 3, 71, wf(w, h, 15, 3, 0.30, 7)); e = f2 - f1 + 0.42 * fib + 0.20 * rag            # strips end in splinters, not in a soft seam
     n1 = np.abs(fbm(w, h, 10, 2, 3, 0.5, 73, wf(w, h, 10, 2, 0.2, 7))); n2 = np.abs(fbm(w, h, 24, 3, 3, 0.55, 75, wf(w, h, 24, 3, 0.15, 7)))
-    fur = np.minimum(smoothstep(0.0, 0.16, e), smoothstep(0.0, 0.06, n1)); strand = smoothstep(0.0, 0.09, n2)
-    fib = fbm(w, h, 60, 5, 5, 0.65, 77, wf(w, h, 60, 5, 0.06, 7)); big = fbm(w, h, 3, 3, 3, 0.5, 79); fine = fbm(w, h, 160, 40, 3, 0.6, 83)
+    fur = np.minimum(smoothstep(-0.01, 0.13, e), smoothstep(0.0, 0.055, n1 + 0.03 * fib)); strand = smoothstep(0.0, 0.09, n2)
+    big = fbm(w, h, 3, 3, 3, 0.5, 79); fine = fbm(w, h, 160, 40, 3, 0.6, 83)
     H = fur ** 0.8 * (0.72 + 0.26 * cid + 0.14 * big) * (0.80 + 0.20 * strand) + 0.16 * fib + 0.035 * fine
     return H * 0.015, dict(fur=fur, crack=strand, chip=strand, cid=cid, gid=cid, kid=cid, fib=fib, big=big, fine=fine, lay=0 * fib)
 

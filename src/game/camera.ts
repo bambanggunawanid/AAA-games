@@ -37,7 +37,7 @@ export function createChaseCamera(given: Track, ground: Ground): ChaseCamera {
   const track = asRoad(given), road = newSample(), at = { s: 0, d: 0 }, pose = newPose();
   const q = {
     ready: false, cut: true, x: 0, y: 0, z: 0, yaw: 0, yawV: 0, look: 0, dist: 3, high: 1.4, tilt: 0, slope: 0, fov: 50, roll: 0, pace: 0, t: 0, floor: -1e9,
-    down: 0, park: 0, orbit: 0, jolt: 0, crashed: false,
+    down: 0, park: 0, orbit: 0, swing: 1, jolt: 0, crashed: false,
   };
 
   function update(dt: number, r: RiderState, o: ChaseOptions): CameraPose {
@@ -51,8 +51,10 @@ export function createChaseCamera(given: Track, ground: Ground): ChaseCamera {
     // which way the rider goes, and where the road leads: the camera trails the first and looks toward the second
     track.at(r.s + 6 + v * 0.75, road);
     const ahead = Math.atan2(road.tx, road.tz), slope = clamp(road.grade, -0.25, 0.25);
-    if (q.cut) { q.yaw = r.yaw; q.yawV = 0; q.down = 0; q.park = 0; q.jolt = 0; q.pace = v; q.crashed = lying; }
-    if (lying && !q.crashed) { q.jolt = o.reduced ? 0 : o.shake; q.orbit = 0; }
+    if (q.cut) { q.yaw = r.yaw; q.yawV = 0; q.down = 0; q.park = 0; q.jolt = 0; q.pace = v; }
+    if (lying && (q.cut || !q.crashed)) {                      // goes round him on the side of the road, not into the cliff beside it
+      q.jolt = q.cut || o.reduced ? 0 : o.shake; q.orbit = 0; q.swing = (r.d > 0 ? -1 : 1) * (Math.cos(ahead - q.yaw) < 0 ? -1 : 1);
+    }
     q.crashed = lying;
     if (!lying) {
       const w = 11, a = wrap(r.yaw - q.yaw);                   // critically damped, so the picture swings but never overshoots
@@ -62,7 +64,7 @@ export function createChaseCamera(given: Track, ground: Ground): ChaseCamera {
     q.down += ((lying ? 1 : 0) - q.down) * k(0.4);
     q.park += ((home && v < 6 ? 1 : 0) - q.park) * k(1.3);
     const still = Math.max(q.down, q.park);
-    q.orbit += dt * (0.2 * q.down + 0.17 * q.park);
+    q.orbit += dt * (0.2 * q.down * q.swing + 0.17 * q.park);
 
     // body language: lower in a tuck and lower still when the glove is down
     const low = r.crouch * 0.26 + (r.flags & RiderFlags.HandDown ? 0.16 : 0), fast = smooth(5, 28, v);

@@ -225,35 +225,35 @@ def signs(w, B, rng):
             s += 24 if k > 1 / 170 else 38
 
 
+def string(w, guide, lanes=(0.0, 3.0, -3.0, 6.0), step=2.0):
+    """Pole places along a guide curve: spans near 46 m, wires well above ground and road, poles on firm ground off the asphalt.  Cheapest chain by dynamic programming."""
+    g = np.array(guide); l = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(g, axis=0).T))]); q = np.arange(0, l[-1], step); c = np.stack([np.interp(q, l, g[:, 0]), np.interp(q, l, g[:, 1])], -1); c = gaussian_filter1d(c, 3, axis=0, mode="nearest"); t = np.gradient(c, axis=0); t /= np.linalg.norm(t, axis=1, keepdims=True); n = np.stack([-t[:, 1], t[:, 0]], -1)
+    K = len(lanes); P = c[:, None] + n[:, None] * np.array(lanes)[None, :, None]; x, z = P[..., 0], P[..., 1]; y = w.y(x, z); e = w.beside(x.ravel(), z.ravel())[2].reshape(x.shape); m = w.at("slope", x, z); ok = (e > 3.0) & w.taken.free(x.ravel(), z.ravel(), 0.9).reshape(x.shape) & (sample(w.sea, x, z) > 8)
+    own = np.abs(np.array(lanes))[None] * 0.05 + 3 * sstep(0.5, 1.0, m) + np.where(ok, 0, 1e6); best = np.full(x.shape, 1e9); back = np.zeros(x.shape + (2,), int); best[:3] = own[:3]; u = np.linspace(0.06, 0.94, 12); lo, hi = int(34 / step), int(58 / step)
+    for i in range(lo, len(q)):
+        j = np.arange(max(i - hi, 0), i - lo + 1); xa, za, ya = x[j][:, :, None], z[j][:, :, None], y[j][:, :, None]; xb, zb, yb = x[i][None, None], z[i][None, None], y[i][None, None]; L = np.hypot(xb - xa, zb - za); f = lambda p, r: p[..., None] * (1 - u) + r[..., None] * u; X, Z = f(xa, xb), f(za, zb)
+        wire = f(ya, yb) + 9.05 - (0.2 + L ** 2 * 0.00055)[..., None] * 4 * u * (1 - u); high = wire - w.y(X, Z); on = sample(w.g.edge, X, Z) < 1.5; short = np.maximum(np.where(on, 7.0, 5.4) - high, 0).max(-1); cost = best[j][:, :, None] + ((L - 46) / 4.5) ** 2 + 30 * short ** 2 + np.where((L > 53) | (L < 37), 60, 0) + own[i][None, None]
+        k = cost.reshape(-1, K).argmin(0); best[i] = cost.reshape(-1, K)[k, np.arange(K)]; back[i, :, 0] = j[k // K]; back[i, :, 1] = k % K
+    tail = best[-10:]; i, k = np.unravel_index(tail.argmin(), tail.shape); i += len(q) - 10; out = []
+    while True:
+        out.append((float(x[i, k]), float(z[i, k])))
+        if i < 3: break
+        i, k = back[i, k]
+    return np.array(out[::-1]), float(best[-10:].min())
+
+
 def poles(w, rng):
-    """The line leaves the overlook on the left, crosses in the first sweeper, runs above the cut and round the hairpins, and crosses back before the bridge."""
-    r = w.r; P = []; span = 46.0
+    """The line starts at the overlook on the left, crosses in the first sweeper, runs above the cut and round the hairpins, crosses back and ends at the canyon.  A second one leads from the bridge to the beach."""
+    def beside(side, pts):
+        s = np.arange(pts[0][0], pts[-1][0], 4.0); x, z, _ = w.spot(s, side, np.interp(s, [p[0] for p in pts], [p[1] for p in pts])); return list(zip(x.tolist(), z.tolist()))
 
-    def follow(s, end, side, e):
-        """Steps along the road with constant chord length."""
-        while True:
-            x, z, _ = w.spot(s, side, e(s)); P.append((float(x), float(z)))
-            if s >= end: return
-            q = np.arange(s + 20, s + 75, 0.5); qx, qz, _ = w.spot(q, side, np.array([e(v) for v in q])); d = np.hypot(qx - x, qz - z); k = int(np.argmin(np.abs(d - span - rng.uniform(-2.2, 2.6)))); s = float(q[k])
-
-    on = lambda pts: (lambda s: float(np.interp(s, [p[0] for p in pts], [p[1] for p in pts])))
-    follow(12, 440, -1, on([(12, 9), (60, 3.0), (420, 3.0), (440, 4)]))
-    follow(500, 1470, 1, on([(500, 5.5), (640, 5), (820, 7), (915, 9), (945, 15), (1330, 15), (1365, 10), (1470, 9)]))
-    for x, z in ((232, -1214), (196, -1247), (150, -1240), (104, -1226), (74, -1190)): P.append((x, z))
-    follow(1862, 2190, 1, on([(1862, 6), (2000, 8), (2190, 6)]))
-    follow(2262, 2478, -1, on([(2262, 5), (2400, 10), (2478, 17)]))
-    follow(2716, 4300, -1, on([(2716, 15), (2960, 17), (3240, 17), (3300, 9), (3560, 11), (3800, 8), (4300, 9)]))
-    p, t, n, _, _ = lot_frame(r); P += [tuple(p + t * u - n * v) for u, v in ((-62, 34), (-18, 33.5), (28, 33), (72, 27))]
-    # drop neighbours that came too close where two rules meet, keep off the asphalt of every pass
-    Q = [P[0]]
-    for p in P[1:]:
-        if np.hypot(p[0] - Q[-1][0], p[1] - Q[-1][1]) > 33: Q.append(p)
-    Q = np.array(Q); _, _, e = w.beside(Q[:, 0], Q[:, 1]); push = e < 2.7
-    if push.any(): log("poles close to the road", [(np.round(q).tolist(), round(float(v), 1)) for q, v in zip(Q[push], e[push])])
-    d = np.gradient(Q, axis=0); dn = np.diff(Q, axis=0); u = dn / np.linalg.norm(dn, axis=1, keepdims=True); mid = np.concatenate([u[:1], u[:-1] + u[1:], u[-1:]]); yaw = np.arctan2(mid[:, 0], mid[:, 1])
-    names = np.array(["pole_transformer" if i in (1, len(Q) - 2) or i % 11 == 6 else "pole" for i in range(len(Q))], dtype=object)
-    ids = w.put(names, Q[:, 0], Q[:, 1], yaw, 1.0, 0.05, 0, hues(rng, len(Q), (0.86, 1.0), 0.03), room=1.6, roll=mul(turn(0, rng.normal(0, 0.012, len(Q))), turn(2, rng.normal(0, 0.012, len(Q))))); L = np.linalg.norm(dn, axis=1)
-    log(f"poles {len(Q)}, spans {L.min():.0f}..{np.sort(L)[-2]:.0f} m and {L.max():.0f} m over the canyon"); w.pole_xz = Q; return [ids.tolist()]
+    p, t, n, _, _ = lot_frame(w.r); lines = []; every = []
+    up = beside(-1, [(12, 9), (60, 3.6), (420, 3.6), (446, 5)]) + beside(1, [(496, 6), (640, 5.5), (820, 7), (915, 9), (945, 15), (1330, 15), (1365, 10), (1470, 9)]) + [(232, -1214), (196, -1247), (150, -1240), (104, -1226), (74, -1190)] + beside(1, [(1866, 6), (2000, 8), (2190, 6)]) + beside(-1, [(2246, 5), (2400, 10), (2484, 16)])
+    down = beside(-1, [(2714, 14), (2960, 17), (3240, 17), (3300, 9), (3560, 11), (3800, 8), (4300, 9)]) + [tuple(p + t * u - n * v) for u, v in ((-62, 34), (-18, 33.5), (28, 33), (76, 27))]
+    for guide in (up, down):
+        Q, cost = string(w, guide); d = np.diff(Q, axis=0); L = np.linalg.norm(d, axis=1); u = d / L[:, None]; mid = np.concatenate([u[:1], u[:-1] + u[1:], u[-1:]]); k = len(Q); names = np.array(["pole_transformer" if i in (1, k - 1) or i % 11 == 6 else "pole" for i in range(k)], dtype=object)
+        ids = w.put(names, Q[:, 0], Q[:, 1], np.arctan2(mid[:, 0], mid[:, 1]), 1.0, 0.05, 0, hues(rng, k, (0.86, 1.0), 0.03), room=1.6, roll=mul(turn(0, rng.normal(0, 0.012, k)), turn(2, rng.normal(0, 0.012, k)))); lines.append(ids.tolist()); every.append(Q); log(f"poles {k}, spans {L.min():.0f}..{L.max():.0f} m, cost {cost:.0f}")
+    w.pole_xz = np.concatenate(every); return lines
 
 
 def fences(w, rng):

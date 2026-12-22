@@ -336,6 +336,7 @@ class Tuft:
         rb.R = t ** 2 if R is None else np.asarray(R, float)
         rb.G = np.clip(arc / 0.95, 0, 1) ** 1.6 * flex if G is None else np.clip(np.asarray(G, float), 0, 1)
         rb.kind = "ribbon"; rb.uv = (uc, px, y0 + 2 + v[0] * (y1 - y0 - 4), y0 + 2 + v[1] * (y1 - y0 - 4))
+        rb.grow = zone in ("straw", "green", "grey", "stem")               # only straw makes up for the blades LOD1 leaves out
         rb.fold, rb.segs, rb.widen, rb.lod1, rb.bulge, rb.up, rb.tip = math.radians(fold), segs, widen, lod1, math.radians(bulge), up, tip
         rb.rnd = rng.uniform() if rnd is None else rnd; rb.group = s.group
         s.items.append(rb)
@@ -369,7 +370,7 @@ class Tuft:
         return dict(V=np.concatenate(V), F=np.array(F, int), UV=np.concatenate(UV) / A, N=np.concatenate(N), C=np.concatenate(C), GR=np.concatenate(GR))
 
     def _ribbon(s, it, lod, widen):
-        n = it.segs[lod]; k = it.widen * widen if lod else widen
+        n = it.segs[lod]; k = it.widen * (widen if it.grow else 1.0) if lod else widen
         idx = it.rings0 if lod == 0 and it.rings0 else rings(it.P, it.S, n); M = len(it.P) - 1
         uc, px, v0, v1 = it.uv; wmax = max(it.w.max(), 1e-6)
         folded = it.fold > 0 and lod == 0
@@ -489,12 +490,18 @@ def joint_leaf(T, st, t, L, W, zone="straw", lean=(25, 60), droop=(1.2, 2.8), tw
     return T.ribbon(P, S, taper(kind) * W / 2, zone, px=px, fold=fold, segs=segs, lod1=lod1, widen=widen, v=(0.25, 1.0), R=r0 + (1 - r0) * q, G=g0 + 0.25 * L * q)
 
 
-def strand(T, L, W, zone="straw", lean=(1, 17), lod1=False, widen=2.0, radius=0.27, wind_=0.35, px=18, segs=(1, 1)):
-    """Fine straight needle (one triangle, or a few when bent): the stuff between the modelled blades that makes the mass."""
-    rng = T.rng; r, a = radius * math.sqrt(rng.uniform()), rng.uniform(0, 6.283); p = np.array([r * math.cos(a), r * math.sin(a), -0.025]); az = out_az(rng, p, 1.4)
-    P = centre_line(rng, p, az, rng.uniform(*lean), L, wind=wind_ * rng.uniform(0.3, 1.5), droop=0.2, wobble=0.3)
+def strand(T, L, W, zone="straw", lean=(1, 17), lod1=False, widen=2.0, radius=0.27, wind_=0.35, px=18, segs=(1, 1), on=None, t=0.0):
+    """Fine straight needle (one triangle, or a few when bent): the stuff between the modelled blades that makes the mass.
+    With `on` it leaves that culm at t, like the upper leaves of wild oat do."""
+    rng = T.rng
+    if on is None:
+        r, a = radius * math.sqrt(rng.uniform()), rng.uniform(0, 6.283); p = np.array([r * math.cos(a), r * math.sin(a), -0.025]); az = out_az(rng, p, 1.4); kw = {}
+        P = centre_line(rng, p, az, rng.uniform(*lean), L, wind=wind_ * rng.uniform(0.3, 1.5), droop=0.2, wobble=0.3)
+    else:
+        p, tan, side = on.at(t); az = rng.uniform(0, 6.283); r0, g0 = weights(on, t); q = np.linspace(0, 1, Ribbon.M + 1) ** 2; kw = dict(R=r0 + (1 - r0) * q, G=g0 + 0.25 * L * q, v=(0.2, 1.0))
+        P = keep_above(centre_line(rng, p, az, rng.uniform(*lean), L, wind=0.6 * rng.uniform(0.4, 1.4), droop=0.5, wobble=0.3))
     S = frame(P, az, 0, rng.uniform(0, 3.14))
-    return T.ribbon(P, S, taper("needle") * W / 2, zone, px=px, segs=segs, lod1=lod1, widen=widen, up=0.6, bulge=40)
+    return T.ribbon(P, S, taper("needle") * W / 2, zone, px=px, segs=segs, lod1=lod1, widen=widen, bulge=40, **kw)
 
 
 def litter(T, n, L=(0.07, 0.20), W=(0.0055, 0.0085), lod1=0):
@@ -592,13 +599,13 @@ def spikelet_big(T, stem, t, az, reach, l, w, lods=(0,), scale1=1.55, rise=0.5):
         T.patch(V, F, uv, r0 + (1 - r0) * np.array(R), g0, rnd, lods=(lod,), up=0.32, soft=lift(soft))
 
 
-def spikelet_brome(T, stem, t, az, reach, l, w, lods=(0,), scale1=1.2, out=(0.1, 0.5), needles=5, spread=0.17):
+def spikelet_brome(T, stem, t, az, reach, l, w, lods=(0,), scale1=1.15, out=(0.1, 0.5), needles=5, spread=0.17):
     """Ripgut brome: a hanging brush of long awned needles that share one base edge. needles + 1 triangles."""
     rng = T.rng; a, tan, side = stem.at(t); r0, g0 = weights(stem, t)
     e = a + dirv(az, math.pi / 2 - 0.2) * reach + tan * reach * 0.7
     h = unit(hang(rng, az, rng.uniform(*out)) + tan * 0.45); s, n = basis(h, rng.uniform(0, 6.28)); k = int(rng.integers(0, 4)); rnd = rng.uniform()
     for lod in lods:
-        m = needles if lod == 0 else 3; W = w * (1 if lod == 0 else 3.1); L = l * (1 if lod == 0 else scale1)
+        m = needles if lod == 0 else 2; W = w * (1 if lod == 0 else 2.1); L = l * (1 if lod == 0 else scale1)
         V = [e - s * W / 2, e + s * W / 2]; st = [(-0.8, 0.0), (0.8, 0.0)]; soft = [n - s * 0.5, n + s * 0.5]; R = [0.1, 0.1]; F = []
         for j in range(m):
             u = (j + 0.5) / m * 2 - 1; d = h + s * u * spread * rng.uniform(0.7, 1.2) + n * rng.normal(0, spread * 0.75)
@@ -626,66 +633,72 @@ def pick(rng, green=0.06, grey=0.10):
 def grass_tall_a(T):
     """Slender wild oat, 0.55 to 0.95 m: fine culms with drooping spikelets over a mass of dry leaves."""
     rng = T.rng; cr = crowns(rng, 6, 0.21)
-    spike = lambda T, s, t, az, reach, lods: spikelet_oat(T, s, t, az, reach, rng.uniform(0.023, 0.031), rng.uniform(0.0090, 0.0125), lods)
+    spike = lambda T, s, t, az, reach, lods: spikelet_oat(T, s, t, az, reach, rng.uniform(0.026, 0.035), rng.uniform(0.0110, 0.0150), lods)
     for i in range(8):                                                                     # culms that carry a panicle
         T.new_group()
-        c = culm(T, cr[i % 6], [1.04, 0.90, 0.78, 0.97, 0.70, 0.86, 0.94, 0.74][i], W=0.0040, nod=rng.uniform(0.6, 1.5), nod_at=0.5, segs=(4, 2), lod1=i != 5)
+        c = culm(T, cr[i % 6], [0.96, 0.84, 0.73, 0.91, 0.66, 0.80, 0.88, 0.69][i], W=0.0046, nod=rng.uniform(0.6, 1.5), nod_at=0.5, segs=(4, 2), lod1=i != 5)
         panicle(T, c, 5 if i % 2 else 6, spike, t0=0.64, every=2, lod1=i != 5)
         if i % 4 != 3:                                                                     # and blades at their joints
-            joint_leaf(T, c, rng.uniform(0.16, 0.50), rng.uniform(0.18, 0.32), rng.uniform(0.0060, 0.0085), pick(rng, 0.25, 0), segs=(4, 2), lod1=i % 2 == 0)
+            joint_leaf(T, c, rng.uniform(0.16, 0.50), rng.uniform(0.20, 0.34), rng.uniform(0.0070, 0.0100), pick(rng, 0.25, 0), segs=(4, 2), lod1=i % 4 == 0)
+        for k in range(3):
+            strand(T, rng.uniform(0.20, 0.38), rng.uniform(0.0056, 0.0085), pick(rng, 0.15, 0.05), lean=(10, 42), on=c, t=0.20 + 0.16 * k + rng.uniform(-0.05, 0.05), lod1=k < 2 and i != 5)
     for i in range(12):                                                                    # leaves from the ground
         T.new_group()
-        leaf(T, cr[i % 6], rng.uniform(0.34, 0.70), rng.uniform(0.0060, 0.0090), pick(rng, 0.2, 0.05), lean=(4, 24), droop=(0.6, 2.2),
-             fold=26 if i % 4 == 0 else 0, segs=(4 if i % 4 else 3, 2), lod1=i % 2 == 0, kink=(rng.uniform(0.4, 0.65), rng.uniform(60, 110)) if i in (5, 9) else None)
-    for i in range(9):                                                                     # thatch lying at the base
+        leaf(T, cr[i % 6], rng.uniform(0.40, 0.76), rng.uniform(0.0070, 0.0105), pick(rng, 0.2, 0.05), lean=(4, 22), droop=(0.6, 2.0),
+             fold=26 if i % 4 == 0 else 0, segs=(4 if i % 4 else 3, 2), lod1=i % 3 == 0, kink=(rng.uniform(0.4, 0.65), rng.uniform(60, 110)) if i in (5, 9) else None)
+    for i in range(3):                                                                     # thatch lying at the base
         T.new_group()
-        leaf(T, cr[i % 6], rng.uniform(0.14, 0.30), rng.uniform(0.0055, 0.0085), rng.choice(["grey", "straw", "grey"]), lean=(45, 80), droop=(0.6, 1.6),
-             segs=(2, 1), lod1=i % 3 == 0, kind="needle", spread=0.08)
-    for i in range(46):
-        T.new_group(); strand(T, rng.uniform(0.20, 0.80), rng.uniform(0.0036, 0.0058), pick(rng), lod1=i % 3 == 0)
-    litter(T, 24, lod1=5)
+        leaf(T, cr[i % 6], rng.uniform(0.14, 0.30), rng.uniform(0.0065, 0.0095), rng.choice(["grey", "straw", "grey"]), lean=(45, 80), droop=(0.6, 1.6),
+             segs=(2, 1), lod1=False, kind="needle", spread=0.08)
+    for i in range(44):
+        T.new_group(); strand(T, rng.uniform(0.28, 0.84), rng.uniform(0.0048, 0.0076), pick(rng), lean=(1, 14), lod1=i % 2 == 0)
+    litter(T, 20, lod1=3)
 
 
 def grass_tall_b(T):
     """Ripgut brome, 0.5 to 0.85 m: one-sided nodding brushes of awns, a touch of dusty purple."""
     rng = T.rng; cr = crowns(rng, 6, 0.21)
-    spike = lambda T, s, t, az, reach, lods: spikelet_brome(T, s, t, az, reach, rng.uniform(0.060, 0.082), rng.uniform(0.0042, 0.0056), lods, needles=5, spread=0.21)
+    spike = lambda T, s, t, az, reach, lods: spikelet_brome(T, s, t, az, reach, rng.uniform(0.060, 0.082), rng.uniform(0.0044, 0.0058), lods, needles=5, spread=0.21)
     for i in range(9):
         T.new_group()
-        c = culm(T, cr[i % 6], [0.96, 0.84, 0.72, 0.90, 0.66, 0.80, 0.88, 0.62, 0.76][i], W=0.0038, nod=rng.uniform(1.5, 2.4), nod_at=0.55, segs=(4, 2), lod1=i != 7, az=rng.normal(0, 1.0))
-        panicle(T, c, 4, spike, t0=0.74, reach=(0.008, 0.032), every=2, lod1=i != 7)
+        c = culm(T, cr[i % 6], [0.96, 0.84, 0.72, 0.90, 0.66, 0.80, 0.88, 0.62, 0.76][i], W=0.0044, nod=rng.uniform(1.5, 2.4), nod_at=0.55, segs=(4, 2), lod1=i != 7, az=rng.normal(0, 1.0))
+        panicle(T, c, 4 if i % 4 else 3, spike, t0=0.74, reach=(0.008, 0.032), every=1, lod1=i != 7)
         if i % 4 == 0:
-            joint_leaf(T, c, rng.uniform(0.14, 0.42), rng.uniform(0.15, 0.26), rng.uniform(0.0060, 0.0085), pick(rng, 0.2, 0), segs=(4, 2), lod1=i == 0)
-    for i in range(9):
+            joint_leaf(T, c, rng.uniform(0.14, 0.42), rng.uniform(0.18, 0.30), rng.uniform(0.0070, 0.0100), pick(rng, 0.2, 0), segs=(4, 2), lod1=False)
+        for k in range(3):
+            strand(T, rng.uniform(0.18, 0.34), rng.uniform(0.0054, 0.0082), pick(rng, 0.12, 0.05), lean=(10, 42), on=c, t=0.18 + 0.15 * k + rng.uniform(-0.05, 0.05), lod1=k == 1 and i != 7)
+    for i in range(8):
         T.new_group()
-        leaf(T, cr[i % 6], rng.uniform(0.28, 0.58), rng.uniform(0.0055, 0.0085), pick(rng, 0.2, 0.05), lean=(5, 28), droop=(0.7, 2.2),
-             fold=26 if i % 5 == 0 else 0, segs=(3 if i % 5 == 0 else 4, 2), lod1=i % 3 == 0, kink=(rng.uniform(0.4, 0.65), rng.uniform(60, 110)) if i in (4, 8) else None)
-    for i in range(5):
+        leaf(T, cr[i % 6], rng.uniform(0.34, 0.64), rng.uniform(0.0065, 0.0100), pick(rng, 0.2, 0.05), lean=(5, 26), droop=(0.7, 2.0),
+             fold=26 if i % 5 == 0 else 0, segs=(3 if i % 5 == 0 else 4, 2), lod1=i % 4 == 0, kink=(rng.uniform(0.4, 0.65), rng.uniform(60, 110)) if i in (4, 7) else None)
+    for i in range(3):
         T.new_group()
-        leaf(T, cr[i % 6], rng.uniform(0.12, 0.28), rng.uniform(0.0055, 0.0085), rng.choice(["grey", "straw", "grey"]), lean=(45, 80), droop=(0.6, 1.6), segs=(2, 1), lod1=i % 4 == 0, kind="needle", spread=0.08)
-    for i in range(30):
-        T.new_group(); strand(T, rng.uniform(0.18, 0.62), rng.uniform(0.0036, 0.0058), pick(rng), lod1=i % 2 == 0)
-    litter(T, 15, lod1=5)
+        leaf(T, cr[i % 6], rng.uniform(0.12, 0.28), rng.uniform(0.0060, 0.0090), rng.choice(["grey", "straw", "grey"]), lean=(45, 80), droop=(0.6, 1.6), segs=(2, 1), lod1=False, kind="needle", spread=0.08)
+    for i in range(36):
+        T.new_group(); strand(T, rng.uniform(0.24, 0.70), rng.uniform(0.0048, 0.0076), pick(rng), lean=(1, 15), lod1=i % 2 == 0)
+    litter(T, 13, lod1=2)
 
 
 def grass_oat_a(T):
     """Common wild oat: a few tall culms with big nodding spikelets, meant to stand above the others."""
     rng = T.rng; cr = crowns(rng, 4, 0.17)
-    spike = lambda T, s, t, az, reach, lods: spikelet_big(T, s, t, az, reach, rng.uniform(0.030, 0.038), rng.uniform(0.0115, 0.0150), lods)
+    spike = lambda T, s, t, az, reach, lods: spikelet_big(T, s, t, az, reach, rng.uniform(0.032, 0.042), rng.uniform(0.0125, 0.0165), lods)
     for i in range(5):
         T.new_group()
-        c = culm(T, cr[i % 4], [1.14, 1.02, 0.92, 1.06, 0.84][i], W=0.0050, nod=rng.uniform(0.9, 1.9), nod_at=0.5, segs=(5, 3), lod1=True, lean=(3, 11))
+        c = culm(T, cr[i % 4], [1.14, 1.02, 0.92, 1.06, 0.84][i], W=0.0055, nod=rng.uniform(0.9, 1.9), nod_at=0.5, segs=(5, 3), lod1=True, lean=(3, 11))
         panicle(T, c, 6 if i < 3 else 5, spike, t0=0.60, reach=(0.022, 0.070), every=2)
-        joint_leaf(T, c, rng.uniform(0.15, 0.45), rng.uniform(0.22, 0.36), rng.uniform(0.0075, 0.0105), pick(rng, 0.4, 0), segs=(4, 2), lod1=i % 2 == 0)
+        joint_leaf(T, c, rng.uniform(0.15, 0.45), rng.uniform(0.24, 0.40), rng.uniform(0.0085, 0.0120), pick(rng, 0.4, 0), segs=(4, 2), lod1=i % 2 == 0)
+        for k in range(3):
+            strand(T, rng.uniform(0.22, 0.40), rng.uniform(0.0060, 0.0090), pick(rng, 0.2, 0.05), lean=(10, 45), on=c, t=0.14 + 0.15 * k + rng.uniform(-0.05, 0.05), lod1=k < 2)
     for i in range(5):
         T.new_group()
-        leaf(T, cr[i % 4], rng.uniform(0.30, 0.62), rng.uniform(0.0065, 0.0095), pick(rng, 0.25, 0), lean=(6, 28), droop=(0.7, 2.2), fold=26 if i % 3 == 0 else 0, segs=(3 if i % 3 == 0 else 4, 2), lod1=i % 2 == 0)
-    for i in range(6):
+        leaf(T, cr[i % 4], rng.uniform(0.36, 0.70), rng.uniform(0.0075, 0.0110), pick(rng, 0.25, 0), lean=(6, 26), droop=(0.7, 2.0), fold=26 if i % 3 == 0 else 0, segs=(3 if i % 3 == 0 else 4, 2), lod1=i % 2 == 0)
+    for i in range(2):
         T.new_group()
-        leaf(T, cr[i % 4], rng.uniform(0.12, 0.28), rng.uniform(0.0055, 0.0085), rng.choice(["grey", "straw"]), lean=(40, 78), droop=(0.6, 1.6), segs=(2, 1), lod1=i % 3 == 0, kind="needle", spread=0.08)
-    for i in range(26):
-        T.new_group(); strand(T, rng.uniform(0.20, 0.66), rng.uniform(0.0038, 0.0058), pick(rng), lod1=i % 5 != 0)
-    litter(T, 26, lod1=6)
+        leaf(T, cr[i % 4], rng.uniform(0.12, 0.28), rng.uniform(0.0060, 0.0090), rng.choice(["grey", "straw"]), lean=(40, 78), droop=(0.6, 1.6), segs=(2, 1), lod1=False, kind="needle", spread=0.08)
+    for i in range(32):
+        T.new_group(); strand(T, rng.uniform(0.24, 0.76), rng.uniform(0.0050, 0.0076), pick(rng), lean=(1, 15), lod1=i % 2 == 0)
+    litter(T, 17, lod1=4)
 
 
 def head_chess(T, st, l, w, lods=(0, 1)):
@@ -704,7 +717,7 @@ def grass_short_a(T):
     rng = T.rng; cr = crowns(rng, 8, 0.21)
     for i in range(30):
         T.new_group()
-        leaf(T, cr[i % 8], rng.uniform(0.15, 0.35), rng.uniform(0.0040, 0.0066), pick(rng, 0.10, 0.12), lean=(4, 42), droop=(0.5, 2.6), fold=26 if i % 10 == 0 else 0,
+        leaf(T, cr[i % 8], rng.uniform(0.15, 0.32), rng.uniform(0.0040, 0.0066), pick(rng, 0.10, 0.12), lean=(4, 42), droop=(0.5, 2.6), fold=26 if i % 10 == 0 else 0,
              segs=(3, 2), lod1=i % 4 == 0, twist=2.5, wobble=0.6, kind="leaf" if i % 2 else "needle", px=20, kink=(rng.uniform(0.35, 0.65), rng.uniform(50, 110)) if i % 11 == 4 else None)
     for i in range(18):
         T.new_group()
@@ -713,7 +726,7 @@ def grass_short_a(T):
         T.new_group()
         leaf(T, cr[i % 8], rng.uniform(0.12, 0.26), rng.uniform(0.0055, 0.0080), rng.choice(["grey", "grey", "straw"]), lean=(60, 85), droop=(0.3, 1.0), segs=(2, 1), lod1=i % 3 == 0, kind="needle", spread=0.08)
     for i in range(6):
-        T.new_group(); c = culm(T, cr[i], rng.uniform(0.24, 0.38), W=0.0028, nod=0.5, segs=(3, 1), lod1=i < 4)
+        T.new_group(); c = culm(T, cr[i], rng.uniform(0.22, 0.33), W=0.0028, nod=0.5, segs=(3, 1), lod1=i < 4)
         head_chess(T, c, rng.uniform(0.024, 0.032), rng.uniform(0.0080, 0.0100), lods=(0, 1) if i < 4 else (0,))
     for i in range(80):
         T.new_group(); strand(T, rng.uniform(0.09, 0.30), rng.uniform(0.0034, 0.0052), pick(rng, 0.05, 0.25), lean=(2, 38), lod1=i % 3 != 0)
@@ -739,7 +752,7 @@ def sliver(T, a, b, w, zone, side, R, G, rnd, lods=(0,), v=(0.1, 1.0), u=0.0, up
     T.patch([a - d, a + d, b], [(0, 1, 2)], zone_uv(zone, st), R, G, rnd, lods=lods, up=up, soft=[n, n, n])
 
 
-def straw_skirt(T, cr, n, L=(0.16, 0.42), thatch=6, lod1=3):
+def straw_skirt(T, cr, n, L=(0.16, 0.42), thatch=6, lod1=3, skip=1):
     """dry grass growing through the flowers, so they sit in the field instead of on it"""
     rng = T.rng
     for i in range(n):
@@ -747,8 +760,8 @@ def straw_skirt(T, cr, n, L=(0.16, 0.42), thatch=6, lod1=3):
         if i < n // 3:
             leaf(T, cr[i % len(cr)], rng.uniform(*L), rng.uniform(0.0050, 0.0080), pick(rng, 0.2, 0), lean=(5, 30), droop=(0.7, 2.2), segs=(3, 2), lod1=i % lod1 == 0)
         else:
-            strand(T, rng.uniform(*L), rng.uniform(0.0036, 0.0056), pick(rng), lod1=i % 3 == 0)
-    litter(T, thatch, lod1=thatch // 4)
+            strand(T, rng.uniform(*L), rng.uniform(0.0044, 0.0070), pick(rng), lod1=(i - n // 3) % skip == 0)
+    litter(T, thatch, lod1=thatch // 6)
 
 
 def poppy_flower(T, st, r, cup, lods=(0, 1)):
@@ -836,10 +849,11 @@ def flower_lupine(T):
             z = 0.0215 * (1 - 0.60 * f ** 1.8) * rng.uniform(0.9, 1.1); d = unit(o * (1 - 0.5 * f) + a * (0.05 + 1.0 * f)); b = c + o * 0.002; x = unit(np.cross(d, a)); nn = np.cross(x, d); w = z * 0.52
             V = [b, b + d * z * 0.55 - x * w - nn * w * 0.55, b + d * z * 0.55 + x * w - nn * w * 0.55, b + d * z + a * z * 0.25]
             T.patch(V, [(0, 1, 3), (0, 3, 2)], zone_uv("lupine_old" if f < 0.18 else "lupine", [(0, 0.05), (-0.9, 0.55), (0.9, 0.55), (0, 0.98)]), min(1, r0 + 0.05), g0, rnd, lods=(0,), up=0.3, soft=lift([nn, nn - x * 0.6, nn + x * 0.6, nn]))
-        for k in range(3):                                                                 # far away: three upright kites around the stem
-            c0, a, side = s.at(t0 - 0.02); c1 = s.at(0.80)[0]; c2 = s.at(1.0)[0]; r0, g0 = weights(s, 0.75); r2, g2 = weights(s, 1.0); o = rot(unit(np.cross(a, [0.3, 0.8, 0.1])), a, k * math.pi / 3)
-            w = 0.0165 * L / 0.55; cm = mix(c0, c1, 0.45); nn = unit(np.cross(o, a))
-            T.patch([c0, cm - o * w, cm + o * w, c2 + a * 0.012], [(0, 1, 3), (0, 3, 2)], zone_uv("lupine", [(0, 0.05), (-0.9, 0.35), (0.9, 0.35), (0, 0.98)]), [r0, r0, r0, r2], [g0, g0, g0, g2], rnd, lods=(1,), up=0.45, soft=lift([nn] * 4))
+        m = [13, 12, 11, 9, 8][i]
+        for k in range(m):                                                                 # further away: fewer, larger, one triangle each
+            f = (k + 0.5) / m; t = t0 - 0.01 + (1.01 - t0) * f ** 0.9; c, a, side = s.at(min(t, 1)); r0, g0 = weights(s, min(t, 1)); o = rot(unit(np.cross(a, [0.3, 0.8, 0.1])), a, k * 2.4)
+            z = 0.034 * (1 - 0.50 * f ** 1.8); d = unit(o * (1 - 0.55 * f) + a * (0.15 + 0.9 * f)); x = unit(np.cross(d, a)); nn = np.cross(x, d); w = z * 0.62; b = c - o * z * 0.22
+            T.patch([b - x * w, b + x * w, b + d * z * 1.25], [(0, 1, 2)], zone_uv("lupine_old" if f < 0.15 else "lupine", [(-0.9, 0.15), (0.9, 0.15), (0, 0.98)]), min(1, r0 + 0.05), g0, rnd, lods=(1,), up=0.3, soft=lift([nn - x * 0.5, nn + x * 0.5, nn]))
     for i in range(6):                                                                     # palmate leaves
         T.new_group(); p = root(rng, cr[i % 4], 0.03); az = out_az(rng, p, 0.9)
         s = stalk(T, p, az, rng.uniform(12, 44), rng.uniform(0.16, 0.34), 0.0032, "lupine_leaf", segs=(1, 1), lod1=i < 4, droop=0.3, px=30)
@@ -863,7 +877,7 @@ def thistle_head(T, st, r, lods=(0, 1)):
             for k in range(m):
                 q = k * 6.283 / m + ring * 0.7; V.append(c + a * r * h + rad(q) * r * w); uv.append((k / m * 1.6 - 0.8, 0.35 + 0.4 * ring)); nr.append(rad(q) + a * 0.3 * ring)
         for k in range(m):
-            k2 = (k + 1) % m; F += [(0, 1 + k, 1 + k2), (1 + k, 1 + m + k, 1 + m + k2), (1 + k, 1 + m + k2, 1 + k2)]
+            k2 = (k + 1) % m; F += [(0, 1 + k, 1 + k2), (1 + k, 1 + m + k, 1 + m + k2), (1 + k, 1 + m + k2, 1 + k2)] if lod == 0 else [(0, 1 + k, 1 + k2), (1 + k, 1 + m + k, 1 + k2)]
         T.patch(V, F, zone_uv("bract", uv), r0, g0, rnd, lods=(lod,), up=0.25, soft=unit(np.array(nr)))
         for k in range(12 if lod == 0 else 4):                                             # spines
             q = k * 2.4 + rng.uniform(0, 0.4); h = rng.uniform(0.2, 1.15); o = rad(q); b = c + a * r * h + o * r * 0.55
@@ -886,9 +900,9 @@ def thistle_dry(T):
     for i in range(8):                                                                     # curled leaves with spiny lobes
         t = 0.04 + 0.085 * i; a, tan, side = s.at(t); r0, g0 = weights(s, t); az = i * 2.4 + rng.uniform(-0.3, 0.3); L = 0.20 - 0.013 * i
         P = centre_line(rng, a, az, rng.uniform(40, 75), L, droop=1.9, wobble=0.6); q = np.linspace(0, 1, len(P)); w = np.interp(q, *lobes) * L * 0.155
-        rb = T.ribbon(P, frame(P, az, rng.uniform(-1.6, 1.6)), w, "thistle_leaf", px=110, segs=(8, 2), lod1=i % 3 == 0, widen=0.8, R=r0 + (1 - r0) * 0.8 * q ** 2, G=g0 + 0.08 * q, up=0.4, col=0.5, bulge=30)
+        rb = T.ribbon(P, frame(P, az, rng.uniform(-1.6, 1.6)), w, "thistle_leaf", px=110, segs=(8, 2), lod1=i in (0, 1, 3, 5), widen=0.8, R=r0 + (1 - r0) * 0.8 * q ** 2, G=g0 + 0.08 * q, up=0.4, col=0.5, bulge=30)
         rb.rings0 = [int(x * (len(P) - 1)) for x in (0, .20, .30, .44, .54, .68, .78, .90, 1.0)]
-    straw_skirt(T, cr, 20, L=(0.16, 0.50), thatch=16, lod1=6)
+    straw_skirt(T, cr, 20, L=(0.18, 0.54), thatch=16, lod1=6)
 
 
 MAKERS = {"grass_tall_a": (grass_tall_a, 5), "grass_tall_b": (grass_tall_b, 12), "grass_short_a": (grass_short_a, 7), "grass_oat_a": (grass_oat_a, 3),

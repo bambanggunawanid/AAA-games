@@ -159,6 +159,7 @@ def flight_feather(mb, base, tip, w, top, bot, ts, bow=0.0, flat=1.0, half=False
     F = [[i * 3 + j, i * 3 + j + 1, i * 3 + j + 4, i * 3 + j + 3] for i in range(n - 1) for j in range(2)]
     if newell(V[F[0]])[1] < 0:
         F = [q[::-1] for q in F]
+    F = cut(F)
     for name, off, G in ((top, 0.0008, F), (bot, -0.0008, [q[::-1] for q in F])):
         u0, v0, u1, v1 = reg(name, 1.5); vv = [RACHIS * (1 - ww) for ww in f]; U = np.array([(u0 + (u1 - u0) * s, v1 - (v1 - v0) * q) for s, ww in zip(ts, f) for q in (RACHIS - RACHIS * ww, RACHIS, RACHIS + (1 - RACHIS) * ww)]); Q = V.copy(); Q[:, 1] += off
         if half:                                                       # tail: feathers are placed one by one, no mirror
@@ -225,6 +226,7 @@ def tail(mb):
             for q, h in ((RACHIS * ww, -0.0004), (0, 0.0006), (-(1 - RACHIS) * ww, 0.0004)):
                 p = c + side * w * q; V.append((p[0], y + h, p[1])); U.append((s, RACHIS - q))
         F = [[m * 3 + j, m * 3 + j + 1, m * 3 + j + 4, m * 3 + j + 3] for m in range(len(T) - 1) for j in range(2)]; V = np.array(V); U = np.array(U); F = F if newell(V[F[0]])[1] > 0 else [q[::-1] for q in F]
+        F = cut(F)
         for name, off, G in ((f"T{i % 2}", 0.0008, F), ("uT", -0.0008, [q[::-1] for q in F])):
             u0, v0, u1, v1 = reg(name, 1.5); mb.next(); mb.add(V + (0, off, 0), G, np.stack([u0 + (u1 - u0) * U[:, 0], v1 - (v1 - v0) * U[:, 1]], 1), WING)
 
@@ -240,6 +242,7 @@ def far_wing(mb):
         for c in cs:
             z = zl + (zt - zl) * c; V.append((x, float(wing_y(np.array([x]), np.array([z]))[0]), z)); U.append(((x - FARX[0]) / (FARX[1] - FARX[0]), (z - FARZ[0]) / (FARZ[1] - FARZ[0])))
     m = len(cs); F = [[i * m + j, i * m + j + 1, (i + 1) * m + j + 1, (i + 1) * m + j] for i in range(len(xs) - 1) for j in range(m - 1)]; V, U = np.array(V), np.array(U); F = F if newell(V[F[0]])[1] > 0 else [f[::-1] for f in F]
+    F = cut(F)
     for name, off, G in (("far", 0.003, F), ("ufar", -0.003, [f[::-1] for f in F])):
         u0, v0, u1, v1 = reg(name, 1.0); th = off * np.where(np.tile(cs, len(xs)) < 0.5, 1.0, 0.25); both(mb, V + np.stack([th * 0, th, th * 0], 1), G, np.stack([u0 + (u1 - u0) * U[:, 0], v0 + (v1 - v0) * U[:, 1]], 1), WING)
     P = np.array([(-0.018, 0.012, -0.150), (0.018, 0.012, -0.150), (0.058, 0.012, -0.292), (0.0, 0.016, -0.306), (-0.058, 0.012, -0.292)]); u0, v0, u1, v1 = reg("T0", 3); uv = [(u0, v0), (u0, v1), (u1 - 0.02, v1), (u1 - 0.015, (v0 + v1) / 2), (u1 - 0.02, v0)]

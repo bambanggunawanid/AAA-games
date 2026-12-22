@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { RiderFlags } from '../../src/net/types.ts';
+import type { Solid } from '../../src/game/obstacles.ts';
 import type { Obstacle } from '../../src/game/types.ts';
 import { TrackFlag } from '../../src/game/types.ts';
+import { wrap } from '../../src/game/math.ts';
 import { DT, G } from '../../src/game/tuning.ts';
 import { lab } from './plain.ts';
 
@@ -113,6 +115,26 @@ describe('trouble', () => {
   it('puts a rider back who is stuck in the grass or rolls onto another pass of the road', () => {
     const L = lab({}, { v: 1, d: 9 }); L.q.yaw = -1.5; const t = L.run(8, {}, () => L.events.some(e => e.type === 'reset')); expect(t).toBeLessThan(6); expect(Math.abs(L.st.d)).toBeLessThan(3);
     const M = lab({ kappa: s => (s > 160 && s < 160 + Math.PI * 17 ? 1 / 17 : 0) }, { s: 150, v: 8, d: 3 }), last = M.st.s; M.q.yaw = -1.2; M.run(6, {}, () => M.events.length > 0); expect(M.st.s - last).toBeLessThan(40);
+  });
+  it('says what was hit', () => {
+    const wall = (what: string, kind: Obstacle['kind']) => Array.from({ length: 30 }, (_, i) => ({ x: -6.6, y: 170, z: -496 + i * 0.9, r: 0.5, h: 40, kind, what }));
+    const words = (what: string, kind: Obstacle['kind']) => { const L = lab({}, { v: 20, d: -3, obstacles: wall(what, kind) }); L.q.yaw = -0.6; L.run(1.5, {}, () => L.st.crash !== null); const e = L.events.find(e => e.type === 'crash'); return e?.type === 'crash' ? e : null; };
+    expect(words('the hay bales', 'prop')?.title).toBe('Into the hay bales'); expect(words('', 'rock')?.title).toBe('Into the rock');
+  });
+  it('is caught by straw where rock would throw him, and never turns in one jump', () => {
+    const wall = (soft: boolean): Solid[] => Array.from({ length: 40 }, (_, i) => ({ x: -7.2, y: 170, z: -499 + i * 0.8, r: 0.5, h: 40, kind: soft ? 'prop' : 'rock', soft }));
+    const into = (soft: boolean) => { const L = lab({}, { v: 13, d: 0, obstacles: wall(soft) }); let snap = 0, was = L.st.yaw + L.st.board; L.q.yaw = was = -0.55; for (let i = 0; i < 180 && !L.st.crash; i++) { L.run(DT); const w = L.st.yaw + L.st.board; if (i) snap = Math.max(snap, Math.abs(w - was)); was = w; } return { crash: L.st.crash !== null, snap, v: L.st.speed }; };
+    const straw = into(true); expect(straw.crash).toBe(false); expect(straw.snap).toBeLessThan(0.1); expect(straw.v).toBeLessThan(11); expect(into(false).crash).toBe(true);
+  });
+  it('scrapes along a cliff built of circles, and crashes when it meets it at an angle or from the end', () => {
+    const cliff: Solid[] = Array.from({ length: 20 }, (_, i) => ({ x: -10.4, y: 170, z: -496 + i * 1.93, r: 1.25, h: 40, kind: 'cliff' }));
+    const into = (yaw: number, d: number, s = 100) => { const L = lab({}, { v: 8.5, d, s, obstacles: cliff }); L.q.yaw = yaw; let snap = 0; for (let i = 0; i < 240 && !L.st.crash; i++) { const x = L.st.x; L.run(DT); snap = Math.max(snap, Math.abs(L.st.x - x)); } return { cause: L.st.crash?.cause ?? 'none', snap, v: L.st.speed, hit: L.events.some(e => e.type === 'rail') }; };
+    const graze = into(-0.2, 7.9); expect(graze.cause).toBe('none'); expect(graze.hit).toBe(true); expect(graze.snap).toBeLessThan(0.2); expect(graze.v).toBeGreaterThan(3); expect(into(-0.6, 5).cause).toBe('cliff'); expect(into(0, 10.2).cause).toBe('cliff');
+  });
+  it('stops in front of a rock at walking pace, turns round on one foot and rolls back to the road', () => {
+    const rocks: Solid[] = Array.from({ length: 60 }, (_, i) => ({ x: -7.2, y: 170, z: -500 + i * 0.8, r: 0.5, h: 40, kind: 'rock' })), L = lab({}, { v: 4, d: 5, obstacles: rocks }); L.q.yaw = -1.4;
+    let snap = 0, was = -1.4; for (let i = 0; i < 1200 && Math.abs(L.st.d) > 3; i++) { L.run(DT); expect(L.st.crash).toBeNull(); const w = L.st.yaw + L.st.board; if (i) snap = Math.max(snap, Math.abs(wrap(w - was))); was = w; }
+    expect(Math.abs(L.st.d)).toBeLessThan(3.1); expect(L.events.some(e => e.type === 'reset')).toBe(false); expect(snap).toBeLessThan(0.2);
   });
   it('stays on its side of a rail, and is not carried beside the bridge by thin air', () => {
     const rail = (s: number) => (s > 160 ? TrackFlag.RailRight : 0), L = lab({ flags: rail }, { s: 159, v: 8, d: 6 }); let step = 0, last = L.st.d;

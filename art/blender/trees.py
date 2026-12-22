@@ -81,6 +81,44 @@ RECIPES = {
             (4.3, 0.0, 5.1, 1.65, 1.45, 0.85), (5.8, -1.3, 4.6, 1.4, 1.25, 0.8), (5.7, 1.5, 4.6, 1.4, 1.25, 0.8), (6.9, 0.2, 4.3, 1.1, 1.25, 0.75), (2.9, -3.0, 3.3, 1.3, 0.9, 0.65), (3.2, 3.0, 3.6, 1.3, 0.9, 0.7),
             (5.0, -2.6, 3.4, 1.2, 0.9, 0.65), (5.3, 2.8, 3.5, 1.2, 0.9, 0.65), (7.1, -0.7, 3.25, 0.8, 0.9, 0.55), (0.1, -1.1, 2.0, 0.8, 0.9, 0.5), (6.6, 1.6, 3.2, 0.8, 0.8, 0.5),
         ]),
+    # Monterey cypress, 11 m tall, 12 m wide: bare forked trunk, flat pads in layers
+    "cypress_a": dict(
+        kind="cypress", seed=41, trunk_r=0.43, tip_r=0.0052, clusters=1000, cards=(3, 4), size=(0.46, 0.76), clear=(1.6, 5.2), droop=-0.10, elbow=0.30, lumps=1.3, flare=0.9, burls=3, old_r=0.07, spacing=0.56, per=8, tropism=(0.02, 0, 0.10),
+        crown=((0.9, 0.0, 7.6), (6.4, 5.6, 3.6)), look=(21.0, 5.2), normal_z=0.62, up_shade=0.10, own=0.46, mass_edge=1.18, dead=0.22, card_opts=dict(up=0.62, out=0.40, spread=0.72, sag=0.0, bend=(0.12, 0.34)), card_opts_far=dict(up=0.55, out=0.40, sag=0.0),
+        limbs=[
+            (None, [(0, 0, -0.55), (0, 0, 0), (0.08, 0.03, 0.6), (0.22, 0.02, 1.2), (0.42, -0.03, 1.8)]),
+            (0, [(0.42, -0.03, 1.8), (0.75, 0.1, 2.8), (0.8, 0.3, 3.9), (1.15, 0.35, 5.0), (1.3, 0.1, 6.2), (1.1, -0.1, 7.4), (1.3, 0.0, 8.6), (1.2, 0.1, 9.8)]),
+            (0, [(0.36, -0.02, 1.6), (1.05, -0.3, 2.5), (1.9, -0.45, 3.6), (2.45, -0.2, 4.7), (3.2, 0.1, 5.7), (3.9, 0.2, 6.9), (4.7, 0.3, 7.7)]),
+            (0, [(0.24, 0.0, 1.3), (-0.35, 0.2, 2.3), (-1.0, 0.3, 3.5), (-1.35, 0.0, 4.7), (-2.0, -0.2, 5.9), (-2.5, 0.0, 7.1), (-3.2, 0.2, 7.8)]),
+            (1, [(0.78, 0.2, 3.3), (0.9, 1.1, 4.3), (0.7, 1.9, 5.4), (0.92, 2.7, 6.6), (1.2, 3.5, 7.3)]),
+            (2, [(1.5, -0.4, 3.0), (1.5, -1.3, 4.1), (1.1, -2.1, 5.2), (1.2, -2.9, 6.3), (0.8, -3.7, 7.0)]),
+            (3, [(-1.2, 0.15, 4.1), (-1.9, -0.9, 5.2), (-2.3, -1.8, 6.2), (-2.9, -2.5, 6.8)]),
+            (2, [(2.5, -0.2, 4.7), (3.1, 0.9, 5.5), (3.5, 1.8, 6.4), (4.1, 2.4, 7.0)]),
+            (1, [(1.15, 0.35, 5.0), (0.5, 0.9, 6.0), (-0.2, 1.3, 7.2), (-0.7, 1.6, 8.4)]),
+            (1, [(1.3, 0.1, 6.2), (2.1, -0.4, 7.1), (2.6, -0.8, 8.3), (2.9, -0.9, 9.2)]),
+        ],
+        masses=[
+            (1.1, 0.1, 10.3, 1.9, 1.7, 0.50), (3.0, -1.0, 9.65, 1.7, 1.5, 0.46), (-0.9, 1.7, 9.0, 1.8, 1.6, 0.46), (0.3, -1.5, 9.1, 1.5, 1.3, 0.42),
+            (5.0, 0.3, 8.2, 1.85, 1.7, 0.46), (-3.6, 0.2, 8.3, 1.9, 1.7, 0.46), (1.3, 3.7, 7.9, 1.9, 1.5, 0.45), (0.7, -4.0, 7.6, 1.9, 1.5, 0.45), (4.3, 2.7, 7.45, 1.7, 1.4, 0.42), (-3.2, -2.7, 7.3, 1.7, 1.4, 0.42), (3.6, -3.0, 7.6, 1.6, 1.4, 0.42),
+            (-4.6, 1.3, 6.6, 1.2, 1.1, 0.36), (5.8, -1.3, 6.6, 1.2, 1.1, 0.36), (2.3, 1.0, 6.5, 1.1, 1.0, 0.32), (-1.5, -1.0, 6.4, 1.1, 1.0, 0.32), (-1.9, 3.2, 6.9, 1.2, 1.0, 0.36),
+        ]),
+    # Monterey cypress flagged by the wind, 8 m tall: everything streams to +X
+    "cypress_b": dict(
+        kind="cypress", seed=52, trunk_r=0.33, tip_r=0.0050, clusters=860, cards=(3, 4), size=(0.42, 0.70), clear=(1.3, 3.4), droop=-0.06, elbow=0.30, lumps=1.5, flare=0.95, burls=3, old_r=0.07, spacing=0.52, per=8, tropism=(0.16, 0, 0.05), bark=(7600, 2900, 440), old_width=0.68,
+        crown=((4.4, 0.0, 5.0), (4.3, 3.4, 3.2)), look=(17.0, 3.9), normal_z=0.62, up_shade=0.10, own=0.46, mass_edge=1.18, dead=0.30, blow=(0.95, 0, 0.0), card_opts=dict(up=0.40, out=0.30, spread=0.66, sag=0.0, bend=(0.12, 0.34)), card_opts_far=dict(up=0.35, out=0.30, sag=0.0),
+        limbs=[
+            (None, [(0, 0, -0.5), (0, 0, 0), (0.15, 0.0, 0.7), (0.5, 0.03, 1.5), (1.0, 0.0, 2.2)]),
+            (0, [(1.0, 0.0, 2.2), (1.5, 0.15, 3.1), (1.8, 0.05, 4.0), (2.4, -0.1, 4.9), (3.2, 0.0, 5.6), (4.2, 0.1, 6.2), (5.4, 0.1, 6.5)]),
+            (1, [(1.6, 0.12, 3.35), (1.7, -0.3, 4.3), (1.95, -0.2, 5.3), (2.5, 0.05, 6.2), (3.3, 0.1, 6.95), (4.3, 0.1, 7.3)]),
+            (0, [(0.72, 0.02, 1.85), (1.3, -0.6, 2.7), (2.1, -1.2, 3.4), (3.1, -1.6, 4.1), (4.3, -1.9, 4.6), (5.5, -2.1, 4.9)]),
+            (1, [(1.2, 0.05, 2.6), (1.7, 0.9, 3.4), (2.4, 1.5, 4.1), (3.4, 1.9, 4.7), (4.6, 2.2, 5.05)]),
+            (1, [(2.1, -0.05, 4.5), (3.0, -0.8, 5.2), (4.0, -1.2, 5.7), (5.1, -1.3, 6.0)]),
+        ],
+        snags=[(0, [(0.42, 0.02, 1.35), (-0.12, -0.2, 2.1), (-0.25, -0.1, 2.9), (-0.7, 0.1, 3.4)]), (2, [(1.72, -0.25, 4.5), (1.2, -0.5, 5.1), (1.1, -0.45, 5.8)])],
+        masses=[
+            (2.3, 0.0, 6.9, 1.3, 1.1, 0.38), (3.6, 0.1, 7.45, 1.9, 1.3, 0.42), (5.2, 0.1, 7.05, 1.9, 1.3, 0.40), (4.8, -1.3, 6.2, 1.9, 1.1, 0.38), (6.4, 0.2, 6.35, 1.6, 1.2, 0.38), (4.2, 1.6, 6.0, 1.8, 1.1, 0.38),
+            (5.4, 2.3, 5.3, 1.7, 1.0, 0.36), (5.6, -2.3, 5.2, 1.8, 1.0, 0.36), (3.4, -1.7, 4.65, 1.4, 0.9, 0.33), (3.0, 1.5, 4.75, 1.3, 0.9, 0.33), (7.2, -0.8, 5.55, 1.2, 1.0, 0.33), (6.9, 1.4, 5.2, 1.1, 0.9, 0.33),
+        ]),
 }
 
 
@@ -95,7 +133,7 @@ def recipe(name):
 def limb_nodes(R, step=0.15):
     """The hand-placed limbs as a node list, each limb joined to the nearest node of its parent limb."""
     X, par, of = [], [], []; rng = np.random.default_rng(R["seed"])
-    for li, (p, pts) in enumerate(R["limbs"]):
+    for li, (p, pts) in enumerate(R["limbs"] + R.get("snags", [])):
         C = catmull(pts, step); n = len(C)
         w = np.stack([np.interp(np.arange(n), np.linspace(0, n - 1, max(n // 4, 3)), rng.normal(size=max(n // 4, 3))) for _ in range(3)], 1)
         fade = np.minimum(np.arange(n) / 6.0, 1)[:, None]
@@ -110,9 +148,9 @@ def limb_nodes(R, step=0.15):
     return np.array(X), np.array(par), np.array(of)
 
 
-def leaf_points(R, spacing=0.60, per=9):
+def leaf_points(R):
     """Attraction points: each mass is a shell of sub-clumps, each sub-clump a handful of points toward the light."""
-    rng = np.random.default_rng(R["seed"] + 100); cc = np.array(R["crown"][0], float); out, tag = [], []
+    spacing, per = R.get("spacing", 0.60), R.get("per", 9); rng = np.random.default_rng(R["seed"] + 100); cc = np.array(R["crown"][0], float); out, tag = [], []
     for mi, m in enumerate(R["masses"]):
         c, r = np.array(m[:3], float), np.array(m[3:6], float)
         o = norm(norm((c - cc) * (1, 1, 0.8)) + (0, 0, 0.55))
@@ -129,13 +167,13 @@ def leaf_points(R, spacing=0.60, per=9):
 
 
 def skeleton(R):
-    X, par, of = limb_nodes(R); P, _ = leaf_points(R)
+    X, par, of = limb_nodes(R); P, _ = leaf_points(R); hand = len(X); tr = np.nonzero(of == 0)[0]; of = of >= len(R["limbs"])
     X, par = grow(X, par, P, step=0.15, reach=R.get("reach", 1.7), kill=R.get("kill", 0.23), tropism=R.get("tropism", (0, 0, 0.06)), wander=R.get("wander", 0.16), seed=R["seed"])
-    tn = int(np.argmin(np.abs(X[:, 2] - 0.7) + np.linalg.norm(X[:, :2] - X[0, :2], axis=1)))
+    tn = int(tr[np.argmin(np.abs(X[tr, 2] - 0.7))])      # a node of the trunk itself: low forks can pass closer to its axis
     r, e, order, ch = pipe_radii(X, par, R["tip_r"], R["trunk_r"], tn)
     X = droop_and_elbow(X, par, r, order, ch, droop=R.get("droop", 0.42), elbow=R.get("elbow", 0.38), jitter=R.get("jitter", 0.07), seed=R["seed"] + 1)
     print(f"  skeleton: {len(X)} nodes, {sum(1 for c in ch if not c)} tips, pipe exponent {e:.2f}, trunk r {r[tn]:.2f}", flush=True)
-    return X, par, r, order, ch
+    R["snag_nodes"] = np.r_[of, np.zeros(len(X) - hand, bool)]; return X, par, r, order, ch
 
 
 # ================================================================================================ limbs
@@ -330,7 +368,9 @@ class Atlas:
 # ================================================================================================ foliage
 def dome_normal(P, R, k=6.0):
     """Outward normal of the leaf mass a point belongs to, eased toward the normal of the whole crown."""
-    M = np.array(R["masses"], float); c, r = M[:, :3], M[:, 3:6]; q = (P[:, None] - c) / r; d = np.linalg.norm(q, axis=2)
+    M = np.array(R["masses"], float); c, r = M[:, :3], M[:, 3:6].copy(); q = (P[:, None] - c) / r; d = np.linalg.norm(q, axis=2)
+    if "normal_z" in R:                                 # flat pads are made of upswept tufts: shade them as fuller bodies so that a low sun catches their sides
+        r[:, 2] = np.maximum(r[:, 2], R["normal_z"] * 0.5 * (r[:, 0] + r[:, 1])); q = (P[:, None] - c) / r
     w = np.exp(-k * (d - d.min(1, keepdims=True))); g = q / r; g = g / np.maximum(np.linalg.norm(g, axis=2, keepdims=True), 1e-6); g = (g * w[..., None]).sum(1) / w.sum(1, keepdims=True)
     cc, cr = np.array(R["crown"][0], float), np.array(R["crown"][1], float); C = norm((P - cc) / cr ** 2)
     a = R.get("mass_shade", 0.62); return norm(a * norm(g) + (1 - a) * C + (0, 0, R.get("up_shade", 0.08))), d.min(1)
@@ -379,6 +419,8 @@ def twig_sites(X, par, r, order, ch, n, seed, back=0.95, clear=None, R=None):
     ok = (tip < back) & (par >= 0)
     if clear:                                           # keep the fork open: no leaves close to the trunk below this height
         ok &= ~((np.linalg.norm(X[:, :2] - X[0, :2], axis=1) < clear[0]) & (X[:, 2] < clear[1]))
+    if R is not None and "snag_nodes" in R:
+        ok &= ~R["snag_nodes"]
     if R is not None:                                   # leaves stay inside the leaf masses, so the bays between them stay open
         ok &= dome_normal(X, R)[1] < R.get("mass_edge", 1.16)
     cand = np.nonzero(ok)[0]; pr = rng.random(len(cand)) + 2.0 * (tip[cand] < 1e-6) - 0.8 * tip[cand]
@@ -423,7 +465,7 @@ def facing(a, want, rng, avoid=None, tries=14, views=0.9):
     return n[int(np.argmax(sc))]
 
 
-def twig_cards(R, X, sites, dirs, rng, per=(3, 4), size=(0.42, 0.68), cells=range(8), up=0.18, spread=0.92, bend=(0.08, 0.36), twist=0.80, sag=0.10, back=0.10, style_p=0.35, out=0.45):
+def twig_cards(R, X, sites, dirs, rng, per=(3, 4), size=(0.42, 0.68), cells=range(8), up=0.18, spread=0.92, bend=(0.14, 0.40), twist=0.50, sag=0.10, back=0.10, style_p=0.68, out=0.45):
     C = Cards(); O, depth = dome_normal(X[sites], R); weights = np.array(R.get("cell_w", [1, 1, 1, .7, 1, 1, 1, .6]), float)[:len(list(cells))]; weights /= weights.sum(); cells = list(cells)
     for i, s in enumerate(sites):
         m = rng.integers(per[0], per[1] + 1); ph = rng.random(); prev = []; main = norm(dirs[i] * 0.55 + O[i] * out + (0, 0, up) + np.array(R.get("blow", (0, 0, 0))))
@@ -455,9 +497,9 @@ def occlusion(P, N, grid, floor=0.10, gain=1.18, wrap=0.75):
     v = grid_visibility(G, lo.astype(np.float64), cell, P.astype(np.float64), N.astype(np.float64), reps.astype(np.float64), wrap, 0.16, 5.0); return np.clip(floor + (gain - floor) * v, 0, 1)
 
 
-def finish_cards(C, atlas, R, sway, grid, rng, scale=1.0, own=0.36, noise=0.16, sway_top=0.12):
+def finish_cards(C, atlas, R, sway, grid, rng, scale=1.0, own=None, noise=0.16, sway_top=0.12):
     """Turn cards into a mesh with bent normals and wind and occlusion colours."""
-    M = C.mesh(atlas, scale); N, _ = dome_normal(M["P"], R); F = M["F"]; F = np.where((F * N).sum(1, keepdims=True) < 0, -F, F)
+    own = R.get("own", 0.36) if own is None else own; M = C.mesh(atlas, scale); N, _ = dome_normal(M["P"], R); F = M["F"]; F = np.where((F * N).sum(1, keepdims=True) < 0, -F, F)
     j = rng.normal(size=(len(C.rows), 3))[M["own"]]; M["N"] = norm(N * (1 - own) + F * own + j * noise)
     ao = np.ones(len(N)) if grid is None else occlusion(M["P"] + N * 0.06, N, grid)
     node = np.array([q[9] for q in C.rows])[M["own"]]; ph = np.array([q[10] for q in C.rows])[M["own"]]; h = M["H"]
@@ -515,17 +557,20 @@ def bake_view(M, tex, az, W, H, pxm, x0, z1, grid, ss=4, shade_ao=0.40):
     return dict(rgb=enc(down(rgb) / k[..., None]), a=cov, n=norm(down(n) + (0, 0, 1e-6)), ao=np.where(cov > 0, down(ao) / k, 1), rough=np.where(cov > 0, down(x[:, 8]) / k, 0.6), trans=np.where(cov > 0, down(tr) / k, 0))
 
 
-def far_cards(M, tex, atlas, box, grid, R, n=6, push=0.30, fold=0.0):
-    """Row 3 of the atlas gets n views; the far LOD is one card per view, pushed a little toward its viewer and folded forward along its middle."""
-    x0, x1, z0, z1 = box; W = ATLAS // n; H = CELL; g = 4; pxm = min((W - 2 * g) / (x1 - x0), (H - 2 * g) / (z1 - z0)); w, h = int((x1 - x0) * pxm), int((z1 - z0) * pxm)
+def far_cards(M, tex, atlas, box, grid, R, n=6, push=0.30):
+    """Row 3 of the atlas gets n views; the far LOD is one flat card per view, pushed a little toward its viewer. Every view is framed to the
+    crown it shows, and the row is split 6 x 1 or 3 x 2, whichever gives more pixels per metre."""
+    z0, z1 = box[2:]; g = 4; az_ = np.arange(n) / n * TAU; ext = []
+    for az in az_:
+        q = M["P"] @ np.array([math.cos(az), math.sin(az), 0]); ext.append((q.min() - 0.06, q.max() + 0.06))
+    best = max(((c, r) for c, r in ((n, 1), ((n + 1) // 2, 2))), key=lambda q: np.mean([min((ATLAS // q[0] - 2 * g) / (b - a), (CELL // q[1] - 2 * g) / (z1 - z0)) for a, b in ext])); W, H = ATLAS // best[0], CELL // best[1]
     P, UV, T, N, views = [], [], [], [], []
-    for k in range(n):
-        az = k / n * TAU; px, py = k * W + g, 3 * CELL + g; views.append((px, py, bake_view(M, tex, az, w, h, pxm, x0, z1, grid)))
-        f = np.array([math.sin(az), -math.cos(az), 0]); rt = np.array([math.cos(az), math.sin(az), 0]); A = f * push; zz = np.array([0, 0, 1.0])
-        xs = (0.0, 0.5, 1.0) if fold else (0.0, 1.0); b = len(P); m = len(xs)
+    for k, (az, (x0, x1)) in enumerate(zip(az_, ext)):
+        pxm = min((W - 2 * g) / (x1 - x0), (H - 2 * g) / (z1 - z0)); w, h = int((x1 - x0) * pxm), int((z1 - z0) * pxm); px, py = (k % best[0]) * W + g, 3 * CELL + (k // best[0]) * H + g
+        views.append((px, py, bake_view(M, tex, az, w, h, pxm, x0, z1, grid))); f = np.array([math.sin(az), -math.cos(az), 0]); rt = np.array([math.cos(az), math.sin(az), 0]); zz = np.array([0, 0, 1.0]); b = len(P)
         for zf in (0.0, 1.0):
-            P += [A + rt * (x0 + (x1 - x0) * q) + zz * (z0 + (z1 - z0) * zf) + f * fold * (1 - abs(2 * q - 1)) for q in xs]; UV += [((px + w * q) / ATLAS, 1 - (py + h * (1 - zf)) / ATLAS) for q in xs]
-        T += [t for i in range(m - 1) for t in ([b + i, b + i + 1, b + m + i + 1], [b + i, b + m + i + 1, b + m + i])]; N += [f] * (2 * m)
+            P += [f * push + rt * (x0 + w / pxm * q) + zz * (z1 - h / pxm * (1 - zf)) for q in (0.0, 1.0)]; UV += [((px + w * q) / ATLAS, 1 - (py + h * (1 - zf)) / ATLAS) for q in (0.0, 1.0)]
+        T += [[b, b + 1, b + 3], [b, b + 3, b + 2]]; N += [f] * 4
     P = np.array(P); z = (P[:, 2] - z0) / (z1 - z0); F = dict(P=P, UV=np.array(UV), T=np.array(T), N=np.array(N), C=np.stack([0 * z, 0.35 * z, 0 * z + 1, 0 * z + 0.5], 1), H=z)
     # the cards overlap, so each view has to be a little thinner than the tree itself
     import trees_view as V
@@ -534,12 +579,12 @@ def far_cards(M, tex, atlas, box, grid, R, n=6, push=0.30, fold=0.0):
     for _ in range(7):
         s = 0.5 * (lo + hi)
         for px, py, c in views:
-            row[py - 3 * CELL:py - 3 * CELL + h, px:px + w] = np.clip(c["a"] * s, 0, 1)
+            row[py - 3 * CELL:py - 3 * CELL + c["a"].shape[0], px:px + c["a"].shape[1]] = np.clip(c["a"] * s, 0, 1)
         im = np.zeros((CELL, ATLAS, 4), np.uint8); im[..., 3] = u8(row); TX, lev = V.pack_textures([dict(base=im, normal=None, orm=None, alpha=True)], False)
         got = np.mean([c.mean() for c in coverage(T1, (TX, lev, np.array([True])), box, SWITCH[2])]); lo, hi = (s, hi) if got < want else (lo, s)
     for px, py, c in views:
         lin_ = np.clip(c["rgb"], 0, 1) ** 2.2 * np.array(R.get("far_gain", (1.08, 1.12, 1.40))); c = dict(c, a=np.clip(c["a"] * s, 0, 1), rgb=np.clip(lin_, 0, 1) ** (1 / 2.2), trans=np.clip(c["trans"] * R.get("far_trans", 1.0), 0, 1)); atlas.put(px, py, c)
-    print(f"  LOD3 {n} views at {w} x {h} px, {pxm:.0f} px/m, alpha x {s:.2f}, cover {got:.3f} of {want:.3f}", flush=True); return F
+    print(f"  LOD3 {n} views, {best[0]} x {best[1]}, last {w} x {h} px, {pxm:.0f} px/m, alpha x {s:.2f}, cover {got:.3f} of {want:.3f}", flush=True); return F
 
 
 # ================================================================================================ build
@@ -583,7 +628,7 @@ def build(name, blend=True):
     X, par, r, order, ch = skeleton(R); sway = sway_field(X, par, r, order); np.savez(f"{WORK}/skel_{name}.npz", X=X, par=par, r=r)
     sites, dirs = twig_sites(X, par, r, order, ch, R["clusters"], R["seed"] + 3, clear=R.get("clear"), R=R); bb = R.get("bark", (8000, 3300, 460))
     # branch ends that carry no leaves are cut, except a few that stay as dead twigs
-    live = np.zeros(len(X), bool); live[sites] = True; size = np.ones(len(X), int)
+    live = R["snag_nodes"].copy(); live[sites] = True; size = np.ones(len(X), int)
     for i in order[::-1]:
         if par[i] >= 0:
             live[par[i]] |= live[i]; size[par[i]] += size[i]
@@ -594,9 +639,9 @@ def build(name, blend=True):
     P = leaves[0]["P"]; ext = max(np.abs(P[:, 0]).max(), np.abs(P[:, 1]).max(), np.linalg.norm(P[:, :2], axis=1).max()) + 0.05; box = (-ext, ext, -0.12, P[:, 2].max() + 0.05)
     only = lambda q: dict(q, mat=np.ones(len(q["T"]), int)); cov_ = lambda q, px: np.mean([c.mean() for c in coverage(only(q), tex, box, px)])
     # LOD1, LOD2: fewer, larger boughs, scaled until the crown covers as much sky as LOD0 does where the engine switches
-    for li, (n, per, size, style) in enumerate(R.get("lods", ((330, (3, 3), (0.95, 1.30), 0.35), (150, (3, 3), (1.35, 1.75), None)))):
+    for li, (n, per, size, style) in enumerate(R.get("lods", ((330, (3, 3), (0.95, 1.30), 0.65), (150, (3, 3), (1.35, 1.75), None)))):
         k = pick_n(X[sites], rng.random(len(sites)), n); near = cKDTree(X[sites]).query(X[sites[k]], 6)[1]; dm = norm(dirs[near].mean(1)); want = cov_(leaves[0], SWITCH[li])
-        K = twig_cards(R, X, sites[k], dm, rng, per=per, size=size, cells=range(8, 12), back=0.24, spread=0.62, bend=(0.05, 0.22), style_p=style or 0.0, **R.get("card_opts_far", {}))
+        K = twig_cards(R, X, sites[k], dm, rng, per=per, size=size, cells=range(8, 12), back=0.24, spread=0.62, bend=(0.10, 0.30), style_p=style or 0.0, **R.get("card_opts_far", {}))
         if style is None:
             K.rows = [q[:5] + (2, 0.0, 0.0, 0.0) + q[9:] for q in K.rows]
         lo, hi = 0.6, 1.5
@@ -611,7 +656,7 @@ def build(name, blend=True):
     import pickle
     with open(f"{WORK}/cache_{name}.pkl", "wb") as fh:
         pickle.dump(dict(M=full, box=box, grid=grid), fh)
-    far = far_cards(full[0], tex, atlas, box, grid, R, **FAR); atlas.finish(f"{WORK}/{name}_leaves", *R.get("q", (78, 74, 66)))
+    far = far_cards(full[0], tex, atlas, box, grid, R); atlas.finish(f"{WORK}/{name}_leaves", *R.get("q", (78, 74, 66)))
     far["mat"] = np.ones(len(far["T"]), int); full.append(far)
     dk.reset(); bk = f"{WORK}/bark_{kind}"
     mats = [dk.material("bark", bk + "_b.webp", bk + "_n.jpg", bk + "_o.jpg", shader="standard"), dk.material("leaves", f"{WORK}/{name}_leaves_b.webp", f"{WORK}/{name}_leaves_n.jpg", f"{WORK}/{name}_leaves_o.jpg", shader="foliage", cutout=True, two_sided=True)]
@@ -652,9 +697,6 @@ def slim(path):
     open(path, "wb").write(struct.pack("<4sII", b"glTF", 2, 28 + len(j) + len(out)) + struct.pack("<I4s", len(j), b"JSON") + j + struct.pack("<I4s", len(out), b"BIN\0") + out); return path
 
 
-FAR = dict(n=6, fold=0.0)
-
-
 def skeleton_curve(name, X, par, r, ch):
     """The grown skeleton as an editable curve object with radii, for artists who want to restyle the tree."""
     import bpy, dk
@@ -666,14 +708,16 @@ def skeleton_curve(name, X, par, r, ch):
     o = dk.link(bpy.data.objects.new(name + "_skeleton", cu)); o.hide_render = True; o.hide_set(True); return o
 
 
-def look(name, out, views=((0, 20), (180, 20), (90, 20), (270, 20)), dist=18.0, res=(960, 640), fov=42, aim=3.7, eye=1.4, lods=(0,), cols=2, mode=0, folder=None, **kw):
+def look(name, out, views=((0, 20), (180, 20), (90, 20), (270, 20)), dist=18.0, res=(960, 640), fov=42, aim=3.7, eye=1.4, lods=(0,), cols=2, mode=0, folder=None, at=None, **kw):
     """Contact sheet of the exported GLB in game light. views = (camera azimuth, sun azimuth)."""
     import trees_view as V, dk
     sc = V.Scene(); ims = []; lab = []; f = os.path.join(folder or dk.MODELS, name.split(":")[0] + ".glb"); nd = name.split(":")[-1]
+    if at is None:                                      # wind-shaped crowns stand beside their foot
+        q = RECIPES.get(nd, {}).get("crown", ((0, 0, 0),))[0]; at = (0.75 * q[0], -0.75 * q[1])
     for l in lods:
         sc.clear(); sc.add(f, f"{nd}_LOD{l}")
         for az, sun in views:
-            ims.append(sc.render(V.orbit(az, dist, eye), (0, aim, 0), res, fov, sun, mode=mode, selfshadow=l < 3, **kw)); lab.append(f"{nd} LOD{l}  camera {az}  sun {sun}  {dist:.0f} m")
+            ims.append(sc.render(V.orbit(az, dist, eye, at), (at[0], aim, at[1]), res, fov, sun, mode=mode, selfshadow=l < 3, **kw)); lab.append(f"{nd} LOD{l}  camera {az}  sun {sun}  {dist:.0f} m")
     return V.grid(ims, cols, out, lab)
 
 

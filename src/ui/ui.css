@@ -131,7 +131,7 @@ html { font-size: clamp(13px, 7px + 1vh, 40px); }
 /* ---------- key help ---------- */
 
 .dk .arrow {
-  display: inline-block; svg { width: 1em; height: 1em; overflow: visible; filter: var(--cast); } path { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+  display: inline-block; font: inherit; vertical-align: -.17em; svg { width: 1em; height: 1em; overflow: visible; filter: var(--cast); } path { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
   &.right svg { rotate: 180deg; } &.up svg { rotate: 90deg; } &.down svg { rotate: -90deg; }
 }
 .dk .help {

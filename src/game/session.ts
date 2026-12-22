@@ -3,7 +3,7 @@ import { RiderFlags, type RiderNetState } from '../net/types.ts';
 import type { BotView, CarView, Controls, GameEvent, Ground, Obstacle, OtherRider, RiderState, Session, SessionOptions, Track } from './types.ts';
 import { clamp, clamp01, lerp, smooth, wrap } from './math.ts';
 import { createBots, newNetState } from './bots.ts';
-import { createHazards, type Placed } from './obstacles.ts';
+import { createHazards } from './obstacles.ts';
 import { blankRider, createRider } from './rider.ts';
 import { gridSpot, parkSpot } from './spots.ts';
 import { asRoad } from './track.ts';
@@ -46,7 +46,7 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
   const slide = { metres: 0, link: 1 };
   const rider = createRider(track, ground, createHazards(obstacles), clamp01(opt.assist), {
     emit(e) {
-      if (e.type === 'crash') { q.clean = false; q.chain = 0; } else if (e.type === 'rail') q.clean = false;
+      if (e.type === 'crash') { q.clean = false; q.chain = 0; }
       emit(e);
     },
     slideEnd(metres, angle, clean) {
@@ -61,7 +61,7 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
       const points = seconds < 0.25 ? 0 : Math.round(seconds * 16) * 10;
       q.score += points; emit({ type: 'air', seconds, points });
     },
-  }, (obstacles as Placed).rail);
+  });
   const live = rider.st, prev = blankRider(), out = blankRider(), tumble = { cause: 'bend' as const, time: 0, speed: 0, x: 0, y: 0, z: 0, spin: 0 };
   const near: RiderNetState[] = bots.map(newNetState), rel: Rel[] = bots.map(newRel), others = new Map<string, Rel>();
   const cars = Array.from({ length: traffic.count }, () => ({ ahead: 0, gap: 9, due: -1, horn: -1e9 }));
@@ -105,7 +105,7 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
     }
     rider.step(finished === null ? controls : IDLE, shelter);
     slide.metres = rider.q.metres; slide.link = 1 + 0.5 * (now - q.chainT < 1800 || slide.metres > 0 ? Math.min(4, q.chain + 1) : 0);
-    if (live.surface === 'grass') q.clean = false;
+    if (live.surface === 'grass' || rider.q.railT > 0) q.clean = false;
     if (live.speed > q.top && !live.crash) q.top = live.speed;
 
     if (!live.crash) {
@@ -214,7 +214,7 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
       b.x += nx * (BODY - l); b.z += nz * (BODY - l);
       if (into <= 0) continue;
       if (into / fast > T.glance || into > 6) { b.tx = nx; b.tz = nz; if (finished === null) rider.crash('car'); continue; }
-      b.yaw += clamp(wrap(Math.atan2(Math.sin(b.yaw) * b.v + nx * into * 1.25, Math.cos(b.yaw) * b.v + nz * into * 1.25) - b.yaw), -0.2, 0.2);
+      rider.deflect(0, b.yaw + clamp(wrap(Math.atan2(Math.sin(b.yaw) * b.v + nx * into * 1.25, Math.cos(b.yaw) * b.v + nz * into * 1.25) - b.yaw), -0.2, 0.2));
       b.v = Math.max(2, b.v - 1.5 - into * 0.5); b.wob = Math.min(0.85, b.wob + 0.45); q.clean = false; c.gap = 9; c.due = -1;
       emit({ type: 'bump', strength: 1 });
     }

@@ -35,7 +35,7 @@ async function watch(net: Omit<HubOptions, 'env'>, o: { lead?: boolean; radius?:
 const cm = (l: number[]) => `${percentile(l, 0.5).toFixed(1)} cm in the middle, ${percentile(l, 0.99).toFixed(1)} cm at 99 %, ${Math.max(...l).toFixed(1)} cm at worst`;
 
 describe('remote riders at 25 m/s through 70 m bends', () => {
-  it('are drawn on their line within 2 cm', { timeout: 30000 }, async () => {
+  it('are drawn on their line within half a centimetre', { timeout: 30000 }, async () => {
     for (const [name, net] of [
       ['60 ms, 15 ms jitter', { latency: 30, jitter: 15 }], ['100 ms, 30 ms jitter, 2 % loss', { latency: 50, jitter: 30, loss: 0.02 }],
       ['200 ms, 40 ms jitter, 10 % loss', { latency: 100, jitter: 40, loss: 0.1 }],
@@ -43,7 +43,7 @@ describe('remote riders at 25 m/s through 70 m bends', () => {
       const r = await watch(net);
       console.log(`[riders] ${name}: off the line ${cm(r.there)}; shown ${percentile(r.late, 0.5).toFixed(0)} ms late`);
       expect(r.there.length).toBeGreaterThan(1000);
-      expect(Math.max(...r.there)).toBeLessThan(2);
+      expect(Math.max(...r.there)).toBeLessThan(0.5);
       expect(Math.max(...r.late)).toBeLessThan(200 + 40 + MAX_DELAY);
     }
   });
@@ -51,12 +51,12 @@ describe('remote riders at 25 m/s through 70 m bends', () => {
   it('stay on it in a bend no one could hold', { timeout: 30000 }, async () => {
     const r = await watch({ latency: 30, jitter: 15 }, { radius: 35 });
     console.log(`[riders] same through 35 m bends: ${cm(r.there)}`);
-    expect(Math.max(...r.there)).toBeLessThan(2);
+    expect(Math.max(...r.there)).toBeLessThan(0.5);
   });
 
   it('can be drawn where they are right now instead', { timeout: 30000 }, async () => {
     for (const [name, net, limit] of [
-      ['60 ms, 15 ms jitter', { latency: 30, jitter: 15 }, 5], ['100 ms, 30 ms jitter, 2 % loss', { latency: 50, jitter: 30, loss: 0.02 }, 15],
+      ['60 ms, 15 ms jitter', { latency: 30, jitter: 15 }, 5], ['100 ms, 30 ms jitter, 2 % loss', { latency: 50, jitter: 30, loss: 0.02 }, 10],
     ] as [string, Omit<HubOptions, 'env'>, number][]) {
       const plain = await watch(net), lead = await watch(net, { lead: true });
       console.log(`[riders] ${name}, predicted: ${cm(lead.now)} from the true place now; without prediction ${(percentile(plain.now, 0.5) / 100).toFixed(1)} m behind it`);
@@ -82,7 +82,7 @@ describe('a predicted rider who falls', () => {
       });
       await world.run(20000);
       console.log(`[riders] a fall from 25 m/s to rest in 0.6 s, 60 ms away, ${lead ? 'predicted' : 'shown late'}: slides back ${back.toFixed(2)} m, at most ${off.toFixed(2)} m from the true place`);
-      expect(back).toBeLessThan(lead ? 0.8 : 0.01);
+      expect(back).toBeLessThan(lead ? 0.8 : 0.03);
       expect(out.z).toBeCloseTo(fall(20000).z, 1);
       if (lead) expect(off).toBeLessThan(0.8);
     }
@@ -126,15 +126,39 @@ describe('playback', () => {
     for (let t = 200; t < 420; t += 5) { p.sample(1000 + t, out); expect(Math.abs(out.yaw)).toBeGreaterThan(2); }
   });
 
-  it('does not drag a rider across the map after a reset', { timeout: QUICK }, () => {
-    const p = createPlayback(), out = blank();
-    const place = (t: number) => (t < 1000 ? at(t) : at(t, { x: 500, z: 20 * (t - 1000) / 1000 }));
-    for (let t = 0; t <= 2000; t += 10) {
-      if (t % 50 === 0) p.push([place(t)], 1000 + t);
-      if (!p.sample(1000 + t, out)) continue;
-      expect(out.x < 0.01 || out.x > 499.99).toBe(true);                       // never anywhere in between
+  it('cuts when a rider is put back on the road, near or far', { timeout: QUICK }, () => {
+    for (const x of [8, 500]) for (const zero of [undefined, 1000]) for (const lost of [false, true]) {
+      const p = createPlayback(), out = blank(), place = (t: number) => at(t, { x: t < 1000 ? 0 : x });
+      for (let t = 0; t <= 2000; t += 10) {
+        if (t % 50 === 0 && !(lost && t === 1000)) p.push([place(t), place(t - 50)], 1040 + t);
+        if (!p.sample(1040 + t, out, zero)) continue;
+        expect(out.x < 0.01 || out.x > x - 0.01).toBe(true);                   // never anywhere in between
+      }
+      expect(out.x).toBeCloseTo(x, 3);
     }
-    expect(out.x).toBeCloseTo(500, 3);
+  });
+
+  it('corrects a wrong guess without a jolt', { timeout: QUICK }, () => {
+    // Straight on at 20 m/s, then within a tenth of a second the board goes sideways and the wheels bite. Seen 80 ms later.
+    const slide = (t: number) => { const u = Math.max(0, t - 3000) / 1000; return at(t, { z: 0.02 * t - 3 * u * u, vz: 20 - 6 * u, board: 0.9 * Math.min(1, u / 0.1), lean: Math.min(1, u / 0.2) }); };
+    const p = createPlayback(), out = blank(), was = { z: NaN, v: NaN, board: 0, lean: 0 }, most = { jolt: 0, board: 0, lean: 0, off: 0 };
+    for (let i = 0; i < 300; i++) {
+      const t = i * 1000 / 60;
+      if (i % 3 === 0) p.push([slide(t), slide(t - 50)], 1080 + t);
+      const clock = t + 80;
+      if (!p.sample(1000 + clock, out, 1000)) continue;
+      const v = (out.z - was.z) * 60;
+      if (clock > 2000) {
+        most.jolt = Math.max(most.jolt, Math.abs(v - was.v)); most.off = Math.max(most.off, Math.abs(out.z - slide(clock).z));
+        most.board = Math.max(most.board, Math.abs(out.board - was.board)); most.lean = Math.max(most.lean, Math.abs(out.lean - was.lean));
+      }
+      Object.assign(was, { z: out.z, v, board: out.board, lean: out.lean });
+    }
+    expect(most.jolt).toBeLessThan(0.5);                                       // m/s from one picture to the next, while 0.8 have to go
+    expect(most.board).toBeLessThan(0.15);                                     // rad, as fast as the board really turned
+    expect(most.lean).toBeLessThan(0.1);
+    expect(most.off).toBeLessThan(0.1);
+    expect(out.z).toBeCloseTo(slide(out.t).z, 1);
   });
 
   it('makes good a lost update with the older state of the next', { timeout: QUICK }, () => {

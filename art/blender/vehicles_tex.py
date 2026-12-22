@@ -243,6 +243,8 @@ def p_paint(c):
         body = lerp(base, col * (.96 + .06 * big)[:, None], t)
     else:
         keep = np.ones(c.n); body = base
+    if getattr(g, "decal", None) is not None:
+        t, col = g.decal(c); body = lerp(body, col, t); keep = keep * (1 - t)
     b, bc, chip = nose(c); body = lerp(body, np.repeat(lin(92, 86, 80)[None], c.n, 0), chip); keep = keep * (1 - chip)
     seam = 1 - .30 * np.exp(-c.edge / .0035)
     B = lerp(body, film, cover); B = lerp(B, bc, b); A = keep * (1 - b) * (body @ LUM) * (1 - cover) / np.maximum(B @ LUM, 1e-4)
@@ -323,7 +325,7 @@ def cov(d, aa=.0006):
 
 def p_plate(c):
     """Cream plate, evening sky band, dark embossed figures."""
-    u, v = c.uv[:, 0], c.uv[:, 1]; W, H = .305, .153; t = text(u, v, "DUSK 01", W / 2, .064, .074, .62, .27, .085); k = cov(t, .0007); m = c.uvn("cloud", 3); g = c.uvn("grit", 3)
+    u, v = c.uv[:, 0], c.uv[:, 1]; W, H = .305, .153; t = text(u, v, "DUSK 01", W / 2, .062, .070, .52, .165, .088); k = cov(t, .0007); m = c.uvn("cloud", 3); g = c.uvn("grit", 3)
     B = np.repeat(lin(228, 220, 198)[None], c.n, 0); sky = sstep(.104, .150, v); B = lerp(B, np.repeat(lin(222, 128, 62)[None], c.n, 0), sky * .92)
     sun = cov(np.hypot(u - W * .72, v - .112) - .017, .0008) * (v > .112); B = lerp(B, np.repeat(lin(238, 196, 96)[None], c.n, 0), sun)
     hill = cov(v - (.112 + .006 * np.sin(u * 34) + .004 * np.sin(u * 71 + 1)), .0008) * cov(.1035 - v, .0008); B = lerp(B, np.repeat(lin(70, 62, 74)[None], c.n, 0), hill)
@@ -361,6 +363,18 @@ def p_hubcap(c):
     d = np.clip(.10 + .16 * m + .34 * np.exp(-(.200 - r) / .016) + .22 * slot + .2 * np.exp(-np.abs(r - .165) / .006), 0, .8) * (.65 + .6 * g); B = lerp(B, np.repeat(lerp(DUST[None], MUD[None], np.array([.45])), c.n, 0), d)
     me = np.clip((1 - slot) * (1 - ring * .8) * (1 - cap * (1 - cr)) * (1 - 1.2 * d), 0, 1); br = .5 + .5 * c.noise("line", a / (2 * math.pi) * .2, r * 6)
     return dict(base=B, rough=np.clip(.11 + .10 * br + .5 * d + .4 * slot, .05, 1), metal=me, h=.0032 * band * (1 - sstep(.40, .74, s)) - .0010 * ring + .0008 * cr)
+
+
+def p_steel(rgb=(176, 176, 174), holes=8, r0=.139, half_r=.017, cap=None):
+    """Steel wheel face: rounded windows, brake dust, a little rust on the edges."""
+    def f(c):
+        r = np.hypot(c.y, c.z); a = np.arctan2(c.z, c.y); s = np.abs(((a / (2 * math.pi) * holes) % 1) - .5) * 2 * math.pi / holes * r0; w = 2 * math.pi * r0 / holes * .27; m, g = c.uvn("cloud", 3), c.uvn("grit", 3); q = np.hypot(np.maximum(np.abs(r - r0) - half_r + .012, 0), np.maximum(s - w + .012, 0)) - .012; hole = cov(q, .001)
+        B = np.repeat(lin(*rgb)[None], c.n, 0) * (.92 + .1 * m)[:, None]; d = np.clip(.12 + .28 * m * g + .40 * np.exp(-np.maximum(.196 - r, 0) / .010) + .35 * np.exp(-np.maximum(q, 0) / .008), 0, .85); B = lerp(B, np.repeat(MUD[None], c.n, 0), d * .85); rust = np.clip(c.uvn("blot", 6) - .74, 0, 1) * 3 * np.exp(-np.maximum(q, 0) / .006); B = lerp(B, np.repeat(RUST[None], c.n, 0), np.clip(rust, 0, .8)); B = lerp(B, np.repeat(lin(31)[None], c.n, 0), hole)
+        nut = np.zeros(c.n)
+        for k in range(5):
+            t = 2 * math.pi * k / 5 + .3; nut = np.maximum(nut, cov(np.hypot(c.y - .068 * math.cos(t), c.z - .068 * math.sin(t)) - .0085, .001))
+        B = lerp(B, np.repeat(lin(150, 146, 140)[None], c.n, 0), nut * (r < .1)); return dict(base=B, rough=np.clip(.32 + .5 * d + .5 * hole, 0, 1), metal=nut * .7, h=-.004 * hole + .004 * nut * (r < .1), ao=1 - .7 * hole)
+    return f
 
 
 def tyre_paint(white=None, words="DUSKLINE TOURING"):
@@ -457,7 +471,7 @@ AOC = dict(under=.45, gap=.25, rubber=.8, plastic=.75, cloth=.55, vinyl=.5, carp
 # ------------------------------------------------------------------------------------------------ glass
 def p_glass(c):
     """Tint by window, dust along the seals, the fan the wipers keep clean, a shade band across the top."""
-    g = c.cfg; m, f = c.tri("cloud", 1.6), c.tri("grit", 2.0); ws = c.N[:, 1] < -.35; rear = c.N[:, 1] > .5; a = np.where(ws, .22, np.where(rear, .56, np.where(c.y > g.y_front_glass, .52, .34)))
+    g = c.cfg; m, f = c.tri("cloud", 1.6), c.tri("grit", 2.0); ws = c.N[:, 1] < -.35; rear = c.N[:, 1] > .5; a = np.where(ws, .22, np.where(rear, .56, np.where(c.y > g.y_front_glass, getattr(g, "a_rear", .52), .34)))
     base = np.repeat(lin(44, 50, 48)[None], c.n, 0); d = .035 + .07 * m * f + .34 * np.exp(-c.edge / .020) * (.4 + .8 * m); d += rear * (.10 + .16 * m)
     if ws.any():
         clean = np.zeros(c.n)

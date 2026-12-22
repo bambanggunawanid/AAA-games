@@ -284,6 +284,11 @@ def newell(p):
     return n / max(1e-12, np.linalg.norm(n))
 
 
+def cut(F):
+    """Quads -> triangles along the diagonal 0-2.  Two skins of one sheet must share their diagonals, or creases poke through."""
+    return [t for f in F for t in ([list(f)] if len(f) == 3 else [[f[0], f[1], f[2]], [f[0], f[2], f[3]]])]
+
+
 def loft(mb, rings, uv_of, mat=0, closed=True, cap0=False, cap1=False, tag=0, face=None, cap_uv=None):
     """Skin between rings of equal point count.  rings: list of (k,3).  uv_of(ring, point) -> (u, v), called with
     point = k at the seam of a closed ring.  Closed lofts orient themselves outwards; for an open sheet give `face`,
@@ -674,10 +679,15 @@ def stage_tex():
 # =====================================================================================================================
 L, NB = 160.0, 23                                         # deck length, bays
 BAY = L / NB; PANEL = BAY / 2; POST_W = PANEL - 9 * PITCH # 6.957 m between columns, 3.478 m between posts, 9 slots each
-P1, P2, ZC = 4 * BAY, 19 * BAY, L / 2                     # pier centres and mid span: the arch covers 15 bays
+# The canyon that art/world cut is a V: the slopes stand 23 m below the deck at the towers and 31 m where the ribs land.  The arch is
+# fitted to it (84 m between springings, 30 m rise).  BRIDGE_DEEP=1 gives the first design for a steep-sided canyon: 100 m wide,
+# footings 48 m down; it needs ground at y = -46 .. -50 at z = 28 and z = 132.
+DEEP = os.environ.get("BRIDGE_DEEP") == "1"; TB = 4 if DEEP else 5                     # bays from an abutment to a tower
+P1, P2, ZC = TB * BAY, (NB - TB) * BAY, L / 2             # tower centres and mid span
 XK, XW, XO = 4.80, 4.86, 5.06                             # kerb face (clear width 9.6 m), wall faces inside and outside
 RIBX, RIBW = 3.10, 1.40                                   # arch rib centre line and width
-HALF, YS, YCR = 50.0, -48.0, -2.15                        # half span between springings, axis height there and at the crown
+HALF, YS, YCR = (50.0, -48.0, -2.15) if DEEP else (42.0, -32.0, -2.15)       # half span between springings, axis height there and at the crown
+TOWERS = {0, 2 * TB, 46 - 2 * TB, 46}                      # panel lines that carry pylons
 TRIM, TILE = 0, 1
 T_WALL, T_CAP, T_KERB, T_POST, T_GUT, T_DECK, T_GIRD, T_COL, T_RIB, T_PIER, T_FOOT, T_JOINT, T_SLOT = range(1, 14)
 
@@ -716,7 +726,7 @@ def parapet(mb, R, lod=0):
     rect = [(-ext, WALL_Y0), (9 * PITCH + ext, WALL_Y0), (9 * PITCH + ext, WALL_Y1), (-ext, WALL_Y1)]
     faces = [tessellate(rect, [o + ((k + 0.5) * pit, 0) for k in range(nsl)]) for o in (near, far)]
     faces = [(V, [list(map(int, t)) for t in T]) for V, T in faces]
-    pylons = {0, 8, 38, 46}
+    pylons = TOWERS
     for sg in (1, -1):
         for i in range(46):
             z0 = i * PANEL + POST_W / 2; feature = R.random() < 0.17
@@ -890,13 +900,13 @@ def deck(mb, R, lod=0):
         z = i * PANEL
         if lod == 0 and i % 2 == 1:
             beam(z, 0.30, -0.95, -0.95, 1)
-        elif i % 2 == 0 and i not in (8, 38):
+        elif i % 2 == 0 and i not in TOWERS:
             beam(z, 0.52, -1.62, -1.10, 6 if lod == 0 else 1)
     beam.fn = beam
     # corbels under the overhang, one below every post
     for sg in (1, -1):
         for i in range(47):
-            if i in (0, 8, 38, 46) or (lod and i % 2):
+            if i in TOWERS or (lod and i % 2):
                 continue
             z = i * PANEL; w = 0.34; n = 4 if lod == 0 else 1; t = np.linspace(0, 1, n + 1); big = i % 2 == 0
             x = 3.35 + 1.64 * t; y = -0.47 - (0.95 if big else 0.62) * (1 - t) ** 2.0 - 0.02; ou = R.random() * 6
@@ -956,7 +966,7 @@ def arch(mb, R, lod=0):
             return ((s[a] + ou) / TILE_M, h[b])
         mb.next(); loft(mb, rings, uv, TILE, True, tag=T_RIB)
     # spandrel columns and struts: column lines sit between the 15 bays of the arch
-    for i in range(5, 19):
+    for i in range(TB + 1, NB - TB):
         z = i * BAY; top = rib_top(z); t = (z / BAY) % 1; under = -1.62
         if under - top > 0.35:
             for sg in (1, -1):
@@ -964,7 +974,8 @@ def arch(mb, R, lod=0):
             hgt = under - top
             for y in ([top + hgt * 0.5] if 13 < hgt < 24 else [top + hgt / 3, top + hgt * 2 / 3] if hgt >= 24 else []):
                 strut(mb, R, z, y, 0.46, 0.62, RIBX - 0.30, 4 if lod == 0 else 1, lod)
-        strut(mb, R, z, arch_y(z), 0.75, 0.9 if hgt_ok(z) else 0.7, RIBX - RIBW / 2 + 0.02, 4 if lod == 0 else 1, lod, T_RIB)
+        if DEEP or TB + 1 < i < NB - TB - 1:                            # the outermost would stand against the block
+            strut(mb, R, z, arch_y(z), 0.75, 0.9 if hgt_ok(z) else 0.7, RIBX - RIBW / 2 + 0.02, 4 if lod == 0 else 1, lod, T_RIB)
     # solid spandrel at the crown
     for sg in (1, -1):
         zz = np.linspace(ZC - 1.62 * BAY, ZC + 1.62 * BAY, 9 if lod == 0 else 3); ou = R.random() * 6
@@ -979,9 +990,14 @@ def hgt_ok(z):
 
 def piers(mb, R, beam, lod=0):
     """Two pairs of towers: chamfered shafts with a fluted pilaster on the outside, growing in three weathered setbacks."""
-    steps = [(-0.45, 0), (-3.2, 0), (-8.8, 0), (-9.7, 1), (-15.5, 1), (-20.8, 1), (-21.9, 2), (-28.0, 2), (-34.6, 2), (-35.9, 3), (-42.0, 3), (-49.0, 3), (-66.0, 3)]
+    if DEEP:
+        steps = [(-0.45, 0), (-3.2, 0), (-8.8, 0), (-9.7, 1), (-15.5, 1), (-20.8, 1), (-21.9, 2), (-28.0, 2), (-34.6, 2), (-35.9, 3), (-42.0, 3), (-49.0, 3), (-66.0, 3)]; far = (0, 2, 3, 5, 6, 8, 9, 12)
+        portals = ((-0.35, -5.6, -2.6, 1.9), (-19.4, -23.2, -21.1, 1.7), (-33.6, -37.6, -35.4, 1.9)); blocks = ((-6.9, 6.9, -2.9, 6.4, -47.2, -68.0), (-6.3, 6.3, -2.4, 4.4, -44.6, -47.4)); bents = ((1, -40, (-9.0,)), (2, -50, (-10.0, -20.0)), (3, -64, (-10.0, -20.0, -30.0)))
+    else:
+        steps = [(-0.45, 0), (-3.2, 0), (-7.3, 0), (-8.15, 1), (-14.2, 1), (-15.2, 2), (-21.0, 2), (-22.1, 3), (-27.0, 3), (-34.0, 3)]; far = (0, 2, 3, 4, 5, 6, 7, 9)
+        portals = ((-0.35, -5.2, -2.5, 1.9), (-13.6, -17.3, -15.2, 1.8)); blocks = ((-8.5, 8.5, -3.9, 6.3, -25.3, -46.0), (-8.1, 8.1, -3.5, 3.9, -23.6, -25.6)); bents = ((1, -9, ()), (2, -13, ()), (3, -19, (-6.2,)), (4, -27, (-6.2, -12.4)))
     if lod:
-        steps = [steps[i] for i in (0, 2, 3, 5, 6, 8, 9, 12)]
+        steps = [steps[i] for i in far]
     c = 0.12
     for zp in (P1, P2):
         for sg in (1, -1):
@@ -1000,23 +1016,32 @@ def piers(mb, R, beam, lod=0):
             ou = R.random() * 6; mb.next()
             loft(mb, rings, lambda a, b: ((per[a][b] - per[a][len(per[a]) // 2] + ou) / TILE_M, steps[a][0] / TILE_M + 0.07), TILE, True, tag=T_PIER)
         # portal beams between the towers, each with an arched soffit
-        for y1, y2, y3, w in ((-0.35, -5.6, -2.6, 1.9), (-19.4, -23.2, -21.1, 1.7), (-33.6, -37.6, -35.4, 1.9)):
+        for y1, y2, y3, w in portals:
             n = 8 if lod == 0 else 2; x = 2.42; xs = np.linspace(-x, x, n + 1); yb = y2 + (y3 - y2) * np.sqrt(np.clip(1 - (xs / x) ** 2, 0, 1)); ou = R.random() * 6
             rg = [np.array([(a, y1, zp - w / 2), (a, b, zp - w / 2), (a, b, zp + w / 2), (a, y1, zp + w / 2)]) for a, b in zip(xs, yb)]
             mb.next(); loft(mb, rg, lambda a, b: ((xs[a] + ou) / TILE_M, (rg[a][b % 4][1] if b % 4 != 2 else rg[a][1][1] - w) / TILE_M + (0 if b < 4 else w / TILE_M)), TILE, y1 < -1, tag=T_PIER, face=(0, 0, -1))
         # thrust block the arch springs from
         d = 1 if zp == P1 else -1
-        for x0, x1, z0, z1, ya, yb in ((-6.9, 6.9, -2.9, 6.4, -47.2, -68.0), (-6.3, 6.3, -2.4, 4.4, -44.6, -47.4)):
+        for x0, x1, z0, z1, ya, yb in blocks:
             lo, hi = sorted((zp + d * z0, zp + d * z1)); mb.next(); b = 0.35
             pts = [(x0 + b, lo), (x1 - b, lo), (x1, lo + b), (x1, hi - b), (x1 - b, hi), (x0 + b, hi), (x0, hi - b), (x0, lo + b)]; pr = perimeter(np.array(pts))
             rg = [np.array([(a * (1 - i_), y, q) if False else (a - np.sign(a) * i_, y, q + (i_ if q < (lo + hi) / 2 else -i_)) for a, q in pts]) for y, i_ in ((yb, 0), (ya - 0.3, 0), (ya, 0.3))]
             ys = [yb, ya - 0.3, ya]; loft(mb, rg, lambda a, b_: (pr[b_] / TILE_M, ys[a] / TILE_M), TILE, True, cap1=True, tag=T_FOOT)
-    # approach bents: tall pairs of columns that run on into the hillside
-    for z, yb in ((1 * BAY, -40), (2 * BAY, -50), (3 * BAY, -64), (20 * BAY, -64), (21 * BAY, -50), (22 * BAY, -40)):
-        for sg in (1, -1):
-            column(mb, R, sg * RIBX, z, yb, -1.62, lod, 0.72, 0.82)
-        for y in ((-9.0,) if yb == -40 else (-10.0, -20.0) if yb == -50 else (-10.0, -20.0, -30.0)):
-            strut(mb, R, z, y, 0.5, 0.66, RIBX - 0.34, 4 if lod == 0 else 1, lod)
+        if not DEEP:                                                    # skewbacks: pads square to the ribs, half sunk into the block
+            for sg in (1, -1):
+                rg, sl = [], [0.0]
+                for q, g in ((37.55, -0.13), (37.67, 0.0), (40.9, 0.0)):
+                    z = ZC - d * q; k = 2 * (YCR - YS) * (z - ZC) / HALF ** 2; t = np.array([1, -k]) / math.hypot(1, k); m = np.array([-t[1], t[0]]); W, D = RIBW / 2 + 0.34 + g, rib_depth(z) / 2 + 0.42 + g; b = 0.10 if lod == 0 else 0
+                    pr = [(W, -D + b), (W, D - b), (W - b, D), (-W + b, D), (-W, D - b), (-W, -D + b), (-W + b, -D), (W - b, -D)] if lod == 0 else [(W, -D), (W, D), (-W, D), (-W, -D)]
+                    rg.append(np.array([(sg * (RIBX + a), arch_y(z) + m[1] * h, z + m[0] * h) for a, h in pr])); sl.append(q)
+                rg = rg if lod == 0 else rg[1:]; pp = perimeter(rg[-1]); ou = R.random() * 6; mb.next(); loft(mb, rg, lambda a, b_: ((pp[b_] + ou) / TILE_M, 0.3 + a * (0.13 if a < 2 and lod == 0 else 3.6) / TILE_M), TILE, True, cap0=True, tag=T_FOOT)
+    # approach bents: pairs of columns that run on into the hillside
+    for b_, yb, ys in bents:
+        for z in (b_ * BAY, (NB - b_) * BAY):
+            for sg in (1, -1):
+                column(mb, R, sg * RIBX, z, yb, -1.62, lod, 0.72, 0.82)
+            for y in ys:
+                strut(mb, R, z, y, 0.5, 0.66, RIBX - 0.34, 4 if lod == 0 else 1, lod)
     # abutments
     for z0, z1 in ((-2.6, 0.75), (L - 0.75, L + 2.6)):
         mb.next(); pts = [(-5.28, z0), (5.28, z0), (5.28, z1), (-5.28, z1)]; pr = perimeter(np.array(pts)); ys = [-18, -6, -0.43 if True else 0]
@@ -1100,7 +1125,7 @@ def bridge_colors(obj, mb):
     top_of = np.clip(1 + (y + 0.4) / 9.0, 0, 1)
     st = np.where(np.isin(tag, (T_PIER, T_COL)), st + 0.34 * top_of * np.clip(run + 0.45, 0, 1) + 0.30 * np.clip(ny, 0, 1), st)
     st = np.where(tag == T_PIER, st + 0.18 * np.exp(-d_joint / 1.5) * np.clip(run + 0.6, 0, 1), st)
-    wet = np.clip((-41.0 - y) / 9.0, 0, 1); st = np.where(y < -38, st + 0.45 * wet, st)
+    wet = np.clip(((-41.0 if DEEP else -22.5) - y) / (9.0 if DEEP else 8.0), 0, 1); st = np.where(y < (-38 if DEEP else -22.5), st + 0.45 * wet, st)      # splash and soil near the ground
     para = np.isin(tag, (T_WALL, T_SLOT, T_CAP, T_KERB, T_POST)); st = np.where(para, 0.10 + 0.55 * np.clip(big * 0.8 + run * 0.7 + 0.10, 0, 1) + 0.22 * leak * (y < 0.25), st)
     st = np.where(tag == T_GUT, 0.10 + 0.5 * np.clip(big + 0.4 * run, 0, 1), st); st = np.where(tag == T_JOINT, 0.12, st)
     sea = np.clip(-x / 5.0, -1, 1) * 0.5 + 0.5                           # the weather side is x < 0 when the deck runs south
@@ -1208,7 +1233,7 @@ def light(sun_az=-72, elev=11.5, ground=False):
 BRIDGE_VIEWS = {                       # camera, target, lens: rider's height unless it is a view of the whole
     "ride": ((-1.7, 1.35, 34), (-1.2, 0.75, 60), 26), "ride_back": ((-1.7, 1.35, 120), (-1.0, 0.8, 90), 26),
     "rail": ((-3.0, 1.05, 60), (-4.95, 0.42, 62.2), 30), "rail_sun": ((2.7, 1.15, 60), (4.95, 0.42, 62.4), 30),
-    "pylon": ((-1.9, 1.35, 23.6), (-5.0, 0.7, 27.8), 34), "entry": ((-0.6, 1.35, -9.0), (-0.9, 0.9, 6), 28),
+    "pylon": ((-1.9, 1.35, P1 - 4.2), (-5.0, 0.7, P1), 34), "entry": ((-0.6, 1.35, -9.0), (-0.9, 0.9, 6), 28),
     "card": ((-118, 10, -34), (6, -20, 78), 38), "card_back": ((95, 12, -40), (0, -18, 78), 34), "low": ((-46, -40, 58), (2, -10, 74), 24),
     "side": ((-210, -14, 80), (0, -24, 80), 42), "under": ((-9, -9.0, 22), (3, -14, 62), 26)}
 
@@ -1237,6 +1262,57 @@ def bridge_context():
     quad(-6000, 400, -3000, 3000, -54.0, sea, "sea")
 
 
+WORLD_VIEWS = {                        # the same bridge on the land that art/world built; y = "g+2" stands on the ground there
+    "w_card": ((-40, "g+6", -44), (0, -8, 100), 35), "w_sea": ((-150, -34, 40), (0, -22, 84), 40), "w_low": ((-44, "g+2", 62), (2, -12, 88), 22), "w_foot": ((-24, "g+4", 66), (-3, -30, 36), 28),
+    "w_inland": ((85, "g+10", 170), (0, -14, 70), 34), "w_rim": ((-26, "g+3", 6), (-3, -14, 60), 26)}
+
+
+def world_frame():
+    """Height sampler of the finished near world, in the frame of the bridge."""
+    import json
+    t = json.load(open(os.path.join(ROOT, "public/assets/world/track.json"))); w = json.load(open(os.path.join(ROOT, "public/assets/world/world.json"))); b = t["bridge"]
+    if os.environ.get("BRIDGE_AT"):                                     # the place the height map on disk was cut for, if the road has moved since
+        b = dict(zip(("x", "y", "z", "yaw", "pitch"), map(float, os.environ["BRIDGE_AT"].split(","))))
+    H = np.asarray(Image.open(os.path.join(ROOT, "public/assets/world/height.png"))).astype(float) / 65535 * (w["near"]["max"] - w["near"]["min"]) + w["near"]["min"]
+    cy, sy, cp, sp = math.cos(b["yaw"]), math.sin(b["yaw"]), math.cos(-b["pitch"]), math.sin(-b["pitch"]); O = np.array([b["x"], b["y"], b["z"]])
+    A = np.array([[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]]) @ np.array([[1, 0, 0], [0, cp, -sp], [0, sp, cp]])             # local -> world
+
+    def ground(X, Z):
+        """height above the deck plane of the land at local x, z (two rounds, because the frame leans with the grade)"""
+        Y = np.zeros_like(X, float)
+        for _ in range(3):
+            P = np.stack([X, Y, Z], -1) @ A.T + O; h = ndi.map_coordinates(H, [(P[..., 2].ravel() + 2048) / 2 - 0.5, (P[..., 0].ravel() + 2048) / 2 - 0.5], order=1, mode="nearest").reshape(X.shape); Y = Y + (h - P[..., 1])
+        return Y
+    return ground, A, O
+
+
+def world_context():
+    ground, A, O = world_frame(); asphalt = material("dk_asphalt", color=(0.105, 0.10, 0.094), rough=0.55); land = material("dk_land", color=(0.3, 0.2, 0.1), rough=0.95); sea = material("dk_sea", color=(0.02, 0.05, 0.07), rough=0.12)
+    ax = lambda a, b, c, m: np.unique(np.concatenate([np.linspace(a, b, m), np.linspace(b, c, 90), np.linspace(c, -a if False else 420, m)])); gx, gz = ax(-420, -80, 80, 60), ax(-300, -10, 170, 50); X, Z = np.meshgrid(gx, gz); Y = ground(X, Z); n, m = X.shape
+    idx = np.arange(n * m).reshape(n, m); F = np.stack([idx[:-1, :-1], idx[1:, :-1], idx[1:, 1:], idx[:-1, 1:]], -1).reshape(-1, 4); o = mesh_from_arrays("land", np.stack([X.ravel(), -Z.ravel(), Y.ravel()], 1), F); set_material(o, land)
+    if o.data.polygons[0].normal.z < 0:
+        o.data.flip_normals()
+    nt = land.node_tree; b = next(q for q in nt.nodes if q.type == "BSDF_PRINCIPLED"); g = nt.nodes.new("ShaderNodeNewGeometry"); sp = nt.nodes.new("ShaderNodeSeparateXYZ"); nz = nt.nodes.new("ShaderNodeTexNoise"); nz.inputs["Scale"].default_value = 0.25; nz.inputs["Detail"].default_value = 8; ad = nt.nodes.new("ShaderNodeMath"); ad.operation = "MULTIPLY_ADD"; ad.inputs[1].default_value = 0.5; rp = nt.nodes.new("ShaderNodeValToRGB")
+    nt.links.new(g.outputs["Position"], nz.inputs["Vector"]); nt.links.new(g.outputs["Normal"], sp.inputs[0]); nt.links.new(nz.outputs[0], ad.inputs[0]); nt.links.new(sp.outputs[2], ad.inputs[2]); nt.links.new(ad.outputs[0], rp.inputs[0]); nt.links.new(rp.outputs[0], b.inputs["Base Color"]); rp.color_ramp.elements[0].position = 0.80; rp.color_ramp.elements[0].color = (0.17, 0.125, 0.085, 1); rp.color_ramp.elements[1].position = 1.0; rp.color_ramp.elements[1].color = (0.36, 0.245, 0.105, 1)
+    for z0, z1 in ((-60, 0), (0, L), (L, 220)):
+        q = mesh_from_arrays("road", [(-3.9, -z0, 0), (3.9, -z0, 0), (3.9, -z1, 0), (-3.9, -z1, 0)], [[0, 1, 2, 3]], smooth=False); set_material(q, asphalt)
+        if q.data.polygons[0].normal.z < 0:
+            q.data.flip_normals()
+    W_ = (np.array([(-6000, 0, -6000), (2000, 0, -6000), (2000, 0, 6000), (-6000, 0, 6000)], float) + (O[0], 0, O[2]) - O) @ A; q = mesh_from_arrays("sea", [(a, -c, b_) for a, b_, c in W_], [[0, 1, 2, 3]], smooth=False); set_material(q, sea)
+    if q.data.polygons[0].normal.z < 0:
+        q.data.flip_normals()
+    return ground
+
+
+def stage_world(views, engine="CYCLES", res=tuple(map(int, os.environ.get("RES", "720x405").split("x"))), lod=int(os.environ.get("LODN", "0"))):
+    reset(); load_glb(os.path.join(MODELS, "bridge.glb"), lambda n: n.endswith(f"LOD{lod}")); color_layer_preview(); light(sun_az=float(os.environ.get("SUN", "-37"))); ground = world_context()
+    for v in views:
+        c, l, f = WORLD_VIEWS[v]; c = list(c)
+        if isinstance(c[1], str):
+            c[1] = float(ground(np.array([float(c[0])]), np.array([float(c[2])]))[0]) + float(c[1][1:])
+        shot(f"{WORK}/bridge_{v}{'' if lod == 0 else '_lod1'}{os.environ.get('TAG', '')}.png", c, l, f, res, engine=engine)
+
+
 def stage_shot(views, engine="CYCLES", res=tuple(map(int, os.environ.get("RES", "720x405").split("x"))), lod=0, path=None):
     reset(); load_glb(path or os.path.join(MODELS, "bridge.glb"), lambda n: n.endswith(f"LOD{lod}")); (only_ao if os.environ.get("AO") else color_layer_preview)(); light(); bridge_context()
     for v in views:
@@ -1257,3 +1333,5 @@ if __name__ == "__main__":
         stage_shot(sys.argv[2:] or list(BRIDGE_VIEWS), "BLENDER_WORKBENCH")
     if cmd == "lod1":
         stage_shot(sys.argv[2:] or ["card", "side"], lod=1)
+    if cmd == "world":
+        stage_world(sys.argv[2:] or list(WORLD_VIEWS))

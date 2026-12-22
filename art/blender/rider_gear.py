@@ -98,9 +98,9 @@ class Shoe:
 
     def tongue(self, nu, nv):
         c = CubicSpline(np.linspace(0, 1, 6), [(0, 214, 57), (0, 196, 68), (0, 176, 80), (0, 157, 92), (0, 140, 104), (0, 127, 113)])
-        s = np.linspace(0, 1, nu); p = c(s); w = np.interp(s, [0, 0.5, 1], [17, 25, 32]); a = np.linspace(-1, 1, nv); t = c(s, 1); t /= np.linalg.norm(t, axis=1, keepdims=True)
+        s = np.linspace(0, 1, nu); p = c(s); w = np.interp(s, [0, 0.5, 0.85, 1], [17, 23, 25, 19]); a = np.linspace(-1, 1, nv); t = c(s, 1); t /= np.linalg.norm(t, axis=1, keepdims=True)
         n = np.cross([1.0, 0, 0], t); P = p[:, None] + np.stack([w[:, None] * a[None], np.zeros((nu, nv)), np.zeros((nu, nv))], -1)
-        return P - n[:, None] * (np.abs(a)[None, :, None] ** 2.2 * np.interp(s, [0, 0.5, 1], [6, 11, 9])[:, None, None])
+        return P - n[:, None] * (np.abs(a)[None, :, None] ** 2.2 * np.interp(s, [0, 0.5, 1], [6, 12, 15])[:, None, None])
 
     def lace_rows(self, n=6):
         """Eyelet positions along the throat (lateral, medial) and the lace paths between them."""

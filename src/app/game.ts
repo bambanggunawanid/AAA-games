@@ -90,7 +90,7 @@ export function createGame(p: Parts): Game {
 
   net.on('joined', pl => { ui.toast(`${pl.name} joined`); sound('join'); });
   net.on('left', pl => { ui.toast(`${pl.name} left`); sound('leave'); ride?.people.delete(pl.id); });
-  net.on('finish', pl => { if (!pl.isSelf && ride) ui.toast(`${pl.name} is down`); });
+  net.on('finish', pl => { if (!pl.isSelf && ride) ui.toast(`${pl.name} is at the beach`); });
   net.on('emote', (pl, i) => { if (!pl.isSelf) ui.toast(`${pl.name} ${EMOTES[i] ?? 'waves'}`); });
   net.on('notice', t => { ui.toast(t); });
   net.on('status', s => {
@@ -144,7 +144,7 @@ export function createGame(p: Parts): Game {
       case 'reset': r.crash = null; w.stage.riders?.jump('me'); cut = true; fade = Math.min(fade, 0.25); break;
       case 'finish': {
         const old = saved.best.timeMs; r.best = old === null || e.timeMs < old; if (r.best) saved.best.timeMs = Math.round(e.timeMs); saved.best.score = Math.max(saved.best.score, rider.score); store.save(); m.best = { ...saved.best };
-        if (r.online) net.finish(e.timeMs); r.over = 0.001; const first = rows(r)[0]?.self; sound(first ? 'win' : 'finish'); sound('cheer', { gain: 0.6 }); ui.flash(first ? 'First to the beach' : 'Down at the beach', '', { tone: 'good', ms: 2600 }); break;
+        if (r.online) net.finish(e.timeMs); r.over = 0.001; const first = rows(r)[0]?.self; sound(first ? 'win' : 'finish'); sound('cheer', { gain: 0.6 }); ui.flash(first ? 'First to the beach' : 'You made it to the beach', '', { tone: 'good', ms: 2600 }); break;
       }
     }
   }

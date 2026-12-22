@@ -1,9 +1,10 @@
-"""Stages for every vehicle:  python art/blender/vehicles_make.py wagon mesh ao tex glb view sheet blend
+"""Stages for every vehicle:  python art/blender/vehicles_make.py wagon mesh ao tex glb blend
 
   mesh   build LOD0..2 and the wheel, store them in $DK_WORK/<name>.pkl
   ao     occlusion bakes            tex  paint the sheets (add 'half' for a quick 1024 pass)
   glb    write public/assets/models/<name>.glb
-  view   renders: wb | cy, view set all | zoom | rear | game, back = against the sun, tint1..n, lod1 / lod2, zebra, wire
+  view   renders: wb | cy, view set all | zoom | rear | game | lods, back = against the sun, tint1..n, lod1 / lod2, zebra, wire
+  sheet  contact sheet of the textures          load  read the finished GLB back in and render that
   blend  editable source with textures, art/blend/<name>.blend
 """
 import os, sys
@@ -28,6 +29,31 @@ def mirrored(car):
     c = Car(car.q); c.parts = [NS(**{**p.__dict__, "geo": p.geo.mirror()}) for p in car.parts]; return c
 
 
+def texture_sheet(name, files):
+    """All maps of one vehicle side by side: colour, tint mask, occlusion / roughness / metal, normals."""
+    n = 640; rows = []
+    for s, t in files.items():
+        im = Image.open(t["base"]).convert("RGBA"); r = [im.convert("RGB"), im.getchannel("A").convert("RGB")]
+        r += [Image.open(t[k]).convert("RGB") for k in ("orm", "normal") if t.get(k)]; rows.append([x.resize((n, n), Image.LANCZOS) for x in r])
+    sh = Image.new("RGB", (n * 4, n * len(rows)), (40, 40, 44))
+    for j, r in enumerate(rows):
+        for i, x in enumerate(r):
+            sh.paste(x, (i * n, j * n))
+    p = f"{WORK}/{name}_textures.png"; sh.save(p); log("sheet", p)
+
+
+def load_back(name, v):
+    """What a loader sees: import the GLB, show it from the front left with named empties for the wheel pivots."""
+    reset(); bpy.ops.import_scene.gltf(filepath=f"{MODELS}/{name}.glb"); lines = []
+    for o in sorted(bpy.data.objects, key=lambda o: o.name):
+        if o.type != "MESH":
+            continue
+        lo, hi = bounds(o) if "bounds" in globals() else (np.min([o.matrix_world @ Vector(c) for c in o.bound_box], 0), np.max([o.matrix_world @ Vector(c) for c in o.bound_box], 0))
+        lines.append(f"{o.name}: at {np.round(np.array(o.matrix_world.translation), 3).tolist()} from {np.round(lo, 2).tolist()} to {np.round(hi, 2).tolist()} materials {[m.name for m in o.data.materials]}"); o.hide_render = o.hide_viewport = "_LOD" in o.name and not o.name.endswith("_LOD0")
+    log("\n   ".join(["GLB read back (Blender axes, front = -y)"] + lines)); golden_hour(sun_azimuth=35)
+    shot(f"{WORK}/{name}_loaded.png", [((0, 0, .8), 7.0, 35, 5, 50), ((0, 0, .8), 7.0, 145, 8, 50)], (960, 540), 2, "cy", 12)
+
+
 def main(mod, a):
     v = importlib.import_module(mod); name = v.NAME; folder = f"{WORK}/tex_{name}"; t = time.time(); has = lambda k: k in a; W = 1024 if has("half") else 2048
     painters = {**TRIM, **GLASS, "paint": p_paint, "wood": p_wood, **getattr(v, "PAINTERS", {})}
@@ -36,7 +62,9 @@ def main(mod, a):
         for i, c in enumerate(d["lods"]):
             log(f"LOD{i}", sum(c.tris().values()), c.tris())
         ch = d["lods"][0].tris("chart"); log("wheel", sum(d["wheel"].tris().values()), "| LOD0:", " ".join(f"{k}:{n}" for k, n in sorted(ch.items(), key=lambda e: -e[1])[:40]))
-    if not any(has(k) for k in ("ao", "tex", "glb", "view", "blend")):
+    if has("load"):
+        return load_back(name, v)
+    if not any(has(k) for k in ("ao", "tex", "glb", "view", "blend", "sheet")):
         return
     d = store(name); at = atlases(d); files = {s: dict(base=f"{folder}/{name}_{s}_base.webp", orm=f"{folder}/{name}_{s}_orm.jpg", normal=f"{folder}/{name}_{s}_normal.jpg" if s == "trim" else None) for s in at}; files["glass"]["orm"] = None
     if has("ao"):
@@ -50,6 +78,8 @@ def main(mod, a):
     lev = lambda i: assemble(d["lods"][i], at); wl, wr = (assemble(c, at) for c in (d["wheel"], mirrored(d["wheel"])))
     if has("glb"):
         write_glb(f"{MODELS}/{name}.glb", name, {f"{name}_LOD{i}": lev(i) for i in range(3)}, (wl, wr, v.wheels_at()), files)
+    if has("sheet"):
+        texture_sheet(name, files)
     if has("view"):
         reset(); i = 1 if has("lod1") else 2 if has("lod2") else 0; k = ([int(x[4:]) for x in a if x.startswith("tint")] or [0])[0]
         if has("plain"):
@@ -65,7 +95,7 @@ def main(mod, a):
             zebra_world(); mm = material("mirror", color=(.9, .9, .9), rough=.02, metal=1); set_material(o, mm); o.data.polygons.foreach_set("material_index", np.zeros(len(o.data.polygons), np.int32))
         else:
             golden_hour(sun_azimuth=(215 if has("back") else 35))
-        vs = {**v.VIEWS, "game": [((.6, -.6, .72), 4.6, 28, 7, 28), ((.7, -.4, .72), 3.1, 52, 10, 24), ((.8, .1, .75), 2.6, 84, 11, 24), ((.7, .6, .75), 3.4, 126, 9, 26)]}
+        vs = {**v.VIEWS, "lods": [((0, 0, .8), 16, 22, 2, 80), ((0, 0, .8), 16, 60, 3, 80)], "game": [((.6, -.6, .72), 4.6, 28, 7, 28), ((.7, -.4, .72), 3.1, 52, 10, 24), ((.8, .1, .75), 2.6, 84, 11, 24), ((.7, .6, .75), 3.4, 126, 9, 26)]}
         sets = [k for k in vs if has(k)] or ["all"]; eng = "wb" if has("wb") else "cy"; res = (1280, 720) if has("big") else (960, 540)
         for k in sets:
             shot(f"{WORK}/{name}_{k}{'_back' if has('back') else ''}{f'_lod{i}' if i else ''}{'_zebra' if has('zebra') else ''}.png", vs[k], res, 2, eng, 12)
