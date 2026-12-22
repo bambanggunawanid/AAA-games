@@ -13,6 +13,8 @@ import { type Road, createRoad } from './road.ts';
 import { type Library, createLibrary } from './models.ts';
 import { CASCADES, type Scene, createScene, loadInstances } from './scene.ts';
 import { textureBank } from './textures.ts';
+import { createOcean } from './ocean.ts';
+import { createGrass } from './grass.ts';
 import type { Quality } from './quality.ts';
 import { type Mat4, type V3, clamp, frustumPlanes, m4, v3 } from './math.ts';
 
@@ -32,8 +34,7 @@ export interface FrameContext { time: number; dt: number; eye: V3; planes: Float
 export interface Shared {
   g: Gpu; files: Files; frameLayout: GPUBindGroupLayout; viewLayout: GPUBindGroupLayout; terrain: Terrain; land: Land; lib: Library; scene: Scene; sky: SkyData; quality: Quality; track: Track;
   tex: { skyLut: GPUTexture; clouds: GPUTexture; pano: GPUTexture; sunvis: GPUTexture; light: GPUTexture; control: GPUTexture; shadow: GPUTexture; shadowSampler: GPUSampler; tilesA: GPUTexture; tilesN: GPUTexture };
-  targets: { depth: GPUTexture; hdrFormat: GPUTextureFormat };
-  /** Fills the list of patches that need group 0 to change (after a new frame group). */
+  targets: { depth: GPUTexture; vol: GPUTexture; hdrFormat: GPUTextureFormat };
 }
 export interface FrameInput { time: number; dt: number; camera: CameraPose; speed: number; hero: V3; fade: number; cut: boolean; motionBlur: number; exposure?: number }
 
@@ -102,14 +103,14 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const add: GPUBlendState = { color: { srcFactor: 'one', dstFactor: 'one' }, alpha: { srcFactor: 'one', dstFactor: 'one' } }, up = screenPass(g, 'bloom up', UP, [{ format: hdr, blend: add }], ['tex', 'samp'], [], { constants: { GAIN: 0.85 } });
   const finalSlots = ['tex', 'tex', 'depth', 'uniform'] as const, finalPass = screenPass(g, 'final', FINAL, [g.format], [...finalSlots], [frameLayout], { vertexEntry: 'vsFinal' }), stillPass = screenPass(g, 'still', FINAL, ['rgba8unorm'], [...finalSlots], [frameLayout], { vertexEntry: 'vsFinal' });
   const blurU = buffer(g, 'blur options', 16, U.uniform), finalU = buffer(g, 'final options', 16, U.uniform);
-  progress(0.96, 'Warming up the shaders'); await shadersReady();
+  const layers: Layer[] = [];
+  const shared: Shared = { g, files, frameLayout, viewLayout: scene.viewLayout, terrain, land, lib, scene, sky, quality: q, track: tr, tex: { skyLut, clouds: cl, pano, sunvis, light, control, shadow, shadowSampler: sShadow, tilesA: tA, tilesN: tN }, targets: { depth: null as any, vol: null as any, hdrFormat: hdr } };
+  progress(0.96, 'Filling the sea'); layers.push(createOcean(shared), createGrass(shared)); await shadersReady();
 
   /* ---- targets ---- */
   const ctx = offscreen ? null : canvas.getContext('webgpu')!; ctx?.configure({ device: dev, format: g.format, alphaMode: 'opaque' }); let screenTex: GPUTexture | null = null;
   interface Targets { g: GPUTexture[]; depth: GPUTexture; ao: GPUTexture[]; vol: GPUTexture; hdr: GPUTexture; hist: GPUTexture[]; tiles: GPUTexture[]; post: GPUTexture; bloom: GPUTexture[]; groups: Record<string, GPUBindGroup[]> }
   let W = 0, H = 0, w = 0, h = 0, t: Targets | null = null, scale = q.scale, flip = 0, frame = 0, valid = false;
-  const layers: Layer[] = [];
-  const shared: Shared = { g, files, frameLayout, viewLayout: scene.viewLayout, terrain, land, lib, scene, sky, quality: q, track: tr, tex: { skyLut, clouds: cl, pano, sunvis, light, control, shadow, shadowSampler: sShadow, tilesA: tA, tilesN: tN }, targets: { depth: null as any, hdrFormat: hdr } };
 
   function allocate() {
     if (t) { for (const x of [...t.g, t.depth, ...t.ao, t.vol, t.hdr, ...t.hist, ...t.tiles, t.post, ...t.bloom]) x.destroy(); }
@@ -125,7 +126,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
         down: bloom.map((_, i) => (i ? down : down0).bind([i ? bloom[i - 1] : post, sLinear])), up: bloom.slice(1).map(b => up.bind([b, sLinear])), final: [finalPass.bind([post, bloom[0], depth, finalU])], still: [stillPass.bind([post, bloom[0], depth, finalU])],
       },
     };
-    shared.targets.depth = depth; valid = false; for (const l of layers) l.resize?.(shared);
+    shared.targets.depth = depth; shared.targets.vol = vol; valid = false; for (const l of layers) l.resize?.(shared);
   }
 
   /* ---- camera and shadow boxes ---- */

@@ -33,13 +33,16 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
   const models = new Map<string, Model>(), gltf = new Map<string, Gltf>(), ml = layout(g, 'material', MATERIAL_SLOTS);
   let verts: Uint8Array[] = [], skins: Uint8Array[] = [], idx: Uint32Array[] = [], nv = 0, ni = 0, vb: GPUBuffer | null = null, sb: GPUBuffer | null = null, ib: GPUBuffer | null = null, dirty = false;
 
-  async function material(m: GMaterial | undefined, src: Gltf, file: string, max: number): Promise<Material> {
-    const load = async (i: number, kind: TexKind, none: GPUTexture) => { if (i < 0) return none; const im = await src.images[i](), t = tex.upload(im, kind, `${file}/${m!.name}/${kind}`, max); im.close(); return t; };
+  async function material(m: GMaterial | undefined, src: Gltf, file: string, max: number, shared: Map<string, Promise<GPUTexture>>): Promise<Material> {
+    const load = (i: number, kind: TexKind, none: GPUTexture) => {                       // materials of one file may share an image
+      if (i < 0) return none; const key = `${i} ${kind}`; let t = shared.get(key);
+      if (!t) shared.set(key, t = src.images[i]().then(im => { const o = tex.upload(im, kind, `${file}/${m!.name}/${kind}`, max); im.close(); return o; })); return t;
+    };
     const mm: GMaterial = m ?? { name: 'default', shader: 'standard', tint: false, color: [0.6, 0.6, 0.6, 1], rough: 0.8, metal: 0, emissive: [0, 0, 0], cutout: false, twoSided: false, normalScale: 1, base: -1, normal: -1, orm: -1, emit: -1, extras: {} };
     const white = tex.solid(255, 255, 255), flat = tex.solid(128, 128, 255), s = mm.shader;
     const [a, n, o] = await Promise.all([load(mm.base, mm.cutout ? 'color-cut' : 'color', white), load(mm.normal, 'normal', flat), load(mm.orm, 'data', white)]);
     const id = s === 'foliage' ? MODEL.foliage : s === 'cloth' ? MODEL.cloth : s === 'skin' ? MODEL.skin : s === 'paint' ? MODEL.paint : MODEL.standard, foliage = s === 'foliage';
-    const u = buffer(g, `mat ${mm.name}`, new Float32Array([...mm.color.slice(0, 4), mm.rough, foliage ? 1 : mm.metal, mm.normalScale, id, ...mm.emissive.slice(0, 3), mm.tint ? 1 : 0, mm.cutout ? 0.5 : 0, s === 'rock' ? 1 : 0, mm.normal < 0 ? 1 : 0, Number(mm.extras.dk_flutter ?? 0)]), U.uniform);
+    const u = buffer(g, `mat ${mm.name}`, new Float32Array([...mm.color.slice(0, 4), mm.rough, foliage ? 1 : mm.metal, mm.normalScale, id, ...mm.emissive.slice(0, 3), mm.tint ? 1 : 0, mm.cutout ? 0.5 : 0, s === 'rock' ? 1 : 0, mm.normal < 0 ? 1 : 0, Number(mm.extras.dk_flutter ?? (s === 'cloth' ? 1 : 0))]), U.uniform);
     return { name: mm.name, group: bind(g, ml, [u, a, n, o], `${file}/${mm.name}`), cutout: mm.cutout, twoSided: mm.twoSided || foliage, glass: s === 'glass', rock: s === 'rock', foliage, order: mm.cutout ? 2 : 1 };
   }
 
@@ -48,7 +51,7 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
     async add(file, o = {}) {
       const path = [`models/${file}.glb`, `models/${file}.gltf`].find(p => files.has(p)); if (!path) return null;
       let src: Gltf; try { src = await parseGltf(files, path); } catch (e) { console.warn(`model ${file} left out: ${(e as Error).message}`); return null; }
-      const mats = await Promise.all(src.materials.map(m => material(m, src, file, o.maxTexture ?? 4096))), fallback = src.materials.length ? null : await material(undefined, src, file, 64);
+      const seen = new Map<string, Promise<GPUTexture>>(), mats = await Promise.all(src.materials.map(m => material(m, src, file, o.maxTexture ?? 4096, seen))), fallback = src.materials.length ? null : await material(undefined, src, file, 64, seen);
       src.nodes.forEach((node, at) => {
         if (node.mesh < 0) return;
         const m = /^(.+?)_LOD(\d)$/.exec(node.name), name = m ? m[1] : `${file}/${node.name}`, lod = m ? +m[2] : 0, prims: Prim[] = [], min: V3 = [1e9, 1e9, 1e9], max: V3 = [-1e9, -1e9, -1e9]; let tris = 0;
