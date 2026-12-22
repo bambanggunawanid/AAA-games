@@ -1,0 +1,281 @@
+/** The game around the simulation: title film, rider screen, lobby, countdown, ride and results, alone or with friends.
+ *  `step` moves everything on by one frame and `paint` draws it; the page calls both, tests may call the first much more often. */
+import type { AudioFrame, GameAudio } from '../audio/types.ts';
+import type { Engine } from '../engine/engine.ts';
+import type { RiderView } from '../engine/riders.ts';
+import { type V3, clamp, mix, smooth } from '../engine/math.ts';
+import { qualityFor } from '../engine/quality.ts';
+import { createRoadView, type RoadView } from '../game/ahead.ts';
+import { gridSpot, newNetState } from '../game/bots.ts';
+import { createChaseCamera, type ChaseCamera } from '../game/camera.ts';
+import { createFilm, type Film } from '../game/film.ts';
+import type { Command, Input } from '../game/input.ts';
+import { blankRider } from '../game/rider.ts';
+import { createSession, type SessionPlus } from '../game/session.ts';
+import { asRoad } from '../game/track.ts';
+import type { CameraPose, CarView, Controls, GameEvent, Obstacle, OtherRider, RiderState, Track } from '../game/types.ts';
+import { TrackFlag } from '../game/types.ts';
+import { cleanName, cleanRoomCode, createMultiplayer, makeRoomCode, onlineAvailability } from '../net/index.ts';
+import { RiderFlags, type Appearance, type Multiplayer, type RiderNetState } from '../net/types.ts';
+import type { GameUi, ResultRow, Settings, UiActions, UiModel } from '../ui/types.ts';
+import { createClip, type Clip } from './clip.ts';
+import { createCoach } from './coach.ts';
+import { rivalLook } from './looks.ts';
+import type { Stage } from './stage.ts';
+import type { Saved } from './store.ts';
+
+export interface World { engine: Engine; stage: Stage; track: Track; obstacles: Obstacle[] }
+export interface Parts { canvas: HTMLCanvasElement; ui: GameUi; audio: GameAudio & { stream?(): MediaStream | null }; input: Input; model: UiModel; store: { data: Saved; save(): void }; mobile: boolean }
+export interface Game {
+  actions: UiActions;
+  /** The world is loaded: open the title, or the room the link leads to. */
+  enter(w: World, invited: string): void;
+  step(now: number, dt: number): void; paint(): void; hidden(): void;
+  readonly state: { screen: string; ride: SessionPlus | null; net: Multiplayer; clock: number; film: Film | null };
+}
+
+interface Ride {
+  id: string; online: boolean; seed: number; session: SessionPlus; camera: ChaseCamera; road: RoadView; bots: number;
+  clock: number; count: number; intro: number; over: number; shown: boolean; best: boolean; slow: number; crash: UiModel['crash'];
+  people: Map<string, OtherRider>; list: OtherRider[]; rows: ResultRow[]; rowsAt: number;
+}
+const FEET = 3.2808, IDLE: Controls = { steer: 0, tuck: false, brake: false, slide: false }, EMOTES = ['waves', 'cheers', 'points down the road', 'laughs'];
+const RIVALS = 3, LATE = 60000;
+
+export function createGame(p: Parts): Game {
+  const { ui, audio, input, model: m, store } = p, saved = store.data, net = createMultiplayer(), coach = createCoach(saved.learned, store.save), calm = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
+  let w: World, film: Film | null = null, ride: Ride | null = null, spectator: { camera: ChaseCamera; state: RiderState; id: string } | null = null;
+  let time = 30, now = performance.now(), last = 0, hudOn = true, stood = 0, skipped = '', notice = '', joining = false, inRoom = false, soundT = 0, fade = 0, cut = true, sea = 0.3, trees = 0, mood = '';
+  const pose: CameraPose = { x: 0, y: 0, z: 0, tx: 0, ty: 0, tz: 1, roll: 0, fov: 1, focus: 6, aperture: 0 }, views: RiderView[] = [], hero: V3 = [0, 0, 0]; let cars: readonly CarView[] = [], pace = 0, frameDt = 0;
+  const clip: Clip = createClip(p.canvas, 30, r => ui.toast(r.text)), page = document.querySelector<HTMLMetaElement>('meta[name="duskline-page"]')?.content;
+
+  /* ---------- small helpers ---------- */
+  const roadUp = (s: number, x: number, z: number): V3 => { const at = w.track.project(x, z, s), r = w.track.at(at.s), over = Math.abs(at.d) - (at.d < 0 ? r.hwl : r.hwr), k = 1 - smooth(1, 6, over); return [r.nx * k, 1 + (r.ny - 1) * k, r.nz * k]; };
+  const isIn = (...s: string[]) => s.includes(m.screen);
+  const sound = (c: Parameters<GameAudio['cue']>[0], o?: Parameters<GameAudio['cue']>[1]) => audio.cue(c, o);
+  const music = (s: 'off' | 'title' | 'ride' | 'results') => { if (s !== mood) { mood = s; audio.music(s); } };
+  const open = (s: UiModel['screen']) => { m.screen = s; m.paused = false; input.active = s === 'ride'; if (s !== 'ride') input.release(); };
+  const lookOf = (id: string): Appearance => { const pl = net.players.get(id); if (pl) return pl.look; return id.startsWith('bot') ? rivalLook(Number(id.slice(3)) || 0) : saved.look; };
+  const distance = (metres: number) => (saved.settings.units === 'mph' ? `${Math.round(metres * FEET)} ft` : `${Math.round(metres)} m`);
+
+  /* ---------- modes ---------- */
+  function toTitle(): void { ride = null; spectator = null; music('title'); cut = true; fade = 0; w.stage.clear(); film ??= createFilm(w.track, w.engine.shared.land, 5, w.engine.shared.land.info.shots); film.skip(); open('title'); m.results = null; m.crash = null; m.hud.recording = false; }
+
+  function begin(o: { id: string; online: boolean; seed: number; bots: number; traffic: 0 | 1 | 2; grid: number; clock: number; intro: number; late?: number }): void {
+    w.stage.clear(); const session = createSession(w.track, w.engine.shared.land, w.obstacles, { seed: o.seed, bots: o.bots, traffic: o.traffic, gridIndex: o.grid, assist: saved.settings.assist, solo: !o.online, lateMs: o.late });
+    ride = { id: o.id, online: o.online, seed: o.seed, session, camera: createChaseCamera(w.track, w.engine.shared.land), road: createRoadView(w.track), bots: o.bots, clock: o.clock, count: 9, intro: o.intro, over: 0, shown: false, best: false, slow: 1, crash: null, people: new Map(), list: [], rows: [], rowsAt: 0 };
+    spectator = null; coach.reset(); m.results = null; m.crash = null; m.hud.section = ''; cut = true; fade = 0; music('ride'); open('ride');
+    if (saved.rides++ === 0 || saved.rides % 10 === 0) store.save();
+  }
+  const solo = (again = false): void => {
+    // the same road, rivals and cars after a restart, so that a line can be practised
+    if (again && ride && !ride.online) begin({ id: 'solo', online: false, seed: ride.seed, bots: RIVALS, traffic: 1, grid: 0, clock: -1400, intro: 0 });
+    else begin({ id: 'solo', online: false, seed: Math.floor(Math.random() * 2 ** 32), bots: RIVALS, traffic: 1, grid: 0, clock: -4200, intro: 2900 });
+  };
+
+  /* ---------- rooms ---------- */
+  function lobbyModel(): void {
+    const link = page && net.kind === 'artifact' ? `${page}#${net.room}` : `${location.origin}${location.pathname}?room=${net.room}`, me = net.players.get(net.selfId);
+    m.lobby = { code: net.room, link, status: net.status, kind: net.kind, players: [...net.players.values()], isHost: net.isHost, selfReady: me?.status === 'ready', settings: net.race.settings, canStart: net.status === 'online', notice };
+  }
+  const address = (room: string) => { if (net.kind === 'artifact') return; try { const u = new URL(location.href); if (room) u.searchParams.set('room', room); else u.searchParams.delete('room'); history.replaceState(null, '', u); } catch { /* embedded pages keep their address */ } };
+  async function enterRoom(code: string): Promise<void> {
+    if (joining) return; joining = true; notice = ''; m.lobby = { code, link: '', status: 'connecting', kind: 'server', players: [], isHost: false, selfReady: false, settings: { bots: 3, traffic: 1 }, canStart: false, notice: '' }; if (!isIn('friends')) open('friends');
+    try { await net.join(code, { name: saved.name, look: saved.look }); inRoom = true; skipped = ''; address(net.room); lobbyModel(); toLobby(); sound('join'); }
+    catch (e) { m.lobby = null; m.onlineNote = ''; if ((e as Error).name !== 'AbortError') { ui.toast((e as Error).message || 'The room did not open'); if (isIn('friends')) m.lobby = { code: '', link: '', status: 'offline', kind: 'server', players: [], isHost: false, selfReady: false, settings: { bots: 3, traffic: 1 }, canStart: false, notice: (e as Error).message }; } }
+    joining = false;
+  }
+  function toLobby(): void { ride = null; m.results = null; m.crash = null; music('title'); cut = true; fade = 0; w.stage.clear(); open('lobby'); }
+  function leaveRoom(): void { inRoom = false; m.lobby = null; address(''); void net.leave(); }
+
+  net.on('joined', pl => { ui.toast(`${pl.name} joined`); sound('join'); });
+  net.on('left', pl => { ui.toast(`${pl.name} left`); sound('leave'); ride?.people.delete(pl.id); });
+  net.on('finish', pl => { if (!pl.isSelf && ride) ui.toast(`${pl.name} is down`); });
+  net.on('emote', (pl, i) => { if (!pl.isSelf) ui.toast(`${pl.name} ${EMOTES[i] ?? 'waves'}`); });
+  net.on('notice', t => { ui.toast(t); });
+  net.on('status', s => { if (s === 'offline' && inRoom) { inRoom = false; m.lobby = null; if (isIn('lobby', 'results') || ride?.online) toTitle(); } });
+
+  /** Follows what the host started, wherever this player is right now. */
+  function followRace(): void {
+    const r = net.race; lobbyModel();
+    if ((r.phase === 'countdown' || r.phase === 'racing') && r.id !== ride?.id && r.id !== skipped) {
+      const late = now - r.startAt, mine = r.entrants.indexOf(net.selfId);
+      if (late < LATE) begin({ id: r.id, online: true, seed: r.seed, bots: r.settings.bots, traffic: r.settings.traffic, grid: mine >= 0 ? mine : r.entrants.length + [...net.players.keys()].indexOf(net.selfId), clock: late, intro: late < -4000 ? 3400 : 0, late: late > 0 ? late + 400 : undefined });
+      else { skipped = r.id; notice = 'They are on the road. You ride in the next race.'; }
+    }
+    if (r.phase === 'lobby') { if (skipped) { skipped = ''; notice = ''; } if (ride?.online) toLobby(); }
+    if (r.phase === 'results') { notice = ''; if (ride?.online && !ride.shown) showResults(); }
+  }
+
+  /* ---------- the ride ---------- */
+  function rows(r: Ride): ResultRow[] {
+    const s = r.session, out: ResultRow[] = [], waiting = r.online && net.race.phase !== 'results';
+    const add = (id: string, name: string, timeMs: number | null, score: number, bot: boolean, me: boolean) => out.push({ id, name, timeMs, place: 0, score, self: me, bot, color: lookOf(id).shirt, note: timeMs === null && !waiting ? 'Not finished' : '' });
+    add(net.selfId || 'me', saved.name, s.finished, s.rider.score, false, true);
+    s.bots.forEach((b, i) => add(b.id, b.name, r.online ? b.finishMs : s.expectedFinish(i), 0, true, false));
+    if (r.online) for (const pl of net.players.values()) if (!pl.isSelf && (pl.finishMs !== null || r.people.has(pl.id))) add(pl.id, pl.name, pl.finishMs, r.people.get(pl.id)?.state.score ?? 0, false, false);
+    out.sort((a, b) => (a.timeMs ?? 1e12) - (b.timeMs ?? 1e12)); out.forEach((x, i) => { x.place = i + 1; }); return out;
+  }
+  function showResults(): void {
+    const r = ride!; r.shown = true; r.rows = rows(r); m.results = { rows: r.rows, timeMs: r.session.finished, best: r.best, topSpeed: r.session.topSpeed, score: r.session.rider.score, online: r.online, isHost: net.isHost };
+    music('results'); m.crash = null; open('results');
+  }
+
+  function happened(e: GameEvent, r: Ride): void {
+    const rider = r.session.rider;
+    switch (e.type) {
+      case 'push': sound('push'); break;
+      case 'glove': sound('glove', { x: e.x, y: e.y, z: e.z }); input.rumble(0.1, 0.35, 90); break;
+      case 'slide_end': if (e.points > 0) ui.flash(distance(e.metres), `+${e.points}`, { ms: 1300 }); break;
+      case 'close_pass': ui.flash(`+${e.points}`, 'Close pass', { tone: 'good' }); sound('close_pass'); break;
+      case 'overtake': ui.flash(`Past ${e.name}`, e.points ? `+${e.points}` : '', { tone: 'good', ms: 1400 }); sound('overtake'); break;
+      case 'overtaken': ui.toast(`${e.name} got past you`); sound('overtaken'); break;
+      case 'draft': ui.flash('Slipstream', `+${e.points}`, { ms: 1200 }); break;
+      case 'air': if (e.points) ui.flash('Air', `+${e.points}`, { ms: 1100 }); sound('bump', { gain: clamp(e.seconds, 0.2, 1) }); break;
+      case 'section': m.hud.section = e.name; break;
+      case 'bump': sound('bump', { gain: e.strength }); input.rumble(e.strength * 0.7, e.strength * 0.4, 110); break;
+      case 'rail': sound('rail', { gain: e.strength }); input.rumble(e.strength, 0.5, 160); break;
+      case 'horn': { const c = r.session.cars.find(x => x.id === e.carId); if (c) sound('horn', { x: c.x, y: c.y + 0.8, z: c.z }); break; }
+      case 'crash': r.crash = { title: e.title, hint: e.hint }; sound('crash', { gain: 1 }); input.rumble(1, 0.8, 420); r.slow = r.online || calm?.matches ? 1 : 0.28; break;
+      case 'reset': r.crash = null; w.stage.riders?.jump('me'); cut = true; fade = Math.min(fade, 0.25); break;
+      case 'finish': {
+        const old = saved.best.timeMs; r.best = old === null || e.timeMs < old; if (r.best) saved.best.timeMs = Math.round(e.timeMs); saved.best.score = Math.max(saved.best.score, rider.score); store.save(); m.best = { ...saved.best };
+        if (r.online) net.finish(e.timeMs); r.over = 0.001; const first = rows(r)[0]?.self; sound(first ? 'win' : 'finish'); sound('cheer', { gain: 0.6 }); ui.flash(first ? 'First to the beach' : 'Down at the beach', '', { tone: 'good', ms: 2600 }); break;
+      }
+    }
+  }
+
+  function rideStep(r: Ride, dt: number, controls: Controls, commands: readonly Command[]): void {
+    const s = r.session, stop = m.paused && !r.online; r.slow += (1 - r.slow) * (1 - Math.exp(-dt / (r.slow < 0.5 ? 0.75 : 0.35))); const sdt = stop ? 0 : dt * (r.online ? 1 : r.slow);
+    if (r.online) r.clock = now - net.race.startAt; else r.clock += sdt * 1000;
+    time += sdt; frameDt = sdt;
+    const n = Math.ceil(-r.clock / 1000); if (n !== r.count && n >= 0 && n <= 3 && !stop) { if (n < r.count) { ui.count(n); sound(n ? 'count' : 'go'); } r.count = n; }
+
+    // other people, where the network says they are now
+    r.list.length = 0; 
+    if (r.online) for (const pl of net.players.values()) {
+      if (pl.isSelf) continue; let o = r.people.get(pl.id); const state = net.sample(pl.id, now, o?.state ?? newNetState());
+      if (!state) { r.people.delete(pl.id); continue; } if (!o) r.people.set(pl.id, o = { id: pl.id, name: pl.name, state, bot: false }); o.state = state; o.name = pl.name; r.list.push(o);
+    }
+    const act = m.paused || r.shown ? IDLE : controls;
+    if (s.rider.crash && (act.slide || commands.includes('confirm'))) s.respawn();
+    if (!stop) for (const e of s.update(r.clock, act, r.list)) happened(e, r);
+    const rider = s.rider; if (!rider.crash) r.crash = null; m.crash = r.shown ? null : r.crash; r.road.update(rider);
+    if (r.online) net.sendState(rider);
+
+    /* camera: around the rider during the countdown, then behind him */
+    if (!stop || cut) {
+      const c = r.camera.update(Math.max(sdt, 1e-4), rider, { fovScale: saved.settings.fov / 60, shake: saved.settings.shake, reduced: calm?.matches ?? false }); Object.assign(pose, c); cut ||= r.camera.cut;
+      if (r.intro > 0 && r.clock < -900) {
+        const u = smooth(-900 - r.intro, -900, r.clock), k = 1 - u, dx = c.x - rider.x, dz = c.z - rider.z, a = Math.atan2(dx, dz) + k * 2.5, d = Math.hypot(dx, dz) * (1 + 0.35 * k), h = c.y - rider.y - 0.45 * k;
+        pose.x = rider.x + Math.sin(a) * d; pose.z = rider.z + Math.cos(a) * d; pose.y = Math.max(rider.y + h, w.engine.shared.land.height(pose.x, pose.z) + 0.35); pose.tx = mix(rider.x, c.tx, u * u * u); pose.ty = mix(rider.y + 1.0, c.ty, u * u * u); pose.tz = mix(rider.z, c.tz, u * u * u); pose.focus = d; pose.aperture = 0.5 * k; pose.fov = mix(0.72, c.fov, u);
+      }
+    }
+
+    /* who is in the picture */
+    views.length = 0; views.push({ id: 'me', look: saved.look, state: rider, up: [rider.nx, rider.ny, rider.nz], hero: true });
+    const others: OtherRider[] = [...s.bots, ...r.list]; for (const o of others) if (!r.camera.blocked(o.state)) views.push({ id: o.id, look: lookOf(o.id), state: o.state, up: roadUp(o.state.s, o.state.x, o.state.z) });
+    cars = s.cars; hero[0] = rider.x; hero[1] = rider.y; hero[2] = rider.z; pace = rider.speed;
+
+    /* display */
+    const h = m.hud, field = s.place(r.list), t = w.track, span = Math.max(1, t.finish - t.start), along = (x: number) => clamp((x - t.start) / span, 0, 1);
+    h.visible = hudOn && !r.shown; h.speed = rider.speed; h.clockMs = s.finished ?? r.clock; h.score = rider.score; h.place = field.place; h.of = field.of; h.road = r.road.road; h.roadHeat = r.road.heat; h.progress = along(rider.s); h.slide = rider.slide; h.tuck = rider.crouch; h.draft = rider.draft; h.recording = clip.on;
+    h.others.length = 0; h.tags.length = 0;
+    for (const o of others) { const color = lookOf(o.id).shirt; h.others.push({ id: o.id, name: o.name, progress: along(o.state.s), color, self: false }); const d = Math.hypot(o.state.x - pose.x, o.state.z - pose.z); if (d < 150 && !r.shown) { const q = w.engine.project([o.state.x, o.state.y + 2.15 - 0.45 * o.state.crouch, o.state.z]); if (q.visible) h.tags.push({ id: o.id, name: o.name, x: q.x, y: q.y, dist: d, color }); } }
+    h.others.push({ id: 'me', name: saved.name, progress: h.progress, color: saved.look.shirt, self: true });
+    h.hint = coach.update(sdt, { clock: r.clock, speed: rider.speed, controls: act, worst: r.road.worst, bend: Math.abs(t.at(rider.s + 12).kappa), lying: rider.crash !== null, done: s.finished !== null || m.paused, device: input.device });
+
+    if (r.over > 0 && !r.shown && (r.over += dt) > 3.4) showResults();
+    if (r.shown && now - r.rowsAt > 250) { r.rowsAt = now; r.rows = rows(r); if (m.results) { m.results.rows = r.rows; m.results.isHost = net.isHost; m.results.score = rider.score; } }
+  }
+
+  /* ---------- standing around: rider screen and lobby ---------- */
+  function person(id: string, look: Appearance, at: { s: number; d: number }): RiderView {
+    const r = w.track.at(at.s), st = newNetState(); st.x = r.x + r.rx * at.d; st.y = r.y + r.ry * at.d; st.z = r.z + r.rz * at.d; st.s = at.s; st.yaw = Math.atan2(r.tx, r.tz); return { id, look, state: st, up: [r.nx, r.ny, r.nz] };
+  }
+  function studio(dt: number): void {
+    // light from the side: the camera stands sixty degrees off the sun and lets the rider fill the right half
+    const v = person('me', saved.look, { s: w.track.start + 26, d: 1.6 }), sun = Math.atan2(-0.932, 0.303), a = sun + 1.05 + 0.32 * Math.sin(stood * 0.22), d = 3.5; stood += dt;
+    v.state.yaw = a + 0.55; const x = v.state.x, y = v.state.y, z = v.state.z, ex = x + Math.sin(a) * d, ez = z + Math.cos(a) * d, side = innerWidth > innerHeight ? 0.95 : 0, rx = Math.cos(a) * side, rz = -Math.sin(a) * side;
+    views.length = 0; views.push({ ...v, hero: true }); cars = []; set(ex, Math.max(y + 1.25, w.engine.shared.land.height(ex, ez) + 0.4), ez, x - rx, y + 0.92, z - rz, 0.62, d, 0.55); place(x, y, z);
+  }
+  function waiting(dt: number): void {
+    const list = [...net.players.values()], asRd = asRoad(w.track); stood += dt; views.length = 0; cars = [];
+    if (net.race.phase === 'racing' && watch(dt, list.map(q => q.id))) return;
+    spectator = null; list.slice(0, 12).forEach((q, i) => { const g = gridSpot(asRd, i); views.push(person(q.id, q.look, { s: g.s, d: g.d * (0.62 + 0.25 * (i >> 1) / 4) })); });
+    const r = w.track.at(w.track.start + 5.2), f = w.track.at(w.track.start - 3 - Math.min(5, list.length)), sway = 0.9 * Math.sin(stood * 0.17); set(r.x + r.rx * sway, r.y + 1.15 + 0.12 * Math.sin(stood * 0.23), r.z + r.rz * sway, f.x + f.rx * 0.3, f.y + 0.95, f.z + f.rz * 0.3, 0.86, 6.5, 0.3); place(f.x, f.y, f.z);
+  }
+  /** Latecomers see the race that is going on. */
+  function watch(dt: number, ids: string[]): boolean {
+    let lead: string | null = null, far = -1; const states = new Map<string, RiderNetState>();
+    for (const id of ids) { const st = net.sample(id, now, newNetState()); if (!st) continue; states.set(id, st); views.push({ id, look: lookOf(id), state: st, up: roadUp(st.s, st.x, st.z) }); if (!(st.flags & RiderFlags.Finished) && st.s > far) { far = st.s; lead = id; } }
+    if (!lead) { views.length = 0; return false; } const st = states.get(lead)!;
+    if (spectator?.id !== lead) { spectator = { id: lead, camera: createChaseCamera(w.track, w.engine.shared.land), state: blankRider() }; cut = true; }
+    const o = spectator.state; Object.assign(o, st); o.speed = Math.hypot(st.vx, st.vy, st.vz); o.d = w.track.project(st.x, st.z, st.s).d; o.crash = st.flags & RiderFlags.Crashed ? { cause: 'bend', time: 1, speed: 0, x: st.x, y: st.y, z: st.z, spin: 0 } : null;
+    Object.assign(pose, spectator.camera.update(dt, o, { fovScale: 1, shake: 0.3, reduced: false })); cut ||= spectator.camera.cut; place(st.x, st.y, st.z); pace = o.speed; return true;
+  }
+  const set = (x: number, y: number, z: number, tx: number, ty: number, tz: number, fov: number, focus: number, aperture: number) => { pose.x = x; pose.y = y; pose.z = z; pose.tx = tx; pose.ty = ty; pose.tz = tz; pose.roll = 0; pose.fov = fov; pose.focus = focus; pose.aperture = aperture; };
+  const place = (x: number, y: number, z: number) => { hero[0] = x; hero[1] = y; hero[2] = z; pace = 0; };
+  function filmStep(dt: number): void {
+    film ??= createFilm(w.track, w.engine.shared.land, 5, w.engine.shared.land.info.shots); Object.assign(pose, film.update(dt)); cut ||= film.cut; cars = film.cars;
+    views.length = 0; film.riders.forEach((b, i) => views.push({ id: b.id, look: i === film!.star ? saved.look : rivalLook(i), state: b.state, up: roadUp(b.state.s, b.state.x, b.state.z), hero: i === film!.star })); const st = film.riders[film.star].state; hero[0] = st.x; hero[1] = st.y; hero[2] = st.z; pace = Math.hypot(st.vx, st.vy, st.vz);
+  }
+
+  /* ---------- sound ---------- */
+  const frame: AudioFrame = { dt: 0, speed: 0, surface: 'asphalt', roughness: 0.3, slide: 0, slideAngle: 0, lean: 0, crouch: 0, grounded: true, crashed: false, draft: 0, sea: 0, trees: 0, cars: [], riders: [], listener: { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, fx: 0, fy: 0, fz: 1 }, slowmo: 1, inRide: false };
+  function hear(dt: number): void {
+    const l = frame.listener, riding = ride && !m.paused ? ride.session.rider : null, me = riding ?? (views.find(v => v.hero)?.state as RiderState | undefined), dx = pose.tx - pose.x, dy = pose.ty - pose.y, dz = pose.tz - pose.z, k = 1 / (Math.hypot(dx, dy, dz) || 1);
+    const near = w.track.project(pose.x, pose.z, me?.s ?? w.track.start), r = w.track.at(near.s), open = r.flags & (TrackFlag.SeaLeft | TrackFlag.SeaRight) ? 0.55 : 0.18, low = Math.exp(-Math.max(0, pose.y - 4) / 45); sea += (clamp(open + low * 0.8, 0, 1) - sea) * (1 - Math.exp(-dt / 1.5)); trees += ((r.flags & TrackFlag.Canopy ? 1 : 0) - trees) * (1 - Math.exp(-dt / 0.7));
+    l.x = pose.x; l.y = pose.y; l.z = pose.z; l.fx = dx * k; l.fy = dy * k; l.fz = dz * k; l.vx = me?.vx ?? 0; l.vy = me?.vy ?? 0; l.vz = me?.vz ?? 0;
+    frame.dt = dt; frame.speed = pace; frame.slide = me?.slide ?? 0; frame.slideAngle = me?.board ?? 0; frame.lean = me?.lean ?? 0; frame.crouch = me?.crouch ?? 0; frame.surface = riding?.surface ?? 'asphalt'; frame.grounded = riding?.grounded ?? true; frame.crashed = !!riding?.crash; frame.draft = riding?.draft ?? 0;
+    frame.roughness = frame.surface === 'asphalt' ? 0.32 : frame.surface === 'concrete' ? 0.22 : 0.9; frame.sea = sea; frame.trees = trees; frame.slowmo = ride && !ride.online ? ride.slow : 1; frame.inRide = m.screen === 'ride' && !m.paused;
+    frame.cars.length = 0; for (const c of cars) { const g = Math.sin(c.yaw), e = Math.cos(c.yaw); frame.cars.push({ id: `c${c.id}`, kind: c.kind, x: c.x, y: c.y + 0.6, z: c.z, vx: g * c.speed, vy: 0, vz: e * c.speed }); }
+    frame.riders.length = 0; for (const v of views) if (v.state !== me) { const q = v.state, d = Math.hypot(q.x - pose.x, q.z - pose.z); if (d < 80) frame.riders.push({ id: v.id, x: q.x, y: q.y, z: q.z, vx: q.vx, vy: q.vy, vz: q.vz, slide: q.slide, speed: Math.hypot(q.vx, q.vz) }); }
+    if (m.paused) { frame.speed = 0; frame.slide = 0; } audio.update(frame);
+  }
+
+  /* ---------- what the interface asks for ---------- */
+  const look = (n: string, l: Appearance) => { saved.name = cleanName(n); saved.look = { ...l }; m.name = saved.name; m.look = saved.look; store.save(); if (inRoom) net.setProfile({ name: saved.name, look: saved.look }); };
+  function settle(s: Partial<Settings>): void {
+    Object.assign(saved.settings, s); m.settings = { ...saved.settings }; store.save(); const v = saved.settings; audio.volumes({ master: v.master, effects: v.effects, music: v.music });
+    if (s.quality && w) w.engine.setQuality(qualityFor(v.quality, w.engine.g.adapter, p.mobile));
+  }
+  const quit = () => { if (ride?.online || inRoom) leaveRoom(); toTitle(); }, mute = () => { audio.mute(!audio.muted); ui.toast(audio.muted ? 'Sound off' : 'Sound on'); };
+  const film1 = () => { if (clip.on) clip.stop(); else if (!clip.start(audio.stream?.())) ui.toast('This browser cannot film the picture'); };
+  const actions: UiActions = {
+    ride: () => { if (w) { if (inRoom) leaveRoom(); solo(); } }, open(s) { if (s === 'title' && inRoom) return; if (s === 'friends') void online(); if (s === 'rider') { cut = true; fade = 0; w.stage.clear(); } else if (m.screen === 'rider') { cut = true; fade = 0; w.stage.clear(); film?.skip(); } open(s); },
+    createRoom: () => void enterRoom(makeRoomCode()), joinRoom: code => { const c = cleanRoomCode(code); if (c) void enterRoom(c); else ui.toast('That does not look like a room code'); }, leaveRoom() { leaveRoom(); toTitle(); open('friends'); },
+    ready: on => net.setReady(on), start: () => net.startRace(), raceSettings: s => net.setSettings(s),
+    again() { if (!ride?.online) solo(true); else if (!net.isHost) return; else if (net.race.phase === 'results') net.startRace(); else ui.toast('Wait until everybody is down'); },
+    quit, resume() { m.paused = false; input.active = true; }, restart() { if (ride?.online) { ride.session.respawn(); m.paused = false; input.active = true; } else solo(true); },
+    profile: look, settings: settle, emote: i => net.emote(i), clip: film1, mute,
+    fullscreen() { try { if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => ui.toast('Full screen is not available here')); } catch { ui.toast('Full screen is not available here'); } },
+    move: () => sound('ui_move'), confirm: () => sound('ui_ok'), back: () => sound('ui_back'), touch: c => input.touch(c),
+  };
+  async function online(): Promise<void> { const a = await onlineAvailability(); m.canPlayOnline = a.canPlayOnline; m.onlineNote = a.reach === 'friends' ? '' : a.onlineNote; }
+
+  const game: Game = {
+    actions, state: { get screen() { return m.screen; }, get ride() { return ride?.session ?? null; }, net, get clock() { return ride?.clock ?? 0; }, get film() { return film; } },
+    enter(world, invited) { w = world; settle({}); void online(); toTitle(); if (invited) void enterRoom(invited); },
+    hidden() { if (ride && !ride.online && !ride.shown && m.screen === 'ride') { m.paused = true; input.active = false; } input.release(); },
+    step(at, dt) {
+      now = at; dt = clamp(dt, 0, 0.1); frameDt = dt; const commands = input.update(dt);
+      for (const c of commands) {
+        if (c === 'mute') mute(); else if (c === 'clip') film1();
+        else if (!ride || ride.shown) continue;
+        else if (c === 'pause') { m.paused = !m.paused; input.active = !m.paused; } else if (c === 'hud') hudOn = !hudOn; else if (c === 'restart' && !m.paused) { if (ride.online) ride.session.respawn(); else solo(true); }
+      }
+      if (inRoom) followRace();
+      if (saved.settings.quality === 'auto' && w.engine.struggling) { const next = ({ ultra: 'high', high: 'medium', medium: 'low' } as const)[w.engine.quality.name as 'high']; if (next) w.engine.setQuality(qualityFor(next, '', p.mobile)); }
+      if (ride) rideStep(ride, dt, input.controls, commands); else { time += dt; if (m.screen === 'rider') studio(dt); else if (m.screen === 'lobby') waiting(dt); else filmStep(dt); }
+      fade = Math.min(1, fade + dt / (cut ? 0.6 : 0.45)); if ((soundT += dt) > 0) { hear(soundT); soundT = 0; }
+      m.touch = input.device === 'touch' || (p.mobile && input.device !== 'pad'); m.stats = m.settings.showStats ? `${dt ? Math.round(1 / Math.max(last = last ? last * 0.95 + dt * 0.05 : dt, 1e-4)) : 0} fps, ${w.engine.stats()}` : '';
+    },
+    paint() {
+      const eye: V3 = [pose.x, pose.y, pose.z]; if (cut) w.stage.cut(); w.stage.draw({ riders: views, cars, dt: frameDt, time, eye });
+      const light = !ride && film && m.screen !== 'rider' && m.screen !== 'lobby' ? film.light : 1, eased = fade * fade * (3 - 2 * fade);
+      w.engine.render({ time, dt: Math.max(frameDt, 1e-3), camera: pose, speed: clamp(pace / 30, 0, 1), hero, fade: eased * light, cut, motionBlur: frameDt > 0 ? saved.settings.motionBlur : 0 }); cut = false;
+    },
+  };
+  return game;
+}

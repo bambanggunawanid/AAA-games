@@ -1,0 +1,139 @@
+import { describe, expect, it } from 'vitest';
+import { MAX_AHEAD, MAX_DELAY, MIN_DELAY, createPlayback } from '../../src/net/playback.ts';
+import type { HubOptions } from '../../src/net/transport-local.ts';
+import type { RiderNetState } from '../../src/net/types.ts';
+import { blank, createParty, createWorld, frames, percentile, weave } from './sim.ts';
+
+const QUICK = 5000;
+
+/** A rides, B watches at 60 frames a second. Errors in centimetres against where A really was, or is. */
+async function watch(net: Omit<HubOptions, 'env'>, o: { lead?: boolean; radius?: number; seconds?: number } = {}) {
+  const world = createWorld(5), party = createParty(world, net);
+  const a = party.person('A'), b = party.person('B', {}, { lead: o.lead });
+  await party.join(world, [a, b]);
+  await world.run(1500);
+  a.mp.startRace();
+  frames(world, a.env, (now) => { if (a.mp.race.phase !== 'lobby') a.mp.sendState(weave(now - a.mp.race.startAt, 25, o.radius ?? 70)); });
+  const there: number[] = [], now_: number[] = [], late: number[] = [], out = blank();
+  frames(world, b.env, (now) => {
+    const s = b.mp.sample(a.mp.selfId, now, out), clock = now - b.mp.race.startAt;
+    if (!s || b.mp.race.phase !== 'racing' || clock < 2000) return;
+    const was = weave(s.t, 25, o.radius ?? 70), is = weave(clock, 25, o.radius ?? 70);
+    there.push(100 * Math.hypot(s.x - was.x, s.y - was.y, s.z - was.z));
+    now_.push(100 * Math.hypot(s.x - is.x, s.z - is.z));
+    late.push(clock - s.t);
+  });
+  await world.run(5000 + 1000 * (o.seconds ?? 25));
+  return { there, now: now_, late };
+}
+const cm = (l: number[]) => `${percentile(l, 0.5).toFixed(1)} cm in the middle, ${percentile(l, 0.99).toFixed(1)} cm at 99 %, ${Math.max(...l).toFixed(1)} cm at worst`;
+
+describe('remote riders at 25 m/s through 70 m bends', () => {
+  it('are drawn on their line within 2 cm', { timeout: 30000 }, async () => {
+    for (const [name, net] of [
+      ['60 ms, 15 ms jitter', { latency: 30, jitter: 15 }], ['100 ms, 30 ms jitter, 2 % loss', { latency: 50, jitter: 30, loss: 0.02 }],
+      ['200 ms, 40 ms jitter, 10 % loss', { latency: 100, jitter: 40, loss: 0.1 }],
+    ] as [string, Omit<HubOptions, 'env'>][]) {
+      const r = await watch(net);
+      console.log(`[riders] ${name}: off the line ${cm(r.there)}; shown ${percentile(r.late, 0.5).toFixed(0)} ms late`);
+      expect(r.there.length).toBeGreaterThan(1000);
+      expect(Math.max(...r.there)).toBeLessThan(2);
+      expect(Math.max(...r.late)).toBeLessThan(200 + 40 + MAX_DELAY);
+    }
+  });
+
+  it('stay on it in a bend no one could hold', { timeout: 30000 }, async () => {
+    const r = await watch({ latency: 30, jitter: 15 }, { radius: 35 });
+    console.log(`[riders] same through 35 m bends: ${cm(r.there)}`);
+    expect(Math.max(...r.there)).toBeLessThan(2);
+  });
+
+  it('can be drawn where they are right now instead', { timeout: 30000 }, async () => {
+    for (const [name, net, limit] of [
+      ['60 ms, 15 ms jitter', { latency: 30, jitter: 15 }, 5], ['100 ms, 30 ms jitter, 2 % loss', { latency: 50, jitter: 30, loss: 0.02 }, 15],
+    ] as [string, Omit<HubOptions, 'env'>, number][]) {
+      const plain = await watch(net), lead = await watch(net, { lead: true });
+      console.log(`[riders] ${name}, predicted: ${cm(lead.now)} from the true place now; without prediction ${(percentile(plain.now, 0.5) / 100).toFixed(1)} m behind it`);
+      expect(percentile(lead.now, 0.99)).toBeLessThan(limit);
+    }
+  });
+});
+
+describe('playback', () => {
+  const at = (t: number, over: Partial<RiderNetState> = {}): RiderNetState => ({ ...blank(), t, z: 20 * t / 1000, vz: 20, s: 20 * t / 1000, ...over });
+  /** Feeds states every 50 ms up to `end`, on a line at 20 m/s. */
+  const fed = (end: number, make = at) => { const p = createPlayback(); for (let t = 0; t <= end; t += 50) { p.push([make(t)], 1000 + t); p.sample(1000 + t, blank()); } return p; };
+
+  it('goes on for 250 ms without news and then comes to rest', { timeout: QUICK }, () => {
+    const p = fed(2000), out = blank(), z: number[] = [];
+    for (let t = 2000; t <= 5000; t += 10) { p.sample(1000 + t, out); z.push(out.z); }
+    const steps = z.slice(1).map((v, i) => v - z[i]);
+    expect(Math.min(...steps)).toBeGreaterThanOrEqual(-1e-6);                 // never backwards
+    expect(Math.max(...steps)).toBeLessThan(0.23);                             // never faster than it rode
+    const end = z[z.length - 1];
+    expect(end - 40).toBeGreaterThan(20 * MAX_AHEAD / 1000);
+    expect(end - 40).toBeLessThan(20 * (MAX_AHEAD + 200) / 1000);
+    expect(Math.hypot(out.vx, out.vy, out.vz)).toBeLessThan(0.01);
+    expect(p.sample(1000 + 9000, out)).toBeNull();                             // and is not drawn for ever
+  });
+
+  it('slides back onto the line when news comes, without a jump', { timeout: QUICK }, () => {
+    const p = fed(2000), out = blank();
+    let last = NaN, biggest = 0;
+    for (let t = 2000; t <= 4000; t += 10) {
+      if (t >= 2600 && t % 50 === 0) p.push([at(t)], 1000 + t);
+      p.sample(1000 + t, out);
+      if (!Number.isNaN(last)) biggest = Math.max(biggest, Math.abs(out.z - last));
+      last = out.z;
+    }
+    expect(biggest).toBeLessThan(0.8);
+    expect(Math.abs(out.z - 20 * out.t / 1000)).toBeLessThan(0.02);
+  });
+
+  it('turns angles the short way', { timeout: QUICK }, () => {
+    const spin = (t: number) => at(t, { yaw: Math.PI - 0.1 + 0.004 * t > Math.PI ? 0.004 * t - Math.PI - 0.1 : Math.PI - 0.1 + 0.004 * t });
+    const p = fed(200, spin), out = blank();
+    for (let t = 200; t < 420; t += 5) { p.sample(1000 + t, out); expect(Math.abs(out.yaw)).toBeGreaterThan(2); }
+  });
+
+  it('does not drag a rider across the map after a reset', { timeout: QUICK }, () => {
+    const p = createPlayback(), out = blank();
+    const place = (t: number) => (t < 1000 ? at(t) : at(t, { x: 500, z: 20 * (t - 1000) / 1000 }));
+    for (let t = 0; t <= 2000; t += 10) {
+      if (t % 50 === 0) p.push([place(t)], 1000 + t);
+      if (!p.sample(1000 + t, out)) continue;
+      expect(out.x < 0.01 || out.x > 499.99).toBe(true);                       // never anywhere in between
+    }
+    expect(out.x).toBeCloseTo(500, 3);
+  });
+
+  it('makes good a lost update with the older state of the next', { timeout: QUICK }, () => {
+    const p = createPlayback(), out = blank(), wave = (t: number) => at(t, { x: 0.3 * Math.sin(t / 90), vx: 300 / 90 * Math.cos(t / 90) });
+    let worst = 0;
+    for (let t = 0; t <= 4000; t += 10) {
+      if (t % 100 === 0) p.push([wave(t), wave(t - 50)], 1000 + t);            // every second one is missing
+      if (p.sample(1000 + t, out) && t > 1000) worst = Math.max(worst, Math.abs(out.x - 0.3 * Math.sin(out.t / 90)));
+    }
+    expect(worst).toBeLessThan(0.02);
+  });
+
+  it('keeps its delay between 90 and 220 ms', { timeout: QUICK }, () => {
+    const world = createWorld(3);
+    for (const jitter of [0, 30, 100, 400]) {
+      const p = createPlayback();
+      let now = 0;
+      for (let t = 0; t < 20000; t += 50) { now = Math.max(now, 1000 + t + world.random() * jitter); p.push([at(t)], now); p.sample(now, blank()); }
+      expect(p.delay).toBeGreaterThanOrEqual(MIN_DELAY);
+      expect(p.delay).toBeLessThanOrEqual(MAX_DELAY);
+      if (jitter === 0) expect(p.delay).toBeLessThan(100);
+      if (jitter === 400) expect(p.delay).toBe(MAX_DELAY);
+    }
+  });
+
+  it('starts over when the race clock does', { timeout: QUICK }, () => {
+    const p = fed(3000), out = blank();
+    for (let t = -4000; t <= -3000; t += 50) { p.push([at(t, { z: 5, vz: 0, s: 5 })], 9000 + t); p.sample(9000 + t, out); }
+    expect(out.z).toBe(5);
+    expect(out.t).toBeLessThan(0);
+  });
+});

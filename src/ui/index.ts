@@ -1,0 +1,64 @@
+/** The interface over the 3D picture. `render(model)` runs every frame, the views only touch what changed. */
+import './ui.css';
+import { flag, h } from './dom.ts';
+import { createFocus } from './focus.ts';
+import { createHud } from './hud.ts';
+import { loading, paused, rider, settings, title, unsupported } from './menus.ts';
+import { createMessages } from './messages.ts';
+import { friends, lobby, results } from './online.ts';
+import { createTouch } from './touch.ts';
+import type { Ctx, View } from './controls.ts';
+import type { CreateUi, Screen, UiModel } from './types.ts';
+
+type Name = Screen | 'paused';
+
+export const createUi: CreateUi = (root, act) => {
+  const layer = h('div', { class: 'dk' }), focus = createFocus(layer, act, by => { layer.dataset.input = by; });
+  layer.dataset.input = focus.input();
+  const ctx: Ctx = { act, input: focus.input };
+  let inner = false;                            // settings opened from the pause: the app does not need to know
+  const views: Partial<Record<Name, View>> = {
+    loading: loading(), unsupported: unsupported(), title: title(ctx), rider: rider(ctx), friends: friends(ctx), lobby: lobby(ctx), results: results(ctx),
+    settings: settings(ctx, () => { if (inner) inner = false; else act.open('title'); }),
+    paused: paused(ctx, () => { inner = true; }),
+  };
+  const hud = createHud(), touch = createTouch(act), messages = createMessages(), thumbs = flag(layer, 'thumbs');
+  layer.append(hud.el, touch.tap, touch.el, messages.el, ...Object.values(views).map(v => v.el));
+  root.append(layer);
+  for (const font of ['400 1em "Young Serif"', '500 1em Barlow', '600 1em Barlow']) void document.fonts.load(font);
+
+  let name: Name | null = null;
+  const rows = new Map<Name, HTMLElement | null>();
+  function show(next: Name, m: UiModel): void {
+    const old = name && views[name], now = views[next];
+    if (name) rows.set(name, focus.row());
+    if (old) {
+      old.el.inert = true; old.el.classList.add('off');
+      setTimeout(() => { if (old.el.inert) { old.el.hidden = true; old.el.classList.remove('off'); } }, name === 'loading' ? 700 : 170);
+    }
+    // the wordmark writes itself once, when the picture first appears
+    layer.classList.toggle('opening', next === 'title' && !rows.has('title'));
+    name = next; layer.dataset.view = next;
+    if (now) { now.el.classList.remove('off'); now.el.hidden = now.el.inert = false; now.update(m); }
+    // coming back from a side view the focus is where it was, everywhere else it starts fresh
+    const back = next === 'title' || next === 'paused' ? rows.get(next) : null;
+    focus.enter(now?.el ?? null, now?.back && (() => now.back!()), back ?? now?.first?.(), next === 'results' ? 700 : 200);
+  }
+
+  return {
+    render(m) {
+      const t = performance.now(), lying = m.screen === 'ride' && m.paused;
+      if (!lying) inner = false;
+      const want: Name = lying ? inner ? 'settings' : 'paused' : m.screen;
+      if (want !== name) show(want, m);
+      thumbs(m.touch);
+      views[want]?.update(m);
+      hud.update(m, t, focus.input());
+      messages.update(m, focus.input());
+      touch.update(m);
+      focus.poll(t);
+    },
+    flash: messages.flash, toast: messages.toast, count: messages.count,
+    dispose() { focus.dispose(); hud.dispose(); layer.remove(); },
+  };
+};

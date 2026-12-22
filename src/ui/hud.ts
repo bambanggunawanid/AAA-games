@@ -1,0 +1,102 @@
+/** The numbers over the ride. Runs every frame: single digits are swapped in place, everything else moves by transform. */
+import { createAhead } from './ahead.ts';
+import { keyed, stepped, watch } from './diff.ts';
+import { flag, h, shown, text } from './dom.ts';
+import { forInput, hex, unitName, type Input } from './format.ts';
+import type { HudModel, UiModel } from './types.ts';
+
+const DIGIT = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
+const half = stepped(2, v => `${v}px`), down = stepped(2, v => `translateY(${v}px)`), percent = stepped(10, v => `${v}%`), size = stepped(20, String);
+const KMH = 3.6, MPH = 2.2369363;
+
+/** Right aligned digits, one text node each. Tabular figures keep them still, and no strings are made while they run. */
+function digits(parent: HTMLElement, length: number, comma = false) {
+  const nodes: Text[] = [], last = new Int8Array(length).fill(-2);
+  let mark: Text | null = null;
+  for (let i = 0; i < length; i++) {
+    if (comma && i === length - 3) mark = parent.appendChild(document.createTextNode(''));
+    nodes.push(parent.appendChild(document.createTextNode('')));
+  }
+  return (value: number, least = 1): void => {
+    for (let i = length - 1, v = value; i >= 0; i--, v = v / 10 | 0) {
+      const d = v > 0 || length - i <= least ? v % 10 : -1;
+      if (d === last[i]) continue;
+      last[i] = d; nodes[i].data = d < 0 ? '' : DIGIT[d];
+      if (mark && i === length - 4) mark.data = d < 0 ? '' : ',';
+    }
+  };
+}
+
+export function createHud() {
+  const clock = h('div', { class: 'clock' }), minutes = digits(clock, 2);
+  clock.append(':'); const seconds = digits(clock, 2);
+  clock.append('.'); const tenths = digits(clock, 1);
+  const place = h('div', { class: 'place' }), mine = digits(place, 2), of = h('small'); of.append(' / '); const field = digits(of, 2); place.append(of);
+  const course = h('div', { class: 'course' }), section = h('div', { class: 'section' }), sectionText = text(section);
+  const speed = h('div', { class: 'speed' }), fast = h('b'), speedDigits = digits(fast, 3), unit = h('small'), unitText = text(unit), draft = h('span', { class: 'draft' }, 'Draft');
+  speed.append(fast, unit, draft);
+  const score = h('div', { class: 'score' }), scoreDigits = digits(score, 6, true);
+  const hint = h('p', { class: 'hint' }), hintText = text(hint), tags = h('div', { class: 'tags' }), ahead = createAhead();
+  const el = h('div', { class: 'hud', 'aria-hidden': 'true' }, tags, h('div', { class: 'race' }, clock, place, course, section), ahead.el, speed, score, hint);
+
+  const visible = flag(el, 'on'), hasPlace = shown(place), hintOn = flag(hint, 'on'), sectionOn = flag(section, 'on'), inDraft = flag(draft, 'on'), before = flag(clock, 'before');
+  const units = watch((u: 'mph' | 'kmh') => { unitText(unitName(u)); fast.classList.toggle('wide', u === 'kmh'); });
+  let sectionUntil = 0, count = 0, countFrom = 0;
+  const enterSection = watch((name: string) => { if (name) { sectionText(name); sectionUntil = performance.now() + 4200; } });
+  const showHint = (t: string, by: Input) => { if (t) hintText(by === 'keys' || by === 'mouse' ? t : forInput(t, by)); hintOn(t !== ''); };
+
+  const dots = keyed<HudModel['others'][number], ReturnType<typeof dot>>(o => o.id, () => dot(course), d => d.el.remove());
+  const eachDot = (d: ReturnType<typeof dot>, o: HudModel['others'][number]) => d.update(o);
+  const names = keyed<HudModel['tags'][number], ReturnType<typeof tag>>(t => t.id, () => tag(tags), t => t.el.remove());
+  let near: HudModel['tags'] = [];
+  const eachTag = (t: ReturnType<typeof tag>, m: HudModel['tags'][number]) => {
+    // where two names would lie on each other only the nearer one is written
+    let covered = false;
+    for (let i = 0; i < near.length && !covered; i++) covered = near[i].dist < m.dist && Math.abs(near[i].y - m.y) < 18 && Math.abs(near[i].x - m.x) < 78;
+    t.update(m, covered);
+  };
+
+  return {
+    el,
+    update(m: UiModel, now: number, by: Input): void {
+      const u = m.hud, on = m.screen === 'ride' && u.visible && !m.paused;
+      visible(on);
+      if (!on) return;
+      const t = Math.floor(Math.max(0, u.clockMs) / 100 + 1e-6), s = t / 10 | 0;
+      minutes(s / 60 | 0); seconds(s % 60, 2); tenths(t % 10); before(u.clockMs < 0);
+      hasPlace(u.of > 1); mine(u.place); field(u.of);
+      units(m.settings.units); speedDigits(Math.round(u.speed * (m.settings.units === 'mph' ? MPH : KMH)));
+      // points roll up to the new total instead of jumping
+      if (u.score < count || now - countFrom > 1000) count = u.score; else if (u.score > count) count = Math.min(u.score, count + Math.max(1, (u.score - count) * .16));
+      countFrom = now; scoreDigits(Math.round(count));
+      inDraft(u.draft > .25);
+      enterSection(u.section); sectionOn(now < sectionUntil);
+      showHint(u.hint, by);
+      dots(u.others, eachDot);
+      near = u.tags; names(near, eachTag);
+      ahead.draw(u.road, u.roadHeat, now);
+    },
+    dispose: ahead.dispose,
+  };
+}
+
+/** As wide as the line it runs on, so its place is a percentage and needs no measuring. */
+function dot(line: HTMLElement) {
+  const el = line.appendChild(h('span', { class: 'dot' })), color = watch((c: number) => { el.style.setProperty('--c', hex(c)); }), self = flag(el, 'self');
+  const move = watch((at: string) => { el.style.translate = at; });
+  return { el, update(o: HudModel['others'][number]) { color(o.color); self(o.self); move(percent(Math.min(1, Math.max(0, o.progress)) * 100)); } };
+}
+
+function tag(layer: HTMLElement) {
+  const name = h('span'), el = layer.appendChild(h('div', { class: 'tag' }, name)), setName = text(name), color = watch((c: number) => { name.style.setProperty('--c', hex(c)); });
+  const x = watch((v: string) => { el.style.translate = v; }), y = watch((v: string) => { el.style.transform = v; }), scale = watch((v: string) => { name.style.scale = v; }), clear = watch((v: string) => { el.style.opacity = v; });
+  return {
+    el,
+    update(t: HudModel['tags'][number], covered: boolean) {
+      setName(t.name); color(t.color); x(half(t.x)); y(down(t.y));
+      const d = t.dist;
+      scale(size(Math.min(1, Math.max(.75, 1.05 - d / 160))));
+      clear(size(covered ? 0 : Math.min(1, Math.max(0, (d - 2.5) / 3), Math.max(.35, 1.25 - d / 110))));
+    },
+  };
+}

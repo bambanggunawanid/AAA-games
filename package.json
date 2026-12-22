@@ -10,13 +10,13 @@
   },
   "scripts": {
     "dev": "vite --host",
-    "build": "tsc --noEmit && vite build",
+    "build": "node tools/manifest.mjs && tsc --noEmit && vite build",
     "start": "node server/index.mjs",
     "play": "npm run build && npm start",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "shot": "node tools/shot.mjs",
-    "artifact": "node tools/build-artifact.mjs"
+    "artifact": "npm run build && node tools/build-artifact.mjs"
   },
   "dependencies": {
     "ws": "^8.23.4"

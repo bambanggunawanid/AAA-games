@@ -1,0 +1,10 @@
+# Only what the build needs goes to the builder.
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!vite.config.ts
+!*.html
+!public
+!src
+!server/*.mjs

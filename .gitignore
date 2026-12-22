@@ -8,3 +8,6 @@ __pycache__/
 /server/data/
 /shots/
 .DS_Store
+dist-artifact.json
+/public/assets/manifest.json
+/x

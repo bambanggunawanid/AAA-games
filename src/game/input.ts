@@ -1,0 +1,115 @@
+/** Keyboard, gamepad and touch as one set of controls. The only file in src/game that knows about the browser. */
+import type { Controls } from './types.ts';
+import { clamp } from './math.ts';
+import { rampSteer } from './keys.ts';
+
+export type Command = 'restart' | 'clip' | 'hud' | 'pause' | 'mute' | 'confirm';
+export type Device = 'keys' | 'pad' | 'touch';
+
+export interface Input {
+  /** Always the same object, refreshed by update(). */
+  readonly controls: Controls;
+  /** What the player used last, for the wording of hints. */
+  readonly device: Device;
+  /** False in menus: nothing steers and no key is kept from the page, commands still arrive. */
+  active: boolean;
+  /** Once a frame, before the session. Returns the commands given since the last call. */
+  update(dt: number): readonly Command[];
+  /** Values of the touch controls, null when no finger is down. */
+  touch(c: Partial<Controls> | null): void;
+  /** Shakes the gamepad if it can. 0..1 each. */
+  rumble(strong: number, weak: number, ms: number): void;
+  release(): void;
+  dispose(): void;
+}
+
+type Key = 'left' | 'right' | 'up' | 'down' | 'slide';
+/** Riding keys by their place on the keyboard, so W A S D works on every layout. */
+const RIDE: Record<string, Key> = {
+  ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', Space: 'slide',
+};
+/** Commands by what is printed on the key. */
+const COMMANDS: Record<string, Command> = { r: 'restart', c: 'clip', h: 'hud', m: 'mute', p: 'pause', escape: 'pause', enter: 'confirm' };
+const PAD_COMMANDS: [number, Command][] = [[9, 'pause'], [8, 'restart'], [3, 'clip'], [0, 'confirm']];
+const DEAD = 0.12;
+
+const typing = (e: Event) => { const t = e.target as HTMLElement | null; return !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName ?? '')); };
+
+export function createInput(target: EventTarget, pads: () => ArrayLike<Gamepad | null> = () => globalThis.navigator?.getGamepads?.() ?? []): Input {
+  const controls: Controls = { steer: 0, tuck: false, brake: false, slide: false }, finger: Controls = { ...controls };
+  const held: Record<Key, Set<string>> = { left: new Set(), right: new Set(), up: new Set(), down: new Set(), slide: new Set() };
+  const hit = new Set<Key>(), given: Command[] = [], out: Command[] = [], padWas = new Set<number>();
+  let device: Device = 'keys', active = true, steer = 0, pad: Gamepad | null = null;
+
+  const release = () => { for (const k of Object.values(held)) k.clear(); hit.clear(); };
+  function down(e: Event): void {
+    const k = e as KeyboardEvent;
+    if (typing(e) || k.ctrlKey || k.metaKey || k.altKey) return;
+    const ride = RIDE[k.code];
+    if (ride) {
+      if (!active) return;
+      e.preventDefault();                                      // the page must not scroll, a focused button must not click
+      if (!k.repeat) { held[ride].add(k.code); hit.add(ride); device = 'keys'; }
+      return;
+    }
+    const print = /^[a-z]$/i.test(k.key) || k.key.length > 1 ? k.key.toLowerCase() : k.code.replace(/^Key/, '').toLowerCase();
+    const c = COMMANDS[print];
+    if (c && !k.repeat) { given.push(c); device = 'keys'; }
+  }
+  function up(e: Event): void {
+    const k = e as KeyboardEvent, ride = RIDE[k.code];
+    if (ride) held[ride].delete(k.code);
+    if (k.key === 'Meta') release();                           // macOS sends no keyup for keys held together with command
+  }
+  const page = globalThis.window as EventTarget | undefined, hide = () => { if (globalThis.document?.hidden) release(); };
+  target.addEventListener('keydown', down); target.addEventListener('keyup', up); target.addEventListener('blur', release);
+  page?.addEventListener('blur', release); globalThis.document?.addEventListener('visibilitychange', hide);
+
+  function readPad(): { steer: number; tuck: boolean; brake: boolean; slide: boolean } | null {
+    pad = null;
+    const list = pads();
+    for (let i = 0; i < list.length; i++) if (list[i]?.connected) { pad = list[i]; break; }
+    if (!pad) { padWas.clear(); return null; }
+    const press = (i: number, from = 0.5) => (pad!.buttons[i]?.value ?? 0) > from || (pad!.buttons[i]?.pressed ?? false);
+    for (const [i, c] of PAD_COMMANDS) if (press(i)) { if (!padWas.has(i)) { padWas.add(i); given.push(c); device = 'pad'; } } else padWas.delete(i);
+    const x = pad.axes[0] ?? 0, a = Math.max(0, Math.abs(x) - DEAD) / (1 - DEAD - 0.04);
+    const stick = press(14) ? -1 : press(15) ? 1 : Math.sign(x) * Math.min(1, 0.6 * a + 0.4 * a * a * a);          // fine around the middle
+    const c = { steer: stick, tuck: press(7, 0.25) || press(12), brake: press(6, 0.25) || press(13), slide: press(0) || press(5) };
+    if (c.steer !== 0 || c.tuck || c.brake || c.slide) device = 'pad';
+    return c;
+  }
+
+  return {
+    controls, get device() { return device; },
+    get active() { return active; }, set active(on) { if (on !== active) { active = on; release(); steer = 0; } },
+    update(dt) {
+      // a tap that began and ended between two frames still counts for one
+      const on = (k: Key) => held[k].size > 0 || hit.has(k), p = readPad();
+      steer = rampSteer(steer, (on('right') ? 1 : 0) - (on('left') ? 1 : 0), clamp(dt, 0, 0.1));
+      let s = steer;
+      if (p && Math.abs(p.steer) > Math.abs(s)) s = p.steer;
+      if (Math.abs(finger.steer) > Math.abs(s)) s = finger.steer;
+      controls.steer = active ? clamp(s, -1, 1) : 0;
+      controls.tuck = active && (on('up') || !!p?.tuck || finger.tuck);
+      controls.brake = active && (on('down') || !!p?.brake || finger.brake);
+      controls.slide = active && (on('slide') || !!p?.slide || finger.slide);
+      hit.clear();
+      out.length = 0; out.push(...given); given.length = 0;
+      return out;
+    },
+    touch(c) {
+      finger.steer = c?.steer ?? 0; finger.tuck = c?.tuck ?? false; finger.brake = c?.brake ?? false; finger.slide = c?.slide ?? false;
+      if (c) device = 'touch';
+    },
+    rumble(strong, weak, ms) {
+      if (device !== 'pad' || !pad) return;
+      const motor = (pad as { vibrationActuator?: { playEffect?(t: string, o: object): Promise<unknown> } }).vibrationActuator;
+      motor?.playEffect?.('dual-rumble', { duration: ms, strongMagnitude: clamp(strong, 0, 1), weakMagnitude: clamp(weak, 0, 1) }).catch(() => {});
+    },
+    release,
+    dispose() {
+      target.removeEventListener('keydown', down); target.removeEventListener('keyup', up); target.removeEventListener('blur', release);
+      page?.removeEventListener('blur', release); globalThis.document?.removeEventListener('visibilitychange', hide); release();
+    },
+  };
+}

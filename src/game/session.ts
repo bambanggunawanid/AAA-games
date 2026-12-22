@@ -1,0 +1,287 @@
+/** One run down the road: the local rider in fixed steps, rivals and cars as functions of the race clock, contact between them, points. */
+import { RiderFlags, type RiderNetState } from '../net/types.ts';
+import type { BotView, CarView, Controls, GameEvent, Ground, Obstacle, OtherRider, RiderState, Session, SessionOptions, Track } from './types.ts';
+import { clamp, clamp01, lerp, smooth, wrap } from './math.ts';
+import { createBots, gridSpot, newNetState, parkSpot } from './bots.ts';
+import { createHazards, type Placed } from './obstacles.ts';
+import { blankRider, createRider } from './rider.ts';
+import { asRoad } from './track.ts';
+import { CAR, createTraffic } from './traffic.ts';
+import { DT, STEP_MS, T } from './tuning.ts';
+
+/** 'section' events also carry the bonus for having ridden the section before without a mistake, 0 if there was one. */
+export type SectionEvent = Extract<GameEvent, { type: 'section' }> & { points: number };
+/** What the display needs beyond the contract. */
+export interface SessionPlus extends Session {
+  /** The slide that is going on: length so far, and what linked slides multiply the points by. Metres are 0 when the wheels roll. */
+  readonly slide: { readonly metres: number; readonly link: number };
+  /** When rival i will cross the line at its present pace, for a results list shown before everybody is down. */
+  expectedFinish(i: number): number;
+  /** Rival clock (ms) at which rival i passes s. */
+  rivalClockAt(i: number, s: number): number;
+}
+
+/** What is known about each other rider over time: who is ahead, how long we sat in the slipstream, last contact. */
+interface Rel { lead: number; shelter: number; paid: number; hit: number; done: number }
+const newRel = (): Rel => ({ lead: 0, shelter: 0, paid: -1e9, hit: -1e9, done: -1 });
+
+const BODIES = 0.72, BODY = 0.3;                               // two riders touch at this distance; radius of one against cars
+const IDLE: Controls = { steer: 0, tuck: false, brake: false, slide: false };
+
+export function createSession(given: Track, ground: Ground, obstacles: Obstacle[], opt: SessionOptions): SessionPlus {
+  const track = asRoad(given);
+  const rivals = createBots(track, opt.seed, opt.bots), traffic = createTraffic(track, opt.seed, opt.traffic), bots = rivals.views;
+  // rivals hold the front of the grid, people line up behind them: no client needs to know how many people there are
+  const slot = bots.length + Math.max(0, opt.gridIndex), startMs = Math.max(0, opt.lateMs ?? 0);
+
+  const events: GameEvent[] = [], emit = (e: GameEvent) => { events.push(e); };
+  const q = {
+    clock: 0, score: 0, top: 0, chain: 0, chainT: -1e9, started: false, clean: true, section: -1,
+    rival: 0, rivalWas: 0, rate: 1, honk: 0,
+  };
+  let finished: number | null = null;
+  let n = Number.NaN;                                          // steps done: the live state belongs to n * STEP_MS
+
+  const slide = { metres: 0, link: 1 };
+  const rider = createRider(track, ground, createHazards(obstacles), clamp01(opt.assist), {
+    emit(e) {
+      if (e.type === 'crash') { q.clean = false; q.chain = 0; } else if (e.type === 'rail') q.clean = false;
+      emit(e);
+    },
+    slideEnd(metres, angle, clean) {
+      const feet = metres * 3.281, now = n * STEP_MS;
+      if (feet < 8) return;
+      q.chain = clean && now - q.chainT < 1800 ? Math.min(4, q.chain + 1) : 0; q.chainT = now;
+      const worth = (feet < 100 ? feet : 100 + (feet - 100) * 0.35) * (1.9 + 1.3 * clamp01((angle * 57.3 - 18) / 46)) * (1 + 0.5 * q.chain);
+      const points = clean ? Math.round(worth / 5) * 5 : 0;
+      q.score += points; emit({ type: 'slide_end', metres, points, clean });
+    },
+    air(seconds) {
+      const points = seconds < 0.25 ? 0 : Math.round(seconds * 16) * 10;
+      q.score += points; emit({ type: 'air', seconds, points });
+    },
+  }, (obstacles as Placed).rail);
+  const live = rider.st, prev = blankRider(), out = blankRider(), tumble = { cause: 'bend' as const, time: 0, speed: 0, x: 0, y: 0, z: 0, spin: 0 };
+  const near: RiderNetState[] = bots.map(newNetState), rel: Rel[] = bots.map(newRel), others = new Map<string, Rel>();
+  const cars = Array.from({ length: traffic.count }, () => ({ ahead: 0, gap: 9, due: -1, horn: -1e9 }));
+  const car = { id: 0, kind: 'wagon', tint: 0, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, s: 0, d: 0, speed: 0, steer: 0, wheel: 0 } as CarView;
+  const spot = { s: 0, d: 0 };
+
+  function toGrid(): void {
+    const g = gridSpot(track, slot);
+    rider.place(g.s, g.d, 0);
+    q.started = false; q.score = 0; q.top = 0; q.chain = 0; q.chainT = -1e9; q.clean = true; q.section = track.sectionAt(g.s).index; finished = null; slide.metres = 0; slide.link = 1;
+    for (const r of rel) Object.assign(r, newRel());
+    others.clear();
+    for (const c of cars) { c.ahead = 0; c.due = -1; c.horn = -1e9; }
+    copy(prev, live);
+  }
+
+  /** First call, or the clock was set back for a new start. */
+  function sync(clock: number): void {
+    n = Math.floor(clock / STEP_MS); q.rival = q.rivalWas = n * STEP_MS; q.rate = 1;
+    for (const b of bots) b.finishMs = null;
+    toGrid();
+  }
+
+  function advance(controls: Controls, people: readonly OtherRider[], clock: number): void {
+    const now = (n + 1) * STEP_MS, was = live.s, ago = (now - clock) / 1000;
+    q.rivalWas = q.rival;
+    q.rival = opt.solo && now > 0 ? q.rival + STEP_MS * q.rate : now;          // online nothing may add up: the clock itself
+    for (let i = 0; i < bots.length; i++) {
+      rivals.at(i, q.rival, near[i]);
+      if (bots[i].finishMs === null && q.rival >= rivals.finishMs(i)) bots[i].finishMs = now - (q.rival - rivals.finishMs(i)) / q.rate;
+    }
+    if (now <= startMs) return;
+    if (!q.started) { q.started = true; rider.start(); }
+
+    // slipstream
+    const fx = Math.sin(live.yaw), fz = Math.cos(live.yaw);
+    let shelter = 0;
+    if (!live.crash) {
+      for (let i = 0; i < bots.length; i++) shelter = Math.max(shelter, shelterOf(near[i], rel[i], fx, fz, 0));
+      for (let i = 0; i < people.length; i++) if (!people[i].bot) shelter = Math.max(shelter, shelterOf(people[i].state, relOf(people[i].id), fx, fz, ago));
+    }
+    rider.step(finished === null ? controls : IDLE, shelter);
+    slide.metres = rider.q.metres; slide.link = 1 + 0.5 * (now - q.chainT < 1800 || slide.metres > 0 ? Math.min(4, q.chain + 1) : 0);
+    if (live.surface === 'grass') q.clean = false;
+    if (live.speed > q.top && !live.crash) q.top = live.speed;
+
+    if (!live.crash && finished === null) {
+      for (let i = 0; i < bots.length; i++) { bump(near[i], rel[i], 0, now, 1); passing(near[i], rel[i], bots[i].id, bots[i].name, now); }
+      for (let i = 0; i < people.length; i++) { const p = people[i]; if (p.bot) continue; const r = relOf(p.id); bump(p.state, r, ago, now, 0.5); passing(p.state, r, p.id, p.name, now); }
+    }
+    for (let i = 0; i < people.length; i++) if (!people[i].bot && people[i].state.flags & RiderFlags.Finished) { const r = relOf(people[i].id); if (r.done < 0) r.done = now; }
+    roadUsers(now);
+    if (opt.solo && n % 12 === 0) keepClose();
+
+    // sections and the line
+    const sec = track.sectionAt(live.s).index;
+    if (sec !== q.section && !live.crash && finished === null && live.s > was) {
+      const points = q.clean && q.section >= 0 && live.s > track.start + 120 ? 100 : 0;
+      const e: SectionEvent = { type: 'section', name: track.sectionAt(live.s).name, index: sec, points };
+      q.score += points; emit(e); q.section = sec; q.clean = true;
+    }
+    if (finished === null && live.s >= track.finish && !live.crash) {
+      finished = now - STEP_MS * clamp01((live.s - track.finish) / Math.max(1e-6, live.s - was));
+      const points = 250 + Math.max(0, Math.round((300 - finished / 1000)) * 10);
+      q.score += points; emit({ type: 'finish', timeMs: finished, points });
+      const p = parkSpot(track, slot); rider.parkAt(p.s, p.d);
+    }
+  }
+
+  const relOf = (id: string): Rel => { let r = others.get(id); if (!r) others.set(id, r = newRel()); return r; };
+
+  function shelterOf(o: RiderNetState, r: Rel, fx: number, fz: number, ago: number): number {
+    const dx = o.x + o.vx * ago - live.x, dz = o.z + o.vz * ago - live.z;
+    let k = 0;
+    if (dx * dx + dz * dz < 100 && !(o.flags & RiderFlags.Crashed) && live.speed > 5) {
+      const along = dx * fx + dz * fz, side = Math.abs(dz * fx - dx * fz);
+      k = smooth(0.7, 1.2, along) * (1 - smooth(4, 9, along)) * (1 - smooth(0.5, 1.15, side));
+    }
+    r.shelter = k > 0.3 ? Math.min(3, r.shelter + DT) : Math.max(0, r.shelter - DT * 0.5);
+    return k;
+  }
+
+  /** Shoulder against shoulder: both give way. Who runs into somebody pays for it, who is hit from behind is only nudged aside.
+   *  `share` is how much of the way apart falls on this rider. */
+  function bump(o: RiderNetState, r: Rel, ago: number, now: number, share: number): void {
+    let nx = live.x - o.x - o.vx * ago, nz = live.z - o.z - o.vz * ago; const d2 = nx * nx + nz * nz;
+    if (d2 > BODIES * BODIES || d2 < 1e-6 || o.flags & RiderFlags.Crashed || rider.q.safe > 0) return;
+    const d = Math.sqrt(d2), b = rider.q; nx /= d; nz /= d;
+    const fx = Math.sin(b.yaw), fz = Math.cos(b.yaw), front = nx * fx + nz * fz, right = nz * fx - nx * fz, out = right >= 0 ? 1 : -1;
+    const mine = -(live.vx * nx + live.vz * nz), close = Math.max(0, mine + o.vx * nx + o.vz * nz), fresh = now - r.hit > 500; r.hit = now;
+    if (close > (mine > 0 ? 7 : front > 0.7 ? Infinity : 9) && live.speed > 8 && now > startMs + 5000) { b.tx = nx; b.tz = nz; rider.crash('rider'); return; }
+    // slip past each other instead of pushing like carts: mostly sideways, to the side that is free already
+    const push = Math.min(0.022, 0.006 + (BODIES - d) * 0.25) * (0.5 + share / 2);
+    b.x -= fz * out * push; b.z += fx * out * push;
+    if (front < 0) b.v = Math.max(1, b.v + front * close * 0.3); else if (fresh) b.v += Math.min(1.2, front * close * 0.12);
+    if (!fresh) return;
+    b.yaw -= out * Math.min(0.05, 0.008 + close * 0.012); b.wob = Math.min(0.7, b.wob + 0.1 + 0.05 * close);
+    emit({ type: 'bump', strength: clamp01(0.3 + close / 7) });
+  }
+
+  function passing(o: RiderNetState, r: Rel, id: string, name: string, now: number): void {
+    const gap = live.s - o.s, lead = gap > 2.2 ? 1 : gap < -2.2 ? -1 : r.lead;
+    if (lead === r.lead) return;
+    const first = r.lead === 0; r.lead = lead;
+    if (first || now < startMs + 4000 || o.flags & RiderFlags.Finished) return;
+    if (lead < 0) { emit({ type: 'overtaken', id, name }); return; }
+    const pays = now - r.paid > 9000, points = pays ? 100 : 0;
+    if (pays) r.paid = now;
+    q.score += points; emit({ type: 'overtake', id, name, points });
+    if (r.shelter > 0.8 && pays) { q.score += 60; emit({ type: 'draft', points: 60 }); }
+    r.shelter = 0;
+  }
+
+  /** Hits, close passes and horns. */
+  function roadUsers(now: number): void {
+    const listen = n % 12 === 0;
+    for (let i = 0; i < cars.length; i++) {
+      const c = cars[i];
+      if (c.due > 0 && now >= c.due) {                         // paid out once it is clear the rider is still standing
+        c.due = -1;
+        if (!live.crash) { const points = Math.round(lerp(170, 120, clamp01(c.gap / 1.4)) / 10) * 10; q.score += points; emit({ type: 'close_pass', gap: Math.max(0, c.gap), points, carId: i + 1 }); }
+      }
+      const s = traffic.where(i, now);
+      if (s < 0) { c.ahead = 0; continue; }
+      if (listen && Math.abs(s - live.s) < 140 && now - c.horn > 2600 && inTheWay(i, s, now)) { c.horn = now; emit({ type: 'horn', carId: i + 1 }); }
+      if (Math.abs(s - live.s) > 16) { c.ahead = s > live.s ? 1 : -1; continue; }
+      if (live.crash || !traffic.pose(i, now, car)) continue;
+      const sy = Math.sin(car.yaw), cy = Math.cos(car.yaw), dx = live.x - car.x, dz = live.z - car.z;
+      const front = dx * sy + dz * cy, side = dz * sy - dx * cy;                 // rider in the car's frame: ahead of it, to its right
+      const ahead = front > 0 ? 1 : -1;
+      if (c.ahead === 1 && ahead === -1) { c.gap = Math.abs(side) - CAR.halfWidth - 0.3; if (c.gap < 1.4) c.due = now + 350; }
+      c.ahead = ahead;
+      const px = clamp(front, -CAR.halfLength, CAR.halfLength), pz = clamp(side, -CAR.halfWidth, CAR.halfWidth), ex = front - px, ez = side - pz, d2 = ex * ex + ez * ez;
+      if (d2 > BODY * BODY || rider.q.safe > 0) continue;
+      // normal of the touched face, in the world; clipped by a hand's width it is the side, not the front
+      let nf = ex, ns = ez, l = Math.sqrt(d2);
+      if (Math.abs(side) > CAR.halfWidth + BODY - 0.24) { nf = 0; ns = Math.sign(side); l = Math.max(0, Math.abs(side) - CAR.halfWidth); }
+      else if (l < 1e-5) { if (CAR.halfWidth - Math.abs(side) < CAR.halfLength - Math.abs(front)) { nf = 0; ns = Math.sign(side) || 1; } else { nf = Math.sign(front) || 1; ns = 0; } } else { nf /= l; ns /= l; }
+      const nx = nf * sy - ns * cy, nz = nf * cy + ns * sy, b = rider.q;
+      const rvx = live.vx - sy * car.speed, rvz = live.vz - cy * car.speed, into = -(rvx * nx + rvz * nz), fast = Math.hypot(rvx, rvz);
+      b.x += nx * (BODY - l); b.z += nz * (BODY - l);
+      if (into <= 0) continue;
+      if (into / fast > T.glance || into > 6) { b.tx = nx; b.tz = nz; if (finished === null) rider.crash('car'); continue; }
+      b.yaw += clamp(wrap(Math.atan2(Math.sin(b.yaw) * b.v + nx * into * 1.25, Math.cos(b.yaw) * b.v + nz * into * 1.25) - b.yaw), -0.2, 0.2);
+      b.v = Math.max(2, b.v - 1.5 - into * 0.5); b.wob = Math.min(0.85, b.wob + 0.45); q.clean = false; c.gap = 9; c.due = -1;
+      emit({ type: 'bump', strength: 1 });
+    }
+  }
+
+  function inTheWay(i: number, s: number, now: number): boolean {
+    if (!traffic.pose(i, now, car)) return false;
+    const blocks = (rs: number, d: number, v: number) => { const gap = s - rs; return gap > 3 && gap < 14 + (v + car.speed) * 1.1 && Math.abs(d - car.d) < 1.35; };
+    if (!live.crash && blocks(live.s, live.d, live.speed)) return true;
+    for (let k = 0; k < near.length; k++) {
+      const o = near[k]; if (Math.abs(o.s - s) > 60 || o.flags & RiderFlags.Finished) continue;
+      track.projectTo(o.x, o.z, o.s, spot); if (blocks(spot.s, spot.d, Math.hypot(o.vx, o.vz))) return true;
+    }
+    return false;
+  }
+
+  /** Solo only: the rivals' clock leans a little toward the nearest rival, never more than three percent. */
+  function keepClose(): void {
+    let gap = Infinity;
+    for (let i = 0; i < near.length; i++) { const g = live.s - near[i].s; if (Math.abs(g) < Math.abs(gap)) gap = g; }
+    const goal = near.length && finished === null ? 1 + 0.03 * clamp(gap / 45, -1, 1) : 1;
+    q.rate += (goal - q.rate) * 0.05;
+  }
+
+  function show(f: number): void {
+    const jump = Math.abs(live.x - prev.x) + Math.abs(live.z - prev.z) > 3 + live.speed * DT * 3;
+    blend(out, jump ? live : prev, live, f);
+    out.t = q.clock; out.score = q.score; out.crash = null;
+    if (live.crash) { Object.assign(tumble, live.crash); tumble.time = Math.max(0, tumble.time - (1 - f) * DT); out.crash = tumble; }
+  }
+
+  const session: SessionPlus = {
+    get rider() { return out; }, bots, cars: traffic.cars, slide,
+    get clock() { return q.clock; }, get finished() { return finished; }, get topSpeed() { return q.top; },
+    update(clock, controls, people) {
+      events.length = 0;
+      if (!(clock > q.clock - 250) || Number.isNaN(n)) sync(clock);
+      q.clock = clock;
+      const goal = Math.ceil(clock / STEP_MS - 1e-6);
+      // after a long pause (hidden tab) the rider goes on from where he was instead of riding blind
+      if (goal - n > 120) { q.rival = opt.solo ? q.rival + (goal - 1 - n) * STEP_MS * q.rate : (goal - 1) * STEP_MS; n = goal - 1; }
+      while (n < goal) { if (n === goal - 1) copy(prev, live); advance(controls, people, clock); n++; }
+      const f = clamp01(1 - (n * STEP_MS - clock) / STEP_MS);
+      show(f); rivals.sample(lerp(q.rivalWas, q.rival, f)); traffic.sample(clock);
+      return events;
+    },
+    respawn(restart = false) {
+      if (restart) { toGrid(); show(1); } else if (live.crash) rider.ask(); else if (finished === null && q.started) { q.clean = false; rider.respawn(); }
+    },
+    place(people) {
+      // finished riders first by time, then by distance
+      const mine = finished ?? Infinity;
+      let place = 1, of = 1;
+      const count = (done: number | null, s: number) => { of++; if ((done ?? Infinity) < mine || (done === null && finished === null && s > out.s)) place++; };
+      for (let i = 0; i < bots.length; i++) count(bots[i].finishMs, bots[i].state.s);
+      for (let i = 0; i < people.length; i++) if (!people[i].bot) { const r = others.get(people[i].id); count(r && r.done >= 0 ? r.done : null, people[i].state.s); }
+      return { place, of };
+    },
+    expectedFinish: i => bots[i].finishMs ?? q.clock + (rivals.finishMs(i) - q.rival),
+    rivalClockAt: (i, s) => rivals.clockAt(i, s),
+  };
+  return session;
+}
+
+function copy(o: RiderState, a: RiderState): void {
+  o.x = a.x; o.y = a.y; o.z = a.z; o.vx = a.vx; o.vy = a.vy; o.vz = a.vz; o.yaw = a.yaw; o.board = a.board; o.lean = a.lean; o.crouch = a.crouch; o.slide = a.slide;
+  o.steer = a.steer; o.s = a.s; o.speed = a.speed; o.d = a.d; o.nx = a.nx; o.ny = a.ny; o.nz = a.nz; o.handX = a.handX; o.handY = a.handY; o.handZ = a.handZ;
+  o.brake = a.brake; o.bump = a.bump; o.draft = a.draft; o.wobble = a.wobble; o.push = a.push; o.flags = a.flags; o.hand = a.hand; o.grounded = a.grounded; o.surface = a.surface;
+}
+/** Between two steps. Angles are continuous inside the simulation and wrapped only here. */
+function blend(o: RiderState, a: RiderState, b: RiderState, f: number): void {
+  o.x = lerp(a.x, b.x, f); o.y = lerp(a.y, b.y, f); o.z = lerp(a.z, b.z, f); o.vx = lerp(a.vx, b.vx, f); o.vy = lerp(a.vy, b.vy, f); o.vz = lerp(a.vz, b.vz, f);
+  o.yaw = wrap(lerp(a.yaw, b.yaw, f)); o.board = lerp(a.board, b.board, f); o.lean = lerp(a.lean, b.lean, f); o.crouch = lerp(a.crouch, b.crouch, f);
+  o.slide = lerp(a.slide, b.slide, f); o.steer = lerp(a.steer, b.steer, f); o.s = lerp(a.s, b.s, f); o.speed = lerp(a.speed, b.speed, f); o.d = lerp(a.d, b.d, f);
+  o.nx = lerp(a.nx, b.nx, f); o.ny = lerp(a.ny, b.ny, f); o.nz = lerp(a.nz, b.nz, f);
+  o.handX = b.hand && !a.hand ? b.handX : lerp(a.handX, b.handX, f); o.handY = b.hand && !a.hand ? b.handY : lerp(a.handY, b.handY, f); o.handZ = b.hand && !a.hand ? b.handZ : lerp(a.handZ, b.handZ, f);
+  o.brake = lerp(a.brake, b.brake, f); o.bump = lerp(a.bump, b.bump, f); o.draft = lerp(a.draft, b.draft, f); o.wobble = lerp(a.wobble, b.wobble, f);
+  o.push = b.push < 0 ? -1 : a.push < 0 || a.push > b.push ? b.push : lerp(a.push, b.push, f);
+  o.flags = b.flags; o.hand = b.hand; o.grounded = b.grounded; o.surface = b.surface;
+}

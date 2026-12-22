@@ -1,6 +1,6 @@
 /** The renderer: owns the targets and runs the passes of a frame in order. */
 import type { Track, CameraPose } from '../game/types.ts';
-import { type Gpu, type ScreenPass, T, U, bind, buffer, computePass, dataTexture, generateMips, layout, screenPass, shadersReady, target, write } from './gpu.ts';
+import { type Gpu, type ScreenPass, T, U, bind, buffer, dataTexture, generateMips, layout, screenPass, shadersReady, target, write } from './gpu.ts';
 import { type Files, decodePng, openFiles } from './files.ts';
 import { computeSky, halves, SKY_H, SKY_W, type SkyData } from './atmosphere.ts';
 import { F, FRAME_FLOATS } from './wgsl/common.ts';
@@ -44,6 +44,8 @@ export interface FrameInput { time: number; dt: number; camera: CameraPose; spee
 export interface Engine {
   shared: Shared; road: Road; effects: Effects; layers: Layer[]; g: Gpu;
   readonly quality: Quality; setQuality(q: Quality): void;
+  /** Too slow even at the smallest resolution this quality allows. */
+  readonly struggling: boolean;
   resize(width: number, height: number): void;
   render(f: FrameInput): void;
   /** The last picture as raw RGBA, for tests and stills. */
@@ -74,7 +76,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
     optional(picture('tex/asphalt_a.webp').then(i => bank.plain(i, 'rgba8unorm-srgb', 'asphalt')), flat(98, 96, 92, 128)), optional(picture('tex/asphalt_n.jpg').then(i => bank.plain(i, 'rgba8unorm', 'asphalt normal')), flat(128, 128, 140)),
     optional(picture('tex/cracks.webp').then(i => bank.plain(i, 'rgba8unorm', 'cracks')), flat(0, 0, 0, 0)),
     optional(files.bytes('tex/bluenoise.png').then(decodePng).then(d => dataTexture(g, 'blue noise', d.w, d.h, 'rg8unorm', pair(d.data as Uint8Array, d.ch), 2)), () => dataTexture(g, 'white noise', 128, 128, 'rg8unorm', Uint8Array.from({ length: 128 * 128 * 2 }, () => Math.random() * 256), 2)),
-    optional(picture('world/clouds.webp').then(i => bank.plain(i, 'rgba8unorm', 'clouds')), flat(0, 0, 0, 0)),
+    optional(picture('world/clouds.jpg').then(i => bank.plain(i, 'rgba8unorm', 'clouds')), flat(0, 0, 0, 0)),
     ...MODELS.map(m => optional(lib.add(m, { maxTexture: q.maxTexture, keep: /^rider/.test(m) }), () => null)),
   ] as const) as any as [Land, Awaited<ReturnType<typeof loadInstances>>, GPUTexture, GPUTexture, GPUTexture, GPUTexture, GPUTexture, GPUTexture, GPUTexture, GPUTexture, GPUTexture, GPUTexture];
   clearInterval(tick); progress(0.93, 'Laying the road'); lib.flush();
@@ -97,9 +99,10 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   }
 
   /* ---- passes ---- */
-  const hdr = g.hdr, lightPass = screenPass(g, 'light', LIGHT, [hdr], ['tex', 'tex', 'tex', 'depth', 'depth-array', 'samp-cmp', 'tex', 'tex', 'tex', 'tex', 'tex', 'tex', 'tex', 'tex-uf', 'tex-uf'], [frameLayout], { constants: { SOFT: q.soft ? 1 : 0, CONTACT: q.contact ? 1 : 0 } });
-  const aoPass = screenPass(g, 'ao', AO, ['rg16float'], ['depth', 'tex'], [frameLayout], { constants: { SLICES: q.aoSlices, STEPS: q.aoSteps } }), aoBlur = screenPass(g, 'ao blur', AO_BLUR, ['rg16float'], ['tex']);
-  const volPass = screenPass(g, 'volume', VOLUME, ['rgba16float'], ['depth', 'depth-array', 'samp-cmp', 'tex', 'tex', 'tex-uf'], [frameLayout], { constants: { STEPS: q.volumeSteps } });
+  const hdr = g.hdr, make = () => ({ light: screenPass(g, 'light', LIGHT, [hdr], ['tex', 'tex', 'tex', 'depth', 'depth-array', 'samp-cmp', 'tex', 'tex', 'tex', 'tex', 'tex', 'tex', 'tex', 'tex-uf', 'tex-uf'], [frameLayout], { constants: { SOFT: q.soft ? 1 : 0, CONTACT: q.contact ? 1 : 0 } }),
+    ao: screenPass(g, 'ao', AO, ['rg16float'], ['depth', 'tex'], [frameLayout], { constants: { SLICES: q.aoSlices, STEPS: q.aoSteps } }),
+    vol: screenPass(g, 'volume', VOLUME, ['rgba16float'], ['depth', 'depth-array', 'samp-cmp', 'tex', 'tex', 'tex-uf'], [frameLayout], { constants: { STEPS: q.volumeSteps } }) }); let varied = make();
+  const aoBlur = screenPass(g, 'ao blur', AO_BLUR, ['rg16float'], ['tex']);
   const taa = screenPass(g, 'temporal', TEMPORAL, ['rgba16float'], ['tex', 'tex', 'tex', 'depth'], [frameLayout]);
   const tile1 = screenPass(g, 'tile max', TILE_MAX, ['rg16float'], ['tex']), tile2 = screenPass(g, 'tile near', TILE_NEAR, ['rg16float'], ['tex']), blurPass = screenPass(g, 'motion blur', BLUR, [hdr], ['tex', 'tex', 'depth', 'tex', 'uniform'], [frameLayout]);
   const down0 = screenPass(g, 'bloom first', DOWN, [hdr], ['tex', 'samp'], [], { constants: { FIRST: 1 } }), down = screenPass(g, 'bloom down', DOWN, [hdr], ['tex', 'samp']);
@@ -123,8 +126,8 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
     const bloom: GPUTexture[] = []; for (let i = 1; i <= 6; i++) bloom.push(target(g, `bloom${i}`, Math.max(1, W >> i), Math.max(1, H >> i), hdr, S | T.copySrc));
     t = {
       g: gb, depth, ao, vol, hdr: lit, hist, tiles: tl, post, bloom, groups: {
-        ao: [aoPass.bind([depth, gb[1]])], aoBlur: [aoBlur.bind([ao[0]])], vol: [volPass.bind([depth, shadow, sShadow, skyLut, sunvis, terrain.heightTex])],
-        light: [lightPass.bind([gb[0], gb[1], gb[2], depth, shadow, sShadow, skyLut, cl, pano, ao[1], vol, sunvis, light, terrain.heightTex, terrain.farTex])],
+        ao: [varied.ao.bind([depth, gb[1]])], aoBlur: [aoBlur.bind([ao[0]])], vol: [varied.vol.bind([depth, shadow, sShadow, skyLut, sunvis, terrain.heightTex])],
+        light: [varied.light.bind([gb[0], gb[1], gb[2], depth, shadow, sShadow, skyLut, cl, pano, ao[1], vol, sunvis, light, terrain.heightTex, terrain.farTex])],
         taa: [0, 1].map(i => taa.bind([lit, hist[1 - i], gb[3], depth])), tile1: [tile1.bind([gb[3]])], tile2: [tile2.bind([tl[0]])], blur: [0, 1].map(i => blurPass.bind([hist[i], gb[3], depth, tl[1], blurU])),
         down: bloom.map((_, i) => (i ? down : down0).bind([i ? bloom[i - 1] : post, sLinear])), up: bloom.slice(1).map(b => up.bind([b, sLinear])), final: [finalPass.bind([post, bloom[0], depth, finalU])], still: [stillPass.bind([post, bloom[0], depth, finalU])],
       },
@@ -145,7 +148,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const halton = (i: number, b: number) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
 
   let exposure = 1, target0 = 1; const meterBuf = [0, 1, 2].map(i => ({ b: dev.createBuffer({ label: `meter${i}`, size: 256 * 16, usage: U.copyDst | U.mapRead }), busy: false }));
-  const ts = g.timestamps ? { set: dev.createQuerySet({ type: 'timestamp', count: 2 }), res: buffer(g, 'ts', 16, U.query | U.copySrc), read: dev.createBuffer({ size: 16, usage: U.copyDst | U.mapRead }), busy: false } : null; let gpuMs = 0, cpuMs = 0, slow = 0, fast = 0;
+  const ts = g.timestamps ? { set: dev.createQuerySet({ type: 'timestamp', count: 2 }), res: buffer(g, 'ts', 16, U.query | U.copySrc), read: dev.createBuffer({ size: 16, usage: U.copyDst | U.mapRead }), busy: false } : null; let gpuMs = 0, cpuMs = 0, slow = 0, fast = 0, lastAt = 0, gap = 0, raised = -1e9, patience = 0;
 
   function encode(enc: GPUCommandEncoder, out: GPUTextureView, f: FrameInput, still: boolean) {
     const c: FrameContext = { time: f.time, dt: f.dt, eye: [f.camera.x, f.camera.y, f.camera.z], planes, viewProj: clean, speed: f.speed, frame, frameGroup, quality: q }, G = t!.groups;
@@ -161,7 +164,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
       const groups = () => { p.setBindGroup(0, frameGroup); p.setBindGroup(1, scene.viewGroup(0)); };
       groups(); scene.draw(p); groups(); p.setBindGroup(2, terrain.ground); road.draw(p, planes); terrain.draw(p); for (const l of layers) l.opaque?.(p, c); groups(); road.drawMarks(p); p.end(); }
     const screen = (label: string, view: GPUTexture | GPUTextureView, pass: ScreenPass, ...b: GPUBindGroup[]) => { const p = enc.beginRenderPass({ label, colorAttachments: [{ view: view instanceof GPUTexture ? view.createView() : view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }], ...(label === 'final' && ts && !ts.busy ? { timestampWrites: { querySet: ts.set, endOfPassWriteIndex: 1 } } : {}) }); pass.draw(p, ...b); p.end(); };
-    screen('ao', t!.ao[0], aoPass, frameGroup, G.ao[0]); screen('ao blur', t!.ao[1], aoBlur, G.aoBlur[0]); screen('volume', t!.vol, volPass, frameGroup, G.vol[0]); screen('light', t!.hdr, lightPass, frameGroup, G.light[0]);
+    screen('ao', t!.ao[0], varied.ao, frameGroup, G.ao[0]); screen('ao blur', t!.ao[1], aoBlur, G.aoBlur[0]); screen('volume', t!.vol, varied.vol, frameGroup, G.vol[0]); screen('light', t!.hdr, varied.light, frameGroup, G.light[0]);
     if (layers.some(l => l.forward)) {
       const p = enc.beginRenderPass({ label: 'forward', colorAttachments: [{ view: t!.hdr.createView(), loadOp: 'load', storeOp: 'store' }, { view: t!.g[3].createView(), loadOp: 'load', storeOp: 'store' }], depthStencilAttachment: { view: t!.depth.createView(), depthLoadOp: 'load', depthStoreOp: 'store' } });
       for (const l of layers) { p.setBindGroup(0, frameGroup); p.setBindGroup(1, scene.viewGroup(0)); l.forward?.(p, c); } p.end();
@@ -184,9 +187,9 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   }
 
   const engine: Engine = {
-    shared, road, effects, layers, g, get quality() { return q; },
+    shared, road, effects, layers, g, get quality() { return q; }, get struggling() { return scale <= q.minScale + 0.01 && slow > 90; },
     setQuality(n) {
-      const s = n.shadow !== q.shadow; q = n; shared.quality = n; scale = n.scale;
+      const s = n.shadow !== q.shadow, v = (['soft', 'contact', 'aoSlices', 'aoSteps', 'volumeSteps'] as const).some(k => n[k] !== q[k]); q = n; shared.quality = n; scale = n.scale; slow = fast = 0; if (v) varied = make();
       if (s) { shadow.destroy(); shadow = target(g, 'shadow', q.shadow, q.shadow, SHADOW_FORMAT, T.sampled | T.target, 1, CASCADES); shared.tex.shadow = shadow; cutShadow(); }
       sAniso = dev.createSampler({ addressModeU: 'repeat', addressModeV: 'repeat', minFilter: 'linear', magFilter: 'linear', mipmapFilter: 'linear', maxAnisotropy: q.aniso }); frameGroup = bind(g, frameLayout, [fb, sAniso, sLinear, bn], 'frame'); scene.setFrame(frameGroup); if (W) allocate();
     },
@@ -201,8 +204,13 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
       if (m) { m.busy = true; const lw = Math.min(last.width, 256 / (hdr === 'rgba16float' ? 8 : 4)), lh = Math.min(16, last.height); m.b.mapAsync(1).then(() => { target0 = meter(new Uint32Array(m.b.getMappedRange()), lw, lh, hdr); m.b.unmap(); m.busy = false; }, () => { m.busy = false; }); }
       if (timed) { ts!.busy = true; ts!.read.mapAsync(1).then(() => { const a = new BigUint64Array(ts!.read.getMappedRange()), ms = Number(a[1] - a[0]) / 1e6; if (ms > 0 && ms < 1000) gpuMs = gpuMs ? gpuMs * 0.9 + ms * 0.1 : ms; ts!.read.unmap(); ts!.busy = false; }, () => { ts!.busy = false; }); }
       exposure += (target0 - exposure) * (f.cut || !valid ? 1 : 1 - Math.exp(-f.dt * 1.6)); prevVP.set(clean); prevEye[0] = f.camera.x; prevEye[1] = f.camera.y; prevEye[2] = f.camera.z; prevTime = f.time; pj = [fu[F.jitter], fu[F.jitter + 1]]; frame++; valid = true; cpuMs = cpuMs * 0.95 + (performance.now() - t0) * 0.05;
-      // keep the frame time in range by trading resolution
-      if (q.name !== 'fixed' && gpuMs) { if (gpuMs > 15.5) { slow++; fast = 0; } else if (gpuMs < 10.5) { fast++; slow = 0; } else slow = fast = 0; const n = slow > 45 ? Math.max(q.minScale, scale * 0.9) : fast > 240 ? Math.min(q.scale, scale * 1.08) : scale; if (Math.abs(n - scale) > 0.01) { scale = n; slow = fast = 0; allocate(); } }
+      // keep the frame time in range by trading resolution; without GPU timers only the gap between frames tells that the card is too slow
+      const step = t0 - lastAt; lastAt = t0; if (step < 200) gap = gap ? gap * 0.93 + step * 0.07 : step; const load = ts ? gpuMs : gap > 21 ? 20 : gap > 0 && gap < 17.8 && t0 > patience ? 5 : 12;
+      if (q.name !== 'fixed' && load) {
+        if (load > 15.5) { slow++; fast = 0; } else if (load < 10.5) { fast++; slow = Math.max(0, slow - 2); } else { fast = 0; slow = Math.max(0, slow - 2); }
+        const n = slow > 45 && scale > q.minScale + 0.01 ? Math.max(q.minScale, scale * 0.9) : fast > 360 && scale < q.scale - 0.01 ? Math.min(q.scale, scale * 1.08) : scale;
+        if (n < scale && t0 - raised < 20000) patience = t0 + 90000; if (n > scale) raised = t0; if (n !== scale && (n < scale || ts || t0 > patience)) { scale = n; slow = fast = 0; allocate(); }
+      }
     },
     async capture() {
       const tex = target(g, 'still', W, H, 'rgba8unorm', T.target | T.copySrc), row = Math.ceil(W * 4 / 256) * 256, b = dev.createBuffer({ size: row * H, usage: U.copyDst | U.mapRead }), e = dev.createCommandEncoder(), p = e.beginRenderPass({ colorAttachments: [{ view: tex.createView(), loadOp: 'clear', storeOp: 'store' }] });
@@ -229,4 +237,3 @@ function meter(px: Uint32Array, w: number, h: number, format: GPUTextureFormat):
   }
   return clamp(0.30 / 2 ** (sum / n), 0.62, 2.0);
 }
-void computePass;

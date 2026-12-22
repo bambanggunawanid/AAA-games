@@ -1,0 +1,103 @@
+# The Duskline server
+
+One small Node program that hands out the built game and connects the riders. It keeps the newest state of everybody in
+a room in memory and passes changes on 30 times a second. There is no database and nothing to back up.
+
+```sh
+npm ci
+npm run play          # builds the game, then serves it on http://localhost:8787
+```
+
+`npm start` serves an existing build. For a room, one person creates it and sends the code or the link to the others.
+
+**WebGPU needs https.** Browsers only give the graphics card to pages from `https://` or from `localhost`. The program itself
+speaks plain http, so for everybody except yourself something in front of it has to add the certificate. Each recipe does that.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PORT` | `8787` | port to listen on |
+| `HOST` | every address | set `127.0.0.1` when a proxy on the same machine is the only visitor |
+| `TRUST_PROXY` | `0` | how many proxies stand in front. Then `X-Forwarded-For` tells visitors apart, and limits count per visitor |
+
+`GET /health` answers `{"ok":true,"seconds":…,"rooms":…,"players":…}`. Rooms are on `/ws`, which a proxy must pass on as
+a WebSocket. Limits, such as 16 riders in a room, stand at the top of `rooms.mjs`.
+
+Run **one** instance. Rooms live in its memory, so two instances behind a load balancer would split friends up. A restart is
+harmless: everybody is back in the room with the same rider a few seconds later, and a race goes on.
+
+## Your own server with a domain (Caddy)
+
+Point the domain at the machine, install Node 20 or newer and [Caddy](https://caddyserver.com), then:
+
+```sh
+sudo git clone <this repository> /opt/duskline && cd /opt/duskline
+sudo npm ci && sudo npm run build
+```
+
+`/etc/systemd/system/duskline.service`
+
+```ini
+[Unit]
+Description=Duskline
+After=network.target
+
+[Service]
+WorkingDirectory=/opt/duskline
+ExecStart=/usr/bin/env node server/index.mjs
+Environment=PORT=8787 HOST=127.0.0.1 TRUST_PROXY=1
+DynamicUser=yes
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`/etc/caddy/Caddyfile`
+
+```
+ride.example.com {
+	reverse_proxy 127.0.0.1:8787
+}
+```
+
+```sh
+sudo systemctl enable --now duskline && sudo systemctl reload caddy
+```
+
+Caddy fetches and renews the certificate by itself and passes WebSockets on without further settings.
+
+## Any container host
+
+```sh
+docker build -f server/Dockerfile -t duskline .
+docker run -p 8787:8787 -e TRUST_PROXY=1 duskline
+```
+
+Works wherever a container gets an https address and WebSockets pass through. Set the number of instances to exactly one, the
+health check to `/health`, and turn off "scale to zero", which would cut off a room in the middle of a race. Many hosts choose
+the port themselves through `PORT`, which is respected.
+
+## LAN party
+
+Needs Caddy on the machine that serves, for the certificate. With its address on the network, here 192.168.1.20:
+
+```sh
+HOST=127.0.0.1 TRUST_PROXY=1 npm start
+sudo caddy reverse-proxy --from https://192.168.1.20 --to 127.0.0.1:8787 --internal-certs
+```
+
+Everybody opens `https://192.168.1.20` and accepts the warning about the home made certificate once. No internet is needed.
+
+## A link for tonight
+
+```sh
+TRUST_PROXY=1 npm start
+cloudflared tunnel --url http://localhost:8787
+```
+
+`cloudflared` prints an https address that works for as long as it runs. Every other tunnel that carries WebSockets will do.
+
+## While developing
+
+`npm run dev` serves the sources on port 5173 and passes `/ws` on to port 8787, so keep `npm start` running next to it. Without
+the server the game still opens rooms, but only between tabs of the same browser.

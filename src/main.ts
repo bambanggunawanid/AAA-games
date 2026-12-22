@@ -1,0 +1,60 @@
+/** Opens the page: interface first, then the graphics card, then the world, then the game loop. */
+import './app/app.css';
+import { createAudio } from './audio/index.ts';
+import { createGame, type Game } from './app/game.ts';
+import { createStage } from './app/stage.ts';
+import { openStore } from './app/store.ts';
+import { createEngine, type Engine } from './engine/engine.ts';
+import { createGpu, Unsupported } from './engine/gpu.ts';
+import { qualityFor } from './engine/quality.ts';
+import { createInput } from './game/input.ts';
+import { collectObstacles } from './game/obstacles.ts';
+import { createTrack } from './game/track.ts';
+import type { Track, TrackData } from './game/types.ts';
+import { cleanRoomCode } from './net/index.ts';
+import { createUi } from './ui/index.ts';
+import type { UiActions, UiModel } from './ui/types.ts';
+
+const BASE = './assets/', query = new URLSearchParams(location.search), test = query.has('test');
+const canvas = document.getElementById('view') as HTMLCanvasElement, store = openStore(), saved = store.data;
+const mobile = /android|iphone|ipad|mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && matchMedia('(pointer: coarse)').matches);
+const none = new Float32Array(0);
+const model: UiModel = {
+  screen: 'loading', loading: { progress: 0, label: '' }, unsupported: { title: '', text: '' }, canPlayOnline: true, onlineNote: '', name: saved.name, look: saved.look, settings: { ...saved.settings }, best: { ...saved.best },
+  hud: { visible: false, speed: 0, clockMs: 0, score: 0, place: 0, of: 0, road: none, roadHeat: none, progress: 0, others: [], section: '', slide: 0, tuck: 0, draft: 0, hint: '', recording: false, tags: [] },
+  lobby: null, results: null, crash: null, paused: false, touch: mobile, stats: '',
+};
+let game: Game | null = null, engine: Engine | null = null;
+const actions = new Proxy({} as UiActions, { get: (_, key: keyof UiActions) => (...a: unknown[]) => (game?.actions[key] as ((...x: unknown[]) => void) | undefined)?.(...a) });
+const ui = createUi(document.getElementById('ui')!, actions), audio = createAudio(`${BASE}audio/`), input = createInput(window); input.active = false;
+
+const stop = (title: string, text: string) => { model.unsupported = { title, text }; model.screen = 'unsupported'; canvas.classList.remove('on'); game = null; };
+const invited = cleanRoomCode(query.get('room') ?? decodeURIComponent(location.hash.slice(1)));
+for (const e of ['pointerdown', 'keydown'] as const) addEventListener(e, () => void audio.unlock(), { capture: true, passive: true });
+document.addEventListener('visibilitychange', () => { if (document.hidden) game?.hidden(); });
+addEventListener('keydown', e => { if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|TEXTAREA)$/.test((e.target as HTMLElement)?.tagName ?? '')) game?.actions.fullscreen(); const n = '1234'.indexOf(e.key); if (n >= 0 && e.key && !/^INPUT$/.test((e.target as HTMLElement)?.tagName ?? '')) game?.actions.emote(n); });
+let still = 0; addEventListener('pointermove', () => { still = 0; document.body.classList.remove('riding'); });
+
+function size(): void { const k = Math.min(devicePixelRatio || 1, 2); engine?.resize(Math.round(innerWidth * k), Math.round(innerHeight * k)); }
+let last = performance.now(), screen = '';
+function show(): void { if (model.screen !== screen) { screen = model.screen; document.body.dataset.screen = screen; } ui.render(model); }
+function loop(t: number): void {
+  requestAnimationFrame(loop); const dt = Math.max(0, (t - last) / 1000); last = t;
+  if (game && engine && !test) { size(); game.step(t, dt); game.paint(); still += dt; if (still > 1.6 && model.screen === 'ride' && !model.paused) document.body.classList.add('riding'); else if (model.screen !== 'ride' || model.paused) document.body.classList.remove('riding'); }
+  show();
+}
+requestAnimationFrame(loop);
+
+async function load(): Promise<void> {
+  const g = await createGpu(m => console.error('GPU:', m)); void g.lost.then(i => { if (i.reason !== 'destroyed') stop('The picture is gone', 'The graphics card stopped answering. Reload the page to ride on.'); });
+  let track!: Track; const quality = qualityFor(saved.settings.quality, g.adapter, mobile); if (test) { quality.name = 'fixed'; quality.shadow = Number(query.get('shadow') ?? 1024); quality.scale = Number(query.get('scale') ?? 1); }
+  engine = await createEngine(g, canvas, query.get('base') ?? BASE, async f => (track = createTrack(await f.json<TrackData>('world/track.json'))), quality, (p, label) => { model.loading = { progress: p, label }; }, test);
+  const file = engine.shared.scene.instances.file, stage = createStage(engine), obstacles = collectObstacles(file, file.types, track);
+  const made = createGame({ canvas, ui, audio, input, model, store, mobile }); size(); made.enter({ engine, stage, track, obstacles }, invited); game = made; canvas.classList.add('on');
+  if (test) Object.assign(window, { duskline: { game, engine, model, ui, input, track, stage, obstacles, size } });
+}
+load().catch(e => {
+  console.error(e); if (test) Object.assign(window, { dusklineFailed: String(e?.stack ?? e) });
+  if (e instanceof Unsupported) stop('', e.message === 'adapter' ? 'This browser knows WebGPU but found no graphics card it can use. Update the browser and the graphics driver, or turn on hardware acceleration in its settings.' : '');
+  else stop('The coast did not load', 'Part of the game could not be fetched. Check the connection and reload the page.');
+});

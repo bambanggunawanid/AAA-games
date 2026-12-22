@@ -1,0 +1,92 @@
+{
+ "asphalt": {
+  "tile": 3.0,
+  "size": 2048,
+  "heightRange": 0.008,
+  "meanColor": [
+   98,
+   96,
+   92
+  ],
+  "meanRoughness": 0.669,
+  "normalVariance": 0.1331,
+  "mb": [
+   2.62,
+   2.5
+  ]
+ },
+ "bluenoise": {
+  "size": 128,
+  "channels": 2,
+  "method": "void and cluster, sigma 1.9",
+  "mb": [
+   0.039
+  ]
+ },
+ "cracks": {
+  "tile": [
+   8.0,
+   12.0
+  ],
+  "size": 2048,
+  "channels": "R crack, G sealant, B patch, A stains",
+  "coverage": [
+   0.0045,
+   0.0145,
+   0.0491,
+   0.1199
+  ],
+  "meanStain": 0.243,
+  "mb": [
+   0.44
+  ]
+ },
+ "dirt": {
+  "tile": 3.0,
+  "size": 1024,
+  "heightRange": 0.03,
+  "meanColor": [
+   146,
+   114,
+   80
+  ],
+  "meanRoughness": 0.923,
+  "normalVariance": 0.0965,
+  "mb": [
+   0.49,
+   0.47
+  ]
+ },
+ "drygrass": {
+  "tile": 3.0,
+  "size": 1024,
+  "heightRange": 0.1,
+  "meanColor": [
+   150,
+   120,
+   78
+  ],
+  "meanRoughness": 0.744,
+  "normalVariance": 0.1811,
+  "mb": [
+   0.88,
+   0.69
+  ]
+ },
+ "gravel": {
+  "tile": 2.0,
+  "size": 1024,
+  "heightRange": 0.04,
+  "meanColor": [
+   150,
+   136,
+   116
+  ],
+  "meanRoughness": 0.807,
+  "normalVariance": 0.2662,
+  "mb": [
+   0.62,
+   0.62
+  ]
+ }
+}
