@@ -481,11 +481,11 @@ def trees(w, seen, rng):
 # ================================================================ shrubs
 def shrubs(w, seen, rng):
     before = w.things.count
-    for reach0, reach1, c, dens in ((0, 55, 1.9, 0.66), (55, 150, 3.1, 0.56), (150, 480, 5.6, 0.50)):
+    for reach0, reach1, c, dens in ((0, 60, 1.8, 0.95), (60, 160, 2.9, 0.70), (160, 500, 5.0, 0.60)):
         n = int(2 * HALF / c); g = (np.arange(n) + 0.5) * c - HALF; near_ = np.zeros((n, n), bool); r = w.r; k = max(1, int(6 / c)); i, j = ((r.x + HALF) / c).astype(int), ((r.z + HALF) / c).astype(int); near_[np.clip(j, 0, n - 1), np.clip(i, 0, n - 1)] = True
         from scipy.ndimage import distance_transform_edt
         dist = distance_transform_edt(~near_) * c; jj, ii = np.nonzero((dist >= reach0) & (dist < reach1)); x = g[ii] + rng.uniform(-0.48, 0.48, len(ii)) * c; z = g[jj] + rng.uniform(-0.48, 0.48, len(jj)) * c; a = lambda q: w.at(q, x, z)
-        s, dd, e = w.beside(x, z); vis = sample(seen, x, z); d = sample(w.sea, x, z); scrub = a("scrub"); clump = sstep(-0.05, 0.42, fbm(x, z, 13, 3, seed=310) + 0.25 * fbm(x, z, 45, 2, seed=311)); lone = 0.014 + 0.05 * a("gully") * (1 - a("sand"))
+        s, dd, e = w.beside(x, z); vis = sample(seen, x, z); d = sample(w.sea, x, z); scrub = a("scrub"); clump = sstep(-0.05, 0.42, fbm(x, z, 13, 3, seed=310) + 0.25 * fbm(x, z, 45, 2, seed=311)); lone = 0.016 + 0.05 * a("gully") * (1 - a("sand")) + 0.05 * sstep(0.02, 0.4, clump) * (e < 30)
         p = (scrub ** 1.2 * (0.25 + 0.95 * clump) + lone) * dens * np.where(vis > 0.5, 1, 0.10) * (1 - 0.95 * a("sand")) * (1 - 0.9 * sstep(0.45, 0.8, a("dirt"))) * (1 - 0.8 * a("rock")) * (d > 4) * (a("slope") < 1.35)
         mile = (s > 1930) & (s < 2450) & (e < 40); p = np.where(mile, p * 0.22, p); esses = (s > 3300) & (s < 3900) & (e < 40); p = np.where(esses, np.maximum(p, 0.13 * (0.3 + clump)), p); p *= sstep(1.9, 4.5, e)
         f = rng.random(len(x)) < p; x, z, s, e, d = x[f], z[f], s[f], e[f], d[f]; a = lambda q: w.at(q, x, z); n = len(x)
@@ -531,25 +531,31 @@ def shots(w):
     return out
 
 
+def keep_sights(w):
+    """Nothing big may grow or lie in front of the title cameras."""
+    for (_, _, (_, _, e, _), _), q in zip(SHOTS, shots(w)):
+        d = np.array([q["tx"] - q["x"], q["tz"] - q["z"]]); L = float(np.hypot(*d)); t = np.arange(0, min(0.6 * L, 42), 3.0); w.taken.put(q["x"] + d[0] / L * t, q["z"] + d[1] / L * t, 4.2 if e > 5 else 1.0)
+
+
 # name, road metre it watches, where it stands (s, side, e, height above the ground), where it looks: a place by the road (s, d, height above it)
 # or a direction ("way", degrees south of west, degrees up, metres)
 SHOTS = [
-    ("The whole way down", 40, (46, -1, 15, 2.2), ("way", 24, -3.4, 900)),
-    ("Oak tunnel", 250, (330, 1, 2.6, 0.7), (240, 0, 1.0)),
+    ("The whole way down", 40, (22, -1, 13, 8.0), ("way", 30, -5.5, 900)),
+    ("Oak tunnel", 270, (206, 1, 2.6, 0.7), (290, 0, 1.2)),
     ("Golden hills", 700, (775, -1, 9, 2.2), (690, 2, 1.0)),
-    ("Through the cut", 1000, (1052, 1, 3.2, 0.9), (985, 0, 1.2)),
+    ("Through the cut", 1000, (1043, 1, 3.2, 1.0), (985, 0, 1.2)),
     ("Switchbacks from above", 1690, (1446, 1, 16, 7.0), (1690, 0, 0.0)),
-    ("Tall grass", 2110, (2160, 1, 3.4, 0.55), (2100, 0, 1.0)),
-    ("Bridge and canyon", 2600, (2476, 1, 34, 6.0), (2620, 0, -8.0)),
-    ("Cypress Point", 3110, (3186, 1, 14, 3.0), (3095, 0, 0.5)),
+    ("Tall grass", 2130, (2088, -1, 3.4, 0.6), (2150, 1, 1.2)),
+    ("Bridge and canyon", 2600, (2606, -1, 118, 15.0), (2602, 0, -17.0)),
+    ("Cypress Point", 3110, (3176, 1, 8, 4.6), (3086, 0, 0.8)),
     ("Between the boulders", 3530, (3566, -1, 3.0, 0.7), (3520, 0, 1.0)),
-    ("To the beach", 4250, (4180, -1, 7, 2.4), (4330, 0, 1.6)),
+    ("To the beach", 4250, (4176, -1, 6, 3.4), (4330, 0, 1.6)),
 ]
 
 
 def main():
     w = World(); rng = np.random.default_rng(20); log("loaded"); seen = seen_from_road(w); log(f"seen from the road: {(seen > 0).mean() * 100:.0f} % of the near world")
-    lines, B = fixed(w, rng); ends = cliffs(w, rng); outcrops(w, ends, seen, rng); trees(w, seen, rng); boulders(w, seen, rng); shrubs(w, seen, rng); stacks(w, rng)
+    lines, B = fixed(w, rng); ends = cliffs(w, rng); keep_sights(w); outcrops(w, ends, seen, rng); trees(w, seen, rng); boulders(w, seen, rng); shrubs(w, seen, rng); stacks(w, rng)
     f, at = w.things.pack()
     with open(os.path.join(OUT, "instances.json"), "w") as fo: json.dump(f, fo, separators=(",", ":"))
     W = world_json(); scenery(w, W, at, lines); write_world(W); c = np.bincount(f["type"]); log(f"{f['count']} instances, {os.path.getsize(os.path.join(OUT, 'instances.json')) / 1e6:.2f} MB: " + ", ".join(f"{k} {v}" for k, v in zip(f["types"], c)))

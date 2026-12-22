@@ -12,14 +12,14 @@ const canvas = document.querySelector<HTMLCanvasElement>('#picture')!, picture =
 const draw = () => paint(canvas, picture);
 draw(); addEventListener('resize', draw);
 
-const NAMES = ['Mira', 'Jo Alvarez', 'Sun-bleached Sam', 'Teo', 'Wilhelmina Wolfe', 'Kai', 'Ønskeberg Åse', 'Ruth', 'Bo', 'Priya N', 'Łukasz', 'Dana'];
+const NAMES = ['Mira', 'Jo Alvarez', 'Sun-bleached Sam', 'Teo', 'Wilhelmina Wolfe', 'Kai', 'Ønskeberg Åse', 'Ruth', 'Bo', 'Priya N', 'Łukasz', 'Dana', 'Maximilian Stone', 'Io', 'Fern', 'Augusto'];
 const count = Number(q.get('riders') ?? 6), solo = has('solo'), color = (i: number) => palette.shirt[(i * 3 + 1) % palette.shirt.length].color;
-const players: PlayerView[] = NAMES.slice(0, Math.min(count, 8)).map((name, i) => ({
+const players: PlayerView[] = NAMES.slice(0, count).map((name, i) => ({
   id: String(i), name, look: { ...defaultLook, shirt: color(i) }, status: i === 0 ? 'lobby' : i % 3 === 2 ? 'lobby' : 'ready', isSelf: i === 0, isHost: i === (has('guest') ? 1 : 0),
   finishMs: null, ping: i ? 18 + i * 37 % 160 : -1, lastSeen: 0,
 }));
 const rows = NAMES.slice(0, count).map((name, i) => ({
-  id: String(i), name, timeMs: count > 4 && i === count - 1 ? null : 161380 + i * 3420 + i * i * 713, place: i + 1, score: 12480 - i * 893, self: i === 1, bot: i > 3, color: color(i), note: count > 4 && i === count - 1 ? 'Still riding' : '',
+  id: String(i), name, timeMs: count > 4 && i === count - 1 ? null : 161380 + i * 3420 + i * i * 713, place: i + 1, score: Math.round(12480 * .93 ** i), self: i === 1, bot: i > 3, color: color(i), note: count > 4 && i === count - 1 ? 'Still riding' : '',
 }));
 
 /** Road ahead: the course as a curve of headings, read from where the rider is. */

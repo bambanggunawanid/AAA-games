@@ -243,7 +243,7 @@ def report(C, G, frame, verbose=False):
 
 JEANS_FIT = {
     "rider_a": dict(rise_f=0.160, rise_b=0.195, rise_side=0.200, waist_ease=0.004, hip_ease=0.062, thigh_ease=0.070, hem=0.430, knee=0.440, inseam=0.835, rise_ease=0.095),
-    "rider_b": dict(rise_f=0.178, rise_b=0.208, rise_side=0.210, waist_ease=0.004, hip_ease=0.055, thigh_ease=0.078, hem=0.420, knee=0.425, inseam=0.757, rise_ease=0.090),
+    "rider_b": dict(rise_f=0.178, rise_b=0.208, rise_side=0.210, waist_ease=0.004, hip_ease=0.055, thigh_ease=0.078, hem=0.420, knee=0.425, inseam=0.757, rise_ease=0.090, order=0.33),
 }
 
 
@@ -323,7 +323,7 @@ def _drape_jeans(who, h, snapshot=None, start=None):
     def bend_scale(B):
         s = np.ones(len(B)); s *= np.where(seam_v[B[:, 0]] & seam_v[B[:, 1]], 7.0, 1.0); s *= np.where(hem[B].any(1), 4.0, 1.0); return s * np.where(top[B].any(1), 6.0, 1.0)
     C = Cloth(G, x, density=0.42, bend=9.0e-5, stretch=3000, shear=450, bend_scale=bend_scale, mass_scale=np.where(hem[G.T].any(1), 2.6, 1.0))
-    log("jeans", G.ns, "vertices", len(C.E), "springs"); C.keep_order(G.names, -info["ins"] - 0.02, -info["ins"] + 0.20, [(0.024, 0.001), (0.050, 0.014)])
+    log("jeans", G.ns, "vertices", len(C.E), "springs"); C.keep_order(G.names, -info["ins"] - 0.02, -info["ins"] + fit.get("order", 0.20), [(0.024, 0.001), (0.050, 0.014)])
     sm = lambda a: a * a * (3 - 2 * a); wind = head_wind(2.2, (-0.35, 1, 0)); frame = 0
     below = smoothstep(0.0, -0.06, uv[:, 1]); s_ini = (t.crotch - 0.150) / info["ins"]
     #         frames  pose from,to  clearance from,to   damping  self-collision  substeps  leg length from,to  shoe friction
@@ -349,8 +349,8 @@ def _drape_jeans(who, h, snapshot=None, start=None):
 # ------------------------------------------------------------------------------------------------ T-shirt
 SHIRT_FIT = {
     # half chest, length from the high shoulder point, half shoulder width, shoulder drop, armhole depth, half sleeve at the biceps, half sleeve opening, sleeve length
-    "rider_a": dict(chest=0.292, length=0.690, shoulder=0.258, drop=0.050, armhole=0.262, biceps=0.222, opening=0.196, sleeve=0.215, cap=0.080, neck=0.094, front=0.098, back=0.030, rib=0.021, rib_len=0.90),
-    "rider_b": dict(chest=0.274, length=0.628, shoulder=0.232, drop=0.047, armhole=0.243, biceps=0.203, opening=0.182, sleeve=0.198, cap=0.074, neck=0.089, front=0.092, back=0.028, rib=0.020, rib_len=0.90),
+    "rider_a": dict(chest=0.292, length=0.655, shoulder=0.258, drop=0.050, armhole=0.262, biceps=0.222, opening=0.196, sleeve=0.215, cap=0.080, neck=0.094, front=0.098, back=0.030, rib=0.021, rib_len=0.90),
+    "rider_b": dict(chest=0.274, length=0.606, shoulder=0.232, drop=0.047, armhole=0.243, biceps=0.203, opening=0.182, sleeve=0.198, cap=0.074, neck=0.089, front=0.092, back=0.028, rib=0.020, rib_len=0.90),
 }
 
 

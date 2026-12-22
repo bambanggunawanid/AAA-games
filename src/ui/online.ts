@@ -1,12 +1,12 @@
 /** Friends, lobby and results. */
 import type { PlayerView, RaceSettings } from '../net/types.ts';
-import { choice, field, item, row, view, type Ctx, type View } from './controls.ts';
+import { choice, field, item, row, view, type View } from './controls.ts';
 import { keyed, watch } from './diff.ts';
 import { flag, h, shown, text } from './dom.ts';
 import { codeChars, gap, hex, pingText, placeWords, points, raceTime, roomCode, speedIn, unitName } from './format.ts';
-import type { ResultRow } from './types.ts';
+import type { ResultRow, UiActions } from './types.ts';
 
-export function friends({ act }: Ctx): View {
+export function friends(act: UiActions): View {
   const lead = h('p', { class: 'say' }, 'Create a room and send the link. Whoever opens it meets you at the start.');
   const note = h('p', { class: 'say', role: 'status' }), say = text(note);
   const create = item('Create a room', () => { mine = ''; act.createRoom(); });
@@ -35,7 +35,7 @@ export function friends({ act }: Ctx): View {
 /** What `emote(id)` stands for, in the order of the number keys. */
 const GREETINGS = [[0, 'Wave'], [1, 'Cheer'], [2, 'Point'], [3, 'Laugh']] as const;
 
-export function lobby({ act }: Ctx): View {
+export function lobby(act: UiActions): View {
   const code = h('span', { class: 'code' }), setCode = text(code), link = h('span', { class: 'link' }), setLink = text(link);
   let url = '', later = 0, on = false, host = false, leaving = false;
   const copy = item('Copy link', async () => {
@@ -61,7 +61,7 @@ export function lobby({ act }: Ctx): View {
   const el = view('lobby',
     h('header', null, h('h1', null, h('small', null, 'Room'), code), copy.el),
     h('div', { class: 'menu' }, bots.el, traffic.el, plan, start.el, ready.el, leave.el), h('div', { class: 'who' }, list, status, greet));
-  const people = keyed<PlayerView, ReturnType<typeof riderLine>>(p => p.id, p => { const r = riderLine(p); list.append(r.el); return r; }, r => r.el.remove());
+  const people = keyed<PlayerView, ReturnType<typeof riderLine>>(p => p.id, () => { const r = riderLine(); list.append(r.el); return r; }, r => r.el.remove());
   const each = (r: ReturnType<typeof riderLine>, p: PlayerView) => r.update(p);
   const pressed = watch((v: boolean) => { ready.btn.setAttribute('aria-pressed', String(v)); ready.mark(v); });
   const planText = watch((k: number) => { setPlan(`${k >> 2 || 'No'} ${k >> 2 === 1 ? 'rival' : 'rivals'}, ${['no', 'some', 'busy'][k & 3]} traffic. The host decides.`); });
@@ -86,7 +86,7 @@ export function lobby({ act }: Ctx): View {
   };
 }
 
-function riderLine(p: PlayerView) {
+function riderLine() {
   const name = h('span', { class: 'name' }), tag = h('small'), state = h('span', { class: 'state' }), ping = h('span', { class: 'ping' }), dot = h('i', { class: 'dot' });
   const el = h('li', null, dot, h('span', { class: 'is' }, name, tag), state, ping);
   const setName = text(name), setTag = text(tag), setState = text(state), setPing = text(ping), good = flag(el, 'ready'), me = flag(el, 'self');
@@ -112,7 +112,7 @@ async function copyText(t: string): Promise<boolean> {
   return ok;
 }
 
-export function results({ act }: Ctx): View {
+export function results(act: UiActions): View {
   const heading = h('h1'), say = text(heading), time = h('p', { class: 'time' }), clock = h('span'), setTime = text(clock), best = h('small', null, 'New best'), isBest = shown(best);
   time.append(clock, best);
   const facts = h('p', { class: 'facts' }), setFacts = text(facts), body = h('tbody');
@@ -123,7 +123,9 @@ export function results({ act }: Ctx): View {
   const lines = keyed<ResultRow, ReturnType<typeof orderLine>>(r => r.id, () => orderLine(), l => l.el.remove());
   const each = (l: ReturnType<typeof orderLine>, r: ResultRow, i: number) => { if (body.children[i] !== l.el) body.insertBefore(l.el, body.children[i] ?? null); l.update(r, first); };
   return {
-    el, back: () => act.quit(), first: () => again.el,
+    el, back: () => act.quit(),
+    // where the list is longer than its place, your own line is in sight
+    first() { body.querySelector('.self')?.scrollIntoView({ block: 'nearest' }); return again.el; },
     update(m) {
       const r = m.results;
       if (!r) return;

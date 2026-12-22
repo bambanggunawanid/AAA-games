@@ -16,7 +16,7 @@ const isRange = (el: unknown): el is HTMLInputElement => el instanceof HTMLInput
 
 export interface Focus {
   /** Makes `el` the only thing that listens. null while riding: then no key is touched.
-   *  `calm` ms pass before a confirm counts, so a button pressed in the heat of the ride does not act here. */
+   *  `calm` ms pass before confirm or back count, so a button pressed in the heat of the ride does not act here. */
   enter(el: HTMLElement | null, back?: () => void, first?: Element | null, calm?: number): void;
   /** The row that was used last in the current view. */
   row(): HTMLElement | null;
@@ -76,7 +76,7 @@ export function createFocus(layer: HTMLElement, act: Pick<UiActions, 'move' | 'c
     if (!dir) return;
     e.preventDefault(); e.stopImmediatePropagation();
     if (!e.repeat) down.add(e.code); else if (!down.has(e.code) || dir === 'ok' || dir === 'back') return;
-    if (dir === 'ok' && performance.now() < open) return;
+    if ((dir === 'ok' || dir === 'back') && performance.now() < open) return;
     used('keys');
     press(dir);
   }, first);
@@ -136,7 +136,7 @@ export function createFocus(layer: HTMLElement, act: Pick<UiActions, 'move' | 'c
       if (!dir) { held = null; ready = true; return; }
       if (!ready) return;
       const once = dir === 'ok' || dir === 'back';
-      if (dir === held && (once || now < again) || dir === 'ok' && now < open) return;
+      if (dir === held && (once || now < again) || once && now < open) return;
       again = now + (dir === held ? 110 : 380); held = dir;
       used('pad');
       press(dir);

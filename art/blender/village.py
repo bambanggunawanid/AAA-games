@@ -7,7 +7,10 @@
 Frame: glTF, origin on the ground at the centre, front +Z.  The pier is the exception that needs reading: x = 0 is its
 axis, it runs along Z with the sea end at +Z, and y = 0 is MEAN SEA LEVEL (deck 3.3 m above it, piles go to -9 m).
 Materials: village_wood (trim sheet, 341 px/m, repeats along u every 6 m), village_kit (atlas), village_glow (emissive
-bulbs and lamp glass).  COLOR_0 is not used.
+bulbs and lamp glass).  COLOR_0.B is baked sky visibility (data, not a colour), R and G are 0.
+Shack and pier are made for sloping ground: posts and steps run on to 1.9 m below the shack's origin, and the steps at the
+shore end of the pier go down to 1.1 m above the sea.
+    tools/heavy.sh /opt/blenv/bin/python art/blender/village.py world w_shack [...]   # where art/world has put them
 """
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -503,24 +506,28 @@ def shack():
             plank(mb, R, (a_, y, z), (b_, y + R.normal(0, 0.002), z), w - 0.007, 0.032, "bare", up)
     for x in np.linspace(-DX + 0.05, DX - 0.05, 6 if LOD == 0 else 2):
         plank(mb, R, (x, F - 0.115, D0), (x, F - 0.115, D1 - 0.03), 0.05, 0.16, "bare", up)
-        for z in (D0 + 0.15, D1 - 0.12):
-            plank(mb, R, (x, -0.35, z), (x, F - 0.19, z), 0.12, 0.12, "pile", z_)
+        for z, b in ((D0 + 0.15, -1.25), (D1 - 0.12, -1.95)):
+            plank(mb, R, (x, b, z), (x, F - 0.19, z), 0.12, 0.12, "pile", z_)
+    px = np.linspace(-DX + 0.05, DX - 0.05, 6)                                                       # braces under the deck; in the ground where the land is level
+    for a_, b_ in ((px[0], px[1]), (px[2], px[3])):
+        plank(mb, R, (a_, -1.30, D1 - 0.045), (b_, F - 0.26, D1 - 0.045), 0.12, 0.034, "bare", z_); plank(mb, R, (a_, F - 0.26, D1 - 0.195), (b_, -1.30, D1 - 0.195), 0.12, 0.034, "bare", z_)
+    for sx in (-1, 1):
+        plank(mb, R, (sx * (DX - 0.125), -1.25, D1 - 0.12), (sx * (DX - 0.125), F - 0.26, D0 + 0.15), 0.12, 0.034, "bare", x_ * sx)
     plank(mb, R, (-DX, F - 0.11, D1 - 0.014), (DX, F - 0.11, D1 - 0.014), 0.15, 0.028, "bare5", z_)
     for sx in (-1, 1):
         plank(mb, R, (sx * (DX - 0.014), F - 0.11, D0), (sx * (DX - 0.014), F - 0.11, D1), 0.15, 0.028, "bare2", x_ * sx)
         plank(mb, R, (sx * (X - 0.05), F - 0.24, ZB), (sx * (X - 0.05), F - 0.24, ZF), 0.20, 0.18, "pile", x_ * sx)
-        for z in (ZB + 0.12, (ZB + ZF) / 2, ZF - 0.12):
-            box(mb, (sx * (X - 0.08), 0.0, z), (0.34, 0.36, 0.34), "concrete", bevel=0.012)
+        for z, b in ((ZB + 0.12, -0.5), ((ZB + ZF) / 2, -0.8), (ZF - 0.12, -1.25)):
+            box(mb, (sx * (X - 0.08), (0.18 + b) / 2, z), (0.34, 0.18 - b, 0.34), "concrete", bevel=0.012)
+    box(mb, (0.0, -0.53, ZF - 0.12), (0.34, 1.44, 0.34), "concrete", bevel=0.012); plank(mb, R, (-X + 0.05, F - 0.24, ZF - 0.09), (X - 0.05, F - 0.24, ZF - 0.09), 0.18, 0.20, "pile", up)
+    for i in range(5 if LOD == 0 else 1):                                                             # the floor from below
+        w = (ZF - ZB - 0.10) / (5 if LOD == 0 else 1); z = ZB + 0.05 + w * (i + 0.5); plank(mb, R, (-X + 0.04, F - 0.125, z), (X - 0.04, F - 0.125, z), w, 0.02, "bare3", -up, 0, False)
     plank(mb, R, (-X + 0.05, F - 0.24, ZB + 0.09), (X - 0.05, F - 0.24, ZB + 0.09), 0.18, 0.20, "pile", up)
-    for i, (y, z) in enumerate(((0.295, D1 + 0.15), (0.145, D1 + 0.44))):
-        for q in (-0.075, 0.075):
-            plank(mb, R, (1.20, y, z + q), (2.62, y + R.normal(0, 0.003), z + q), 0.142, 0.036, "bare", up)
-        for x in (1.30, 2.52):
-            plank(mb, R, (x, -0.2, z), (x, y - 0.02, z), 0.24, 0.05, "bare", x_)
+    steps(mb, R, 1.20, 2.62, F, D1, 1, 12, mid=True)
     # festoon poles and lights
-    pt = [V3(sx * 3.18, 3.32 + 0.08 * (sx > 0), D1 - 0.10) for sx in (-1, 1)]; ev = [V3(sx * (X + og - 0.05), roof(ZF + ov) + 0.02, ZF + ov) for sx in (-1, 1)]
+    pt = [V3(sx * 3.20, 3.32 + 0.08 * (sx > 0), D1 + 0.055) for sx in (-1, 1)]; ev = [V3(sx * (X + og - 0.05), roof(ZF + ov) + 0.02, ZF + ov) for sx in (-1, 1)]
     for q in pt:
-        pole(mb, R, (q[0], -0.4, q[2]), q + (0.02, 0.06, 0), 0.05, 0.038, 8 if LOD == 0 else 5)
+        pole(mb, R, (q[0], -1.95, q[2]), q + (0.02, 0.06, 0), 0.05, 0.038, 8 if LOD == 0 else 5)
     festoon(mb, R, ev[0], pt[0], 0.16); festoon(mb, R, pt[0], pt[1], 0.55); festoon(mb, R, pt[1], ev[1], 0.16); festoon(mb, R, pt[0], ev[1] + (-0.9, 0.02, 0), 0.50)
     # boards against the wall and on a rack on the right gable
     for x, L_, k, B, tz, lean, tilt in ((-2.52, 2.72, 0, 0.56, 0.62, 0.0, 0.05), (-2.20, 2.05, 3, 0.48, 0.80, 0.0, -0.07), (2.66, 2.45, 4, 0.55, 0.52, 0.0, -0.03)):
@@ -537,10 +544,16 @@ def shack():
         a = 0.35; M = np.array([[math.cos(a), 0, math.sin(a)], [0, 1, 0], [-math.sin(a), 0, math.cos(a)]]); box(mb, (-1.45, F + 0.19, 2.95), (0.56, 0.36, 0.36), ["cooler"] * 2 + ["white"] * 2 + ["cooler"] * 2, bevel=0.02, rot=M); box(mb, (-1.45, F + 0.385, 2.95), (0.585, 0.045, 0.385), "white", bevel=0.012, rot=M)
         a = -0.28; M = np.array([[math.cos(a), 0, math.sin(a)], [0, 1, 0], [-math.sin(a), 0, math.cos(a)]]); box(mb, (0.62, F + 0.16, 2.35), (0.46, 0.31, 0.36), "crate", bevel=0.005, rot=M)
     M = np.array([[1, 0, 0], [0, math.cos(-0.24), -math.sin(-0.24)], [0, math.sin(-0.24), math.cos(-0.24)]]); box(mb, (0.98, F + 0.45, ZF + 0.22), (0.60, 0.86, 0.022), ["bare" if False else "crate", "crate", "crate", "crate", "chalk", "crate"], bevel=0.003, rot=M)
-    # short rail at the left end with a towel on it
-    for z in (D0 + 0.55, D1 - 0.45):
-        plank(mb, R, (-DX + 0.06, F - 0.2, z), (-DX + 0.06, F + 0.92, z), 0.085, 0.085, "bare", x_)
-    plank(mb, R, (-DX + 0.06, F + 0.935, D0 + 0.30), (-DX + 0.06, F + 0.935, D1 - 0.20), 0.14, 0.034, "bare1", up); plank(mb, R, (-DX + 0.06, F + 0.50, D0 + 0.40), (-DX + 0.06, F + 0.50, D1 - 0.30), 0.10, 0.026, "bare3", x_)
+    # railing round the deck, a towel on its left end
+    e, zr = DX - 0.06, D1 - 0.06
+    for sx in (-1, 1):
+        for z in (D0 + 0.50, D0 + 1.36):
+            plank(mb, R, (sx * e, F - 0.2, z), (sx * e, F + 0.92, z), 0.085, 0.085, "bare", x_)
+        plank(mb, R, (sx * e, F + 0.935, D0 + 0.22), (sx * e, F + 0.935, zr + 0.07), 0.14, 0.034, "bare1", up); plank(mb, R, (sx * (e - 0.055), F + 0.50, D0 + 0.40), (sx * (e - 0.055), F + 0.50, zr), 0.10, 0.026, "bare3", x_)
+    for a_, b_, k in ((-e, 1.13, 4), (2.69, e, 2)):
+        for x in np.linspace(a_, b_, k):
+            plank(mb, R, (x, F - 0.2, zr), (x, F + 0.92, zr), 0.085, 0.085, "bare", z_)
+        plank(mb, R, (a_ - 0.07 * (a_ < 0), F + 0.935, zr), (b_ + 0.07 * (a_ > 0), F + 0.935, zr), 0.14, 0.034, "bare1", up); plank(mb, R, (a_, F + 0.50, zr - 0.055), (b_, F + 0.50, zr - 0.055), 0.10, 0.026, "bare3", z_)
     u0, v0, u1, v1 = kreg("towel", 2); n = 9 if LOD == 0 else 4; s = np.linspace(0, 1, n); zz = 2.28 + 0.66 * s; pr = [(-0.092, -0.52), (-0.088, -0.25), (-0.080, -0.01), (-0.066, 0.024), (0.0, 0.030), (0.066, 0.024), (0.082, -0.01), (0.090, -0.22), (0.096, -0.40)]
     P = np.array([[(-DX + 0.06 + px + (0.014 * math.sin(q * 11 + 2) + 0.010 * math.sin(q * 23)) * (abs(py) * 2.2) * (1 if px > 0 else -1), F + 0.935 + py - 0.015 * math.sin(q * 5) * (abs(py) > 0.3), z) for q, z in zip(s, zz)] for px, py in pr]); U = np.array([[(u0 + (u1 - u0) * i / (len(pr) - 1), v0 + (v1 - v0) * q) for q in s] for i in range(len(pr))]); sheet(mb, P[::-1], U[::-1], KIT, True, 0.006)
     return mb
@@ -554,6 +567,21 @@ def deck_sheet(mb, R, x0, x1, z0, z1, y):
     n = max(1, int(round((z1 - z0) / 1.25))); va, vb = 1 - 1.0 / H, 1 - (8 * 54 - 3.0) / H
     for i in range(n):
         a, b = z0 + (z1 - z0) * i / n, z0 + (z1 - z0) * (i + 1) / n; u = R.random(); L_ = (x1 - x0) / 6.0; mb.next(); mb.add(np.array([(x0, y, b), (x1, y, b), (x1, y, a), (x0, y, a)]), [[0, 1, 2, 3]], [[(u, vb), (u + L_, vb), (u + L_, va), (u, va)]], WOOD)
+
+
+def steps(mb, R, x0, x1, y, z, sg, n, rise=0.165, run=0.285, h=0.92, mid=False, rails=(-1, 1)):
+    """Flight from the floor edge (y, z) down towards sg * z.  It runs on below y = 0, so it fits level ground and a slope alike."""
+    up, x_ = V3(0, 1, 0), V3(1, 0, 0); at = lambda i, dy=0.0: (y - rise * i + dy, z + sg * run * i)
+    for i in range(1, n):
+        ya, za = at(i - 0.5, -rise * 0.5)
+        for q, w in ((-0.075, 0.142), (0.075, 0.142)) if LOD == 0 else ((0.0, 0.29),):
+            plank(mb, R, (x0 - 0.02, ya - 0.018, za + q), (x1 + 0.02, ya - 0.018 + R.normal(0, 0.002), za + q), w, 0.036, "bare", up)
+    for x in [x0 + 0.05, x1 - 0.05] + ([(x0 + x1) / 2] if mid else []):
+        (ya, za), (yb, zb) = at(0.05, -0.20), at(n, -0.20); plank(mb, R, (x, ya, za), (x, yb, zb), 0.045, 0.23, "bare", up, 0.005)
+    for sx in rails:
+        x = x0 - 0.045 if sx < 0 else x1 + 0.045; (ya, za), (yb, zb) = at(0.25, h), at(n, h); plank(mb, R, (x, ya, za), (x, yb, zb), 0.10, 0.036, "bare", up, 0.005); plank(mb, R, (x - 0.03 * sx, ya - h * 0.46, za), (x - 0.03 * sx, yb - h * 0.46, zb), 0.030, 0.09, "bare", up, 0.004)
+        for f in np.linspace(0.6, n - 0.6, max(3, int(n / 3.4) + 1)):
+            yy, zz = at(f); plank(mb, R, (x, yy - 0.42, zz), (x, yy + h - 0.02, zz), 0.075, 0.075, "bare", x_, 0.005)
 
 
 def rail(mb, R, pts, h=1.02, step=1.3, post=0.075, mids=(0.36, 0.68), foot=0.0, cap=0.12):
@@ -762,6 +790,11 @@ def pier():
     # shore end: a sheet wall holding the bank, ladder to the water at the head
     for i in range(9 if LOD == 0 else 3):
         w = 2 * (HW + 0.35) / (9 if LOD == 0 else 3); x = -HW - 0.35 + w * (i + 0.5); plank(mb, R, (x, -0.5, Z0 + 0.30), (x, Y - 0.35 + 0.08 * R.random(), Z0 + 0.30), w - 0.01, 0.08, "pile", z_, 0.006)
+    steps(mb, R, -1.30, 1.30, Y, Z0 + 0.02, -1, 13, 0.172, 0.30, 0.98, True)
+    for sx in (-1, 1):
+        x = sx * (HW - e); plank(mb, R, (x, Y - 0.16, Z0 + 0.10), (x, Y + h - 0.018, Z0 + 0.10), 0.10, 0.10, "bare", x_, 0.005); plank(mb, R, (x, Y + h, Z0 + 0.02), (x, Y + h, Z0 + 0.45), 0.15, 0.036, "bare", up)
+        for m in (0.40, 0.74):
+            plank(mb, R, (x - sx * 0.063, Y + m, Z0 + 0.05), (x - sx * 0.063, Y + m, Z0 + 0.45), 0.09, 0.026, "bare", x_)
     if LOD == 0:
         for z in (Z1 - 4.2, Z1 - 3.75):
             plank(mb, R, (HX + 0.09, -1.2, z), (HX + 0.09, Y + 0.10, z), 0.08, 0.06, "pile", x_, 0.006)
@@ -830,6 +863,63 @@ def stage_build(names, fast=False):
         export_glb("village.glb", objs); save_blend("village.blend")
 
 
+WORLD = {  # piece, camera (height above the ground there), target, lens: seen where art/world places them
+    "w_shack": ("beach_shack", (3.2, 1.3, 15.5), (0.1, 1.05, 1.5), 34), "w_shack_l": ("beach_shack", (-8.5, 1.3, 11.0), (0.0, 0.9, 2.0), 34), "w_shack_r": ("beach_shack", (9.5, 1.3, 9.5), (0.6, 0.8, 2.0), 34), "w_stair": ("beach_shack", (4.6, 1.25, 9.6), (1.4, 0.1, 3.4), 34),
+    "w_tower": ("lifeguard_tower", (-7.0, 1.3, -11.5), (0.0, 2.3, 0), 32), "w_tower_s": ("lifeguard_tower", (5.5, 1.3, 11.0), (0.0, 2.6, 0), 34), "w_pier": ("pier", (-17.0, 1.5, -44.0), (0.0, 2.6, -20), 32), "w_pier_on": ("pier", (3.4, 1.45, -41.0), (-0.2, 3.0, -20), 30), "w_pier_far": ("pier", (-62, 1.6, -38), (0, 2.4, 4), 40),
+    "w_rack": ("surf_rack", (3.0, 1.3, 6.5), (0, 1.0, 0), 34), "w_table": ("picnic_table", (3.0, 1.2, 4.0), (0, 0.4, 0), 34), "w_start": ("arch_start", (1.2, 1.3, 25.0), (0.0, 3.2, 0), 34), "w_start_leg": ("arch_start", (-2.6, 1.15, 5.2), (-5.9, 0.75, 0), 34), "w_finish": ("arch_finish", (-1.0, 1.3, 26.0), (0.0, 3.0, 0), 34), "w_mat": ("arch_finish", (-1.6, 1.2, 5.6), (2.6, 0.1, 0), 30), "w_lot": ("beach_shack", (24.0, 1.4, 34.0), (0.0, 1.6, 2.0), 40), "w_beach": ("lifeguard_tower", (-12, 6.0, -60), (3, 1.0, 20), 32)}
+
+
+def world_things():
+    """Height sampler of the near world and everything it stands on it: {type: [(position, glTF quaternion)]}."""
+    import json
+    from scipy import ndimage as ndi
+    d = os.path.join(ROOT, "public/assets/world"); w = json.load(open(f"{d}/world.json"))["near"]; H = np.asarray(Image.open(f"{d}/height.png")).astype(float) / 65535 * (w["max"] - w["min"]) + w["min"]; I = json.load(open(f"{d}/instances.json")); P = np.array(I["pos"], float).reshape(-1, 3) / 100; Q = np.array(I["quat"], float).reshape(-1, 4); Q /= np.linalg.norm(Q, axis=1, keepdims=True); ty = np.array(I["type"]); out = {}
+    for i, n in enumerate(I["types"]):
+        k = np.flatnonzero(ty == i); out[n] = list(zip(P[k], Q[k]))
+    t = json.load(open(f"{d}/track.json")); r = {k: np.array(v, float) for k, v in t["cols"].items()}; xyz = np.stack([r["x"], r["y"], r["z"]], 1); fw = np.gradient(xyz, axis=0); fw /= np.linalg.norm(fw, axis=1, keepdims=True); out["road"] = (xyz, fw, r["hwl"], r["hwr"], r["bank"])
+    for n, s in (("arch_start", t["start"]), ("arch_finish", t["finish"])):                       # as they should stand: on the road surface, square to it
+        z = -fw[s]; x = unit(np.cross((0, 1, 0), z)); y = np.cross(z, x); w_ = 0.5 * math.sqrt(1 + x[0] + y[1] + z[2]) if x[0] + y[1] + z[2] > -0.9 else 0.0
+        if w_ < 0.05:
+            yy = 0.5 * math.sqrt(1 - x[0] + y[1] - z[2]); q = np.array([(x[1] + y[0]) / (4 * yy), yy, (z[1] + y[2]) / (4 * yy), (z[0] - x[2]) / (4 * yy)])
+        else:
+            q = np.array([(y[2] - z[1]) / (4 * w_), (z[0] - x[2]) / (4 * w_), (x[1] - y[0]) / (4 * w_), w_])
+        out[n] = [(xyz[s], q / np.linalg.norm(q))]
+    return (lambda x, z: ndi.map_coordinates(H, [(np.asarray(z, float).ravel() + 2048) / 2 - 0.5, (np.asarray(x, float).ravel() + 2048) / 2 - 0.5], order=1, mode="nearest").reshape(np.shape(x))), out
+
+
+def turnq(q, v):
+    q, v = np.asarray(q, float), np.asarray(v, float); t = 2 * np.cross(q[:3], v); return v + q[3] * t + np.cross(q[:3], t)
+
+
+def stage_world(views, engine="CYCLES", res=tuple(map(int, os.environ.get("RES", "720x405").split("x"))), files=("village.glb", "arch.glb"), reach=140):
+    from mathutils import Matrix, Quaternion
+    ground, things = world_things(); lod = os.environ.get("LODN", "0")
+    for v in views:
+        name, c, l, f = WORLD[v]; reset(); O, q0 = things[name][0]; fw = turnq(q0, (0, 0, 1)); th = math.atan2(fw[0], fw[2]); fw = np.array([math.sin(th), 0, math.cos(th)]); q0 = np.array([0, math.sin(th / 2), 0, math.cos(th / 2)]); az = math.degrees(math.atan2(-0.932, 0.303) - math.atan2(fw[0], fw[2])); parts = [(o.name.split(".")[0], o) for m in files for o in load_glb(os.path.join(MODELS, m), lambda n: n.endswith(f"_LOD{lod}") or n in ("bench_LOD0", "picnic_table_LOD0")) if not o.hide_render]; ignore_vertex_colour(); inv = np.array([-q0[0], -q0[1], -q0[2], q0[3]])
+        for n, o in parts:                                              # the frame of the picture is the frame of the piece
+            put = [(turnq(inv, p - O), q) for p, q in things.get(n.rsplit("_LOD", 1)[0], []) if np.linalg.norm(p - O) < reach]
+            for i, (p, q) in enumerate(put):
+                k = o if i == 0 else o.copy(); r = Quaternion((q0[3], -q0[0], q0[2], -q0[1])) @ Quaternion((q[3], q[0], -q[2], q[1])); k.matrix_world = Matrix.Translation((p[0], -p[2], p[1])) @ r.to_matrix().to_4x4()
+                if i:
+                    bpy.context.collection.objects.link(k)
+            if not put:
+                bpy.data.objects.remove(o)
+        light(sun_az=az, ground=False); s = np.concatenate([np.linspace(-900, -80, 40), np.linspace(-78, 78, 157), np.linspace(80, 900, 40)]); X, Z = np.meshgrid(s, s); W_ = np.stack([X * fw[2] + Z * fw[0], X * 0, -X * fw[0] + Z * fw[2]], -1); Y = ground(W_[..., 0] + O[0], W_[..., 2] + O[2]) - O[1]; n = len(s); idx = np.arange(n * n).reshape(n, n)
+        F = np.stack([idx[:-1, :-1], idx[1:, :-1], idx[1:, 1:], idx[:-1, 1:]], -1).reshape(-1, 4); g = mesh_from_arrays("land", np.stack([X.ravel(), -Z.ravel(), Y.ravel()], 1), F); set_material(g, material("dk_sand", color=(0.36, 0.27, 0.17), rough=0.95)); w_ = mesh_from_arrays("sea", [(-4000, 4000, -O[1]), (4000, 4000, -O[1]), (4000, -4000, -O[1]), (-4000, -4000, -O[1])], [[0, 1, 2, 3]], smooth=False); set_material(w_, material("dk_sea", color=(0.02, 0.055, 0.07), rough=0.12))
+        xyz, dr, hl, hr, bank = things["road"]; on = np.flatnonzero(np.linalg.norm(xyz - O, axis=1) < 260); ribbons = []                                    # the road as the engine meshes it: asphalt, shoulder, blend
+        if len(on) > 3:
+            on = np.arange(on[0], on[-1] + 1); rt = np.stack([-dr[on, 2], dr[on, 0] * 0, dr[on, 0]], 1); rt /= np.linalg.norm(rt, axis=1, keepdims=True); pt = lambda d_, over: xyz[on] + rt * d_[:, None] - np.stack([on * 0, d_ * np.tan(bank[on]) + 0.05 * over, on * 0], 1)
+            for name_, sd, a_, b_, col in (("asphalt", 0, 0, 0, (0.10, 0.098, 0.094)), ("shoulder", -1, 0, 2.2, (0.30, 0.24, 0.17)), ("shoulder", 1, 0, 2.2, (0.30, 0.24, 0.17)), ("blend", -1, 2.2, 6.0, (0.33, 0.26, 0.16)), ("blend", 1, 2.2, 6.0, (0.33, 0.26, 0.16))):
+                A_, B_ = (pt(-hl[on], 0), pt(hr[on], 0)) if sd == 0 else ((pt(-hl[on] - a_, a_), pt(-hl[on] - b_, b_)) if sd < 0 else (pt(hr[on] + a_, a_), pt(hr[on] + b_, b_)))
+                if a_ > 1:
+                    B_[:, 1] = ground(B_[:, 0], B_[:, 2]) + 0.02
+                m_ = len(on); V_ = np.concatenate([turnq(inv, A_ - O), turnq(inv, B_ - O)]); k = mesh_from_arrays(name_, np.stack([V_[:, 0], -V_[:, 2], V_[:, 1]], 1), [[i, i + 1, m_ + i + 1, m_ + i] for i in range(m_ - 1)], smooth=False); set_material(k, bpy.data.materials.get("dk_" + name_) or material("dk_" + name_, color=col, rough=0.75)); ribbons.append(k)
+        for k in [g, w_] + ribbons:
+            if k.data.polygons[0].normal.z < 0:
+                k.data.flip_normals()
+        c = list(c); gx, gz = c[0] * fw[2] + c[2] * fw[0], -c[0] * fw[0] + c[2] * fw[2]; c[1] += float(ground(np.array([gx + O[0]]), np.array([gz + O[2]]))[0]) - O[1]; shot(f"{WORK}/village_{v}{'_lod' + lod if lod != '0' else ''}{os.environ.get('TAG', '')}.png", c, l, f, res, engine=engine)
+
+
 VIEWS = {  # piece, camera, target, lens
     "shack": ("beach_shack", (1.6, 1.40, 11.5), (0.1, 1.95, 1.0), 32), "shack_in": ("beach_shack", (0.3, 1.45, 5.6), (-0.9, 1.75, 1.3), 30), "shack_r": ("beach_shack", (8.2, 1.4, 6.0), (1.2, 1.75, 0.4), 34),
     "shack_l": ("beach_shack", (-6.4, 1.4, 6.4), (-1.6, 1.7, 1.0), 34), "shack_b": ("beach_shack", (-7.0, 1.6, -9.0), (0, 1.9, -0.5), 34), "shack_deck": ("beach_shack", (-0.6, 1.25, 6.2), (0.9, 0.75, 2.6), 34),
@@ -855,5 +945,7 @@ if __name__ == "__main__":
         stage_tex()
     if cmd in ("build", "all", "fast"):
         stage_build(sys.argv[2:], cmd == "fast")
+    if cmd == "world":
+        stage_world(sys.argv[2:] or list(WORLD))
     if cmd in ("shot", "shape"):
         stage_shot(sys.argv[2:] or list(VIEWS), "CYCLES" if cmd == "shot" else "BLENDER_WORKBENCH")

@@ -234,7 +234,7 @@ def stage_maps_pants(who, size=2048):
 
 def stage_maps_skin(who, size=2048):
     import dk, rider_gear as Gr, rider_skin as Sk
-    dk.reset(); w = Wardrobe(who); K, part = w.skin(); Sk.paint_skin(Gr.Canvas(K, part, _plain("t", part, w.names), size), f"{who}_skin", w.P, w.H, part, beard=PEOPLE[who].get("beard", 1.0))
+    dk.reset(); w = Wardrobe(who); K, part = w.skin(); Sk.paint_skin(Gr.Canvas(K, part, _plain("t", part, w.names), size), f"{who}_skin", w.P, w.H, part, beard=PEOPLE[who].get("beard", 1.0), fem=float(PEOPLE[who]["macro"]["gender"] == "female"))
 
 
 def stage_maps_gear(who):

@@ -1,11 +1,11 @@
 /** Loading, title, rider, settings and the pause: everything that needs no other people. */
-import { choice, field, help, item, MORE_KEYS, ONLINE_KEYS, percent, pictures, RIDE_KEYS, row, slider, swatches, TOUCH_HELP, view, type Ctx, type View } from './controls.ts';
+import { choice, field, help, item, MORE_KEYS, ONLINE_KEYS, percent, pictures, RIDE_KEYS, row, slider, swatches, TOUCH_HELP, view, type View } from './controls.ts';
 import { watch } from './diff.ts';
 import { h, shown, svg, text } from './dom.ts';
 import { cleanName, raceTime } from './format.ts';
 import { decks, emblem, wordmark } from './mark.ts';
 import { palette, type ColorPart } from './palette.ts';
-import type { Settings, UiModel } from './types.ts';
+import type { Settings, UiActions, UiModel } from './types.ts';
 
 export function loading(): View {
   const label = h('p', { class: 'label' }), say = text(label);
@@ -39,7 +39,7 @@ export function unsupported(): View {
   };
 }
 
-export function title({ act, input }: Ctx): View {
+export function title(act: UiActions): View {
   const ride = item('Ride', () => act.ride(), { kind: 'lead' }), friends = item('Ride with friends', () => act.open('friends'));
   const rider = item('Rider', () => act.open('rider')), settings = item('Settings', () => act.open('settings'));
   const name = h('h1'); name.append(svg(wordmark));
@@ -56,7 +56,7 @@ export function title({ act, input }: Ctx): View {
   };
 }
 
-export function rider({ act, input }: Ctx): View {
+export function rider(act: UiActions): View {
   let now: UiModel['look'] | null = null, name = '', waiting = 0;
   const wear = (change: Partial<UiModel['look']>) => { if (now) act.profile(name, now = { ...now, ...change }); };
   const send = () => { clearTimeout(waiting); waiting = 0; if (now) act.profile(name.trim() || 'Rider', now); };
@@ -86,7 +86,7 @@ export function rider({ act, input }: Ctx): View {
   };
 }
 
-export function settings({ act }: Ctx, back: () => void): View {
+export function settings(act: UiActions, back: () => void): View {
   const set = <K extends keyof Settings>(key: K) => (v: Settings[K]) => act.settings({ [key]: v });
   const rows = {
     quality: choice<Settings['quality']>('Picture', [['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']], set('quality')),
@@ -116,7 +116,7 @@ export function settings({ act }: Ctx, back: () => void): View {
   };
 }
 
-export function paused({ act }: Ctx, openSettings: () => void): View {
+export function paused(act: UiActions, openSettings: () => void): View {
   const again = item('Start over', () => act.restart()), note = h('p', { class: 'say' }, 'The race goes on while you are here.'), online = shown(note);
   const heading = h('h1'), say = text(heading);
   const alone = help('table keys', [...RIDE_KEYS, ...MORE_KEYS]), together = help('table keys', [...RIDE_KEYS, ...ONLINE_KEYS]), keysAlone = shown(alone), keysTogether = shown(together);
@@ -130,7 +130,7 @@ export function paused({ act }: Ctx, openSettings: () => void): View {
     update(m) {
       const room = !!m.lobby;
       online(room); keysAlone(!room); keysTogether(room);
-      say(room ? 'Off the board' : 'Paused'); again.label(room ? 'Back on the road' : 'Start over');      // online a restart only sets the rider back on the road
+      say(room ? 'Off the board' : 'Paused'); again.label(room ? 'Reset position' : 'Start over');        // online a restart only sets the rider back on the road
     },
   };
 }

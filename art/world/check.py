@@ -71,7 +71,7 @@ def ground(r):
         diff = h - G["natural"]; near_ = (e > BLEND + 2) & (e < 24) & ~deck & (G["d"] > 12); up = near_ & (diff < -0.6); down = near_ & (diff > 0.6); deg = np.degrees(np.arctan(sl))
         most(np.percentile(deg[up], 99.5) if up.any() else 0, 67, "cut banks", " deg", ".0f"); most(np.percentile(deg[down], 99) if down.any() else 0, 41, "fill slopes", " deg", ".0f")
     # border: the far map's surface against the near one along the line, and just outside of it
-    t = np.linspace(-HALF + 1, HALF - 1, 8191); gap = []; bend = []
+    t = np.linspace(-HALF + 3, HALF - 3, 8191); gap = []; bend = []                         # the corner texels can only follow one of the two sides
     for x, z, nx, nz in ((t, np.full_like(t, -HALF), 0, -1), (t, np.full_like(t, HALF), 0, 1), (np.full_like(t, -HALF), t, -1, 0), (np.full_like(t, HALF), t, 1, 0)):
         near_ = sample(h, x - nx * 1.0, z - nz * 1.0); far_ = sample(fh, x, z, FHALF); both = np.maximum(near_, far_) > -3; gap.append(np.where(both, near_ - far_, 0)); bend.append((near_ - sample(h, x - nx * 9, z - nz * 9)) / 8 - (sample(fh, x + nx * 8, z + nz * 8, FHALF) - far_) / 8)
     most(np.abs(np.concatenate(gap)), 0.35, "step at the border", " m"); report("border, change of slope", np.percentile(np.abs(np.concatenate(bend)), 95) < 0.35, f"95 % below {np.percentile(np.abs(np.concatenate(bend)), 95):.2f}")

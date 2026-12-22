@@ -9,7 +9,9 @@
  *
  *  Measured at 25 m/s through bends of 70 m: 1 mm off the ridden line, never more than 3 mm, also with 200 ms of
  *  travel, 40 ms of jitter and every tenth update lost.  Drawn where the rider must be by now (`zero` below): 2 cm off
- *  its true place at 60 ms of travel and 15 ms of jitter, 3 cm at 100 and 30.  tests/net/riders.test.ts repeats this. */
+ *  its true place at 60 ms of travel and 15 ms of jitter, 3 cm at 100 and 30.  tests/net/riders.test.ts repeats this.
+ *  What nobody can foresee is a rider who hits something at full speed: he is drawn 1.5 to 2.5 m too far for a fifth to
+ *  a quarter of a second. */
 import { createFloor, approach } from './clock.ts';
 import { wrapAngle } from './protocol.ts';
 import type { RiderNetState } from './types.ts';
@@ -21,6 +23,7 @@ const RESTART = 1500;                                    // a jump of the race c
 const SILENT = 6000;                                     // no news for this long: the rider is not drawn any more
 const KEEP = 48, MEMORY = 128;                           // states, and arrivals the delay is judged by
 const TURN = 14;                                         // m/s2, more than any rider can do on the road
+const HIT = 5;                                           // m/s slower than guessed: no brake does that, the rider ran into something
 
 const LINEAR = ['vx', 'vy', 'vz', 'lean', 'crouch', 'slide', 'steer', 's'] as const;
 const MOVES = [['x', 'vx'], ['y', 'vy'], ['z', 'vz']] as const, TURNS = ['yaw', 'board'] as const, POSE = ['lean', 'crouch', 'slide', 'steer'] as const;
@@ -130,10 +133,10 @@ export function createPlayback(): Playback {
       path(t, out);
       // The path as it is known now, at the moment drawn last: any difference to that picture is a wrong guess.
       if (drawn && Math.hypot(shown.x - probe.x, shown.y - probe.y, shown.z - probe.z) < 12) {
-        const u = dt / MELT, rest = Math.exp(-u);
-        // Place and speed like a damped spring, so that not even the speed jumps ...
+        const u = dt / MELT, rest = Math.exp(-u), hit = Math.hypot(shown.vx, shown.vy, shown.vz) - Math.hypot(probe.vx, probe.vy, probe.vz) > HIT;
+        // Place and speed like a damped spring, so that not even the speed jumps, except when it did jump ...
         for (const [k, v] of MOVES) {
-          const e = shown[k] - probe[k], w = (shown[v] - probe[v]) * MELT / 1000, c = (e + w) * u;
+          const e = shown[k] - probe[k], w = hit ? -e : (shown[v] - probe[v]) * MELT / 1000, c = (e + w) * u;
           out[k] += (e + c) * rest; out[v] += (w - c) * rest * 1000 / MELT;
         }
         // ... and the pose on the shortest way.

@@ -496,7 +496,7 @@ def boulder(seed=21, size=(1.0, 0.78, 0.66), tris_=600):
     lo = dk.lod(hi, "boulder", tris_ / tris(hi)); bpy.data.objects.remove(hi, do_unlink=True); bpy.context.view_layer.update(); set_part(lo, ROCK_S); smart_metric_uv(lo, 62); return lo
 
 
-PLANKS = [0.285, 0.265, 0.250]; PLANK_Z = 0.60; PLANK_L = 2.10
+PLANKS = [0.285, 0.265, 0.250]; PLANK_Z = 0.60; PLANK_L = 2.10; SIGN_BOLT = 0.925
 
 
 def park_planks():
@@ -729,7 +729,7 @@ def placements(kit):
         bs = [(T(-0.98, -0.10, 0.10) @ R("Z", 25), 1.0), (T(-0.30, -0.22, 0.04) @ R("Z", 140) @ R("X", 12), 0.58), (T(0.72, -0.16, 0.10) @ R("Z", 200) @ R("Y", 8), 0.86), (T(1.22, 0.10, 0.03) @ R("Z", 80), 0.52)]
         P["boulder_sign" + s] = [(f"plank_{i}" + e, I) for i in range(3)] + [("sign_post" + e, T(sx * 0.86, 0.131, 0) @ R("Z", 0 if sx > 0 else 180) @ S(1, 1 if sx > 0 else -1, 1)) for sx in (-1, 1)] + [("boulder" + e, m @ S(k, k, k)) for m, k in bs]
         if not low:
-            P["boulder_sign_LOD0"] += [("bolt", T(sx * 0.86, -0.033 + 0.007 * math.sin(sx * 0.86 * 1.9 + z * 3), z) @ S(1.3, 1.3, 1.3)) for sx in (-1, 1) for z in (0.74, 1.02, 1.28)]
+            P["boulder_sign_LOD0"] += [("bolt", T(sx * SIGN_BOLT, -0.033 + 0.007 * math.sin(sx * SIGN_BOLT * 1.9 + z * 3), z) @ S(1.3, 1.3, 1.3)) for sx in (-1, 1) for z in (0.74, 1.02, 1.28)]
     P["delineator_LOD0"] = [("delin", I), ("delin_rim", I)]
     return P
 
@@ -907,8 +907,8 @@ def paint_b():
     # climbing-iron gouges, staples and nails of forty years of notices
     rng = np.random.default_rng(3); go = np.zeros(len(q), np.float32); rim = np.zeros(len(q), np.float32); chip = np.zeros(len(q), np.float32); nail = np.zeros(len(q), np.float32); stain = np.zeros(len(q), np.float32); paper = np.zeros(len(q), np.float32)
     dth = lambda t0: np.angle(np.exp(1j * (th - t0))).astype(np.float32) * R0
-    for i in range(46):
-        z0 = 0.30 + 0.095 * i + rng.normal(0, 0.03); t0_ = (1.45 if i % 2 else -1.45) + rng.normal(0, 0.22); dx = dth(t0_); dz = (z - z0) + 0.25 * dx; L = rng.uniform(0.018, 0.042); W = rng.uniform(0.004, 0.009)
+    for i in range(30):
+        z0 = 0.30 + 0.140 * i + rng.normal(0, 0.05); t0_ = (1.45 if i % 2 else -1.45) + rng.normal(0, 0.22); dx = dth(t0_); dz = (z - z0) + 0.25 * dx; L = rng.uniform(0.018, 0.042); W = rng.uniform(0.004, 0.009)
         d = (dx / W) ** 2 + (np.where(dz > 0, dz / L, dz / (L * 0.45))) ** 2; e = np.exp(-d * 0.9); go = np.maximum(go, e); chip = np.maximum(chip, sst(0.25, 0.6, e))
     for i in range(150):
         z0 = rng.normal(1.62, 0.26); t0_ = rng.normal(0 + math.pi, 0.55) if rng.random() < 0.8 else rng.uniform(-3, 3); dx = dth(t0_); dz = z - z0; a = rng.uniform(0, math.pi); u, v = dx * math.cos(a) + dz * math.sin(a), -dx * math.sin(a) + dz * math.cos(a)
@@ -916,13 +916,17 @@ def paint_b():
     for i in range(4):
         z0 = rng.normal(1.62, 0.20); t0_ = rng.normal(math.pi, 0.4); dx = dth(t0_); dz = z - z0; a = rng.normal(0, 0.12); u, v = dx + a * dz, dz - a * dx; w_, h_ = rng.uniform(0.012, 0.034), rng.uniform(0.010, 0.026)
         paper = np.maximum(paper, sst(0.002, -0.001, np.maximum(np.abs(u) - w_, np.abs(v) - h_) + 0.030 * nz(P3(dx, dz, dx * 0 + i), 55, 4, 36)))
-    c = mix(c, C(176, 146, 108) * (1 + 0.2 * nz(q, 300, 3, 37))[:, None], 0.70 * chip); h = h - 0.0030 * go; c = mix(c, C(172, 160, 138) * (1 + 0.14 * nz(q, 90, 4, 38))[:, None], 0.72 * paper); h = h + 0.0003 * paper
-    c = mix(c, C(96, 58, 38), stain); c = mix(c, C(82, 58, 46), nail); h = h + 0.0004 * nail; K.put(k, c, r, 0.35 * nail, h)
+    c = mix(c, C(158, 134, 104) * (1 + 0.25 * nz(q, 120, 3, 37))[:, None], 0.60 * chip * sst(-0.35, 0.25, nz(q, 14, 3, 39))); h = h - 0.0030 * go; c = mix(c, C(172, 160, 138) * (1 + 0.14 * nz(q, 90, 4, 38))[:, None], 0.72 * paper); h = h + 0.0003 * paper
+    c = mix(c, C(96, 58, 38), stain); c = mix(c, C(82, 58, 46), nail); h = h + 0.0004 * nail; lc = np.zeros(len(q), np.float32); lip = lc.copy()
+    for i in range(22):
+        z0, L, a0 = rng.uniform(-0.3, 4.4), rng.uniform(0.35, 1.7), rng.uniform(-math.pi, math.pi); t = np.clip((z - z0) / L, -1, 1); w = rng.uniform(0.0022, 0.0052) * np.sqrt(np.maximum(1 - t * t, 0)) * (1 + 0.5 * nz(P3(z * 7, z * 0 + i, z * 0), 1.0, 2, 41)); a0 = a0 + 0.10 * nz(P3(z * 0.8, z * 0 + i, z * 0), 1.0, 2, 42) + 0.035 * nz(P3(z * 6, z * 0 + i, z * 0), 1.0, 2, 43)
+        d = np.abs(np.angle(np.exp(1j * (th - a0)))).astype(np.float32) * R0; on = np.abs(t) < 0.999; lc = np.maximum(lc, on * sst(w + 0.0014, np.maximum(w - 0.0008, 0), d)); lip = np.maximum(lip, on * np.exp(-((d - w - 0.003) / 0.0025) ** 2))
+    c = mix(c, C(168, 156, 138), 0.30 * lip * (1 - lc)); c = mix(c, C(38, 31, 26), 0.94 * lc); h = h - 0.0045 * lc; K.occ[k] = 1 - 0.55 * lc; K.put(k, c, r, 0.35 * nail, h)
 
     # ---- sawn timber
     for key, ax, sd, kw in (("arm", (1, 0, 0), 60, dict(grey=0.60, checks=0.8, pith=(0.01, 0.09), ring=0.016)), ("pole_cap", (0, 0, 1), 70, dict(pith=(0.0, 0.0), ring=0.012, grey=0.4)), ("block", (0, 0, 1), 80, dict(grey=0.40, brown=(112, 96, 68), silver=(146, 138, 120), pith=(0.12, 0.05), checks=0.75, knots=0.25)),
                             ("mail_post", (0, 0, 1), 90, dict(grey=0.70, pith=(0.05, 0.06), ring=0.010, checks=0.7, knots=0.3)), ("mail_shelf", (0, 1, 0), 100, dict(grey=0.75, pith=(0.02, 0.12), ring=0.010)), ("mail_strut", (0, 0.707, -0.707), 110, dict(grey=0.66, ring=0.009)),
-                            ("sign_post", (0, 0, 1), 120, dict(grey=0.42, pith=(0.02, 0.015), ring=0.013, checks=1.0, brown=(112, 78, 54), silver=(142, 124, 104), knots=0.25)), ("end_post", (0, 0, 1), 130, dict(grey=0.35, pith=(0.05, 0.02), checks=0.8, brown=(104, 90, 62)))):
+                            ("sign_post", (0, 0, 1), 120, dict(grey=0.42, pith=(0.02, 0.015), ring=0.013, checks=1.0, brown=(112, 78, 54), silver=(142, 124, 104), knots=0.25)), ("end_post", (0, 0, 1), 130, dict(grey=0.45, pith=(0.05, 0.02), checks=0.9, brown=(90, 76, 56), silver=(134, 125, 109)))):
         k = K.m(key); q, nn = p[k], n[k]; c, r, h, ck = wood(q, nn, ax, sd, **kw); e = K.cx[k]; w = (1 - sst(0.001, 0.007, e * (1 + 0.8 * nz(q, 45, 3, sd + 1)))) * 0.75; c = mix(c, C(168, 152, 130), 0.55 * w); h -= 0.0009 * w * (0.6 + nz(q, 90, 3, sd + 2))
         top = up[k] * (1 - 0.5 * ck); c = mix(c, C(158, 148, 134), 0.30 * top); g = np.clip(0.8 - K.fine[k], 0, 1); c, r, _ = dirt(q, c, r, 0 * r, 0.75 * g, sd)
         if key in ("mail_post", "sign_post", "end_post"): c, r, _ = dirt(q, c, r, 0 * r, 0.80 * sst(0.34, 0.02, q[:, 2] + 0.10 * nz(q, 14, 4, sd + 3)), sd)
@@ -995,16 +999,19 @@ def paint_b():
             up_ = st_ > out_h; out_c = np.where(up_, nz(P3(u * 4, v * f[1] * 0.5, u * 0 + 3 * i), 1.0, 2, seed + 30 + i), out_c); out_h = np.maximum(out_h, st_)
         return out_c, np.clip(out_h, 0, 1.2)
     k = K.m("hay"); q, nn = p[k], n[k]; ax_ = np.argmax(np.abs(nn), 1); a = np.where(ax_ == 0, q[:, 1], q[:, 0]); b = np.where(ax_ == 2, q[:, 1], q[:, 2]); sc, sh = stems(q, a, b, 400)
-    flake = np.where(ax_ == 0, 0.0, np.exp(-((np.mod(q[:, 0] / 0.098 + 0.12 * nz(q, 6, 3, 441), 1.0) - 0.5) / 0.055) ** 2)); f1, f2, cid = nw(P3(a, b, a * 0 + 1), 210, 442); ends = (ax_ == 1) * sst(0.0, 0.4, nz(q, 12, 4, 443)); tube_ = sst(0.42, 0.34, f1) - 1.1 * sst(0.20, 0.12, f1)
+    flake = np.where(ax_ == 0, 0.0, np.exp(-((np.mod(q[:, 0] / 0.098 + 0.20 * nz(q, 5, 4, 441), 1.0) - 0.5) / 0.050) ** 2) * (0.25 + 0.75 * sst(-0.25, 0.25, nz(q, 7, 3, 446)))); f1, f2, cid = nw(P3(a, b, a * 0 + 1), 210, 442); ends = (ax_ == 1) * sst(0.0, 0.4, nz(q, 12, 4, 443)); tube_ = sst(0.42, 0.34, f1) - 1.1 * sst(0.20, 0.12, f1)
     c = mix(mix(C(196, 164, 104), C(222, 196, 142), sst(-0.1, 0.6, sc)), C(156, 122, 74), sst(0.0, -0.5, sc)); c = mix(c, C(112, 84, 50), 0.75 * sst(0.42, 0.05, sh)); c = mix(c, mix(C(92, 68, 42), C(212, 184, 128), np.clip(tube_, 0, 1)), 0.75 * ends); c = mix(c, C(98, 74, 46), 0.65 * flake)
     c = mix(c, C(176, 158, 124), 0.30 * up[k]); c = mix(c, C(126, 110, 74), 0.35 * sst(0.1, 0.6, nz(q, 5, 4, 444))); c, r, _ = dirt(q, c, 0.86 + 0.06 * sc, 0 * sc, 0.6 * sst(0.07, 0.0, q[:, 2] + 0.03 * nz(q, 20, 3, 445)), 26); K.put(k, c, r, 0.0, 0.0034 * sh * (1 - 0.8 * ends) + 0.0028 * np.clip(tube_, -0.6, 1) * ends - 0.0070 * flake); K.occ[k] = np.clip(0.55 + 0.6 * sh - 0.3 * flake, 0.35, 1)
     k = K.m("p_blade"); q = p[k]; x = q[:, 0] / 0.008; i = np.floor(x); f = x - i; g = np.sin(i * 12.9898) * 43758.5; g = g - np.floor(g); c = mix(C(206, 176, 116), C(228, 204, 152), g) * (1 + 0.10 * nz(P3(q[:, 0] * 900, q[:, 2] * 12, x * 0), 1.0, 3, 450))[:, None]; c = mix(c, C(150, 112, 66), 0.45 * sst(0.75, 0.95, np.sin(q[:, 2] * 60 + i * 2.1))); K.put(k, c, 0.72, 0.0, 0.0011 * np.sin(np.pi * f))
 
     # ---- sandstone boulder
-    k = K.m("boulder"); q, nn = p[k], n[k]; st = q @ np.array([0.18, 0.10, 0.97], np.float32); bed = nz(P3(q[:, 0] * 2, q[:, 1] * 2, st * 26), 1.0, 4, 460); g1 = nz(q, 9, 6, 461); g2 = nz(q, 150, 4, 462); cr = 1 - sst(0.0, 0.06, np.abs(nz(q, 3.4, 4, 463))); cr = cr * sst(-0.1, 0.25, nz(q, 2.0, 3, 464)); pit = sst(0.26, 0.48, nz(q, 44, 4, 465))
-    c = mix(C(176, 146, 108), C(150, 120, 86), sst(-0.3, 0.4, bed + 0.5 * g1)) * (1 + 0.13 * g2 + 0.10 * nz(q, 700, 2, 466))[:, None]; c = mix(c, C(150, 104, 66), 0.5 * sst(0.15, 0.5, nz(P3(q[:, 0] * 5, q[:, 1] * 5, st * 11), 1.0, 4, 467))); c = mix(c, C(96, 74, 52), np.clip(0.85 * cr + 0.6 * pit + 0.9 * np.clip(0.85 - K.fine[k], 0, 1), 0, 0.9))
-    f1, f2, cid = nw(q + 0.02 * nz(q, 30, 3, 468)[:, None], 9.5, 469); li = (sst(0.36, 0.28, f1 + 0.10 * nz(q, 70, 3, 470)) * (cid > 0.45)) * sst(-0.05, 0.4, nn[:, 2] + 0.5 * g1); li2 = li * sst(0.10, 0.20, f1); c = mix(c, mix(C(168, 160, 120), C(140, 134, 100), li2) * (1 + 0.18 * nz(q, 260, 3, 471))[:, None], 0.72 * li); c = mix(c, C(186, 164, 130), 0.25 * up[k] * (1 - li)); w = 1 - sst(0.002, 0.016, K.cx[k]); c = mix(c, C(194, 168, 130), 0.4 * w)
-    K.put(k, c, 0.90 + 0.05 * g2, 0.0, 0.004 * g1 + 0.0010 * bed + 0.0007 * g2 - 0.006 * cr - 0.0022 * pit + 0.0006 * li)
+    k = K.m("boulder"); q, nn = p[k], n[k]; warp = 0.030 * nz(q, 2.6, 3, 459); st = q @ np.array([0.18, 0.10, 0.97], np.float32) + warp; o_ = st * 0
+    bed = nz(P3(q[:, 0] * 1.2, q[:, 1] * 1.2, st * 17), 1.0, 5, 460, gain=0.6); thin = nz(P3(q[:, 0] * 2, q[:, 1] * 2, st * 62), 1.0, 3, 458); g1 = nz(q, 8, 6, 461, gain=0.58); g2 = nz(q, 150, 4, 462); rg_ = nr(q, 6.5, 5, 472); side = 1 - np.abs(nn[:, 2]) ** 2
+    seam = (1 - sst(0.0, 0.045, np.abs(nz(P3(q[:, 0] * 1.0, q[:, 1] * 1.0, st * 7.5), 1.0, 3, 463)))) * side * sst(-0.25, 0.2, nz(q, 3.0, 3, 464)); f1, f2, cid = nw(P3(q[:, 0], q[:, 1], st * 1.5) + 0.010 * nz(q, 22, 3, 473)[:, None], 24.0, 465); hole = sst(0.36, 0.16, f1) * (cid > 0.35) * sst(0.02, 0.35, nz(q, 3.2, 3, 474) + 0.15) * side
+    c = mix(C(186, 156, 118), C(138, 108, 76), sst(-0.35, 0.35, bed + 0.35 * g1)) * (1 + 0.16 * g2 + 0.10 * thin * side + 0.10 * nz(q, 700, 2, 466))[:, None]; c = mix(c, C(148, 96, 58), 0.55 * sst(0.10, 0.45, nz(P3(q[:, 0] * 3, q[:, 1] * 3, st * 9), 1.0, 5, 467)) * side); c = mix(c, C(196, 176, 146), 0.35 * sst(0.1, 0.5, nz(q, 5.5, 5, 475)))
+    dark = np.clip(0.80 * seam + 0.85 * hole + 0.55 * sst(0.05, -0.45, g1 + 0.4 * rg_) + 0.9 * np.clip(0.85 - K.fine[k], 0, 1), 0, 0.92); c = mix(c, C(92, 70, 50), dark)
+    f1, f2, cid = nw(q + 0.03 * nz(q, 26, 4, 468)[:, None], 8.0, 469); li = sst(0.40, 0.30, f1 + 0.16 * nz(q, 60, 4, 470)) * (cid > 0.55) * sst(0.0, 0.5, nn[:, 2] + 0.5 * g1); c = mix(c, mix(C(150, 146, 112), C(120, 118, 96), sst(0.3, 0.0, f1)) * (1 + 0.22 * nz(q, 230, 3, 471))[:, None], 0.62 * li); c = mix(c, C(168, 150, 122), 0.30 * up[k] * (1 - li)); w = 1 - sst(0.002, 0.014, K.cx[k] * (1 + nz(q, 30, 3, 476))); c = mix(c, C(198, 174, 138), 0.32 * w)
+    K.put(k, c, 0.90 + 0.05 * g2, 0.0, 0.0065 * g1 + 0.0040 * bed * side + 0.0012 * thin * side + 0.0035 * rg_ + 0.0008 * g2 - 0.0060 * seam - 0.0085 * hole + 0.0005 * li); K.occ[k] = np.clip(1 - 0.45 * seam - 0.55 * hole, 0.3, 1)
     K.write("props_b", tint=K.part("POLE_W", "ARM_W", "TIMBER", "BLOCK_W", "FENCE_W", "HAY_SIDE", "HAY_TOP", "HAY_BLADE", "ROCK_S")); log(f"paint B {time.time() - t0:.0f}s")
 
 
@@ -1173,7 +1180,7 @@ def paint_a():
     cv = Canvas(0.56, 0.26, 1600, "center"); a = _mx(text(cv, "COUNTY", 0, -0.105, 0.088, 0.22, weight=0.17, sx=0.88), text(cv, "PARK", 0, 0.018, 0.088, 0.24, weight=0.17, sx=0.98)); br = np.abs(np.mod(cv.X / 0.0367 + 0.5, 1.0) - 0.5) * 0.0367; a = np.minimum(a, 1 - cv.cov(np.maximum(br - 0.0022, np.minimum(np.abs(cv.Y + 0.061), np.abs(cv.Y - 0.062)) - 0.052)) * 0.9); st_ = lookup(cv, a, s_, -(z - 0.441)) * (np.abs(s_) < 0.27) * (np.abs(z - 0.441) < 0.125); st_ = st_ * (1 - 0.75 * sst(0.0, 0.35, nz(q, 34, 5, 803))); c = mix(c, C(214, 206, 184), 0.92 * st_); r = mix(r, 0.62, st_)
     n_ = nz(q, 13, 6, 804) + 0.34 * np.clip(hoop, 0, 1); gone = sst(0.32, 0.36, n_); rim = sst(0.22, 0.31, n_) * (1 - gone); run_ = sst(0.10, 0.50, nz(P3(np.cos(th) * 12, np.sin(th) * 12, z * 1.1), 1.0, 4, 805)) * (np.exp(-np.maximum(0.284 - z, 0) / 0.09) * (z < 0.284) + np.exp(-np.maximum(0.588 - z, 0) / 0.09) * (z < 0.588) * (z > 0.30) + 0.8 * sst(0.70, 0.86, z)); c, r, m, h = rust(q, c, r, 0 * r, h, np.clip(gone + 0.55 * rim + 0.62 * run_, 0, 1), 12); h = h - 0.0004 * gone + 0.0002 * rim; bare = sst(0.42, 0.52, n_) * np.clip(hoop, 0, 1); c = mix(c, C(140, 134, 126), 0.55 * bare); m = 0.7 * bare; r = mix(r, 0.45, bare)
     c, r, m = dirt(q, c, r, m, np.clip(0.85 * sst(0.20, 0.0, z + 0.07 * nz(q, 12, 4, 806)) + 0.25 * sst(0.0, 0.5, nz(q, 9, 4, 807)), 0, 0.88), 808, (132, 112, 86)); K.put(k, c, r, m, h)
-    k = K.m("can_bag"); q, nn = p[k], n[k]; th = np.arctan2(q[:, 1], q[:, 0]); cr = nr(P3(np.cos(th) * 2.4, np.sin(th) * 2.4, q[:, 2] * 5), 2.2, 5, 810); f = nz(P3(np.cos(th) * 9, np.sin(th) * 9, q[:, 2] * 5), 1.0, 4, 811); c = C(44, 44, 46)[None] * (1 + 0.20 * f)[:, None]; c, r, m = dirt(q, c, 0.34 + 0.10 * f, 0 * f, np.clip(0.28 * up[k] + 0.20 * nz(q, 14, 4, 812), 0, 0.5), 813, (128, 112, 90)); K.put(k, c, r, 0.0, 0.0050 * cr + 0.0030 * f)
+    k = K.m("can_bag"); q, nn = p[k], n[k]; th = np.arctan2(q[:, 1], q[:, 0]); cr = nr(P3(np.cos(th) * 2.4, np.sin(th) * 2.4, q[:, 2] * 5), 2.2, 5, 810); f = nz(P3(np.cos(th) * 9, np.sin(th) * 9, q[:, 2] * 5), 1.0, 4, 811); c = C(44, 44, 46)[None] * (1 + 0.20 * f)[:, None]; fold = nz(P3(np.cos(th) * 16, np.sin(th) * 16, q[:, 2] * 1.6), 1.0, 3, 814); c, r, m = dirt(q, c, 0.40 + 0.10 * f, 0 * f, np.clip(0.30 * up[k] + 0.22 * nz(q, 14, 4, 812), 0, 0.5), 813, (128, 112, 90)); K.put(k, c, r, 0.0, 0.0022 * cr + 0.0014 * f + 0.0020 * fold)
     # ---- transformer
     for key in ("xf_can", "xf_lid"):
         k = K.m(key); q, nn = p[k], n[k]; z = q[:, 2]; th = np.arctan2(q[:, 0], -q[:, 1]); s_ = th * 0.222; fd = np.clip(0.45 + 0.5 * nz(q, 4, 4, 820), 0, 1); c = mix(C(128, 134, 136), C(166, 168, 164), fd) * (1 + 0.04 * nz(q, 100, 3, 821))[:, None]; r = 0.40 + 0.22 * fd; h = 0.0004 * nz(q, 10, 3, 822)
@@ -1191,10 +1198,10 @@ def paint_a():
     gone, rim = coat(q, e, 853, 0.36, 15.0, 0.010); zc2, zr2, zm2, zh2 = galv(q, 854, 60.0, 0.6); c = mix(c, zc2, gone); r = mix(r, zr2, gone); m = zm2 * gone; h = h - 0.0003 * gone; rubm = sst(0.12, 0.42, nz(P3(x * 5, z * 60, x * 0), 1.0, 4, 855)) * np.exp(-((z + 0.05) / 0.10) ** 2); c = mix(c, C(52, 49, 47), 0.6 * rubm); c, r, m, h = rust(q, c, r, m, h, 0.8 * gone * sst(-0.1, 0.3, nz(q, 50, 4, 856)), 16); c, r, m = dirt(q, c, r, m, 0.5 * sst(0.05, -0.25, z + 0.08 * nz(q, 12, 4, 857)), 858); K.put(k, c, r, m, h)
     # ---- park sign: stained planks, routed letters filled with cream paint
     cv = Canvas(2.16, 0.86, 1100, "center"); fit = lambda t, y, hh, x0, x1, wt, tr=0.15: text(cv, t, (x0 + x1) / 2, y, hh, tr, weight=wt, sx=min(1.12, (x1 - x0) / text_width(t, hh, tr))); cy = lambda z_: 1.0 - z_
-    a = _mx(fit("LAST LIGHT COVE", cy(1.345), 0.140, -0.36, 0.93, 0.165), fit("COUNTY PARK", cy(1.072), 0.104, -0.36, 0.50, 0.160), fit("BEACH ACCESS 2 MI", cy(0.787), 0.088, -0.36, 0.60, 0.165), cv.stroke([(0.67, cy(0.743)), (0.80, cy(0.743))], 0.018), cv.poly([(0.90, cy(0.743)), (0.79, cy(0.743) - 0.048), (0.79, cy(0.743) + 0.048)]))
-    ex, ey = -0.665, cy(0.955); d = cv.circle(ex, ey, 0.165); sun = np.minimum(cv.cov(d), cv.cov(cv.Y - ey))
+    a = _mx(fit("LAST LIGHT COVE", cy(1.345), 0.140, -0.33, 0.86, 0.165), fit("COUNTY PARK", cy(1.072), 0.104, -0.33, 0.50, 0.160), fit("BEACH ACCESS 2 MI", cy(0.787), 0.088, -0.33, 0.56, 0.165), cv.stroke([(0.63, cy(0.743)), (0.75, cy(0.743))], 0.018), cv.poly([(0.85, cy(0.743)), (0.74, cy(0.743) - 0.046), (0.74, cy(0.743) + 0.046)]))
+    ex, ey = -0.615, cy(0.955); d = cv.circle(ex, ey, 0.155); sun = np.minimum(cv.cov(d), cv.cov(cv.Y - ey))
     for i in range(3): sun = np.minimum(sun, 1 - cv.cov(np.abs(cv.Y - (ey - 0.026 - 0.036 * i)) - 0.0065 + 0.0015 * i))
-    a = _mx(a, sun); rays = [cv.stroke([(ex + 0.195 * math.cos(t), ey - 0.195 * math.sin(t)), (ex + 0.245 * math.cos(t), ey - 0.245 * math.sin(t))], 0.014) for t in np.radians(np.linspace(12, 168, 9))]; a = _mx(a, *rays)
+    a = _mx(a, sun); rays = [cv.stroke([(ex + 0.183 * math.cos(t), ey - 0.183 * math.sin(t)), (ex + 0.230 * math.cos(t), ey - 0.230 * math.sin(t))], 0.014) for t in np.radians(np.linspace(12, 168, 9))]; a = _mx(a, *rays)
     for i in range(3): xs = np.linspace(ex - 0.215 + 0.03 * i, ex + 0.215 - 0.03 * i, 50); a = np.maximum(a, cv.stroke(np.stack([xs, ey + 0.045 + 0.045 * i + 0.010 * np.sin((xs - ex) * 34 + i * 1.6)], 1), 0.013))
     a = np.maximum(a, np.minimum(cv.cov(np.abs(cv.rrect(0, 0, 2.02, 0.735, 0.03)) - 0.005), 1.0))
     k = K.part("SIGN_FACE"); q, nn = p[k], n[k]; z = q[:, 2]; pl = np.zeros(len(q), np.float32)
@@ -1202,7 +1209,7 @@ def paint_a():
     off = P3(0 * z, 0.31 * pl, 0.17 * pl); c, r, h, ck = wood(q + off, nn, (1, 0, 0), 860, ring=0.012, pith=(0.05, 0.10), grey=0.38, checks=0.70, brown=(98, 64, 42), silver=(140, 116, 92), knots=0.22); front = nn[:, 1] < -0.6; ink = lookup(cv, a, q[:, 0], 1.0 - z) * front; inn = lookup(cv, gaussian_filter(a, 5), q[:, 0], 1.0 - z)
     e = K.cx[k]; w = (1 - sst(0.001, 0.010, e * (1 + 0.8 * nz(q, 40, 3, 861)))); c = mix(c, C(166, 142, 114), 0.55 * w * (1 - ink)); c = mix(c, C(152, 136, 116), 0.40 * up[k]); wear = np.clip(0.9 * ck + 0.55 * sst(0.10, 0.42, nz(P3(q[:, 0] * 3, q[:, 1] * 3, z * 26), 1.0, 5, 862)), 0, 1); c = mix(c, mix(C(228, 214, 182), C(196, 176, 140), np.clip(0.4 + nz(q, 20, 4, 863), 0, 1)), ink * (1 - 0.72 * wear)); r = mix(r, 0.62, ink); h = h * (1 - 0.5 * ink) - 0.0070 * ink; K.occ[k] = 1 - 0.45 * ink * (1 - inn)
     for zb in (0.74, 1.02, 1.28):
-        for xb in (-0.86, 0.86): d = np.hypot(q[:, 0] - xb, z - zb); c, r, _, h = rust(q, c, r, 0 * r, h, front * (0.8 * np.exp(-(d / 0.024) ** 2) + 0.5 * np.exp(-((q[:, 0] - xb) / 0.010) ** 2) * sst(0, -0.02, z - zb) * np.exp(np.minimum(z - zb, 0) / 0.07)), 17)
+        for xb in (-SIGN_BOLT, SIGN_BOLT): d = np.hypot(q[:, 0] - xb, z - zb); c, r, _, h = rust(q, c, r, 0 * r, h, front * (0.8 * np.exp(-(d / 0.024) ** 2) + 0.5 * np.exp(-((q[:, 0] - xb) / 0.010) ** 2) * sst(0, -0.02, z - zb) * np.exp(np.minimum(z - zb, 0) / 0.07)), 17)
     c, r, _ = dirt(q, c, r, 0 * r, 0.7 * np.clip(0.75 - K.fine[k], 0, 1), 864); K.put(k, c, r, 0.0, h)
     K.write("props_a"); log(f"paint A {time.time() - t0:.0f}s")
 

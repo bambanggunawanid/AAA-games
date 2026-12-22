@@ -100,8 +100,8 @@ function tag(layer: HTMLElement) {
     update(t: HudModel['tags'][number], covered: boolean) {
       setName(t.name); color(t.color); x(half(t.x)); y(down(t.y));
       const d = t.dist;
-      scale(size(Math.min(1, Math.max(.75, 1.05 - d / 160))));
-      clear(size(covered ? 0 : Math.min(1, Math.max(0, (d - 2.5) / 3), Math.max(.35, 1.25 - d / 110))));
+      scale(size(Math.min(1, Math.max(.85, 1.05 - d / 160))));
+      clear(size(covered ? 0 : Math.min(1, Math.max(0, (d - 2.5) / 3), Math.max(.5, 1.35 - d / 110))));
     },
   };
 }

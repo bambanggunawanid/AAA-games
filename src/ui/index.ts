@@ -7,24 +7,23 @@ import { loading, paused, rider, settings, title, unsupported } from './menus.ts
 import { createMessages } from './messages.ts';
 import { friends, lobby, results } from './online.ts';
 import { createTouch } from './touch.ts';
-import type { Ctx, View } from './controls.ts';
+import type { View } from './controls.ts';
 import type { CreateUi, Screen, UiModel } from './types.ts';
 
 type Name = Screen | 'paused';
 
 export const createUi: CreateUi = (root, act) => {
-  const layer = h('div', { class: 'dk' }), focus = createFocus(layer, act, by => { layer.dataset.input = by; });
+  const layer = h('div', { class: 'dk' }), shade = h('div', { class: 'dk-shade' }), focus = createFocus(layer, act, by => { layer.dataset.input = by; });
   layer.dataset.input = focus.input();
-  const ctx: Ctx = { act, input: focus.input };
   let inner = false;                            // settings opened from the pause: the app does not need to know
   const views: Partial<Record<Name, View>> = {
-    loading: loading(), unsupported: unsupported(), title: title(ctx), rider: rider(ctx), friends: friends(ctx), lobby: lobby(ctx), results: results(ctx),
-    settings: settings(ctx, () => { if (inner) inner = false; else act.open('title'); }),
-    paused: paused(ctx, () => { inner = true; }),
+    loading: loading(), unsupported: unsupported(), title: title(act), rider: rider(act), friends: friends(act), lobby: lobby(act), results: results(act),
+    settings: settings(act, () => { if (inner) inner = false; else act.open('title'); }),
+    paused: paused(act, () => { inner = true; }),
   };
   const hud = createHud(), touch = createTouch(act), messages = createMessages(), thumbs = flag(layer, 'thumbs');
   layer.append(hud.el, touch.tap, touch.el, messages.el, ...Object.values(views).map(v => v.el));
-  root.append(layer);
+  root.append(layer, shade);
   for (const font of ['400 1em "Young Serif"', '500 1em Barlow', '600 1em Barlow']) void document.fonts.load(font);
 
   let name: Name | null = null;
@@ -59,6 +58,6 @@ export const createUi: CreateUi = (root, act) => {
       focus.poll(t);
     },
     flash: messages.flash, toast: messages.toast, count: messages.count,
-    dispose() { focus.dispose(); hud.dispose(); layer.remove(); },
+    dispose() { focus.dispose(); hud.dispose(); layer.remove(); shade.remove(); },
   };
 };

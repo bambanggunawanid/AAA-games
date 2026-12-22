@@ -24,8 +24,16 @@ export function createMessages() {
     e.animate([{ ...start, easing: 'cubic-bezier(.16,.8,.3,1)' }, { ...still, offset: Math.min(.4, 200 / ms) }, { ...still, offset: Math.max(.5, 1 - 260 / ms), easing: 'ease-out' }, { opacity: 0 }], { duration: ms });
   }
 
+  /** Something more important comes up: what still stands there leaves at once. */
+  function clear(e: HTMLElement): void {
+    const opacity = Number(getComputedStyle(e).opacity);
+    for (const a of e.getAnimations()) a.cancel();
+    if (opacity) e.animate({ opacity: [opacity, 0] }, { duration: 140, easing: 'ease-out' });
+  }
+
   let was = '', wasHint = '', wasBy: Input = 'keys';
-  const onCrash = watch((on: boolean) => { if (on) { for (const a of flash.getAnimations()) a.cancel(); speak(`${was}. ${crashSmall.textContent}`); } });
+  const onCrash = watch((on: boolean) => { if (on) { clear(flash); speak(`${was}. ${crashSmall.textContent}`); } });
+  const onRide = watch((on: boolean) => { if (!on) { clear(flash); clear(count); } });
   return {
     el,
     update(m: UiModel, by: Input): void {
@@ -34,12 +42,12 @@ export function createMessages() {
         was = c.title; wasHint = c.hint; wasBy = by;
         crashText(was); crashHint(crashLine(wasHint, by));
       }
-      onCrash(!!c); crashed(!!c);
+      onRide(m.screen === 'ride' && !m.paused); onCrash(!!c); crashed(!!c);
       filming(m.screen === 'ride' && m.hud.recording);
       hasStats(m.settings.showStats && m.stats !== ''); setStats(m.stats);
     },
     flash: ((text, sub = '', o = {}) => {
-      setBig(text); setSmall(sub); flash.dataset.tone = o.tone ?? 'plain';
+      setBig(text); setSmall(sub); flash.dataset.tone = o.tone ?? 'plain'; flash.classList.toggle('long', text.length > 16);
       show(flash, Math.max(700, o.ms ?? 1600), { transform: 'translateY(.7rem)' });
       speak(sub ? `${text}. ${sub}` : text);
     }) as GameUi['flash'],

@@ -161,6 +161,22 @@ describe('playback', () => {
     expect(out.z).toBeCloseTo(slide(out.t).z, 1);
   });
 
+  it('stops soon when a rider ran into something, instead of sinking into it', { timeout: QUICK }, () => {
+    // Into a car at 20 m/s and thrown back at 2.5. The first news of that is 120 ms old, so by then he is drawn 2.7 m too far.
+    const hit = (t: number) => { const u = Math.min(0.39, (t - 3010) / 1000); return u < 0 ? at(t) : at(t, { z: 60.2 - 2.5 * u + 3.2 * u * u, vz: -2.5 + 6.4 * u }); };
+    const p = createPlayback(), out = blank();
+    let furthest = 0, off = 0;
+    for (let i = 0; i < 300; i++) {
+      const t = i * 1000 / 60, clock = t + 80;
+      if (i % 3 === 0) p.push([hit(t), hit(t - 50)], 1080 + t);
+      if (!p.sample(1000 + clock, out, 1000)) continue;
+      furthest = Math.max(furthest, out.z);
+      if (clock > 3130 + 150) off = Math.max(off, Math.abs(out.z - hit(clock).z));
+    }
+    expect(furthest).toBeLessThan(20 * 3.13 + 0.35);
+    expect(off).toBeLessThan(0.5);
+  });
+
   it('makes good a lost update with the older state of the next', { timeout: QUICK }, () => {
     const p = createPlayback(), out = blank(), wave = (t: number) => at(t, { x: 0.3 * Math.sin(t / 90), vx: 300 / 90 * Math.cos(t / 90) });
     let worst = 0;

@@ -106,7 +106,7 @@ def tail_lamp():
 
 
 def body_paint(car):
-    q = car.q; gr = 0 if q.roll else G2; kw = dict(q=q, grow=gr, dbg="body"); af, ar = side(BODY, close(ARCH_F)), side(BED, close(ARCH_R)); rg = (.014,) if q.lod == 0 else (); rf, rr = [side(BODY, offset2(close(ARCH_F), d)) for d in rg], [side(BED, offset2(close(ARCH_R), d)) for d in rg]
+    q = car.q; gr = 0 if q.roll else G2; kw = dict(q=q, grow=gr, dbg="body"); af, ar = side(BODY, close(ARCH_F)), side(BED, close(ARCH_R)); rg = (.0185, .036, .054, .0725) if q.lod == 0 else (); rf, rr = [side(BODY, offset2(close(ARCH_F), d)) for d in rg], [side(BED, offset2(close(ARCH_R), d)) for d in rg]
     din, dout = side(BODY, offset2(DOOR, -G2)), side(BODY, offset2(DOOR, G2)); belt = belt_loop(); out = {}; low = .250
     out["door"] = panel(BODY, DIAG, [din, belt], bare_k=(1,), Fg=BODY0, **kw)
     ys = np.linspace(-2.172 + G2, -.845 - G2, 60); bot = side(BODY, np.stack([ys, np.full(60, low)], 1)); top = BODY.on("+z", np.stack([hood_x(ys) + G2, ys], 1)); a, b = upright(BODY, ys[-1], low + .002, hood_x(ys[-1]) + G2 + .002), upright(BODY, ys[0], low + .002, hood_x(ys[0]) + G2 + .002)

@@ -138,13 +138,14 @@ def tail_lamp():
 def body_paint(car):
     q = car.q; gr = 0 if q.roll else G2; kw = dict(q=q, grow=gr, Fg=BODY0, dbg="body"); up = dict(q=q, grow=gr, dbg="green")
     arch_f, arch_r = side(BODY, close(ARCH_F)), side(BODY, close(ARCH_R))
-    rg = (.014,) if q.lod == 0 else ()
+    rg = (.0135, .0235, .0350) if q.lod == 0 else ()
     rings_f = [side(BODY, offset2(close(ARCH_F), d)) for d in rg]; rings_r = [side(BODY, offset2(close(ARCH_R), d)) for d in rg]
     wf, wr = side(BODY, offset2(close(ARCH_F), ARCH_BAND)), side(BODY, offset2(close(ARCH_R), ARCH_BAND))
     fd_in, fd_out, rd_in, rd_out = (side(BODY, offset2(l, d)) for l, d in ((FD, -G2), (FD, G2), (RD, -G2), (RD, G2)))
-    belt = belt_loop(); wood = side(BODY, WOOD); out = {}
+    belt = belt_loop(); wood = side(BODY, WOOD); out = {}; yy = np.linspace(-.95, 2.44, 120)
+    low = np.vstack([side(BODY, np.stack([yy, np.full(120, .214)], 1)), zring(.214, 6, 84, 60, (.45, 2.1))]); top_ = BODY.on("+z", np.stack([tuck(yy), yy], 1))        # creases of the body side run between these two
     out["door_f"] = panel(BODY, DIAG, [fd_in, belt], zones=[wood], bare_k=(1,), **kw)
-    out["door_r"] = panel(BODY, DIAG, [rd_in, belt], zones=[wood], bare_k=(1,), **kw)
+    out["door_r"] = panel(BODY, DIAG, [rd_in, belt], zones=[wood], bare_k=(1,), fit=(low, top_), **kw)
     # front fender, runs under the hood seam on top
     ys = np.linspace(-2.455 + G2, -.90 - G2, 70)
     bot = side(BODY, np.stack([ys, np.full(70, .214)], 1)); top = BODY.on("+z", np.stack([hood_x(ys) + G2, ys], 1))
@@ -157,7 +158,7 @@ def body_paint(car):
     cx = np.array([(.760, 2.456), (.800, 2.440), (.832, 2.400), (tuck(2.34), 2.34)]); yt = np.linspace(2.30, .60, 70)
     tp = BODY.on("+z", np.vstack([cx, np.stack([tuck(yt), yt], 1)]))
     qloop = dense(np.vstack([bot, cr, up_, tp]), .02)
-    out["quarter"] = panel(BODY, QUART, [qloop], cut=[arch_r, rd_out, tail_lamp()], guides=rings_r, zones=[wood, wr], zone_ids=(1, 0), fine_c=(0,), fine_z=(1,),
+    out["quarter"] = panel(BODY, QUART, [qloop], cut=[arch_r, rd_out, tail_lamp()], guides=rings_r, zones=[wood, wr], zone_ids=(1, 0), fine_c=(0,), fine_z=(1,), fit=(low, top_),
                            open_at=lambda m: (m[:, 2] < .30) & (m[:, 0] > .8) | (m[:, 0] < .902) & (m[:, 2] > .93) & (m[:, 1] < 2.46), **kw)
     # rocker under the doors
     sl = rpoly([(-.90 + G2, .211), (.772, .211), (.772, .285 - G2), (-.90 + G2, .285 - G2)], .004)

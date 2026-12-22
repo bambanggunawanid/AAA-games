@@ -1,11 +1,10 @@
 /** The few controls every menu is made of. Native inputs do the work and stay accessible, the drawing lies over them. */
 import { flag, h, shown, text, type Kid } from './dom.ts';
 import { watch } from './diff.ts';
-import { hex, type Input } from './format.ts';
+import { hex } from './format.ts';
 import { nearest, type Swatch } from './palette.ts';
-import type { UiActions, UiModel } from './types.ts';
+import type { UiModel } from './types.ts';
 
-export interface Ctx { act: UiActions; input(): Input }
 export interface View {
   el: HTMLElement;
   update(m: UiModel): void;
@@ -20,7 +19,7 @@ export const row = (kind: string, ...kids: Kid[]) => h('div', { class: `row ${ki
 export function item(label: string, go: () => void, o: { kind?: string; back?: boolean; note?: string } = {}) {
   const btn = h('button', { type: 'button', class: 'item', 'data-back': o.back, click: () => go() }), note = h('span', { class: 'note' });
   const el = row(`entry ${o.kind ?? ''}`, btn, note);
-  return { el, btn, label: text(btn, label), note: text(note, o.note), noteEl: note, show: shown(el), off: watch((v: boolean) => { btn.disabled = v; }), mark: flag(el, 'marked') };
+  return { el, btn, label: text(btn, label), note: text(note, o.note), show: shown(el), off: watch((v: boolean) => { btn.disabled = v; }), mark: flag(el, 'marked') };
 }
 
 let count = 0;
@@ -69,8 +68,8 @@ export function percent(label: string, set: (v: number) => void) {
 
 /** A line to write on. `done` runs on Enter. */
 export function field(label: string, o: { max: number; hint?: string; clean: (t: string) => string; typed?: (t: string) => void; done?: () => void; kind?: string }, ...after: Kid[]) {
-  const input = h('input', {
-    type: 'text', maxlength: o.max, placeholder: o.hint, 'aria-label': label, autocomplete: 'off', autocapitalize: o.kind === 'code' ? 'none' : 'words', spellcheck: 'false', enterkeyhint: o.done ? 'go' : 'done',
+  const id = `dk-${++count}`, input = h('input', {
+    type: 'text', id, maxlength: o.max, placeholder: o.hint, autocomplete: 'off', autocapitalize: o.kind === 'code' ? 'none' : 'words', spellcheck: 'false', enterkeyhint: o.done ? 'go' : 'done',
     input: () => {
       const t = o.clean(input.value);
       if (t !== input.value) { const at = Math.min(input.selectionStart ?? 99, t.length); input.value = t; input.setSelectionRange(at, at); }
@@ -78,7 +77,7 @@ export function field(label: string, o: { max: number; hint?: string; clean: (t:
     },
   });
   const form = h('form', { class: 'write', submit: (e: SubmitEvent) => { e.preventDefault(); if (o.done) o.done(); else input.blur(); } }, input, ...after);
-  const el = row(`field ${o.kind ?? ''}`, h('span', { class: 'label' }, label), form);
+  const el = row(`field ${o.kind ?? ''}`, h('label', { class: 'label', for: id }, label), form);
   return { el, input, show: shown(el) };
 }
 
@@ -91,11 +90,11 @@ const SIGNS: Record<string, string> = { '\u2190': 'left', '\u2192': 'right', '\u
 export const drawn = (line: string): Kid[] => line.split(/([\u2190-\u2193])/).map(s => SIGNS[s] ? arrow(SIGNS[s]) : s);
 export type Help = readonly (readonly [keys: string, what: string])[];
 /** `[['left right', 'steer']]`: the four arrow words are drawn, everything else is set as it is. */
-export const help = (kind: string, lines: Help) => h('ul', { class: `help ${kind}` }, ...lines.map(([keys, what]) =>
+export const help = (kind: string, lines: Help) => h('ul', { class: `help ${kind}`, style: `--rows:${Math.ceil(lines.length / 2)}` }, ...lines.map(([keys, what]) =>
   h('li', null, h('span', { class: 'on' }, ...keys.split(' ').map(k => /^(left|right|up|down)$/.test(k) ? arrow(k) : h('kbd', null, k))), what)));
 
 /** The keys of the ride. The interface shows them, the game listens to them. */
 export const RIDE_KEYS: Help = [['left right', 'steer'], ['up', 'tuck'], ['down', 'brake'], ['Space', 'slide']];
 export const MORE_KEYS: Help = [['R', 'start over'], ['C', 'film a clip'], ['H', 'hide the numbers'], ['M', 'sound'], ['F', 'full screen'], ['Esc', 'pause']];
-export const ONLINE_KEYS: Help = [['R', 'back on the road'], ['1 2 3 4', 'greet the others'], ...MORE_KEYS.slice(1)];
+export const ONLINE_KEYS: Help = [['R', 'reset position'], ['1\u00a0to\u00a04', 'greet the others'], ...MORE_KEYS.slice(1)];
 export const TOUCH_HELP = 'Left thumb steers. Right thumb tucks, slides and brakes.';

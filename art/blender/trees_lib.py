@@ -35,13 +35,6 @@ def lerp(a, b, t):
     return a + (b - a) * t
 
 
-def rot_about(v, axis, ang):
-    """Rodrigues rotation; v (...,3), axis (...,3) unit, ang (...)."""
-    v = np.asarray(v, float); axis = np.asarray(axis, float); ang = np.asarray(ang, float)[..., None]
-    c, s = np.cos(ang), np.sin(ang)
-    return v * c + np.cross(axis, v) * s + axis * (v * axis).sum(-1, keepdims=True) * (1 - c)
-
-
 def perp(a):
     """A unit vector at right angles to each a."""
     a = np.asarray(a, float)
@@ -490,31 +483,62 @@ def _chain_dist(px, py, pz, SA, SB, RA, RB, a, b):
     return best, rad
 
 
-@njit(cache=True, fastmath=True)
-def _pair(px, py, pz, SA, SB, RA, RB, a0, a1, b0, b1, blend):
-    d1, r1 = _chain_dist(px, py, pz, SA, SB, RA, RB, a0, a1); d2, r2 = _chain_dist(px, py, pz, SA, SB, RA, RB, b0, b1)
-    k = blend * min(r1, r2); h = max(k - abs(d1 - d2), 0.0) / max(k, 1e-6)
-    return min(d1, d2) - h * h * k * 0.25, d2
-
-
 @njit(cache=True, parallel=True, fastmath=True)
-def web_normals(P, D, R0, own, parent, SA, SB, RA, RB, cs, blend):
-    """How far each limb vertex is into the web with its parent (0..1) and the normal of the blended surface there."""
-    n = P.shape[0]; web = np.zeros(n); nor = D.copy()
+def nearest_on_mesh(P, V, N, T):
+    """Closest point on a triangle mesh, its smooth normal there and the signed distance (negative = inside)."""
+    n = P.shape[0]; C = np.zeros((n, 3)); M = np.zeros((n, 3)); S = np.zeros(n)
     for i in prange(n):
-        if parent[i] < 0:
-            continue
-        a0, a1, b0, b1 = cs[own[i]], cs[own[i] + 1], cs[parent[i]], cs[parent[i] + 1]; x, y, z = P[i]
-        d2, r2 = _chain_dist(x, y, z, SA, SB, RA, RB, b0, b1); w = min(max(1 - d2 / (0.9 * R0[i] + 1e-6), 0.0), 1.0); web[i] = w * w * (3 - 2 * w)
-        if web[i] > 0:
-            e = max(0.004, 0.1 * R0[i]); g = np.zeros(3)
-            for k in range(3):
-                ex = e if k == 0 else 0.0; ey = e if k == 1 else 0.0; ez = e if k == 2 else 0.0
-                g[k] = _pair(x + ex, y + ey, z + ez, SA, SB, RA, RB, a0, a1, b0, b1, blend)[0] - _pair(x - ex, y - ey, z - ez, SA, SB, RA, RB, a0, a1, b0, b1, blend)[0]
-            l = math.sqrt(g[0] ** 2 + g[1] ** 2 + g[2] ** 2)
-            if l > 1e-9:
-                nor[i, 0] = g[0] / l; nor[i, 1] = g[1] / l; nor[i, 2] = g[2] / l
-    return web, nor
+        best = 1e18; ti = 0; bu = 0.0; bv = 0.0
+        for t in range(T.shape[0]):
+            a, b, c = V[T[t, 0]], V[T[t, 1]], V[T[t, 2]]
+            e0x, e0y, e0z = b[0] - a[0], b[1] - a[1], b[2] - a[2]; e1x, e1y, e1z = c[0] - a[0], c[1] - a[1], c[2] - a[2]; px, py, pz = P[i, 0] - a[0], P[i, 1] - a[1], P[i, 2] - a[2]
+            d00 = e0x * e0x + e0y * e0y + e0z * e0z; d01 = e0x * e1x + e0y * e1y + e0z * e1z; d11 = e1x * e1x + e1y * e1y + e1z * e1z; d20 = px * e0x + py * e0y + pz * e0z; d21 = px * e1x + py * e1y + pz * e1z
+            den = d00 * d11 - d01 * d01
+            if den < 1e-16:
+                continue
+            u = (d11 * d20 - d01 * d21) / den; v = (d00 * d21 - d01 * d20) / den
+            if u < 0 or v < 0 or u + v > 1:             # the closest point lies on an edge
+                q = 1e18; u0 = u; v0 = v
+                for e in range(3):
+                    if e == 0:
+                        w = min(max(d20 / d00, 0.0), 1.0); uu = w; vv = 0.0
+                    elif e == 1:
+                        w = min(max(d21 / d11, 0.0), 1.0); uu = 0.0; vv = w
+                    else:
+                        w = min(max((d21 - d20 + d00 - d01) / max(d00 - 2 * d01 + d11, 1e-16), 0.0), 1.0); uu = 1 - w; vv = w
+                    dx, dy, dz = px - e0x * uu - e1x * vv, py - e0y * uu - e1y * vv, pz - e0z * uu - e1z * vv; r = dx * dx + dy * dy + dz * dz
+                    if r < q:
+                        q = r; u0 = uu; v0 = vv
+                u = u0; v = v0
+            dx, dy, dz = px - e0x * u - e1x * v, py - e0y * u - e1y * v, pz - e0z * u - e1z * v; r = dx * dx + dy * dy + dz * dz
+            if r < best:
+                best = r; ti = t; bu = u; bv = v
+        a, b, c = T[ti]; l = 0.0
+        for k in range(3):
+            C[i, k] = V[a, k] * (1 - bu - bv) + V[b, k] * bu + V[c, k] * bv; M[i, k] = N[a, k] * (1 - bu - bv) + N[b, k] * bu + N[c, k] * bv; l += M[i, k] ** 2
+        l = math.sqrt(max(l, 1e-12)); s = 0.0
+        for k in range(3):
+            M[i, k] /= l; s += (P[i, k] - C[i, k]) * M[i, k]
+        S[i] = math.sqrt(best) if s >= 0 else -math.sqrt(best)
+    return C, M, S
+
+
+def weld(P, D, R0, mesh, kf):
+    """Forks.  P are limb vertices with outward directions D and limb radii R0, mesh = (V, N, T) of the parent as it was built.
+    Above the fork line the limb widens like a branch collar; below it the skin does not dive into the wood but spreads over the
+    parent's bark and slips under it at a shallow angle, taking over its shading normal, so that neither a step nor a crease shows.
+    Returns the points, how far each is into the fork (0..1) and the normals to use there."""
+    V, N, T = mesh; k = np.maximum(kf * R0, 1e-6)[:, None]; C, n, d = nearest_on_mesh(P, V, N, T); u = d[:, None] / k; t = np.maximum(-u, 0)
+    h = 1 - np.minimum(np.abs(u), 1); al = 0.5 * h
+    def swell(D, n):
+        G = (1 - al) * D + al * n; g2 = np.maximum((G * G).sum(-1, keepdims=True), 0.35); return G * 0.25 * k * h * h / g2, norm(G)
+    m, g = swell(D, n); Q = np.where(u < 1, P + m, P); nor = np.where(u < 1, g, D); web = np.where(u < 0, 1.0, h * h * (3 - 2 * h)) * (k > 1e-4)
+    i = np.nonzero((t[:, 0] > 0) & (t[:, 0] < 1.05) & (k[:, 0] > 1e-4))[0]
+    if len(i):
+        Dt = D[i] - (D[i] * n[i]).sum(-1, keepdims=True) * n[i]; C1, n1, _ = nearest_on_mesh(C[i] + Dt * np.minimum(t[i], 0.6) * k[i], V, N, T)
+        G = (1 - al[i]) * n1 + al[i] * D[i]; m = G * 0.25 * k[i] * h[i] ** 2 / np.maximum((G * G).sum(-1, keepdims=True), 0.35); f = 1 - smoothstep(0.5, 1.0, t[i])
+        Q[i] = P[i] * (1 - f) + (C1 + m - n1 * (0.003 + 0.16 * k[i] * t[i])) * f; w = smoothstep(0, 0.5, t[i]); nor[i] = norm(norm(G) * (1 - w) + n1 * w)
+    return Q, web[:, 0], nor
 
 
 @njit(cache=True, parallel=True, fastmath=True)

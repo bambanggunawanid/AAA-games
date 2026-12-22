@@ -1,7 +1,7 @@
 /** The title film: a small pack of riders and some traffic, cut from the title shots, running for as long as the title is open. */
 import type { BotView, CameraPose, CarView, Ground, Track } from './types.ts';
 import { createBots } from './bots.ts';
-import { titleShots, type TitleShot, type WorldShot } from './camera.ts';
+import { PACK, titleShots, type TitleShot, type WorldShot } from './camera.ts';
 import { smooth } from './math.ts';
 import { asRoad } from './track.ts';
 import { createTraffic } from './traffic.ts';
@@ -22,8 +22,6 @@ export interface Film {
   skip(): void;
 }
 
-/** Metres between the riders of the pack, from the front to the back; the quicker ones ride in front, so they never bunch up. */
-const PACK = [21, 9.5, 0, -8, -19];
 const DIP = 0.4;
 
 export function createFilm(given: Track, ground: Ground, seed = 5, shots?: readonly WorldShot[] | null): Film {

@@ -408,7 +408,8 @@ def panel(F, view, keep, cut=(), guides=(), zones=(), q=LOD0, fit=True, off=0.0,
     zones  : closed loops; triangles inside zone i come back as a separate Geo (own texture chart, e.g. the wood panels)
     zone_ids : zone number per zone loop, later loops win (lets an arch cut a piece out of the wood panel)
     fine_c / fine_z : cut and zone loops (wheel arches) that need a rounder outline
-    fit    : flow lines follow the outline of the first keep loop instead of running at constant height
+    fit    : flow lines follow the outline of the first keep loop instead of running at constant height, or a pair of
+             3D curves (lower, upper) they are spread between: use body creases when a wheel arch eats into the outline
     open_at: fn(edge midpoints) -> mask of outline edges that must not be rolled (hidden under trim, symmetry plane)
     bare_k / bare_c : indices of keep / cut loops whose edges are hidden and stay plain, 'all' for every loop
     grow   : LOD helper, closes the panel gaps by growing outlines
@@ -422,18 +423,34 @@ def panel(F, view, keep, cut=(), guides=(), zones=(), q=LOD0, fit=True, off=0.0,
     if grow:
         K = [offset2(k, grow) for k in K]; C = [offset2(c, -grow) for c in C]
     allp = np.vstack([np.asarray(L) for L in list(keep) + list(cut) + list(guides)]); dep = allp @ view.d
-    d0, d1 = dep.min() - 0.12, dep.max() + 0.15
+    d0, d1 = dep.min() - 0.12, dep.max() + 0.40                    # crowned panels rise well above their outline
     lo = np.max([k.min(0) for k in K], 0); hi = np.min([k.max(0) for k in K], 0)
 
     def lift(q2, F=F):
         o = q2[:, :1] * view.e1 + q2[:, 1:2] * view.e2 + view.d * d1
-        t = F.cast(o, -view.d, d1 - d0 + 0.15, 110)
+        t = F.cast(o, -view.d, d1 - d0 + 0.15, 140)
         return o - t[:, None] * view.d
+    curves = [np.asarray(L, float) for L in list(keep) + list(cut) + list(guides) + list(zones)]
+    ca = np.vstack(curves); cb = np.vstack([np.roll(L, -1, 0) for L in curves]); ca2, cb2 = view.to2(ca), view.to2(cb)
+
+    def lift_fix(q2):
+        """Like lift, but points on the silhouette, where the view ray just misses, come from the 3D outline curves."""
+        P = lift(q2); m = np.where(np.isnan(P[:, 0]))[0]
+        if len(m):
+            ab = cb2 - ca2; t = np.clip(((q2[m][:, None] - ca2[None]) * ab[None]).sum(2) / np.maximum((ab ** 2).sum(1), 1e-15), 0, 1)
+            j = np.argmin(np.linalg.norm(q2[m][:, None] - ca2[None] - t[..., None] * ab[None], axis=2), 1); t = t[np.arange(len(m)), j][:, None]
+            R = ca[j] + (cb[j] - ca[j]) * t; d = q2[m] - view.to2(R); R = R + d[:, :1] * view.e1 + d[:, 1:2] * view.e2
+            for _ in range(4):
+                n = F.normal(R); sl = (F(R + 5e-4 * n) - F(R - 5e-4 * n)) / 1e-3; R = R - np.clip(F(R) / np.maximum(sl, .2), -.02, .02)[:, None] * n
+            P[m] = R
+        return P, m
 
     # flow grid: stations across the panel and flow lines along it, both bunched where the surface bends -------------
     S1, S = 90, 110
     ss = np.linspace(lo[0], hi[0], S1)
-    if fit:
+    if isinstance(fit, tuple):
+        a, b = (np.interp(ss, *c[np.argsort(c[:, 0])].T) for c in (view.to2(np.asarray(L)) for L in fit))
+    elif fit:
         a = np.empty(S1); b = np.empty(S1); k0 = K[0]; nx = np.roll(k0, -1, 0)
         for i, c in enumerate(np.clip(ss, lo[0] + 2e-3 * (hi[0] - lo[0]), hi[0] - 2e-3 * (hi[0] - lo[0]))):
             m = (k0[:, 0] <= c) != (nx[:, 0] <= c)
@@ -454,7 +471,7 @@ def panel(F, view, keep, cut=(), guides=(), zones=(), q=LOD0, fit=True, off=0.0,
     dang = lambda A, B: np.degrees(2 * np.arcsin(np.clip(np.linalg.norm(A - B, axis=2) / 2, 0, 1)))
     # stations
     w = reg[1:] & reg[:-1]; th = np.where(w, dang(N[1:], N[:-1]), 0); ds = np.where(w, np.linalg.norm(P[1:] - P[:-1], axis=2), 0)
-    th = np.sort(th, 1)[:, ::-1]; cn = np.maximum(w.sum(1), 1); th = th[np.arange(S1 - 1), np.minimum((cn * 0.25).astype(int), S - 1)]
+    th = np.sort(th, 1)[:, ::-1]; cn = np.maximum(w.sum(1), 1); th = th[np.arange(S1 - 1), np.minimum((cn * 0.13).astype(int), S - 1)]
     d2 = np.where(w[1:] & w[:-1], np.abs(np.diff(np.where(w, dang(N[1:], N[:-1]), 0), axis=0)), 0); d2 = np.percentile(d2, 80, axis=1); d2 = np.maximum(np.append(d2, 0), np.append(0, d2))
     ds = np.maximum(ds.max(1), (hi[0] - lo[0]) / (S1 - 1)); den = np.maximum(np.maximum(ds / l1, th / ang), np.sqrt(ds * np.radians(th) / (8 * q.sag))) + np.sqrt(d2 / (8 * q.terr))
     cum1 = np.concatenate([[0], np.cumsum(den)]); M = max(2, int(math.ceil(cum1[-1] - 0.1)) + 1)
@@ -464,7 +481,12 @@ def panel(F, view, keep, cut=(), guides=(), zones=(), q=LOD0, fit=True, off=0.0,
     segbad = bad[:, 1:] | bad[:, :-1]; seg[segbad] = (np.abs(b - a)[:, None] / (S - 1) * np.ones((1, S - 1)))[segbad]; dth[segbad] = 0
     # linear interpolation of normals errs with their second derivative, so transitions into a bend get extra lines
     d2 = np.abs(np.diff(dth, axis=1)); d2[segbad[:, 1:] | segbad[:, :-1]] = 0; d2 = np.maximum(np.pad(d2, ((0, 0), (0, 1))), np.pad(d2, ((0, 0), (1, 0))))
-    g = np.maximum(np.maximum(seg / l2, dth / ang), np.sqrt(seg * np.radians(dth) / (8 * q.sag))) + np.sqrt(d2 / (8 * q.terr)); cum = np.concatenate([np.zeros((S1, 1)), np.cumsum(g, 1)], 1)
+    g = np.maximum(np.maximum(seg / l2, dth / ang), np.sqrt(seg * np.radians(dth) / (8 * q.sag))) + np.sqrt(d2 / (8 * q.terr))
+    # only cells inside the panel count; outside, the spacing of the nearest station carries on, so lines run straight on to the edge
+    w = reg[:, 1:] & reg[:, :-1]; flat = np.abs(b - a)[:, None] / (S - 1) / l2; si = np.arange(S1)
+    for j in range(S - 1):
+        k = np.where(w[:, j])[0]; g[:, j] = g[k[np.abs(k[None] - si[:, None]).argmin(1)], j] if len(k) else flat[:, 0]
+    cum = np.concatenate([np.zeros((S1, 1)), np.cumsum(g, 1)], 1)
     KK = max(2, int(math.ceil(np.percentile(cum[:, -1], 85) - 0.15)))
     fl = np.stack([np.interp(np.arange(1, KK) / KK * cum[i, -1], cum[i], vs[i]) for i in range(S1)], 1)      # (KK-1, S1)
     ker = np.array([1, 4, 6, 4, 1]) / 16.0
@@ -473,7 +495,7 @@ def panel(F, view, keep, cut=(), guides=(), zones=(), q=LOD0, fit=True, off=0.0,
     sti = st[1:-1]                                                        # interior stations carry vertices
     ext = np.concatenate([a[None], fl, b[None]], 0)
     # outline vertices --------------------------------------------------------------------------------------------
-    K2, C2, G2, Z2 = ([_pick_loop(L, st, fl, q, lloop, lift, .58 if i in fine_ else 1.0) for i, L in enumerate(S_)]
+    K2, C2, G2, Z2 = ([_pick_loop(L, st, fl, q, lloop, lambda x: lift_fix(x)[0], .58 if i in fine_ else 1.0) for i, L in enumerate(S_)]
                       for S_, fine_ in ((K, ()), (C, fine_c), (G, range(9) if fine_c else ()), (Zn, fine_z)))
     # grid vertices that lie inside and not too close to an outline ----------------------------------------------------
     pts, eds = [], []
@@ -550,13 +572,9 @@ def panel(F, view, keep, cut=(), guides=(), zones=(), q=LOD0, fit=True, off=0.0,
     ok &= np.abs(ar) > 1e-9
     T, ar, c = T[ok], ar[ok], c[ok]; T[ar < 0] = T[ar < 0][:, ::-1]
     used = np.unique(T); remap = np.full(len(q2), -1); remap[used] = np.arange(len(used)); T = remap[T]; q2 = q2[used]
-    P = lift(q2)
-    miss = np.isnan(P[:, 0])
-    if miss.any():
-        log(f"panel {dbg or str()}: {miss.sum()} of {len(P)} vertices miss, around {np.round(q2[miss].mean(0) @ np.stack([view.e1, view.e2]), 2).tolist()}, worst {np.nanmax([np.linalg.norm(q2[~miss] - q2[i], axis=1).min() for i in np.where(miss)[0]]):.3f} m")
-        for i in np.where(miss)[0]:
-            j = np.where(~miss)[0][np.argmin(((q2[~miss] - q2[i]) ** 2).sum(1))]
-            P[i] = P[j] + (q2[i, 0] - q2[j, 0]) * view.e1 + (q2[i, 1] - q2[j, 1]) * view.e2
+    P, miss = lift_fix(q2); res = np.abs(F(P)); far = np.linalg.norm(view.to2(P) - q2, axis=1)
+    if len(miss) and max(res[miss].max(), far[miss].max()) > .002:
+        i = miss[np.argmax(np.maximum(res, far)[miss])]; log(f"panel {dbg or ''}: {len(miss)} silhouette points, worst {res[i] * 1000:.1f} mm off the surface, {far[i] * 1000:.1f} mm off the outline, at {np.round(P[i], 2).tolist()}")
     N = F.normal(P)
     zone = np.zeros(len(T), int)
     zone_ids = list(zone_ids) if zone_ids is not None else list(range(1, len(Z2) + 1))
@@ -595,12 +613,8 @@ def panel(F, view, keep, cut=(), guides=(), zones=(), q=LOD0, fit=True, off=0.0,
             ue = np.unique(e); r2 = np.full(len(P), -1); r2[ue] = np.arange(len(ue)); m = len(ue)
             t2 = np.stack([Tn[ue] @ view.e1, Tn[ue] @ view.e2], 1); mt = mit[ue, None]
             v0, n0, u0 = P[ue], N[ue], q2[ue]; tt = Tn[ue]
-            v1 = v0 + tt * (roll * 0.7071 * mt) - n0 * (roll * 0.2929); n1 = nrm(n0 + tt)
-            v2 = v0 + tt * (roll * mt) - n0 * roll
-            i, j = r2[e[:, 0]], r2[e[:, 1]]
-            f = [np.stack([j + a_ * m, i + a_ * m, i + b_ * m], 1) for a_, b_ in ((0, 1), (1, 2))] + \
-                [np.stack([j + a_ * m, i + b_ * m, j + b_ * m], 1) for a_, b_ in ((0, 1), (1, 2))]
-            gm.append(Geo(np.vstack([v0, v1, v2]), np.vstack([n0, n1, tt]), np.vstack([u0, u0 + t2 * roll * 0.8, u0 + t2 * roll * 1.6]), np.vstack(f)))
+            v2 = v0 + tt * (roll * mt) - n0 * roll; i, j = r2[e[:, 0]], r2[e[:, 1]]          # one bevel strip, the blended normals make it look round
+            gm.append(Geo(np.vstack([v0, v2]), np.vstack([n0, tt]), np.vstack([u0, u0 + t2 * roll * 1.4]), np.vstack([np.stack([j, i, i + m], 1), np.stack([j, i + m, j + m], 1)])))
             if skirt > 0:
                 v3 = v2 - n0 * skirt
                 f = np.vstack([np.stack([j, i, i + m], 1), np.stack([j, i + m, j + m], 1)])
@@ -665,7 +679,7 @@ def sweep(P, N, prof, closed=False, cap=True, angle=35, scale=None, prof_closed=
     L = path_len(np.vstack([P, P[:1]]) if closed else P)
     if closed:                                                   # repeat the first ring so uv can run on
         v = np.concatenate([v, v[:1]]); n = np.concatenate([n, n[:1]]); m += 1
-    uv = np.stack([np.repeat(L[:, None] * us, k, 1), np.repeat(S[None], m, 0)], -1)
+    uv = np.stack([np.repeat(L[:, None] * us, k, 1), np.repeat(S[None] * sc.mean(), m, 0)], -1)
     i = np.arange(m - 1)[:, None] * k; a, b = E[:, 0][None], E[:, 1][None]
     q0, q1, q2, q3 = (i + a).ravel(), (i + k + a).ravel(), (i + k + b).ravel(), (i + b).ravel()
     g = [Geo(v, n, uv, np.vstack([np.stack([q0, q1, q2], 1), np.stack([q0, q2, q3], 1)]))]
@@ -675,7 +689,7 @@ def sweep(P, N, prof, closed=False, cap=True, angle=35, scale=None, prof_closed=
             ctr = c.mean(0) if prof_closed else .5 * (c[0] + c[-1]); r = len(c); vv = np.vstack([c, ctr[None]]); nn = np.repeat(T[min(e, len(T) - 1)][None] * sg, r + 1, 0)
             ii = np.arange(r - (0 if prof_closed else 1)); jj = (ii + 1) % r
             tri = np.stack([ii, jj, np.full(len(ii), r)], 1) if sg < 0 else np.stack([jj, ii, np.full(len(ii), r)], 1)
-            pu = np.vstack([pr[:r], pr[:r].mean(0)]) if len(pr) >= r else np.zeros((r + 1, 2))
+            pu = np.vstack([pr[:r], pr[:r].mean(0)]) * sc[min(e, len(sc) - 1)] if len(pr) >= r else np.zeros((r + 1, 2))
             # orientation check against the wanted normal
             tn = np.cross(vv[tri[:, 1]] - vv[tri[:, 0]], vv[tri[:, 2]] - vv[tri[:, 0]]).sum(0)
             if tn @ nn[0] < 0:

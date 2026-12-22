@@ -332,8 +332,8 @@ def paint_jeans(D: Draped, P: Sheet, occ):
         d, s, z = poly_dist(q, c); u = s / polyline_length(c); wk[m] += amp * (np.exp(-(d / 0.0042) ** 2) - 0.42 * np.exp(-((d - 0.0095) / 0.0050) ** 2)) * np.clip(np.sin(np.pi * np.clip(u, 0.02, 0.98)), 0, 1) ** 0.6 * (u > 0.001) * (u < 0.999)
     wear += 0.24 * wk; P.h += 0.00035 * wk
     # honeycombs behind the knee
-    m = np.where(back & (y > -0.56) & (y < -0.29))[0]; hc = np.zeros(len(x)); q = y[m] + 0.42; bow = 0.018 * np.abs(xs[m] / 0.09) ** 1.5; z1 = np.sin((q + bow) * 2 * np.pi / 0.044 + 1.6 * np.sin(xs[m] * 38 + 1) + 0.8); hc[m] = (np.exp(-((1 - z1) / 0.16)) - 0.10) * np.exp(-((q) / 0.085) ** 2) * (1 - 0.6 * smoothstep(0.07, 0.11, np.abs(xs[m]))); wear += 0.26 * hc; P.h += 0.0003 * hc
-    big = X.noise3(P.pos, 0.09, 7, 4); fine = X.noise3(P.pos, 0.018, 8, 3); wear += 0.075 * big + 0.045 * fine; wear += np.clip(crest * 5.0, -0.16, 0.22)
+    m = np.where(back & (y > -0.56) & (y < -0.29))[0]; hc = np.zeros(len(x)); q = y[m] + 0.42; bow = 0.018 * np.abs(xs[m] / 0.09) ** 1.5; z1 = np.sin((q + bow) * 2 * np.pi / 0.044 + 1.6 * np.sin(xs[m] * 38 + 1) + 0.8); hc[m] = (np.exp(-((1 - z1) / 0.16)) - 0.10) * np.exp(-((q) / 0.085) ** 2) * (1 - 0.6 * smoothstep(0.07, 0.11, np.abs(xs[m]))); hc *= np.clip(0.70 + 0.75 * _noise(P, 34, 6, 2)[:], 0.1, 1.4); wear += 0.20 * hc; P.h += 0.0003 * hc
+    big = X.noise3(P.pos, 0.09, 7, 4); fine = X.noise3(P.pos, 0.018, 8, 3); wear += 0.075 * big + 0.045 * fine; wear += np.where(crest > 0, 0.20, 0.075) * np.tanh(crest * 5.0 / np.where(crest > 0, 0.20, 0.20))
     # construction
     def topstitch(p, c, offs, sd, pitch=0.0034):
         for o in offs:
@@ -349,7 +349,7 @@ def paint_jeans(D: Draped, P: Sheet, occ):
         top = O[O[:, 1] > 0.055]; topstitch(p, top, (0.0026,), 0) if len(top) > 3 else None
         # hem: folded twice, chain stitched, twisted by the feed (roping)
         hem = _line((-0.16, -ins + 0.0125), (0.16, -ins + 0.0125)); topstitch(p, hem, (0.0,), 0); m = np.where(P.sel(p) & (y < -ins + 0.024))[0]; band = 1 - smoothstep(0.0118, 0.0135, y[m] + ins); rope = np.sin((x[m] + (y[m] + ins) * 0.9) * 2 * np.pi / 0.0165 + 1.4 * np.sin(x[m] * 55))
-        P.h[m] += band * (0.0011 + 0.00055 * rope) + (1 - band) * 0.00022 * rope * np.exp(-((y[m] + ins - 0.013) / 0.007)); ladder[m] = np.maximum(ladder[m], band * (0.40 + 0.50 * rope)); m2 = m[(y[m] + ins) < 0.0022]; ladder[m2] = 0.95
+        P.h[m] += band * (0.0011 + 0.00055 * rope) + (1 - band) * 0.00022 * rope * np.exp(-((y[m] + ins - 0.013) / 0.007)); ladder[m] = np.maximum(ladder[m], band * (0.12 + 0.46 * np.clip(rope, 0, 1))); m2 = m[(y[m] + ins) < 0.0018]; ladder[m2] = 0.72
         # waistband
         wb = Ww - np.array([0, 0.040]); P.seam(p, wb, groove=0.0009, ridge=0.0014, bulge=0.05); topstitch(p, wb, (0.0022,), 0); topstitch(p, Ww, (0.0030,), 0)
         if fp:                                                                           # curved hip pocket
@@ -371,7 +371,7 @@ def paint_jeans(D: Draped, P: Sheet, occ):
             for sg in (-1, 1):
                 rivets.append((p, c0 + np.array([ct * sg * 0.071 + st_ * 0.005, st_ * sg * 0.071 - ct * 0.005])))
     wear = np.clip(wear + 0.50 * ladder, 0, 1); wear = np.where(P.seamd < 0.0016, wear * 0.45, wear)
-    fleck = 0.055 * warp + 0.030 * tw + 0.022 * grain + 0.020 * weft; v = np.clip(0.585 + 0.40 * wear + fleck * (0.75 + 0.6 * wear), 0.2, 1.0); alpha = np.clip(1.0 - 0.34 * smoothstep(0.25, 0.95, wear + 0.22 * warp), 0, 1); col = np.repeat(v[:, None], 3, 1).astype(np.float32)
+    fleck = 0.036 * warp + 0.030 * tw + 0.022 * grain + 0.020 * weft; v = np.clip(0.585 + 0.40 * wear + fleck * (0.75 + 0.6 * wear), 0.2, 1.0); alpha = np.clip(1.0 - 0.34 * smoothstep(0.25, 0.95, wear + 0.13 * warp), 0, 1); col = np.repeat(v[:, None], 3, 1).astype(np.float32)
     dust = np.maximum(smoothstep(-ins + 0.16, -ins, y) * 0.5, 0.35 * front * ell(0, -0.43, 0.05, 0.06)) * smoothstep(-0.4, 0.8, big + 0.5 * fine); col = col * (1 - dust[:, None] * 0.30) + dust[:, None] * 0.30 * np.array([0.80, 0.70, 0.56]); alpha *= 1 - 0.35 * dust
     col *= (0.88 + 0.12 * np.clip(ao, 0, 1))[:, None]; col *= (1 - 0.22 * np.exp(-(P.seamd / 0.0012) ** 2))[:, None]
     th = P.thread[:, None] * 0.92; tc = np.array([0.735, 0.475, 0.235]) * (0.90 + 0.12 * grain)[:, None]; col = col * (1 - th) + tc * th; alpha *= 1 - P.thread * 0.96; rough = 0.87 + 0.03 * warp - 0.10 * P.thread; metal = np.zeros(len(x), np.float32)

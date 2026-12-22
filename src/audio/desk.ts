@@ -3,7 +3,8 @@ import { SOUND_SPEED } from './space.ts';
 import { limiterNode } from './worklet.ts';
 
 const CEILING = 0.79;                          // -2 dBFS: what lies between two samples stays under -1
-const BED = 0.56;                              // the continuous sounds against one-shots and music: a fast ride comes to about -16 LUFS
+const BED = 0.47;                              // the continuous sounds against one-shots and music: a fast ride comes to about -16 LUFS
+const AIR = 0.8;                               // surf, grass and crickets, which have to be there when the board stands still
 
 /** Returns a function that moves a parameter without a step and skips calls that would change nothing. */
 export function fader(ctx: BaseAudioContext, p: AudioParam, tau: number, start = p.value): (to: number) => void {
@@ -47,7 +48,7 @@ export interface Desk {
 export function createDesk(ctx: BaseAudioContext, worklet: boolean): Desk {
   const gain = (v = 1) => { const g = ctx.createGain(); g.gain.value = v; return g; };
   const filter = (type: BiquadFilterType, hz: number, q = 0.7) => { const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = hz; f.Q.value = q; return f; };
-  const contact = gain(BED), wind = gain(BED), movers = gain(BED), place = gain(BED), cues = gain(), ui = gain(), music = gain(), ride = gain(), effects = gain(), master = gain(), gate = gain(0);
+  const contact = gain(BED), wind = gain(BED), movers = gain(BED), place = gain(AIR), cues = gain(), ui = gain(), music = gain(), ride = gain(), effects = gain(), master = gain(), gate = gain(0);
   for (const g of [contact, wind, movers, place, cues]) g.connect(ride);
   ride.connect(effects); ui.connect(effects); effects.connect(master); music.connect(master);
 
@@ -84,7 +85,7 @@ export function createDesk(ctx: BaseAudioContext, worklet: boolean): Desk {
       const both = Math.sqrt(l * r), t = 2 * distance / SOUND_SPEED;
       sendL(0.6 * l); sendR(0.6 * r); hallTo(0.18 * (l + r) / 2 + 0.32 * both);
       if (l + r < 0.02 && Math.abs(t - far) > 0.002) { far = t; wall.forEach((w, i) => { w.near.delayTime.value = span(t * (i ? 1.1 : 0.92)); w.back.delayTime.value = span(t * (i ? 0.92 : 1.1)); }); }      // moved only while nobody hears it
-      placeTo(BED * (1 - 0.35 * (l + r) / 2 - 0.35 * both)); contactTo(BED * (1 + 0.12 * (l + r) / 2 + 0.16 * both));          // the rock keeps the sea out and the road in
+      placeTo(AIR * (1 - 0.35 * (l + r) / 2 - 0.35 * both)); contactTo(BED * (1 + 0.12 * (l + r) / 2 + 0.16 * both));          // the rock keeps the sea out and the road in
     },
     effects: fader(ctx, ride.gain, 0.18), effectsVolume: fader(ctx, effects.gain, 0.03), musicVolume: fader(ctx, music.gain, 0.03),
     master: fader(ctx, master.gain, 0.03), gate: fader(ctx, gate.gain, 0.025, 0),

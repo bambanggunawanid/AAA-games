@@ -30,7 +30,7 @@ class Stack:
         while w < 36:
             t, kind = BEDS[k % len(BEDS)]; t *= rng.uniform(0.85, 1.18); w += t; n = unit(B + rng.normal(0, 0.006, 3)); self.planes.append((n, w * (n @ B), k, kind)); k += 1
 
-    def tower(self, at, rad, z1, sides=9, taper=(2, 8), top=2, spin=0.0, z0=-5.5, lean=(0, 0), slope=0.30, jag=0.2):
+    def tower(self, at, rad, z1, sides=9, taper=(-2, 7), top=2, spin=0.0, z0=-5.5, lean=(0, 0), slope=0.30, jag=0.2):
         """Steep convex mass: flat spalled faces, a broken top."""
         rng = self.rng; rx, ry = rad; m = 1.7 * max(rad); F = box_poly((at[0] - m, at[1] - m, z0), (at[0] + m, at[1] + m, z1)); zm = 0.35 * z1
         for i in range(sides):
@@ -40,7 +40,7 @@ class Stack:
             a = rng.uniform(0, 6.28); n = unit((math.cos(a) * slope * rng.uniform(0.3, 1.3), math.sin(a) * slope * rng.uniform(0.3, 1.3), 1)); F = clip(F, n, n @ (at[0], at[1], z1 - rng.uniform(0.0, 0.10) * z1), "face") or F
         return F
 
-    def mass(self, F, joints=(3.4, 3.0), offset=0.35, drop=0.06, weather=0.35, hard=1.0, soft_in=(0.25, 0.60), lift=0.0):
+    def mass(self, F, joints=(6.2, 5.4), offset=0.32, drop=0.02, weather=0.22, hard=0.75, soft_in=(0.12, 0.45), lift=0.0):
         """Splits a tower into beds and blocks and adds it to the field."""
         rng = self.rng; blocks = []; info = []; rest = F
         for n, d, k, kind in self.planes:
@@ -105,39 +105,39 @@ class Stack:
 
 
 def ring(rng, at, rad, n, size, arc=(0, 360)):
-    a = np.radians(rng.uniform(*arc, n)); r = rng.uniform(0.95, 1.35, n)
+    a = np.radians(rng.uniform(*arc, n)); r = rng.uniform(1.10, 1.45, n)
     return [(at[0] + math.cos(q) * rad[0] * f, at[1] + math.sin(q) * rad[1] * f, float(s)) for q, f, s in zip(a, r, rng.uniform(*size, n))]
 
 
 def seastack_a():
-    """The tall one: a leaning tower with a shoulder, a buttress and a needle beside it."""
-    s = Stack(601); rng = s.rng
-    s.mass(s.tower((-0.8, 0.0), (5.2, 4.4), 27.5, sides=9, taper=(3, 8), lean=(-0.05, 0.02), top=3)); s.mass(s.tower((3.9, 0.8), (3.9, 3.7), 15.5, sides=8, taper=(3, 11), spin=0.4), offset=0.45)
-    s.mass(s.tower((-4.2, -2.2), (3.0, 2.8), 9.0, sides=7, taper=(6, 15), spin=0.2)); s.mass(s.tower((9.6, -1.2), (1.9, 1.6), 8.2, sides=7, taper=(5, 13), spin=0.9), joints=(2.2, 2.0), weather=0.5)
-    s.mass(s.tower((0.6, 0.3), (8.2, 6.4), 0.55, sides=11, taper=(10, 30), top=2, slope=0.06), offset=0.7, weather=0.7)
-    s.rubble(ring(rng, (0, 0), (8.0, 6.6), 13, (1.0, 2.6))); s.notch((0.4, 0), reach=9.0); s.cave((1.6, -4.9), -80, 0.9, 1.9); return s.M, [s.x, s.y, s.B], None
+    """The tall one: a sheer tower with a shoulder, a buttress and a needle beside it."""
+    s = Stack(604); rng = s.rng
+    s.mass(s.tower((-1.0, 0.0), (5.4, 4.6), 27.5, sides=8, taper=(-1, 6), lean=(-0.06, 0.02), top=3, slope=0.45)); s.mass(s.tower((3.4, 1.0), (4.2, 3.8), 17.5, sides=7, taper=(1, 9), spin=0.4, top=3, slope=0.6), offset=0.45)
+    s.mass(s.tower((-4.6, -2.0), (3.3, 3.0), 10.5, sides=6, taper=(5, 17), spin=0.2, slope=0.9)); s.mass(s.tower((9.7, -1.4), (2.0, 1.7), 8.6, sides=6, taper=(3, 12), spin=0.9, slope=0.9), joints=(3.4, 3.0), weather=0.35)
+    s.mass(s.tower((0.6, 0.3), (8.4, 6.6), 0.55, sides=11, taper=(10, 30), top=2, slope=0.06), offset=0.7, weather=0.6)
+    s.rubble(ring(rng, (0, 0), (8.0, 6.6), 13, (1.0, 2.6))); s.notch((0.4, 0), reach=9.0); s.cave((1.9, -4.7), -80, 0.9, 2.1); return s.M, [s.x, s.y, s.B], None
 
 
 def seastack_b():
     """The arch."""
     s = Stack(622, tilt=(-6, 4), turn=-14); rng = s.rng
-    s.mass(s.tower((-6.6, 0.0), (6.6, 5.0), 19.5, sides=10, taper=(3, 9), top=3)); s.mass(s.tower((8.6, 0.4), (3.5, 3.9), 15.8, sides=8, taper=(3, 8), spin=0.3, lean=(-0.04, 0)))
-    F = box_poly((-3.0, -3.3, 7.4), (8.5, 3.4, 15.2))                                                # the span
-    for n, q in (((0.05, -1, 0.10), (2, -3.0, 11)), ((-0.06, 1, 0.12), (2, 3.0, 11)), ((0.16, 0.05, 1), (2, 0, 14.6)), ((-0.20, -0.1, 1), (6, 0, 14.4)), ((0.0, -0.75, 1), (2, -2.4, 14.0))):
+    s.mass(s.tower((-6.6, 0.0), (6.8, 5.2), 19.5, sides=8, taper=(-1, 8), top=3, slope=0.5)); s.mass(s.tower((8.7, 0.4), (3.7, 4.1), 16.6, sides=7, taper=(0, 8), spin=0.3, lean=(-0.05, 0), slope=0.6))
+    F = box_poly((-3.0, -3.5, 7.0), (8.5, 3.6, 15.6))                                                # the span
+    for n, q in (((0.05, -1, 0.10), (2, -3.2, 11)), ((-0.06, 1, 0.12), (2, 3.2, 11)), ((0.16, 0.05, 1), (2, 0, 15.0)), ((-0.20, -0.1, 1), (6, 0, 14.6)), ((0.0, -0.75, 1), (2, -2.6, 14.4))):
         F = clip(F, unit(n), unit(n) @ np.asarray(q, float), "face")
-    s.mass(F, joints=(2.6, 5.0), offset=0.30, drop=0.0); s.mass(s.tower((-11.0, 1.2), (3.3, 3.0), 9.5, sides=7, taper=(6, 14)), offset=0.45)
-    s.mass(s.tower((-6.5, 0.0), (8.6, 6.6), 0.35, sides=11, taper=(10, 30), top=2, slope=0.05), offset=0.7, weather=0.7); s.mass(s.tower((8.8, 0.3), (4.8, 5.0), 0.2, sides=9, taper=(10, 30), top=2, slope=0.05), offset=0.6, weather=0.7)
-    s.M.scoop((2.75, 0.0, 3.4), 6.6, squash=(2.05, 0.12, 1.0)); s.M.scoop((3.15, 0.0, 6.2), 3.6, squash=(1.35, 0.14, 1.0)); s.M.scoop((2.5, 0.0, -1.0), 5.0, squash=(1.45, 0.12, 1.2))   # the opening
+    s.mass(F, joints=(4.6, 8.0), offset=0.25, drop=0.0, hard=0.4); s.mass(s.tower((-11.2, 1.2), (3.5, 3.2), 10.5, sides=6, taper=(4, 14), slope=0.9), offset=0.45)
+    s.mass(s.tower((-6.5, 0.0), (8.8, 6.8), 0.35, sides=11, taper=(10, 30), top=2, slope=0.05), offset=0.7, weather=0.6); s.mass(s.tower((8.8, 0.3), (5.0, 5.2), 0.2, sides=9, taper=(10, 30), top=2, slope=0.05), offset=0.6, weather=0.6)
+    s.M.scoop((2.75, 0.0, 3.0), 6.4, squash=(2.05, 0.12, 1.0)); s.M.scoop((3.25, 0.0, 6.0), 3.4, squash=(1.45, 0.14, 1.0)); s.M.scoop((2.3, 0.0, 4.4), 3.6, squash=(1.20, 0.13, 1.05)); s.M.scoop((2.5, 0.0, -1.0), 5.0, squash=(1.45, 0.12, 1.2))   # the opening
     s.rubble(ring(rng, (-5, 0), (8.6, 6.4), 10, (1.0, 2.6)) + ring(rng, (8.8, 0.3), (4.4, 4.6), 6, (0.9, 2.0)) + [(2.4, -1.2, 1.7), (3.6, 1.5, 1.3), (1.4, 2.2, 1.1)]); s.notch((-6.6, 0), reach=9.5); s.notch((8.6, 0.4), reach=6.0)
-    s.cave((-8.0, -5.2), -92, 0.8, 2.0); return s.M, [s.x, s.y, s.B], None
+    s.cave((-8.0, -5.2), -92, 0.8, 2.1); return s.M, [s.x, s.y, s.B], None
 
 
 def seastack_c():
     """The low one: a split block with skerries around it."""
     s = Stack(655, tilt=(10, 4), turn=32); rng = s.rng
-    s.mass(s.tower((1.4, 0.0), (5.4, 4.4), 13.2, sides=9, taper=(4, 12), top=3, slope=0.45)); s.mass(s.tower((-5.6, 0.9), (3.2, 3.4), 8.6, sides=8, taper=(5, 14), top=3, slope=0.5), offset=0.45)
-    s.mass(s.tower((-1.0, 0.4), (8.4, 6.2), 0.6, sides=11, taper=(12, 32), top=2, slope=0.06), offset=0.7, weather=0.7); s.mass(s.tower((8.6, -3.2), (2.0, 1.7), 2.6, sides=7, taper=(12, 28), top=2, slope=0.4), joints=(2.0, 2.0), weather=0.6)
-    s.mass(s.tower((-8.6, -4.4), (1.6, 1.3), 1.5, sides=7, taper=(14, 30), top=2, slope=0.4), joints=(2.0, 2.0), weather=0.6); s.rubble(ring(rng, (-1, 0), (8.6, 6.4), 14, (0.9, 2.5))); s.notch((1.2, 0), reach=7.5); s.notch((-5.6, 0.9), reach=5.0)
+    s.mass(s.tower((1.6, 0.0), (5.4, 4.5), 13.4, sides=7, taper=(0, 10), top=3, slope=0.6)); s.mass(s.tower((-5.6, 0.9), (3.4, 3.6), 9.0, sides=7, taper=(1, 12), top=3, slope=0.8), offset=0.45)
+    s.mass(s.tower((-1.0, 0.4), (8.4, 6.2), 0.6, sides=11, taper=(12, 32), top=2, slope=0.06), offset=0.7, weather=0.6); s.mass(s.tower((9.3, -3.7), (2.2, 1.9), 3.0, sides=6, taper=(12, 28), top=2, slope=0.6), joints=(3.6, 3.6), weather=0.40)
+    s.mass(s.tower((-9.0, -4.8), (1.9, 1.5), 1.9, sides=6, taper=(14, 30), top=2, slope=0.5), joints=(3.6, 3.6), weather=0.40); s.rubble(ring(rng, (-1, 0), (8.6, 6.4), 14, (0.9, 2.5))); s.notch((1.2, 0), reach=6.7); s.notch((-5.6, 0.9), reach=4.6)
     s.cave((-1.9, -3.9), -90, 1.0, 1.9, tall=0.5); return s.M, [s.x, s.y, s.B], None
 
 
@@ -145,7 +145,7 @@ STACK = dict(voxel=0.085, sculpt=((0.115, 0.08), (0.18, 0.22), (0.36, 0.70)), lo
 R.ASSETS.update({
     "seastack_a": dict(STACK, box=((-9.8, -8.8, -4.6), (12.4, 8.8, 29.5)), make=seastack_a),
     "seastack_b": dict(STACK, box=((-16.2, -8.8, -4.6), (14.6, 8.8, 21.5)), make=seastack_b),
-    "seastack_c": dict(STACK, box=((-11.6, -8.8, -4.6), (11.6, 8.8, 15.2)), make=seastack_c)})
+    "seastack_c": dict(STACK, box=((-12.0, -8.8, -4.6), (12.4, 8.8, 15.4)), make=seastack_c)})
 
 PAL = dict(body=[(178, 150, 112), (198, 174, 138), (170, 132, 90), (150, 128, 102), (186, 160, 124), (160, 122, 88)], shale=[(112, 94, 74), (128, 92, 64), (100, 90, 78)],
            fresh=(204, 176, 134), crust=(138, 122, 102), cavity=(84, 68, 50), iron=(150, 98, 58), rust=(122, 78, 48), streak=(92, 82, 70), dust=(178, 160, 128),
@@ -202,7 +202,10 @@ if __name__ == "__main__":
     elif cmd == "look":
         dk.reset(); i = int(arg[1]) if len(arg) > 1 else 0; R.load_lods([arg[0]], [i]); sea_look(P_(f"{arg[0]}_look{i}.png"), views(arg[0]))
     elif cmd == "export":
-        R.export_all("seastacks", names)
+        R.export_all("seastacks", names, step=40)
+    elif cmd == "check":                                           # the finished GLB, seen from the coast road and from close by
+        for n in arg:
+            obs = R.load_glb(os.path.join(dk.MODELS, "seastacks.glb")); obs[f"{n}_LOD0"].hide_render = False; sea_look(P_(f"{n}_glb.png"), views(n))
     elif cmd == "all":
         for n in names:
             R.stage_blocks(n); R.stage_sculpt(n); R.stage_lods(n); R.stage_charts(n)

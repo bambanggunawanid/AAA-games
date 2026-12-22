@@ -134,6 +134,10 @@ export interface TitleShot {
 }
 
 const pace = 21;                               // m/s, about what a rider does between bends
+/** Metres between the riders of the filmed pack and the one the camera is with, from the front to the back; the quicker ones ride in front, so they never bunch up. */
+export const PACK = [21, 9.5, 0, -8, -19] as const;
+/** How far a shot chosen for its view turns after a rider `off` radians from the middle: it glances at him, but keeps the view. */
+const glance = (off: number, t: number) => 0.35 * smooth(0, 2.5, t) * smooth(1.27, 0.72, off);
 /** Slow start, slow end. */
 const glide = (t: number, seconds: number) => { const u = clamp01(t / seconds); return u + 0.25 * (u * u * (3 - 2 * u) - u); };
 
@@ -214,21 +218,32 @@ export function titleShots(given: Track, shots?: readonly WorldShot[] | null, gr
   along('ahead of him', clamp(track.start + 560, 0, L - 200), 5.5, [5.2, 0.7, 0.55], [3.4, -0.8, 0.8], 0.85, 40, 0.65);
   stand('last bend', second, outside(second), 1.6, 0.7, 50, 6, 0.4, 0.35);
 
-  /** Where the rider has to be when a shot begins, so that he is in the picture, in the open and near for as long as possible. Null: never for two seconds. */
+  /** Where the rider has to be when a shot begins, so that he and the pack around him are in the picture, in the open and near for as long as possible.
+   *  Null: the road is never in view for long enough. */
   const cue = (p: WorldShot, seconds: number): number | null => {
-    const vx = p.tx - p.x, vy = p.ty - p.y, vz = p.tz - p.z, vl = Math.hypot(vx, vy, vz) || 1; let best = 0, most = 0;
-    for (let s0 = Math.max(0, p.s - 170); s0 <= Math.min(L - 160, p.s + 60); s0 += 10) {
-      let s = s0, sum = 0;
-      for (let t = 0; t < seconds; t += 0.5) {
-        track.at(s, road); s += 0.5 * clamp(Math.sqrt(7.5 / Math.max(1e-4, Math.abs(road.kappa))), 9, 22);
-        const x = road.x - road.tz * 1.7, y = road.y + 1, z = road.z + road.tx * 1.7, dx = x - p.x, dy = y - p.y, dz = z - p.z, l = Math.hypot(dx, dy, dz) || 1;
-        let seen = smooth(0.84, 0.95, (dx * vx + dy * vy + dz * vz) / (l * vl)) * smooth(2.5, 7, l) * (1 - 0.8 * smooth(50, 260, l));
-        if (seen > 0 && ground) for (let i = 1, n = Math.min(26, Math.ceil(l / 4)); i < n; i++) if (ground.height(lerp(p.x, x, i / n), lerp(p.z, z, i / n)) > lerp(p.y, y, i / n) - 0.2) { seen = 0; break; }
-        sum += seen * (0.5 + t / seconds);                     // better that he arrives than that he leaves
-      }
-      if (sum > most) { most = sum; best = s0; }
+    const vx = p.tx - p.x, vy = p.ty - p.y, vz = p.tz - p.z, vl = Math.hypot(vx, vy, vz) || 1, cell = 5, dt = 0.25;
+    const s0 = Math.max(0, p.s - 200), n = Math.max(2, Math.ceil((Math.min(L, p.s + 100 + 22 * seconds) - s0) / cell));
+    const open = new Uint8Array(n), off = new Float64Array(n), near = new Float64Array(n), speed = new Float64Array(n);
+    for (let j = 0; j < n; j++) {                              // what each piece of road looks like from there
+      const s = s0 + j * cell; track.at(s, road);
+      speed[j] = Math.min(clamp(Math.sqrt(7.5 / Math.max(1e-4, Math.abs(road.kappa))), 9, 22), Math.sqrt(2.4 * Math.max(4, s - track.start)));   // they push off from standing
+      const x = road.x - road.tz * 1.7, y = road.y + 1, z = road.z + road.tx * 1.7, dx = x - p.x, dy = y - p.y, dz = z - p.z, l = Math.hypot(dx, dy, dz) || 1;
+      off[j] = Math.acos(clamp((dx * vx + dy * vy + dz * vz) / (l * vl), -1, 1)); near[j] = lerp(0.25, 1, smooth(160, 25, l)); open[j] = l > 4 ? 1 : 0;
+      if (open[j] && off[j] < 0.86 && ground) for (let i = 1, m = Math.min(32, Math.ceil(l / 2.5)); i < m; i++) if (ground.height(lerp(p.x, x, i / m), lerp(p.z, z, i / m)) > lerp(p.y, y, i / m) - 0.2) { open[j] = 0; break; }
     }
-    return most > 2 ? best : null;
+    const cellAt = (s: number) => clamp(Math.round((s - s0) / cell), 0, n - 1);
+    const look = (j: number, t: number) => open[j] * smooth(0.6, 0.42, off[j] * (1 - glance(off[j], t)));
+    let best: number | null = null, most = 0;
+    for (let from = Math.max(0, p.s - 170); from <= Math.min(L - 160, p.s + 60); from += 10) {
+      let s = from, sum = 0, clear = 0;
+      for (let t = 0; t < seconds; t += dt) {
+        const j = cellAt(s), star = look(j, t); let any = 0; for (const ahead of PACK) { const k = cellAt(s + ahead); any = Math.max(any, look(k, t) * near[k]); }
+        clear += star * dt; sum += (star * near[j] + any) * (1 + 0.2 * t / seconds) * dt;                                                // rather arriving than leaving
+        s += speed[j] * dt;
+      }
+      if (clear > 1.2 && sum > most) { most = sum; best = from; }
+    }
+    return best;
   };
   // shots chosen by hand in the world come in between
   (shots ?? []).filter(p => [p.x, p.y, p.z, p.tx, p.ty, p.tz, p.s].every(Number.isFinite)).forEach((p, i) => {
@@ -237,9 +252,9 @@ export function titleShots(given: Track, shots?: readonly WorldShot[] | null, gr
     const shot: TitleShot = {
       name: p.name, seconds, s: start,
       pose(t, r, o = newPose()) {
-        const u = glide(t, seconds) - 0.5, x = p.x + sx * u * 2, z = p.z + sz * u * 2, y = above(x, p.y + 0.15 * reach * u, z, p.s, 0.4), m = 0.35 * smooth(0, 2.5, t);
+        const u = glide(t, seconds) - 0.5, x = p.x + sx * u * 2, z = p.z + sz * u * 2, y = above(x, p.y + 0.15 * reach * u, z, p.s, 0.4);
         const rx = r.x - x, ry = r.y + 1 - y, rz = r.z - z, rl = Math.hypot(rx, ry, rz) || 1, wx = p.tx - x, wy = p.ty - y, wz = p.tz - z, wl = Math.hypot(wx, wy, wz) || 1;
-        const facing = smooth(0.3, 0.75, (rx * wx + ry * wy + rz * wz) / (rl * wl)) * m;                      // glances after the rider, but keeps the view it was chosen for
+        const facing = glance(Math.acos(clamp((rx * wx + ry * wy + rz * wz) / (rl * wl), -1, 1)), t);
         return set(o, x, y, z, x + lerp(wx / wl, rx / rl, facing) * 20, y + lerp(wy / wl, ry / rl, facing) * 20, z + lerp(wz / wl, rz / rl, facing) * 20, 42, 0, rl);
       },
     };

@@ -1,11 +1,11 @@
-"""Renders everything and writes the compressed files: public/assets/audio/*.ogg (Opus), *.m4a (AAC for browsers without Opus) and audio.json.
+"""Renders everything and writes the compressed files: public/assets/audio/*.ogg (Opus), *.mp3 (for browsers that read no Opus) and audio.json.
 
     DK_TAKES=<cache folder> /opt/blenv/bin/python art/audio/export.py <folder for the wav masters> [ride title short cues encode]
 
 Without names everything is made.  DK_TAKES keeps the single recordings, so that a new mix takes seconds and not minutes.
 
-A loop file holds a little of the end before the start and a little of the start after the end, so the loop points lie inside the sound
-and no encoder delay can open a seam.  A sheet of one-shots starts with a click that tells the player how late its decoder is."""
+Every file starts with a click that tells the player how late its decoder is, so three stems stay together in every browser.
+After it a loop file holds a little of its end before the start and a little of its start after the end: the loop points lie inside the sound."""
 from __future__ import annotations
 import json, os, subprocess, sys
 import numpy as np
@@ -13,20 +13,26 @@ from look import read_wav, write_wav
 from studio import SR
 
 HERE = os.path.dirname(os.path.abspath(__file__)); OUT = os.path.join(HERE, "../../public/assets/audio")
-ROLL, CLICK, GAP = 0.3, 0.05, 0.12
-#         name           Opus kbit/s, AAC kbit/s, AAC rate
-RATES = {"ride-beat": (72, 56, 44100), "ride-guitars": (44, 30, 24000), "ride-lead": (48, 32, 24000), "title": (64, 44, 32000), "short": (64, 44, 32000), "cues": (52, 40, 44100)}
+CLICK, LEAD, ROLL, GAP = 0.05, 0.2, 0.3, 0.12
+START = LEAD + ROLL
+#         name           Opus kbit/s, MP3 kbit/s, MP3 rate
+RATES = {"ride-beat": (62, 44, 24000), "ride-guitars": (36, 29, 16000), "ride-lead": (38, 27, 16000), "title": (56, 41, 24000), "short": (56, 41, 24000), "cues": (46, 32, 32000)}
+
+
+def click(seconds):
+    """Silence with one round pulse in it: narrow enough to find, dull enough to survive 24 kHz."""
+    x = np.zeros(int(seconds * SR)); at = int(CLICK * SR); x[at - 7:at + 8] = 0.7 * np.hanning(17)[1:-1]
+    return x
 
 
 def loop(x):
-    k = int(ROLL * SR)
-    return np.concatenate([x[-k:], x, x[:k]])
+    k = int(ROLL * SR); c = click(LEAD)
+    return np.concatenate([np.stack([c, c], 1), x[-k:], x, x[:k]])
 
 
 def sheet(takes, channels):
     """All takes in a row with silence between; returns the sound and where everything is."""
-    click = np.zeros(int(0.35 * SR)); click[int(CLICK * SR)] = 0.7; click[int(CLICK * SR) + 1] = -0.35
-    parts, at, where = [click], len(click), {}
+    parts, where = [click(0.35)], {}; at = len(parts[0])
     for name, list_ in takes.items():
         for x in list_:
             where.setdefault(name, []).append([round(at / SR, 5), round(len(x) / SR, 5)])
@@ -36,10 +42,10 @@ def sheet(takes, channels):
 
 
 def encode(wav, name):
-    opus, aac, rate = RATES[name]
+    opus, mp3, rate = RATES[name]; narrow = rate == 16000                  # the tone of a guitar amplifier ends at 6 kHz
     run = lambda *a: subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", wav, "-map_metadata", "-1", "-fflags", "+bitexact", "-flags:a", "+bitexact", *a], check=True)
-    run("-c:a", "libopus", "-b:a", f"{opus}k", "-vbr", "on", "-compression_level", "10", "-frame_duration", "60" if name.startswith(("ride", "title")) else "20", "-application", "audio", f"{OUT}/{name}.ogg")
-    run("-ar", str(rate), "-c:a", "aac", "-b:a", f"{aac}k", "-aac_coder", "twoloop", "-movflags", "+faststart", f"{OUT}/{name}.m4a")
+    run("-c:a", "libopus", "-b:a", f"{opus}k", "-vbr", "on", "-compression_level", "10", "-frame_duration", "60" if name.startswith(("ride", "title")) else "20", "-application", "audio", *(("-cutoff", "12000") if narrow else ()), f"{OUT}/{name}.ogg")
+    run("-ar", str(rate), "-c:a", "libmp3lame", "-abr", "1", "-b:a", f"{mp3}k", "-compression_level", "0", "-id3v2_version", "0", f"{OUT}/{name}.mp3")
 
 
 STAGES = {}
@@ -54,14 +60,14 @@ def stage(fn):
 def ride(folder):
     import ride as m
     for k, x in m.build().items(): write_wav(f"{folder}/ride-{k}.wav", loop(x))
-    return {"files": ["ride-beat", "ride-guitars", "ride-lead"], "rates": [48000, 24000, 24000], "start": ROLL, "length": m.LEN, "bpm": m.BPM}
+    return {"files": ["ride-beat", "ride-guitars", "ride-lead"], "rates": [48000, 24000, 24000], "start": START, "length": m.LEN, "bpm": m.BPM}
 
 
 @stage
 def title(folder):
     import title as m
     write_wav(f"{folder}/title.wav", loop(m.build()[0]))
-    return {"files": ["title"], "start": ROLL, "length": m.LEN, "bpm": m.BPM}
+    return {"files": ["title"], "rates": [32000], "start": START, "length": m.LEN, "bpm": m.BPM}
 
 
 @stage

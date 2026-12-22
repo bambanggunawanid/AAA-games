@@ -3,7 +3,7 @@ import { createChaseCamera, titleShots } from '../../src/game/camera.ts';
 import { createFilm } from '../../src/game/film.ts';
 import { blankRider } from '../../src/game/rider.ts';
 import { createSession } from '../../src/game/session.ts';
-import type { CameraPose } from '../../src/game/types.ts';
+import type { CameraPose, Ground } from '../../src/game/types.ts';
 import { createDriver, DECENT } from './drivers.ts';
 import { worlds } from './world.ts';
 
@@ -39,6 +39,24 @@ describe.each(worlds)('camera on the %s', (_, track, ground) => {
       const r = film.riders[film.star].state, l = Math.hypot(p.tx - p.x, p.ty - p.y, p.tz - p.z), q = [r.x - p.x, r.y + 0.8 - p.y, r.z - p.z], m = Math.hypot(...q); n++; if (((p.tx - p.x) * q[0] + (p.ty - p.y) * q[1] + (p.tz - p.z) * q[2]) / (l * m) < Math.cos(p.fov * 0.75)) out++;
     }
     expect(seen.size).toBeGreaterThanOrEqual(6); expect(out / n).toBeLessThan(0.02);
+  });
+  it('times shots chosen by hand so that somebody is in view: off the grid, coming up the road, and out from behind a wall', () => {
+    const place = (s: number, d: number, h: number) => { const p = track.at(s), l = 1 / Math.hypot(p.tx, p.tz), x = p.x - p.tz * l * d, z = p.z + p.tx * l * d; return { x, y: Math.max(track.surfaceY(s, d), ground.height(x, z)) + h, z }; };
+    const from = (name: string, s: number, d: number, to: number) => { const b = place(to, 1.7, 1); return { name, ...place(s, d, 1.5), tx: b.x, ty: b.y, tz: b.z, s }; };
+    const walled: Ground = { ...ground, height: (x, z) => { const q = track.project(x, z, 860); return ground.height(x, z) + (q.s > 836 && q.s < 846 && Math.abs(q.d) < 30 ? 8 : 0); } };
+    for (const [land, shot, least] of [[ground, from('grid', track.start + 16, -14, track.start + 150), 0.75], [ground, from('coming', 900, 5.5, 840), 0.8], [walled, from('wall', 890, 6, 850), 0.5]] as const) {
+      const film = createFilm(track, land, 5, [shot]); let n = 0, seen = 0;
+      for (let i = 0; i < 60 * 60 && !(n && film.shot.name !== shot.name); i++) {
+        const p = film.update(1 / 60); if (film.shot.name !== shot.name || i % 6) continue; n++;
+        const wide = Math.atan(Math.tan(p.fov / 2) * 16 / 9), v = [p.tx - p.x, p.ty - p.y, p.tz - p.z];
+        if (film.riders.some(({ state: r }) => {
+          const q = [r.x - p.x, r.y + 1.1 - p.y, r.z - p.z], l = Math.hypot(...q); if ((q[0] * v[0] + q[1] * v[1] + q[2] * v[2]) / (l * Math.hypot(...v)) < Math.cos(wide)) return false;
+          for (let k = 1; k < l; k++) if (land.height(p.x + q[0] * k / l, p.z + q[2] * k / l) > p.y + q[1] * k / l) return false;
+          return true;
+        })) seen++;
+      }
+      expect(n, shot.name).toBeGreaterThan(50); expect(seen / n, shot.name).toBeGreaterThan(least);
+    }
   });
   it('accepts shots from world.json and shrugs at missing or broken ones', () => {
     const p = track.at(900); expect(titleShots(track, undefined).length).toBeGreaterThanOrEqual(6);

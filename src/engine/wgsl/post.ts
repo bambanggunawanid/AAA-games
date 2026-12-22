@@ -171,7 +171,7 @@ fn film(x: vec3f) -> vec3f {
 fn flare(uv: vec2f, sun: vec4f) -> vec3f {
   if (sun.z <= 0.0) { return vec3f(0.0); }
   let asp = frame.outRes.x / frame.outRes.y; let d = (uv - sun.xy) * vec2f(asp, 1.0); let r = length(d); let a = atan2(d.y, d.x);
-  let rays = pow(abs(cos(a * 7.0 + 0.35)), 90.0) * 0.8 + pow(abs(cos(a * 7.0 + 0.35 + 0.224)), 240.0) * 0.45; var c = vec3f(1.0, 0.82, 0.55) * (rays * exp(-r * 7.5) * 0.55 + 0.012 / (r * r * 60.0 + 0.05));
+  let rays = pow(abs(cos(a * 7.0 + 0.35)), 90.0) * 0.8 + pow(abs(cos(a * 7.0 + 0.35 + 0.224)), 240.0) * 0.45; var c = vec3f(1.0, 0.82, 0.55) * (rays * exp(-r * 7.5) * 0.50 + 0.008 / (r * r * 60.0 + 0.05));
   let axis = (vec2f(0.5) - sun.xy); let ghosts = array<vec4f, 5>(vec4f(0.55, 0.035, 0.030, 0.0), vec4f(0.9, 0.06, 0.018, 0.3), vec4f(1.35, 0.02, 0.035, 0.6), vec4f(1.62, 0.11, 0.010, 0.8), vec4f(2.05, 0.045, 0.016, 0.5));
   for (var k = 0; k < 5; k++) { let g = ghosts[k]; let q = length((uv - (sun.xy + axis * g.x)) * vec2f(asp, 1.0)) / g.y; let e = smoothstep(1.0, 0.86, q) * (0.35 + 0.65 * q * q); c += mix(vec3f(1.0, 0.55, 0.25), vec3f(0.4, 0.75, 0.65), g.w) * e * g.z; }
   return c * sun.z * frame.sunE.rgb * 0.33;
@@ -181,7 +181,7 @@ fn flare(uv: vec2f, sun: vec4f) -> vec3f {
   var c = textureSampleLevel(src, sLinear, uv, 0.0).rgb; c.r = textureSampleLevel(src, sLinear, uv + ca, 0.0).r; c.b = textureSampleLevel(src, sLinear, uv - ca, 0.0).b;
   let nb = textureSampleLevel(src, sLinear, uv + vec2f(px.x, 0.0), 0.0).rgb + textureSampleLevel(src, sLinear, uv - vec2f(px.x, 0.0), 0.0).rgb + textureSampleLevel(src, sLinear, uv + vec2f(0.0, px.y), 0.0).rgb + textureSampleLevel(src, sLinear, uv - vec2f(0.0, px.y), 0.0).rgb;
   let detail = c - nb * 0.25; c = max(c + clamp(detail * o.z, -c * 0.35 , c * 0.35 + 0.02), vec3f(0.0));
-  let bl = textureSampleLevel(bloomTex, sLinear, uv, 0.0).rgb; c = mix(c, bl * vec3f(1.04, 0.99, 0.95), 0.055) + bl * vec3f(0.016, 0.008, 0.004) + flare(uv, i.sun);
+  let bl = textureSampleLevel(bloomTex, sLinear, uv, 0.0).rgb; c = mix(c, bl * vec3f(1.04, 0.99, 0.95), 0.042) + bl * vec3f(0.009, 0.005, 0.0025) + flare(uv, i.sun);
   c *= frame.lens.w * (1.0 - o.w * smoothstep(0.25, 1.05, length(q * vec2f(1.18, 1.0)) * 1.35));
   // grade: cool deep shadows, warm lights, highlights run towards white as film does
   let l = luma(c); c = max(mix(vec3f(l), c, 1.10), vec3f(0.0)); c *= mix(vec3f(0.95, 1.0, 1.07), vec3f(1.035, 1.0, 0.955), smoothstep(0.02, 0.5, l)); let avg = (c.r + c.g + c.b) / 3.0; c = mix(c, vec3f(avg), 0.10 + 0.22 * smoothstep(0.7, 4.0, avg));

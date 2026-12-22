@@ -77,7 +77,7 @@ def ccw_from(P, d):
 
 
 def body_paint(car):
-    q = car.q; gr = 0 if q.roll else G2; kw = dict(q=q, grow=gr, Fg=BODY0, dbg="body"); af, ar = side(close(ARCH_F)), side(close(ARCH_R)); rg = (.014,) if q.lod == 0 else ()
+    q = car.q; gr = 0 if q.roll else G2; kw = dict(q=q, grow=gr, Fg=BODY0, dbg="body"); af, ar = side(close(ARCH_F)), side(close(ARCH_R)); rg = (.0130, .0230, .0350) if q.lod == 0 else ()
     rf, rr = [side(offset2(close(ARCH_F), d)) for d in rg], [side(offset2(close(ARCH_R), d)) for d in rg]; din, dout = side(offset2(DOOR, -G2)), side(offset2(DOOR, G2)); gut = ring(GUT, 90, -90, 700); out = {}
     g = gut[(gut[:, 1] > -1.95) & (gut[:, 1] < -.5)]; ys = np.linspace(-.5, -1.95, 30); lo = side(np.stack([ys, np.full(30, .300)], 1)); under = dense(np.vstack([g, side(np.stack([np.full(12, -.5), np.linspace(1.70, .33, 12)], 1)), lo, side(np.stack([np.full(12, -1.95), np.linspace(.33, 1.60, 12)], 1))]), .02)
     out["door"] = panel(BODY, SIDE, [din, under], cut=[side(W_D)], guides=[crease(lambda p: (p[:, 1] > -1.93) & (p[:, 1] < -.5))] if q.lod == 0 else [], bare_k=(1,), bare_c=(0,), **kw)
@@ -197,7 +197,7 @@ def extras(car):
     q = car.q
     if q.lod == 2:
         return
-    x, z = .800, 1.822; P = np.stack([np.full(5 if q.lod == 0 else 2, x), np.linspace(-.62, 1.52, 5 if q.lod == 0 else 2), np.full(5 if q.lod == 0 else 2, z)], 1); car.add(tube(P, .047, 10 if q.lod == 0 else 6), "trim", "awning", "awning", False, dens=.5)
+    x, z = .800, 1.822; P = np.stack([np.full(5 if q.lod == 0 else 2, x), np.linspace(-.62, 1.52, 5 if q.lod == 0 else 2), np.full(5 if q.lod == 0 else 2, z)], 1); car.add(tube(P, .047, 10 if q.lod == 0 else 6), "trim", "awning", "awning", False, dens=.7)
     if q.lod == 0:
         for y in (-.40, .45, 1.30):
             a = np.radians(np.linspace(-70, 200, 9)); car.add(sweep(np.stack([x + np.cos(a) * .050, np.full(9, y), z + np.sin(a) * .050], 1), np.stack([np.cos(a), 0 * a, np.sin(a)], 1), [(-.014, 0), (.014, 0)], angle=60, cap=False), "trim", "strap", sw("strap"), False); car.add(rbox((.09, .030, .012), .003, faces="xXyYzZ", seg=0).move((x - .045, y, z - .050)), "trim", "blackmetal", sw("blackmetal"), False)

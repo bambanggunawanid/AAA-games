@@ -74,7 +74,7 @@ def main(mod, a):
         for s in ("paint", "trim", "glass"):
             if any(has(k) for k in ("only_paint", "only_trim", "only_glass")) and not has("only_" + s):
                 continue
-            w = W if s != "glass" else 1024; m = paint_sheet(at[s], [d["lods"][0], d["wheel"]], w, v.CFG, painters, n, ao[s] if s in ao else None); save_sheet(m, folder, f"{name}_{s}", s == "trim", w == 2048, getattr(v, "QUALITY", (84, 88, 86))); log(s, round(time.time() - t, 1), "s")
+            w = W if s != "glass" else 1024; m = paint_sheet(at[s], [d["lods"][0], d["wheel"]], w, v.CFG, painters, n, ao[s] if s in ao else None, d["lods"][1:]); save_sheet(m, folder, f"{name}_{s}", s == "trim", w == 2048, getattr(v, "QUALITY", (84, 88, 86))); log(s, round(time.time() - t, 1), "s")
     lev = lambda i: assemble(d["lods"][i], at); wl, wr = (assemble(c, at) for c in (d["wheel"], mirrored(d["wheel"])))
     if has("glb"):
         write_glb(f"{MODELS}/{name}.glb", name, {f"{name}_LOD{i}": lev(i) for i in range(3)}, (wl, wr, v.wheels_at()), files)

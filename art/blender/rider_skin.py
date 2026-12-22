@@ -125,7 +125,7 @@ def strokes(X, p, direction, length, width, seed, thr=0.35, sharp=0.25):
     q = np.stack([(p * d).sum(1) / length, (p * a).sum(1) / width, (p * b).sum(1) / width], 1); n = X.noise3(q, 1.0, seed, 2, 0.6); return X.smoothstep(thr, thr + sharp, n)
 
 
-def paint_skin(C: Canvas, name, P: Person, H, part, occ=None, beard=1.0):
+def paint_skin(C: Canvas, name, P: Person, H, part, occ=None, beard=1.0, fem=0.0):
     """Neutral light skin for the tint: pores, creases, redness, stubble, brows, forearm hair and veins."""
     X = C.X; ss = X.smoothstep; p = C.pos; nT = len(C.pid); red = np.zeros(nT, np.float32); mul = np.ones((nT, 3), np.float32); hair = np.zeros(nT, np.float32); und = C.ras.flat(part["under"][part["f"]][C.T])
     # true texel size per texel: the face island is much finer than the scalp
@@ -140,7 +140,7 @@ def paint_skin(C: Canvas, name, P: Person, H, part, occ=None, beard=1.0):
     # face
     ear = ss(0.010, -0.002, np.maximum.reduce([H.ear_lo[0] + 0.002 - x, H.ear_lo[1] - 0.004 - y, y - H.ear_hi[1] - 0.004, H.ear_lo[2] - 0.003 - z, z - H.ear_hi[2] - 0.004])); nape = ss(-0.035, 0.0, y) * ss(H.eye[2] - 0.055, H.eye[2] - 0.10, z); throat = ss(e[2] - 0.13, e[2] - 0.17, z)
     red[hd] = 0.75 * g(nose, (0.017, 0.024, 0.017)) + 0.50 * g(cheek, (0.024, 0.030, 0.020)) + 0.70 * ear + 0.62 * nape * (0.7 + 0.3 * big[hd]) + 0.18 * throat + 0.20 * g((0, H.y0 + 0.012, e[2] - 0.108), (0.018, 0.02, 0.012))
-    U = C.st[hd]; k = np.clip(x / 0.0258, 0, 1.2); isf = C.pid[hd] == 0; hu = np.where(k < 1, np.clip(1 - k ** 2.6, 0, 1) ** 0.80, 0); hl = np.where(k < 1, np.clip(1 - k ** 2.2, 0, 1) ** 0.72, 0); up = 0.9090 - 0.0146 * hu + 0.0016 * np.exp(-(x / 0.0038) ** 2) - 0.0008 * np.exp(-((x - 0.0075) / 0.005) ** 2); lo = 0.9090 + 0.0128 * hl; inn = np.minimum(U[:, 0] - up, lo - U[:, 0]) * (np.abs(U[:, 1] - .483) < .05); lip = isf * (k < 1.0) * ss(-0.0006, 0.0011, inn); mul[hd] *= 1 - lip[:, None] * np.array([0.10, 0.285, 0.255]); C.rough[hd] = 0.0
+    U = C.st[hd]; k = np.clip(x / mouth_half(P), 0, 1.2); isf = C.pid[hd] == 0; hu = np.where(k < 1, np.clip(1 - k ** 2.6, 0, 1) ** 0.80, 0); hl = np.where(k < 1, np.clip(1 - k ** 2.2, 0, 1) ** 0.72, 0); up = 0.9090 - 0.0146 * hu + 0.0016 * np.exp(-(x / 0.0038) ** 2) - 0.0008 * np.exp(-((x - 0.0075) / 0.005) ** 2); lo = 0.9090 + 0.0128 * hl; inn = np.minimum(U[:, 0] - up, lo - U[:, 0]) * (np.abs(U[:, 1] - .483) < .05); lip = isf * (k < 1.0) * ss(-0.0006, 0.0011, inn); mul[hd] *= 1 - lip[:, None] * (np.array([0.10, 0.285, 0.255]) + fem * np.array([0.05, 0.10, 0.07])); C.rough[hd] = 0.0
     crack = np.sin(q[:, 0] * 2 * np.pi / 0.0019 + 3.0 * X.noise3(q, 0.006, 31, 2)); C.h[hd] += lip * 0.00010 * crack - 0.00035 * isf * np.exp(-((U[:, 0] - 0.9068) / 0.0009) ** 2) * (k < 1.02) + 0.00022 * isf * (k < 1) * np.exp(-(np.minimum(np.abs(U[:, 0] - up), np.abs(U[:, 0] - lo)) / 0.0011) ** 2) * (np.abs(U[:, 1] - .483) < .05)
     # creases: smile lines, forehead, back of the neck, throat
     def crease(i, dist, w, depth, tone=0.05):
@@ -153,7 +153,7 @@ def paint_skin(C: Canvas, name, P: Person, H, part, occ=None, beard=1.0):
         crease(hd, np.where(y > -0.05, z - (e[2] + dz) + 0.020 * np.clip(x / 0.06, 0, 1.3) ** 2 * (1 if i < 2 else 0.4) + wob(0.025, 51 + i, 0.0030), 9), 0.0026, 0.00050 * a * ss(-0.05, -0.02, y) * ss(-0.35, 0.35, X.noise3(q, 0.026, 57 + i, 1)), 0.022 * a)
         crease(hd, np.where(y < -0.03, z - (e[2] + dz - 0.030) - 0.012 * np.clip(x / 0.06, 0, 1.3) ** 2 + wob(0.03, 61 + i, 0.0030), 9), 0.0022, 0.00030 * a, 0.015)
     # brows, and two days without a razor
-    bx = (x - 0.0125) / 0.0440; bz = e[2] + 0.0165 + 0.0095 * np.sin(np.clip(bx, 0, 1) * 2.25) - 0.0052 * np.clip(bx - 0.62, 0, 1) / 0.38; bw = 0.0056 * (1 - 0.72 * np.clip(bx, 0, 1) ** 1.6); inb = ss(1.25, 0.55, np.abs(z - bz) / bw) * ss(-0.10, 0.06, bx) * ss(1.06, 0.92, bx) * (front > 0.3); sgn = np.sign(q[:, 0] + 1e-9); dirb = np.stack([sgn * (0.35 + 0.65 * np.clip(bx, 0, 1)), 0.25 * np.clip(bx, 0, 1), np.where(z < bz, 0.75, 0.10) * (1 - 0.7 * np.clip(bx, 0, 1))], 1); br = inb * np.maximum(strokes(X, q, dirb, 0.0065, 0.00042, 71, -0.35, 0.35), 0.35)
+    hs = H.sx / 0.0756; bx = (x / hs - 0.0125 - 0.002 * fem) / (0.0440 - 0.002 * fem); bz = e[2] + hs * (0.0165 + (0.0095 + 0.0018 * fem) * np.sin(np.clip(bx, 0, 1) * 2.25) - 0.0052 * np.clip(bx - 0.62, 0, 1) / 0.38); bw = (0.0056 - 0.0019 * fem) * (1 - 0.72 * np.clip(bx, 0, 1) ** 1.6); inb = ss(1.25, 0.55, np.abs(z - bz) / bw) * ss(-0.10, 0.06, bx) * ss(1.06, 0.92, bx) * (front > 0.3); sgn = np.sign(q[:, 0] + 1e-9); dirb = np.stack([sgn * (0.35 + 0.65 * np.clip(bx, 0, 1)), 0.25 * np.clip(bx, 0, 1), np.where(z < bz, 0.75, 0.10) * (1 - 0.7 * np.clip(bx, 0, 1))], 1); br = inb * np.maximum(strokes(X, q, dirb, 0.0065, 0.00042, 71, -0.35, 0.35), 0.35)
     jaw = np.interp(-y, [0.040, 0.075, 0.100, 0.130, 0.150, 0.175], [e[2] - 0.010, e[2] - 0.022, e[2] - 0.047, e[2] - 0.056, e[2] - 0.050, e[2] - 0.0475]); amount = beard; beard = ss(0.004, -0.010, z - jaw) * ss(e[2] - 0.170, e[2] - 0.140, z + 0.25 * (y + 0.09)) * ss(-0.045, -0.070, y) * (1 - lip) * (1 - ear); beard *= 1 - 0.75 * np.exp(-((x / 0.020) ** 2 + ((z - (e[2] - 0.0905)) / 0.0035) ** 2)); beard *= amount * (0.72 + 0.28 * big[hd])
     dots = ss(0.10, 0.42, X.noise3(q, 0.00095, 81, 1)); stub = np.clip(beard, 0, 1) * (0.34 + 0.66 * dots); mul[hd] *= 1 - stub[:, None] * np.array([0.300, 0.285, 0.250]); C.h[hd] += 0.00007 * stub * dots
     # short hair fading out under the helmet: painted roots so that no bald skin shows between the strands
@@ -181,6 +181,19 @@ def paint_skin(C: Canvas, name, P: Person, H, part, occ=None, beard=1.0):
     # eyes
     q = p[eyes]; c = np.where(q[:, :1] > 0, 1.0, -1.0) * np.array([H.eye[0], 0, 0]) + np.array([0, H.eye[1], H.eye[2]]); r = np.hypot(q[:, 0] - c[:, 0], q[:, 2] - c[:, 2]); iris = ss(0.0062, 0.0056, r); pup = ss(0.0026, 0.0021, r); w = np.array([0.90, 0.87, 0.84]); fib = 0.75 + 0.25 * np.sin(np.arctan2(q[:, 2] - c[:, 2], q[:, 0] - c[:, 0]) * 46); C.col[eyes] = w * (1 - iris[:, None]) + iris[:, None] * np.array([0.26, 0.19, 0.13]) * fib[:, None] * (1 - pup[:, None]) * (1 - 0.6 * ss(0.0046, 0.0060, r))[:, None]; C.alpha[eyes] = 0; C.rough[eyes] = 0.14; C.h[eyes] = 0; C.ao[eyes] = 0.8
     return C.save(name, q_base=90, q_normal=88, q_orm=82, orm_size=1024)
+
+
+def mouth_half(P: Person):
+    """Half the width of the mouth: where the uv point of rider_a's lip corner lies on this face."""
+    t = P.vt[P.ft]; q = np.array(LIP_CORNER)
+    for a, b, c in ((0, 1, 2), (0, 2, 3)):
+        A, B, C_ = t[:, a], t[:, b], t[:, c]; d = (B[:, 0] - A[:, 0]) * (C_[:, 1] - A[:, 1]) - (C_[:, 0] - A[:, 0]) * (B[:, 1] - A[:, 1]); d = np.where(np.abs(d) < 1e-12, 1e-12, d); u = ((q[0] - A[:, 0]) * (C_[:, 1] - A[:, 1]) - (C_[:, 0] - A[:, 0]) * (q[1] - A[:, 1])) / d; w = ((B[:, 0] - A[:, 0]) * (q[1] - A[:, 1]) - (q[0] - A[:, 0]) * (B[:, 1] - A[:, 1])) / d; m = np.where((u >= -1e-6) & (w >= -1e-6) & (u + w <= 1 + 1e-6))[0]
+        if len(m):
+            i = m[0]; return float(abs((P.v0[P.f[i, a]] * (1 - u[i] - w[i]) + P.v0[P.f[i, b]] * u[i] + P.v0[P.f[i, c]] * w[i])[0]))
+    return 0.0258
+
+
+LIP_CORNER = (0.9090, 0.5053)
 
 
 def P_surface(H, c):

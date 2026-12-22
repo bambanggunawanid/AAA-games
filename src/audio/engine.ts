@@ -4,7 +4,7 @@ import { CAR_VOICES, MOVERS, PLACE, RIDE, RIDER_VOICES } from './dsp.ts';
 import { createCues, type Cues, type Takes } from './cues.ts';
 import { createDesk } from './desk.ts';
 import { createLoops, type Synth } from './loops.ts';
-import { createMusic, type Book, type Mood } from './music.ts';
+import { createMusic, type Book, type Mood, type Tape } from './music.ts';
 import { createWalls } from './walls.ts';
 import { EFFECTS_IDLE, MUSIC_IDLE, MUSIC_RIDE, placeValues, rideMix, rideValues, scrape, timeRate, volumeGain, type MusicMix } from './mapping.ts';
 import { allocator, approach, fade, hear, type Heard } from './space.ts';
@@ -31,29 +31,27 @@ export async function createSound(ctx: BaseAudioContext, o: Options) {
   const json = <T>(url: string): Promise<T | null> => file(url).then(r => r.json() as Promise<T>).catch(() => null);
   const worklet = o.worklet !== false && await loadWorklet(ctx, o.base), desk = createDesk(ctx, worklet);
 
-  /* files: Opus first, AAC where a browser cannot read that */
+  /** Some decoders keep the silence that an encoder puts in front: the click at the start of every file tells how much. */
+  const late = (b: AudioBuffer, click: number) => {
+    const x = b.getChannelData(0), n = Math.min(x.length, Math.round(0.17 * b.sampleRate)); let at = 0, top = 0;
+    for (let i = 0; i < n; i++) if (Math.abs(x[i]) > top) { top = Math.abs(x[i]); at = i; }
+    return top > 0.03 ? at / b.sampleRate - click : 0;
+  };
+
+  /* files: Opus first, MP3 where a browser cannot read that */
   let kind = 0;
-  const decode = async (name: string, rate?: number): Promise<AudioBuffer | null> => {
+  const decode = async (name: string, rate?: number): Promise<Tape | null> => {
     const at = rate && rate !== ctx.sampleRate && typeof OfflineAudioContext !== 'undefined' ? new OfflineAudioContext(1, 1, rate) : ctx;      // guitars end at 6 kHz: half the rate is half the memory
     for (let i = kind; i < 2; i++) {
-      try { const b = await at.decodeAudioData(await (await file(o.base + name + ['.ogg', '.m4a'][i])).arrayBuffer()); kind = i; return b; } catch { /* next format */ }
+      try { const buffer = await at.decodeAudioData(await (await file(o.base + name + ['.ogg', '.mp3'][i])).arrayBuffer()); kind = i; return { buffer, late: late(buffer, sheet!.click) }; } catch { /* next format */ }
     }
     return null;
   };
   const sheet = await json<Sheet>(o.base + 'audio.json');
-  /** Some decoders keep the silence that an encoder puts in front: the click at the start of every sheet tells how much. */
-  const late = (b: AudioBuffer, click: number) => {
-    const x = b.getChannelData(0), n = Math.min(x.length, Math.round(0.3 * b.sampleRate)); let at = 0, top = 0;
-    for (let i = 0; i < n; i++) if (Math.abs(x[i]) > top) { top = Math.abs(x[i]); at = i; }
-    return top > 0.05 ? at / b.sampleRate - click : 0;
-  };
 
-  let cues: Cues | null = null, short: Promise<AudioBuffer | null> | null = null;
-  const sheets: { buffer: AudioBuffer; takes: Takes; shift: number }[] = [];
-  const openShort = () => short ??= !sheet ? Promise.resolve(null) : decode(sheet.short.file).then(b => {
-    if (b) { const shift = late(b, sheet.click); sheets.push({ buffer: b, takes: sheet.short.takes, shift }); book!.results.start += shift; }
-    return b;
-  });
+  let cues: Cues | null = null, short: Promise<Tape | null> | null = null;
+  const sheets: (Tape & { takes: Takes })[] = [];
+  const openShort = () => short ??= !sheet ? Promise.resolve(null) : decode(sheet.short.file).then(t => { if (t) sheets.push({ ...t, takes: sheet.short.takes }); return t; });
   const results = sheet?.short.takes.results?.[0], book: Book | null = sheet && { title: sheet.title, ride: sheet.ride, results: { start: results?.[0] ?? 0, length: results?.[1] ?? 0, downbeat: sheet.short.downbeat } };
   const music = book ? createMusic(ctx, desk.music, book, decode, openShort) : null;
 
@@ -66,7 +64,7 @@ export async function createSound(ctx: BaseAudioContext, o: Options) {
   } else synth = await createLoops(ctx, desk);
 
   const [track] = await Promise.all([o.track ? json<{ cols: { x: number[]; z: number[]; flags: number[] } }>(o.track) : null,
-    sheet && decode(sheet.cues.file).then(b => { if (b) sheets.unshift({ buffer: b, takes: sheet.cues.takes, shift: late(b, sheet.click) }); })]);
+    sheet && decode(sheet.cues.file).then(t => { if (t) sheets.unshift({ ...t, takes: sheet.cues.takes }); })]);
   cues = createCues(ctx, desk, sheets, random);
 
   const walls = createWalls(track), rideV = new Float32Array(RIDE.length), moveV = new Float32Array(MOVERS.length), placeV = new Float32Array(PLACE.length), mix: MusicMix = { drums: 1, guitar: 0, lead: 0, cutoff: 20000, level: 1 };

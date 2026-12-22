@@ -4,8 +4,9 @@
     tools/heavy.sh /opt/blenv/bin/python art/blender/arch.py build     # GLB and .blend
     tools/heavy.sh /opt/blenv/bin/python art/blender/arch.py shot <view> [...]
 
-Frame: glTF, origin on the road centre line, x across the road, front (+Z) towards the arriving riders.  The banner
-prints read correctly from both sides, so either orientation works.  Clear opening 11.0 m x 5.5 m.
+Frame: glTF, origin on the road centre line AT THE ROAD SURFACE, x across the road, front (+Z) towards the arriving riders.
+Place it in the full road frame (yaw and grade), or the painted line and the timing mats sink into the asphalt on one side.
+The bases stand on the shoulder 0.10 m lower.  The banner prints read correctly from both sides.  Clear opening 11.0 m x 5.5 m.
 Materials: arch_truss (standard) for the metal, ballast and pads that both gantries share (one copy of the vertices in
 the file); arch_kit (standard) for speakers, mats, clock; arch_banner (cloth) for banner and flags;
 arch_led (standard, emissive) for the lit digits of the clock.  One 2048x1024 atlas.  COLOR_0 = (0, sway, 1, 0), see
@@ -434,42 +435,45 @@ def pad(mb, R, x):
     u0, v0, u1, v1 = region("padside", 6); top = rings[-1]; mb.add(np.vstack([top, [top.mean(0) + (0, 0.015, 0)]]), [[(i + 1) % 12, i, 12] for i in range(12)], np.vstack([np.stack([u0 + (u1 - u0) * (ring[:, 0] / s * 0.5 + 0.5), v0 + 0.1 + 0.06 * (ring[:, 1] / s)], 1), [((u0 + u1) / 2, v0 + 0.1)]]), KIT)
 
 
+GY = -0.10                                                # the shoulder where the bases stand lies this much below the road (5 % fall)
+
+
 def base(mb, R, sg):
-    """Steel sledge on levelling jacks with two strapped concrete blocks.  Jacks reach well below y = 0 for sloping verges."""
+    """Steel sledge on levelling jacks with two strapped concrete blocks.  Stands on the shoulder; the jacks reach 0.4 m deeper for uneven verges."""
     x = sg * LEGX; st = "steel"
     for z in (-0.62, 0.62):
-        slab(mb, (sg * 6.28, 0.045, z), (1.50, 0.09, 0.09), st)
+        slab(mb, (sg * 6.28, GY + 0.045, z), (1.50, 0.09, 0.09), st)
     for xx in (5.60, 6.05, 6.97):
-        slab(mb, (sg * xx, 0.05, 0), (0.09, 0.10, 2.30 if xx < 6 else 1.7), st)
-    slab(mb, (x, 0.105, 0), (0.62, 0.014, 0.62), st)
+        slab(mb, (sg * xx, GY + 0.05, 0), (0.09, 0.10, 2.30 if xx < 6 else 1.7), st)
+    slab(mb, (x, GY + 0.105, 0), (0.62, 0.014, 0.62), st)
     for xx, z in ((5.60, 1.08), (5.60, -1.08), (6.97, 0.78), (6.97, -0.78)):
-        tube(mb, (sg * xx, -0.42, z), (sg * xx, 0.20, z), 0.019, 6, "alu"); slab(mb, (sg * xx, 0.215, z), (0.15, 0.012, 0.022), st); slab(mb, (sg * xx, -0.44, z), (0.30, 0.055, 0.30), "sand")
+        tube(mb, (sg * xx, GY - 0.42, z), (sg * xx, GY + 0.20, z), 0.019, 6, "alu"); slab(mb, (sg * xx, GY + 0.215, z), (0.15, 0.012, 0.022), st); slab(mb, (sg * xx, GY - 0.44, z), (0.30, 0.055, 0.30), "sand")
     for z in (-0.36, 0.34):
-        yaw = R.normal(0, 0.03); M = np.array([[math.cos(yaw), 0, math.sin(yaw)], [0, 1, 0], [-math.sin(yaw), 0, math.cos(yaw)]]); slab(mb, (sg * 6.66, 0.39, z), (0.62, 0.60, 0.62), ["block", "block", "concrete", "concrete", "block", "block"], bevel=0.018, rot=M)
-        sx, sy, sz = 0.318, 0.608, 0.02; x0 = sg * 6.66; P = [(x0 - sx, 0.09), (x0 - sx - 0.003, 0.09 + sy - 0.02), (x0 - sx + 0.02, 0.09 + sy + 0.004), (x0 + sx - 0.02, 0.09 + sy + 0.004), (x0 + sx + 0.003, 0.09 + sy - 0.02), (x0 + sx, 0.09)]; s_ = perimeter(np.array(P), False); zz = z + 0.09 * (1 if z > 0 else -1); u0, v0, u1, v1 = region("strap", 1)
+        yaw = R.normal(0, 0.03); M = np.array([[math.cos(yaw), 0, math.sin(yaw)], [0, 1, 0], [-math.sin(yaw), 0, math.cos(yaw)]]); slab(mb, (sg * 6.66, GY + 0.39, z), (0.62, 0.60, 0.62), ["block", "block", "concrete", "concrete", "block", "block"], bevel=0.018, rot=M)
+        sx, sy, sz = 0.318, 0.608, 0.02; x0 = sg * 6.66; P = [(x0 - sx, GY + 0.09), (x0 - sx - 0.003, GY + 0.09 + sy - 0.02), (x0 - sx + 0.02, GY + 0.09 + sy + 0.004), (x0 + sx - 0.02, GY + 0.09 + sy + 0.004), (x0 + sx + 0.003, GY + 0.09 + sy - 0.02), (x0 + sx, GY + 0.09)]; s_ = perimeter(np.array(P), False); zz = z + 0.09 * (1 if z > 0 else -1); u0, v0, u1, v1 = region("strap", 1)
         mb.next(); loft(mb, [np.array([(a, b, zz - 0.024), (a, b, zz + 0.024)]) for a, b in P], lambda i, j: (s_[i] * 0.5, v0 + (v1 - v0) * j), KIT, False, face=(-sg if P[0][0] * sg > 0 and sg < 0 else -1, 0, 0) if sg > 0 else (-1, 0, 0))
-        slab(mb, (x0 - sg * (sx + 0.022), 0.36, zz), (0.035, 0.13, 0.065), "steel")
+        slab(mb, (x0 - sg * (sx + 0.022), GY + 0.36, zz), (0.035, 0.13, 0.065), "steel")
     for z in (-1, 1):                                                   # raking braces
-        tube(mb, (sg * 6.05, 2.75, z * 0.13), (sg * 6.05, 0.10, z * 0.80), 0.021, 7, "chord", off=R.random()); slab(mb, (sg * 6.05, 2.76, z * 0.155), (0.07, 0.10, 0.07), "alu")
-    tube(mb, (sg * 6.06, 2.10, 0), (sg * 6.97, 0.10, 0), 0.021, 7, "chord", off=R.random())
+        tube(mb, (sg * 6.05, 2.75, z * 0.13), (sg * 6.05, GY + 0.10, z * 0.80), 0.021, 7, "chord", off=R.random()); slab(mb, (sg * 6.05, 2.76, z * 0.155), (0.07, 0.10, 0.07), "alu")
+    tube(mb, (sg * 6.06, 2.10, 0), (sg * 6.97, GY + 0.10, 0), 0.021, 7, "chord", off=R.random())
 
 
 def mats(mb, R, kind):
-    """Things laid on the road.  They follow the road only if the gantry is placed in the full road frame."""
-    def strip(z0, z1, name, n, y=0.007, edge=0.05):
-        u0, v0, u1, v1 = region(name, 1); xs = np.linspace(-5.42, 5.42, n + 1)
+    """Things laid on the asphalt, y = 0 is its surface.  They follow a sloping road only if the gantry is placed in the full road frame."""
+    def strip(z0, z1, name, n, y=0.007, edge=0.05, w=4.28):
+        u0, v0, u1, v1 = region(name, 1); xs = np.linspace(-w, w, n + 1)
         for k in range(n):
             a, b = xs[k], xs[k + 1]; q = (u0, u1) if k % 2 == 0 or name == "check" else (u1, u0); dv = (v1 - v0) * edge / (z1 - z0); mb.next()
-            V = [(a, -0.02, z1 + 0.012), (b, -0.02, z1 + 0.012), (a, y, z1 - edge * 0.4), (b, y, z1 - edge * 0.4), (a, y, z0 + edge * 0.4), (b, y, z0 + edge * 0.4), (a, -0.02, z0 - 0.012), (b, -0.02, z0 - 0.012)]; vv = [v0, v0 + dv * 0.4, v1 - dv * 0.4, v1]
+            V = [(a, -0.035, z1 + 0.012), (b, -0.035, z1 + 0.012), (a, y, z1 - edge * 0.4), (b, y, z1 - edge * 0.4), (a, y, z0 + edge * 0.4), (b, y, z0 + edge * 0.4), (a, -0.035, z0 - 0.012), (b, -0.035, z0 - 0.012)]; vv = [v0, v0 + dv * 0.4, v1 - dv * 0.4, v1]
             mb.add(np.array(V), [[0, 1, 3, 2], [2, 3, 5, 4], [4, 5, 7, 6]], [[(q[0], vv[i]), (q[1], vv[i]), (q[1], vv[i + 1]), (q[0], vv[i + 1])] for i in range(3)], KIT)
     if kind == "finish":
-        strip(-0.54, 0.54, "check", 5, 0.005, 0.02)
+        strip(-0.54, 0.54, "check", 4, 0.005, 0.02)
         for z in (-0.80, 0.80):
-            strip(z - 0.20, z + 0.20, "mat", 4, 0.014)
-        path_tube(mb, [(5.40, 0.012, 0.80), (5.60, 0.02, 0.72), (5.86, 0.02, 0.86), (6.10, 0.05, 1.02), (6.34, 0.05, 1.02)], 0.008, 4); path_tube(mb, [(5.40, 0.012, -0.80), (5.66, 0.02, -0.70), (5.95, 0.04, -0.92), (6.34, 0.05, 0.92)], 0.008, 4)
-        slab(mb, (6.52, 0.12, 1.02), (0.42, 0.26, 0.30), "black", bevel=0.02); slab(mb, (6.52, 0.262, 1.02), (0.16, 0.02, 0.03), "steel")
+            strip(z - 0.20, z + 0.20, "mat", 3, 0.014)
+        path_tube(mb, [(4.24, 0.010, 0.80), (4.55, 0.002, 0.74), (5.05, -0.022, 0.86), (5.45, -0.042, 0.98), (5.95, -0.062, 1.30), (6.34, -0.05, 1.10)], 0.008, 4); path_tube(mb, [(4.24, 0.010, -0.80), (4.60, 0.002, -0.72), (4.95, -0.018, -0.30), (5.12, -0.026, 0.40), (5.40, -0.040, 0.90), (5.90, -0.060, 1.26), (6.34, -0.05, 1.02)], 0.008, 4)
+        slab(mb, (6.52, GY + 0.12, 1.02), (0.42, 0.26, 0.30), "black", bevel=0.02); slab(mb, (6.52, GY + 0.262, 1.02), (0.16, 0.02, 0.03), "steel")
     else:
-        strip(-0.17, 0.17, "line", 14, 0.005, 0.01)
+        strip(-0.17, 0.17, "line", 10, 0.005, 0.01, 3.86)
 
 
 def clock(mb, R):
@@ -498,7 +502,7 @@ def clock(mb, R):
 def gantry(kind):
     R = rng(21); mb = MB()
     for sg in (-1, 1):
-        truss(mb, R, (sg * LEGX, 0.12, 0), (sg * LEGX, YL - 0.22, 0), 12, [2.62], up=(0, 0, 1)); corner_block(mb, R, (sg * LEGX, YL, 0)); truss(mb, R, (sg * LEGX, YL + 0.22, 0), (sg * LEGX, YU - 0.22, 0), 3, [], up=(0, 0, 1)); corner_block(mb, R, (sg * LEGX, YU, 0)); base(mb, R, sg); pad(mb, R, sg * LEGX)
+        truss(mb, R, (sg * LEGX, GY + 0.12, 0), (sg * LEGX, YL - 0.22, 0), 12, [2.62 - GY], up=(0, 0, 1)); corner_block(mb, R, (sg * LEGX, YL, 0)); truss(mb, R, (sg * LEGX, YL + 0.22, 0), (sg * LEGX, YU - 0.22, 0), 3, [], up=(0, 0, 1)); corner_block(mb, R, (sg * LEGX, YU, 0)); base(mb, R, sg); pad(mb, R, sg * LEGX)
     for y in (YL, YU):
         truss(mb, R, (-LEGX + 0.22, y, 0), (LEGX - 0.22, y, 0), 25, [2.27, 4.54, 6.82, 9.09], sides=4)
     for gx, gy, e in grommets():
@@ -510,7 +514,7 @@ def gantry(kind):
     for sg in (-1, 1):                                                  # loudspeakers look down at the crowd
         a = 0.30; M = np.array([[1, 0, 0], [0, math.cos(a), -math.sin(a)], [0, math.sin(a), math.cos(a)]]); x = sg * 2.0 if kind == "finish" else sg * 4.45
         slab(mb, (x, 8.03, 0.06), (0.37, 0.56, 0.34), ["black", "black", "black", "black", "speaker", "black"], bevel=0.014, rot=M); tube(mb, (x, YU + 0.1, 0), (x, 7.86, 0.02), 0.02, 6, "alu")
-    path_tube(mb, [(-1.9 if kind == "finish" else -4.4, 7.80, -0.10), (-4.6, 7.71, -0.17), (-5.4, 7.69, -0.175), (-5.98, 7.62, -0.19), (-6.07, 7.3, -0.19), (-6.075, 6.2, -0.19), (-6.085, 5.0, -0.185), (-6.07, 3.6, -0.19), (-6.09, 2.2, -0.19), (-6.08, 1.95, -0.21), (-6.33, 1.7, -0.36), (-6.45, 0.9, -0.72), (-6.6, 0.15, -0.95), (-7.0, 0.04, -1.05)], 0.010, 4)
+    path_tube(mb, [(-1.9 if kind == "finish" else -4.4, 7.80, -0.10), (-4.6, 7.71, -0.17), (-5.4, 7.69, -0.175), (-5.98, 7.62, -0.19), (-6.07, 7.3, -0.19), (-6.075, 6.2, -0.19), (-6.085, 5.0, -0.185), (-6.07, 3.6, -0.19), (-6.09, 2.2, -0.19), (-6.08, 1.95, -0.21), (-6.33, 1.7, -0.36), (-6.45, 0.9, -0.72), (-6.6, 0.05, -0.95), (-7.0, -0.06, -1.05)], 0.010, 4)
     if kind == "finish":
         clock(mb, R)
     mats(mb, R, kind); v = np.concatenate(mb.v); hang = (v[:, 1] > 5.4) * np.clip(1 - (v[:, 0] / LEGX) ** 2, 0, 1) * DROP; v[:, 1] -= hang; mb.v = [v]

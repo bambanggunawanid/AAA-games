@@ -1,7 +1,7 @@
 /** Runs in the browser for render.mjs: plays a scene through the real engine on an offline context and hands the samples back. */
 import { createSound } from '../../src/audio/engine.ts';
 import { createAudio } from '../../src/audio/index.ts';
-import { blank, scenes } from './scenes.ts';
+import { blank, scenes, type Scene } from './scenes.ts';
 
 const FRAME = 1 / 60, SR = 48000;
 const mulberry = (a: number) => () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -14,11 +14,11 @@ function pack(b: AudioBuffer): string {
   return parts.join('');
 }
 
-export async function render(name: string, o: { worklet?: boolean; base?: string } = {}): Promise<{ wav: string; ms: number; seconds: number; worklet: boolean }> {
+export async function render(name: string, o: { worklet?: boolean; base?: string; volumes?: Scene['volumes'] } = {}): Promise<{ wav: string; ms: number; seconds: number; worklet: boolean }> {
   const scene = scenes[name], ctx = new OfflineAudioContext(2, Math.ceil(scene.seconds * SR), SR), random = mulberry(7);
   const flags = scene.flags, track = flags ? { cols: { x: Array(4000).fill(0), z: Array.from({ length: 4000 }, (_, i) => i - 20), flags: Array.from({ length: 4000 }, (_, i) => flags(i - 20)) } } : null;
   const s = await createSound(ctx, { base: o.base ?? '/assets/audio/', track: '/track', worklet: o.worklet, random, get: url => url === '/track' ? Promise.resolve(new Response(JSON.stringify(track))) : fetch(url) });
-  if (scene.volumes) s.volumes(scene.volumes);
+  s.volumes({ ...scene.volumes, ...o.volumes });
   await s.rest();
   const f = blank(), done = new Set<string>();
   let k = 0;

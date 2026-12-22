@@ -120,10 +120,10 @@ def corridor(h, r, X, Z, S, D, d):
     for m in (0, 1):
         ok = S[..., m] >= 0; s = np.where(ok, S[..., m], 0).astype(float); dd = np.where(ok, D[..., m], 1e6).astype(float); side = np.where(dd >= 0, 1, -1); a = np.abs(dd)
         E, hw = edge_height(r, s, side); wide = turnout(s, side); deck = (s > roadmod.DECK0 + 0.5) & (s < roadmod.DECK1 - 0.5)
-        gone = np.maximum(np.minimum(s - roadmod.DECK0, roadmod.DECK1 - s), 0) * 0.75                # the embankment ends in a cone at the bridge
+        gone = np.maximum(np.minimum(s - roadmod.DECK0, roadmod.DECK1 - s), 0) * 1.5                 # the embankment ends in a short cone at the bridge
         flat = hw + BLEND + 0.4 + wide + 0.5 * n14 * (wide < 1); out = np.maximum(a - flat, 0)
         rock = np.where(side > 0, np.interp(s, r.s, c["cut_r"]), np.interp(s, r.s, c["cut_l"]))
-        ca = np.tan(np.radians(np.clip(np.maximum(lerp(43 + 8 * n40, 61 + 4 * n40, rock), steep + 13), 34, 64))); fa = np.tan(np.radians(np.clip(np.maximum(33 + 4 * n40, steep + 9), 26, 38)))
+        ca = np.tan(np.radians(np.clip(np.maximum(lerp(43 + 8 * n40, 61 + 4 * n40, rock), steep + 13), 34, 64))); fa = np.tan(np.radians(np.clip(np.maximum(33 + 4 * n40, steep + 8), 26, 36.5)))
         apron = E - 0.10 - 0.028 * np.maximum(a - hw - BLEND, 0) * (wide > 0.5)
         u = apron + out * ca + (n14 * 0.9 + n6 * 0.35) * sstep(1.5, 7, out) * (0.6 + 0.8 * rock); l = apron - out * fa - 0.03 * np.maximum(out - 22, 0) ** 2 + n14 * 0.5 * sstep(1, 8, out)
         u = np.where(ok, u + gone * 0.8, 1e9); l = np.where(ok, l - gone, -1e9); prep.append((ok, s, dd, a, side, E, hw, wide, deck, flat))
@@ -157,6 +157,14 @@ def spurs(h, r, X, Z):
             n = fbm(X[m], Z[m], 70, 3, seed=130 + k); n2 = fbm(X[m], Z[m], 24, 3, seed=150 + k); u = u + 11 * n * sstep(5, 40, v) + 3 * n2
             w = 1 - sstep(L * 0.45, L + 26 + 0.16 * np.maximum(v, 0), np.abs(u)); f = sstep(-12, 6, v) * (1 - sstep(24, reach, v + 14 * n)); h[m] += A * w * f * (1 + 0.16 * n2)
     return h
+
+
+def terrace(h, r, X, Z):
+    """Along the run-out the land between the road and the sea is a low terrace, so that the water shows over it."""
+    q = np.arange(3780, 4381, 4); at = lambda v: int((v + HALF) * N / (2 * HALF)); b = slice(at(60), at(660)), slice(at(-1040), at(-560))
+    dx, dz = X[b][..., None] - r.x[q], Z[b][..., None] - r.z[q]; far_ = np.hypot(dx, dz); near_ = far_.min(-1); w = np.exp((near_[..., None] - far_) / 14); w /= w.sum(-1, keepdims=True)
+    s, y, right = (w * q).sum(-1), (w * r.y[q]).sum(-1), (w * (dz * r.tx[q] - dx * r.tz[q])).sum(-1); top = y - 0.8 - 0.024 * near_ + 0.8 * fbm(X[b], Z[b], 46, 3, seed=135) - 3.2 * sstep(0.50, 0.92, fbm(X[b], Z[b], 150, 2, seed=136, mode=1)) * sstep(20, 70, near_)
+    h = h.copy(); h[b] = lerp(h[b], smin(h[b], top, 3.0), sstep(4, 24, right) * sstep(3800, 3890, s) * (1 - sstep(4335, 4375, s))); return h
 
 
 def pad(h, q, plane, X, Z, seed):
@@ -205,9 +213,9 @@ def bridge(h, r, X, Z):
     s = b["s0"] + u; dep = L.canyon_depth(s); sec = b["y"] + u * np.tan(b["pitch"]) - dep - v * 0.17 * sstep(6, 40, dep)
     q = np.clip(np.minimum(u, roadmod.DECK1 - roadmod.DECK0 - u), 0, 45) / 45
     w = (1 - sstep(5 + 13 * q, 13 + 50 * q, np.abs(v))) * sstep(0.5, 4, np.minimum(u, roadmod.DECK1 - roadmod.DECK0 - u))
-    h = lerp(h, sec, w); m = slope(gaussian_filter(h, 3), 2.0)[2]; zone = sstep(0.42, 0.72, m) * sstep(3, 12, dep) * (1 - sstep(70, 240, np.abs(v))) * (u > 0) * (u < roadmod.DECK1 - roadmod.DECK0)
+    h = lerp(h, sec, w); m = slope(gaussian_filter(h, 3), 2.0)[2]; zone = sstep(0.48, 0.78, m) * sstep(3, 12, dep) * (1 - sstep(70, 240, np.abs(v))) * (u > 0) * (u < roadmod.DECK1 - roadmod.DECK0)
     f = (h + 2.2 * fbm(X, Z, 60, 3, seed=120)) / 8.4; f = f - np.floor(f); bands = (sstep(0.18, 0.62, f) - f) * 8.4                       # beds of hard rock: a step, then a ledge with scrub
-    return h + zone * (bands * np.clip(0.42 + 0.5 * fbm(X, Z, 38, 3, seed=121), 0.05, 0.75) + (fbm(X, Z, 30, 3, seed=122, mode=1) - 0.45) * 1.5)
+    return h + zone * (bands * np.clip(0.30 + 1.1 * fbm(X, Z, 52, 3, seed=121), 0, 0.75) + (fbm(X, Z, 30, 3, seed=122, mode=1) - 0.45) * 1.5)
 
 
 def join_border(h, fh, X, Z):
@@ -232,7 +240,7 @@ def encode(h, lo, hi):
 def cut():
     r = load_road(); de = load("detail"); h = de["h"].astype(float); d = de["d"].astype(float); X, Z = grid(N, HALF)
     S, D = nearest(r, X, Z, 170); S = S.astype(float); D = D.astype(float); log("nearest")
-    h = settle(h, r, X, Z, D); h = spurs(h, r, X, Z); h = bridge(h, r, X, Z); base = h.copy(); h = corridor(h, r, X, Z, S, D, d); h = lot(h, r, X, Z, S, D); h = ends(h, r, X, Z, S, D)
+    h = settle(h, r, X, Z, D); h = spurs(h, r, X, Z); h = bridge(h, r, X, Z); h = terrace(h, r, X, Z); base = h.copy(); h = corridor(h, r, X, Z, S, D, d); h = lot(h, r, X, Z, S, D); h = ends(h, r, X, Z, S, D)
     h = np.where(d > 0, np.maximum(h, 0.12), h)
     fa = load("far"); fh = fa["h"].astype(float); fh = far_with_near(fh); h = join_border(h, fh, X, Z)
     # the far map repeats the near land in its middle, and agrees with it along the border

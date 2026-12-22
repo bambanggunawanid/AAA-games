@@ -149,10 +149,11 @@ def emblem(width_px, ss=2, seed=7):
         sun *= 1 - step(th * .5 - np.abs(y - yc))
     # rays: short bars round the disc
     ang = np.arctan2(y, x); k = np.round((ang - math.pi / 2) / (math.pi / 13)); a0 = math.pi / 2 + k * math.pi / 13; u = x * np.cos(a0) + y * np.sin(a0); w = -x * np.sin(a0) + y * np.cos(a0)
-    ln = np.where(np.abs(k) % 2 == 0, 0.052, 0.030); ray = step(np.minimum(np.minimum(u - 0.327, 0.327 + ln - u), (0.0068 - 0.045 * (u - 0.327)) - np.abs(w))) * (np.abs(k) <= 6) * step(y - 0.012)
+    ln = np.where(np.abs(k) % 2 == 0, 0.052, 0.030); ray = step(np.minimum(np.minimum(u - 0.327, 0.327 + ln - u), (0.0068 - 0.045 * (u - 0.327)) - np.abs(w))) * (np.abs(k) <= 5) * step(y - 0.012)
     # hills left and right of the horizon
     hill = lambda c, s, a: a * np.exp(-((x - c) / s) ** 2)
     ridge = hill(-0.41, 0.105, 0.052) + hill(-0.29, 0.055, 0.020) + hill(0.43, 0.12, 0.066) + hill(0.31, 0.050, 0.020) + 0.0022 * np.sin(x * 61) * np.clip((np.abs(x) - 0.26) * 12, 0, 1)
+    ridge = ridge * np.clip((0.472 - np.abs(x)) / 0.10, 0, 1) ** 0.75
     land = step(ridge - y) * step(y - 0.004) * step(0.47 - np.abs(x)) * (1 - step(0.312 - r))
     # road: from the bottom edge to the vanishing point, slightly curved like a mountain road, with a dashed centre line
     d = np.clip(-y, 0, 1); bend = 0.030 * np.sin(d / 0.232 * 2.6) * (1 - d / 0.232); half = 0.006 + d * 0.80; q = x - bend

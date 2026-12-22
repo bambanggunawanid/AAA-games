@@ -491,8 +491,8 @@ GLASS = dict(glass=p_glass, lens_clear=p_lens)
 
 
 # ------------------------------------------------------------------------------------------------ painting a sheet
-def paint_sheet(atlas, cars, W, cfg, painters, noise, ao=None, only=None):
-    """cars: LOD0 body and wheel.  Returns dict of full maps (W, W): base (linear), a, rough, metal, normal, ao, mask."""
+def paint_sheet(atlas, cars, W, cfg, painters, noise, ao=None, far=()):
+    """cars: LOD0 body and wheel, far: other levels, which may use small patches of their own.  Returns dict of full maps (W, W): base (linear), a, rough, metal, normal, ao, mask."""
     sc = W / atlas.W; tri, att, ids, plist = [], [], [], [];
     for car in cars:
         box = boxes(car)
@@ -507,6 +507,10 @@ def paint_sheet(atlas, cars, W, cfg, painters, noise, ao=None, only=None):
     pid = np.where(hit, np.round(buf[:, 8]), -1).astype(int); charts = {}
     for i, p in enumerate(plist):
         charts.setdefault((p.chart, p.surf), []).append(i)
+    for car in far:
+        for p in car.parts:
+            if p.slot == atlas.slot and atlas.rect[(p.slot, p.chart)].sw and (p.chart, p.surf) not in charts:
+                charts[(p.chart, p.surf)] = [len(plist)]; plist.append(p)
     for (chart, srf), idx in charts.items():
         r = atlas.rect[(atlas.slot, chart)]
         if srf not in painters:
@@ -526,7 +530,7 @@ def paint_sheet(atlas, cars, W, cfg, painters, noise, ao=None, only=None):
             out["a"][q] = m["a"]
         if m.get("h") is not None:
             out["H"][q] = m["h"] * c.ppm
-        out["ao"][q] = (AOC.get(srf, 1.0) if r.sw else 1.0) * m.get("ao", 1.0)
+        out["ao"][q] = np.clip((AOC.get(srf, 1.0) if r.sw else 1.0) * m.get("ao", 1.0), 0, 1)
     if ao is not None:
         big = np.asarray(Image.fromarray((ao * 255).astype(np.uint8)).resize((W, W), Image.BILINEAR), F32) / 255; sm = np.zeros(W * W, bool)
         for (chart, srf), idx in charts.items():
