@@ -1,0 +1,163 @@
+/** The road: one strip mesh from the track (asphalt, shoulder, and the first metres of land), with its surface shader and tyre marks. */
+import { type Gpu, type Slot, U, buffer, layout, shader, write } from './gpu.ts';
+import { FRAME, MATHS } from './wgsl/common.ts';
+import { DEPTH, GBUFFER, GROUND, G_FORMATS } from './wgsl/gbuffer.ts';
+import type { Land } from './land.ts';
+import type { Track } from '../game/types.ts';
+import { type V3, clamp, octahedral, v3 } from './math.ts';
+
+const OUT = [0, 0.12, 0.45, 1.1, 2.2, 3.2, 4.2, 5.2, 6.05, 6.7];      // metres beyond the asphalt edge
+const INNER = 4, CHUNK = 32;                                             // strips across each lane, samples per culling chunk
+const ACROSS = OUT.length * 2 + INNER * 2 - 1;
+
+const CODE = /* wgsl */`${FRAME}${MATHS}
+struct View { viewProj: mat4x4f, opts: vec4f }
+@group(1) @binding(0) var<uniform> view: View;
+${GBUFFER}${GROUND}
+@group(3) @binding(0) var asphaltA: texture_2d<f32>;
+@group(3) @binding(1) var asphaltN: texture_2d<f32>;
+@group(3) @binding(2) var crackTex: texture_2d<f32>;
+struct VI { @location(0) p: vec3f, @location(1) n: vec4f, @location(2) uv: vec2f, @location(3) e: vec2f }
+struct VO { @builtin(position) pos: vec4f, @location(0) wp: vec3f, @location(1) prev: vec4f, @location(2) n: vec3f, @location(3) uv: vec2f, @location(4) e: vec2f, @location(5) t: vec3f }
+@vertex fn vs(i: VI) -> VO {
+  let a = i.n.z * PI; let t = vec3f(sin(a), 0.0, cos(a)); let n = octDecode(i.n.xy);
+  return VO(view.viewProj * vec4f(i.p, 1.0), i.p, frame.prevViewProj * vec4f(i.p, 1.0), n, i.uv, i.e, normalize(t - n * dot(n, t)));
+}
+// a painted stripe as seen through a pixel 'aa' metres wide
+fn stripe(d: f32, centre: f32, half: f32, aa: f32) -> f32 { let w = max(aa, 1e-4); return sat((half - abs(d - centre)) / w + 0.5) * min(1.0, 2.0 * half / w); }
+@fragment fn fs(i: VO) -> GOut {
+  let d = i.uv.x; let s = i.uv.y; let e = i.e.x; let hw = i.e.y; let gx = dpdx(i.wp); let gy = dpdy(i.wp);
+  let ddx = dpdx(i.uv); let ddy = dpdy(i.uv); let aa = abs(ddx.x) + abs(ddy.x); let dist = distance(i.wp, frame.cam.xyz);
+  let nz = vnoise(vec2f(d * 0.8, s * 0.23)); let nb = fbm2(vec2f(d * 0.35 + 9.0, s * 0.045)); let nf = vnoise(vec2f(d * 7.0, s * 5.0));
+  // asphalt, two offset copies to hide the tile
+  let u1 = i.uv / 3.0; let u2 = vec2f(-u1.x, u1.y) * 0.871 + vec2f(0.37, 0.21);
+  let a1 = textureSampleGrad(asphaltA, sAniso, u1, ddx / 3.0, ddy / 3.0); let a2 = textureSampleGrad(asphaltA, sAniso, u2, vec2f(-ddx.x, ddx.y) * 0.2903, vec2f(-ddy.x, ddy.y) * 0.2903);
+  let n1 = textureSampleGrad(asphaltN, sAniso, u1, ddx / 3.0, ddy / 3.0).xyz; let n2 = textureSampleGrad(asphaltN, sAniso, u2, vec2f(-ddx.x, ddx.y) * 0.2903, vec2f(-ddy.x, ddy.y) * 0.2903).xyz;
+  let m = smoothstep(0.4, 0.6, nz + (a2.a - a1.a) * 0.4); let a = mix(a1, a2, m); var nr = mix(n1, vec3f(1.0 - n2.x, n2.y, n2.z), m);
+  var xy = nr.xy * 2.0 - 1.0; var rough = nr.z; var col = a.rgb;
+  // age, patches, cracks, sealant, wheel tracks
+  let cr = textureSampleGrad(crackTex, sAniso, vec2f(s / 12.0, d / 8.0), vec2f(ddx.y / 12.0, ddx.x / 8.0), vec2f(ddy.y / 12.0, ddy.x / 8.0));
+  let worn = smoothstep(0.42, 0.75, nb); let lane = abs(abs(d) - hw * 0.5); let wheel = exp(-sq((lane - 0.72) / 0.27));
+  col *= mix(vec3f(1.10, 1.07, 1.02), vec3f(0.80, 0.82, 0.86), smoothstep(0.35, 0.7, fbm2(vec2f(d * 0.12, s * 0.013) + 31.0)));
+  col *= 1.0 - 0.10 * wheel + 0.05 * (nf - 0.5); rough = clamp(rough - 0.07 * wheel + 0.05 * worn, 0.3, 0.95);
+  let patchy = cr.b * smoothstep(0.55, 0.62, fbm2(vec2f(floor(d / 4.0), floor(s / 23.0)) * 3.7)); col = mix(col, col * 0.62 + 0.004, patchy * 0.8); rough = mix(rough, rough * 0.92, patchy);
+  let crack = cr.r * smoothstep(0.35, 0.6, nb + 0.12); col *= 1.0 - 0.78 * crack; xy *= 1.0 - 0.5 * crack; rough = mix(rough, 0.95, crack);
+  let seal = cr.g * smoothstep(0.42, 0.52, fbm2(vec2f(3.0, s * 0.02))); col = mix(col, vec3f(0.018, 0.0175, 0.017), seal * 0.88); rough = mix(rough, 0.42, seal); xy *= 1.0 - 0.75 * seal;
+  col *= 1.0 - 0.22 * cr.a * (0.4 + 0.6 * wheel);
+  // paint sits on the stones and wears off where tyres cross it
+  let wob = (vnoise(vec2f(s * 0.35, 4.0)) - 0.5) * 0.02; let chips = vnoise(i.uv * vec2f(31.0, 23.0)) * 0.55 + vnoise(i.uv * vec2f(9.0, 2.7) + 7.0) * 0.45;
+  let keep = smoothstep(0.24, 0.46, chips + (a.a - 0.5) * 0.35 + 0.17 - 0.16 * worn - 0.5 * crack) ;
+  let yellow = stripe(d, -0.105 + wob, 0.05, aa) + stripe(d, 0.105 + wob, 0.05, aa); let white = stripe(abs(d), hw - 0.22 + wob, 0.05, aa);
+  let py = yellow * keep; let pw = white * keep;
+  col = mix(col, vec3f(0.60, 0.335, 0.028) * mix(0.72, 1.0, chips), py * 0.94); col = mix(col, vec3f(0.60, 0.575, 0.52) * mix(0.72, 1.0, chips), pw * 0.92);
+  xy *= 1.0 - 0.55 * (py + pw); rough = mix(rough, 0.55, py + pw);
+  let ao = mix(1.0, smoothstep(-0.1, 0.5, a.a), 0.45);
+  // edge of the asphalt: crumbled, gravel lies over it, then land
+  let ragged = (vnoise(vec2f(s * 1.1, 2.0 * sign(d))) - 0.5) * 0.34 + (vnoise(vec2f(s * 6.3, 5.0 * sign(d))) - 0.5) * 0.12;
+  let n0 = normalize(i.n); let b = cross(n0, i.t);
+  var n = normalize(n0 * 1.0 + (b * -xy.x + i.t * xy.y) * 0.9);
+  if (e < -0.45 || i.uv.x > 1e8) { return gOut(col, ao, n, rough, vec4f(0.0, 0.0, M_STANDARD, 0.0), i.pos, i.prev); }
+  let grav = tile(5, i.uv, ddx, ddy); let dust = smoothstep(-0.45, 0.0, e + ragged * 0.8) * (0.35 + 0.5 * nf);
+  let t = smoothstep(-0.05, 0.05, e + ragged * 0.55 + (grav.a.a - a.a) * 0.10 - 0.02);
+  let gravN = normalize(n0 + (b * -(grav.n.x * 2.0 - 1.0) + i.t * (grav.n.y * 2.0 - 1.0)) * 1.0);
+  col = mix(mix(col, vec3f(0.24, 0.175, 0.115), dust * 0.45), grav.a.rgb * mix(0.8, 1.05, nz), t); rough = mix(rough, grav.n.z, t); n = normalize(mix(n, gravN, t)); var occ = mix(ao, 0.6 + 0.4 * grav.a.a, t);
+  let land = smoothstep(0.25, 1.9, e + (fbm2(vec2f(d * 0.9, s * 0.33)) - 0.5) * 2.2 + (nf - 0.5) * 0.3);
+  if (land > 0.004) {
+    let c = cover(i.wp, n0, dist, e, gx, gy); let k = smoothstep(0.0, 1.0, land * 1.3 - 0.15 + (0.5 - grav.a.a) * 0.3);
+    col = mix(col, c.albedo, k); n = normalize(mix(n, c.n, k)); rough = mix(rough, c.rough, k); occ = mix(occ, c.ao, k);
+    return gOut(col, occ, n, rough, vec4f(0.0, c.trans * k, select(M_STANDARD, M_FIELD, k > 0.5), 0.0), i.pos, i.prev);
+  }
+  return gOut(col, occ, n, rough, vec4f(0.0, 0.0, M_STANDARD, 0.0), i.pos, i.prev);
+}`;
+
+const MARKS = /* wgsl */`${FRAME}${MATHS}
+struct View { viewProj: mat4x4f, opts: vec4f }
+@group(1) @binding(0) var<uniform> view: View;
+struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) k: f32 }
+@vertex fn vs(@location(0) p: vec3f, @location(1) a: vec3f) -> VO { var c = view.viewProj * vec4f(p, 1.0); c.z *= 1.0004; return VO(c, a.xy, a.z); }
+@fragment fn fs(i: VO) -> @location(0) vec4f {
+  let edge = 1.0 - smoothstep(0.55, 1.0, abs(i.uv.x)); let grain = 0.45 + 0.55 * vnoise(vec2f(i.uv.x * 9.0, i.uv.y * 3.0)) * vnoise(vec2f(i.uv.x * 23.0, i.uv.y * 31.0)) * 1.8;
+  return vec4f(0.012, 0.0115, 0.011, sat(i.k * edge * grain));
+}`;
+
+export interface Road {
+  draw(p: GPURenderPassEncoder, planes: Float32Array): void;
+  /** Dark urethane trail under a sliding wheel; `id` keeps the strip of one wheel together. Call with strength 0 to end a strip. */
+  mark(id: string, at: V3, right: V3, strength: number): void;
+  drawMarks(p: GPURenderPassEncoder): void;
+  clearMarks(): void;
+}
+
+export function createRoad(g: Gpu, track: Track, land: Land, tex: { asphaltA: GPUTexture; asphaltN: GPUTexture; cracks: GPUTexture }, frameLayout: GPUBindGroupLayout, viewLayout: GPUBindGroupLayout, groundLayout: GPUBindGroupLayout): Road {
+  const n = track.data.count, c = track.data.cols, pos = new Float32Array(n * ACROSS * 3), meta = new Float32Array(n * ACROSS * 4), yaw = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1), dx = c.x[b] - c.x[a], dz = c.z[b] - c.z[a], l = Math.hypot(dx, dz) || 1, tx = dx / l, tz = dz / l, bridge = (c.flags[i] & 4) !== 0; yaw[i] = Math.atan2(tx, tz);
+    const put = (k: number, d: number, e: number, hw: number) => {
+      const x = c.x[i] - tz * d, z = c.z[i] + tx * d, plane = c.y[i] - d * Math.tan(c.bank[i]); let y = plane;
+      if (e > 0) {
+        if (bridge) y = plane - Math.min(e, 1) * 0.25;
+        else { const shoulder = plane - Math.min(e, 6) * 0.05; y = e <= 2.2 ? shoulder : Math.max(land.height(x, z), e < 6 ? land.raw(x, z) + 0.02 : -1e9) - (e > 6.1 ? 0.55 : 0); }
+      }
+      const q = i * ACROSS + k; pos.set([x, y, z], q * 3); meta.set([d, i * track.data.step, e, hw], q * 4);
+    };
+    const hl = c.hwl[i], hr = c.hwr[i], lim = (e: number) => (bridge ? Math.min(e, 0.35 + e * 0.01) : e); let k = 0;
+    for (let o = OUT.length - 1; o >= 0; o--) put(k++, -hl - lim(OUT[o]), lim(OUT[o]), hl);
+    for (let m = 1; m < INNER * 2; m++) { const f = m / INNER - 1, h = f < 0 ? hl : hr; put(k++, f * h, -(1 - Math.abs(f)) * h, h); }
+    for (let o = 0; o < OUT.length; o++) put(k++, hr + lim(OUT[o]), lim(OUT[o]), hr);
+  }
+  const VS = 36, out = new ArrayBuffer(n * ACROSS * VS), dst = new DataView(out), P = (i: number, k: number): V3 => { const q = (i * ACROSS + k) * 3; return [pos[q], pos[q + 1], pos[q + 2]]; };
+  for (let i = 0; i < n; i++) for (let k = 0; k < ACROSS; k++) {
+    const q = (i * ACROSS + k) * VS, along = v3.sub(P(Math.min(n - 1, i + 1), k), P(Math.max(0, i - 1), k)), across = v3.sub(P(i, Math.min(ACROSS - 1, k + 1)), P(i, Math.max(0, k - 1)));
+    let nn = v3.norm(v3.cross(across, along)); if (nn[1] < 0) nn = v3.mul(nn, -1);
+    P(i, k).forEach((x, a) => dst.setFloat32(q + a * 4, x, true));
+    [...octahedral(nn), yaw[i] / Math.PI, 0].forEach((x, a) => dst.setInt16(q + 12 + a * 2, Math.round(x * 32767), true));
+    for (let a = 0; a < 4; a++) dst.setFloat32(q + 20 + a * 4, meta[(i * ACROSS + k) * 4 + a], true);
+  }
+  const idx: number[] = [], chunks: { first: number; count: number; c: V3; r: number }[] = [];
+  for (let i0 = 0; i0 < n - 1; i0 += CHUNK) {
+    const first = idx.length, i1 = Math.min(n - 1, i0 + CHUNK);
+    for (let i = i0; i < i1; i++) for (let k = 0; k < ACROSS - 1; k++) { const a = i * ACROSS + k, b = a + 1, d = a + ACROSS, e = d + 1; idx.push(a, b, d, b, e, d); }
+    const mid = P((i0 + i1) >> 1, ACROSS >> 1); chunks.push({ first, count: idx.length - first, c: mid, r: CHUNK / 2 + 14 });
+  }
+  const vbuf = buffer(g, 'road', new Uint8Array(out), U.vertex), ibuf = buffer(g, 'road index', new Uint32Array(idx), U.index);
+  const own = layout(g, 'road', ['tex', 'tex', 'tex'] as Slot[]), group = g.device.createBindGroup({ label: 'road', layout: own, entries: [tex.asphaltA, tex.asphaltN, tex.cracks].map((t, i) => ({ binding: i, resource: t.createView() })) });
+  const module = shader(g, 'road', CODE), pipeline = g.device.createRenderPipeline({
+    label: 'road', layout: g.device.createPipelineLayout({ bindGroupLayouts: [frameLayout, viewLayout, groundLayout, own] }),
+    vertex: { module, entryPoint: 'vs', buffers: [{ arrayStride: VS, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'snorm16x4' }, { shaderLocation: 2, offset: 20, format: 'float32x2' }, { shaderLocation: 3, offset: 28, format: 'float32x2' }] }] },
+    fragment: { module, entryPoint: 'fs', targets: G_FORMATS.map(format => ({ format })) }, primitive: { topology: 'triangle-list', cullMode: 'none' },
+    depthStencil: { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: true },
+  });
+
+  // tyre marks: a ring of quads that darken the albedo
+  const MAX = 6000, STRIDE = 24, mdata = new Float32Array(MAX * 6 * 6), mbuf = buffer(g, 'marks', mdata.byteLength, U.vertex), last = new Map<string, { l: V3; r: V3; s: number; at: V3; k: number }>(); let head = 0, full = false, lo = Infinity, hi = -1;
+  const mm = shader(g, 'marks', MARKS), mp = g.device.createRenderPipeline({
+    label: 'marks', layout: g.device.createPipelineLayout({ bindGroupLayouts: [frameLayout, viewLayout] }),
+    vertex: { module: mm, entryPoint: 'vs', buffers: [{ arrayStride: STRIDE, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }] }] },
+    fragment: { module: mm, entryPoint: 'fs', targets: G_FORMATS.map((format, i) => (i ? { format, writeMask: 0 } : { format, writeMask: 7, blend: { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'zero', dstFactor: 'one' } } })) },
+    primitive: { topology: 'triangle-list' }, depthStencil: { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: false },
+  });
+  const inside = (ch: { c: V3; r: number }, pl: Float32Array) => { for (let p = 0; p < 24; p += 4) if (pl[p] * ch.c[0] + pl[p + 1] * ch.c[1] + pl[p + 2] * ch.c[2] + pl[p + 3] < -ch.r) return false; return true; };
+  return {
+    draw(p, planes) {
+      p.setPipeline(pipeline); p.setBindGroup(3, group); p.setVertexBuffer(0, vbuf); p.setIndexBuffer(ibuf, 'uint32');
+      let a = -1, b = -1; const flush = () => { if (a >= 0) p.drawIndexed(b - a, 1, a); a = -1; };
+      for (const ch of chunks) if (inside(ch, planes)) { if (a < 0) a = ch.first; b = ch.first + ch.count; } else flush();
+      flush();
+    },
+    mark(id, at, right, strength) {
+      const prev = last.get(id), k = clamp(strength, 0, 1); if (k <= 0.02) { last.delete(id); return; }
+      if (prev && v3.len(v3.sub(at, prev.at)) < 0.12) return;
+      const w = 0.026, l = v3.mad(at, right, -w), r = v3.mad(at, right, w), s = (prev?.s ?? 0) + (prev ? v3.len(v3.sub(at, prev.at)) : 0);
+      if (prev && v3.len(v3.sub(at, prev.at)) < 3) {
+        const v = [[prev.l, -1, prev.s, prev.k], [prev.r, 1, prev.s, prev.k], [l, -1, s, k], [prev.r, 1, prev.s, prev.k], [r, 1, s, k], [l, -1, s, k]] as [V3, number, number, number][];
+        v.forEach(([q, u, t, a], i) => mdata.set([q[0], q[1] + 0.004, q[2], u, t, a * 0.75], head * 36 + i * 6)); lo = Math.min(lo, head); hi = Math.max(hi, head); head++; if (head >= MAX) { head = 0; full = true; }
+      }
+      last.set(id, { l, r, s, at: [...at], k });
+    },
+    drawMarks(p) {
+      if (hi >= lo) { write(g, mbuf, lo * 144, mdata.subarray(lo * 36, (hi + 1) * 36)); lo = Infinity; hi = -1; }
+      const count = full ? MAX : head; if (!count) return; p.setPipeline(mp); p.setVertexBuffer(0, mbuf); p.draw(count * 6);
+    },
+    clearMarks() { head = 0; full = false; last.clear(); mdata.fill(0); },
+  };
+}

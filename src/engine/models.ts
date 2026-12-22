@@ -1,0 +1,93 @@
+/** Models: every GLB goes into one vertex and one index buffer; materials become bind groups; LODs are index ranges. */
+import { type Gpu, type Slot, U, bind, buffer, layout } from './gpu.ts';
+import { type Files, type GMaterial, type GNode, type Gltf, parseGltf, toFloat } from './files.ts';
+import type { TextureBank, TexKind } from './textures.ts';
+import { type V3, octahedral } from './math.ts';
+import { MODEL } from './wgsl/gbuffer.ts';
+
+export const MATERIAL_SLOTS: Slot[] = ['uniform', 'tex', 'tex', 'tex'];
+export interface Material { name: string; group: GPUBindGroup; cutout: boolean; twoSided: boolean; glass: boolean; rock: boolean; foliage: boolean; order: number }
+export interface Prim { first: number; count: number; base: number; mat: Material }
+export interface Lod { prims: Prim[]; tris: number }
+export interface Model { name: string; file: string; lods: Lod[]; center: V3; radius: number; min: V3; max: V3; pivot: V3; node: number }
+
+export interface Library {
+  models: Map<string, Model>;                     // "oak_a", "wagon", "wagon/wheel_fl" ...
+  gltf: Map<string, Gltf>;                        // by file name without extension, kept for skins and animations
+  add(file: string, o?: { maxTexture?: number; keep?: boolean }): Promise<Gltf | null>;
+  /** Uploads what has been added since the last call. */
+  flush(): void;
+  vertices(): GPUBuffer; skins(): GPUBuffer; indices(): GPUBuffer;
+  layout: GPUBindGroupLayout;
+}
+
+const STRIDE = 32;
+export const VERTEX_LAYOUT: GPUVertexBufferLayout = {
+  arrayStride: STRIDE, attributes: [
+    { shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'snorm16x2' }, { shaderLocation: 2, offset: 16, format: 'unorm10-10-10-2' },
+    { shaderLocation: 3, offset: 20, format: 'float32x2' }, { shaderLocation: 4, offset: 28, format: 'unorm8x4' }],
+};
+export const SKIN_LAYOUT: GPUVertexBufferLayout = { arrayStride: 8, attributes: [{ shaderLocation: 6, offset: 0, format: 'uint8x4' }, { shaderLocation: 7, offset: 4, format: 'unorm8x4' }] };
+
+export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
+  const models = new Map<string, Model>(), gltf = new Map<string, Gltf>(), ml = layout(g, 'material', MATERIAL_SLOTS);
+  let verts: Uint8Array[] = [], skins: Uint8Array[] = [], idx: Uint32Array[] = [], nv = 0, ni = 0, vb: GPUBuffer | null = null, sb: GPUBuffer | null = null, ib: GPUBuffer | null = null, dirty = false;
+
+  async function material(m: GMaterial | undefined, src: Gltf, file: string, max: number): Promise<Material> {
+    const load = async (i: number, kind: TexKind, none: GPUTexture) => { if (i < 0) return none; const im = await src.images[i](), t = tex.upload(im, kind, `${file}/${m!.name}/${kind}`, max); im.close(); return t; };
+    const mm: GMaterial = m ?? { name: 'default', shader: 'standard', tint: false, color: [0.6, 0.6, 0.6, 1], rough: 0.8, metal: 0, emissive: [0, 0, 0], cutout: false, twoSided: false, normalScale: 1, base: -1, normal: -1, orm: -1, emit: -1, extras: {} };
+    const white = tex.solid(255, 255, 255), flat = tex.solid(128, 128, 255), s = mm.shader;
+    const [a, n, o] = await Promise.all([load(mm.base, mm.cutout ? 'color-cut' : 'color', white), load(mm.normal, 'normal', flat), load(mm.orm, 'data', white)]);
+    const id = s === 'foliage' ? MODEL.foliage : s === 'cloth' ? MODEL.cloth : s === 'skin' ? MODEL.skin : s === 'paint' ? MODEL.paint : MODEL.standard, foliage = s === 'foliage';
+    const u = buffer(g, `mat ${mm.name}`, new Float32Array([...mm.color.slice(0, 4), mm.rough, foliage ? 1 : mm.metal, mm.normalScale, id, ...mm.emissive.slice(0, 3), mm.tint ? 1 : 0, mm.cutout ? 0.5 : 0, s === 'rock' ? 1 : 0, mm.normal < 0 ? 1 : 0, Number(mm.extras.dk_flutter ?? 0)]), U.uniform);
+    return { name: mm.name, group: bind(g, ml, [u, a, n, o], `${file}/${mm.name}`), cutout: mm.cutout, twoSided: mm.twoSided || foliage, glass: s === 'glass', rock: s === 'rock', foliage, order: mm.cutout ? 2 : 1 };
+  }
+
+  return {
+    models, gltf, layout: ml, vertices: () => vb!, skins: () => sb!, indices: () => ib!,
+    async add(file, o = {}) {
+      const path = [`models/${file}.glb`, `models/${file}.gltf`].find(p => files.has(p)); if (!path) return null;
+      let src: Gltf; try { src = await parseGltf(files, path); } catch (e) { console.warn(`model ${file} left out: ${(e as Error).message}`); return null; }
+      const mats = await Promise.all(src.materials.map(m => material(m, src, file, o.maxTexture ?? 4096))), fallback = src.materials.length ? null : await material(undefined, src, file, 64);
+      src.nodes.forEach((node, at) => {
+        if (node.mesh < 0) return;
+        const m = /^(.+?)_LOD(\d)$/.exec(node.name), name = m ? m[1] : `${file}/${node.name}`, lod = m ? +m[2] : 0, prims: Prim[] = [], min: V3 = [1e9, 1e9, 1e9], max: V3 = [-1e9, -1e9, -1e9]; let tris = 0;
+        for (const p of src.meshes[node.mesh].prims) {
+          const P = p.attrs.POSITION.data as Float32Array, count = P.length / 3, N = p.attrs.NORMAL && toFloat(p.attrs.NORMAL), Tn = p.attrs.TANGENT && toFloat(p.attrs.TANGENT), UV = p.attrs.TEXCOORD_0 && toFloat(p.attrs.TEXCOORD_0), C = p.attrs.COLOR_0, CF = C && toFloat(C), buf = new ArrayBuffer(count * STRIDE), d = new DataView(buf);
+          for (let i = 0; i < count; i++) {
+            const q = i * STRIDE; for (let a = 0; a < 3; a++) { const x = P[i * 3 + a]; d.setFloat32(q + a * 4, x, true); if (x < min[a]) min[a] = x; if (x > max[a]) max[a] = x; }
+            const e = N ? octahedral([N[i * 3], N[i * 3 + 1], N[i * 3 + 2]]) : [0, 1]; d.setInt16(q + 12, Math.round(e[0] * 32767), true); d.setInt16(q + 14, Math.round(e[1] * 32767), true);
+            const t = Tn ? [Tn[i * 4], Tn[i * 4 + 1], Tn[i * 4 + 2], Tn[i * 4 + 3]] : [1, 0, 0, 1], u10 = (x: number) => Math.round((Math.min(1, Math.max(-1, x)) * 0.5 + 0.5) * 1023);
+            d.setUint32(q + 16, (u10(t[0]) | (u10(t[1]) << 10) | (u10(t[2]) << 20) | ((t[3] < 0 ? 0 : 3) << 30)) >>> 0, true);
+            if (UV) { d.setFloat32(q + 20, UV[i * 2], true); d.setFloat32(q + 24, UV[i * 2 + 1], true); }
+            for (let a = 0; a < 4; a++) d.setUint8(q + 28 + a, CF ? Math.round((a < C.size ? CF[i * C.size + a] : 1) * 255) : a === 2 || a === 3 ? 255 : 0);
+          }
+          const sk = new Uint8Array(count * 8), J = p.attrs.JOINTS_0?.data, W = p.attrs.WEIGHTS_0 && toFloat(p.attrs.WEIGHTS_0);
+          if (J && W) for (let i = 0; i < count; i++) {
+            let sum = 0; for (let a = 0; a < 4; a++) sum += W[i * 4 + a]; let left = 255, big = 0;
+            for (let a = 0; a < 4; a++) { sk[i * 8 + a] = J[i * 4 + a]; const w = Math.round(W[i * 4 + a] / (sum || 1) * 255); sk[i * 8 + 4 + a] = w; left -= w; if (W[i * 4 + a] > W[i * 4 + big]) big = a; }
+            sk[i * 8 + 4 + big] += left;
+          }
+          prims.push({ first: ni, count: p.indices.length, base: nv, mat: p.material >= 0 ? mats[p.material] : (fallback ?? mats[0]) });
+          verts.push(new Uint8Array(buf)); skins.push(sk); idx.push(p.indices); nv += count; ni += p.indices.length; tris += p.indices.length / 3;
+        }
+        prims.sort((a, b) => a.mat.order - b.mat.order);
+        let model = models.get(name);
+        if (!model) models.set(name, model = { name, file, lods: [], center: [0, 0, 0], radius: 0, min, max, pivot: pivotOf(src.nodes, at), node: at });
+        model.lods[lod] = { prims, tris };
+        if (lod === 0 || !model.radius) { model.min = min; model.max = max; model.center = [0, 1, 2].map(a => (min[a] + max[a]) / 2) as V3; model.radius = Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2; }
+      });
+      for (const m of models.values()) for (let l = 0; l < m.lods.length; l++) m.lods[l] ??= m.lods.find(Boolean)!;
+      dirty = true; if (o.keep) gltf.set(file, src); return src;
+    },
+    flush() {
+      if (!dirty) return; dirty = false;
+      const cat = (a: Uint8Array[]) => { const o = new Uint8Array(a.reduce((n, x) => n + x.length, 0)); let at = 0; for (const x of a) { o.set(x, at); at += x.length; } return o; };
+      const v = cat(verts), s = cat(skins), i = cat(idx.map(x => new Uint8Array(x.buffer, x.byteOffset, x.byteLength)));
+      vb?.destroy(); sb?.destroy(); ib?.destroy(); vb = buffer(g, 'vertices', v, U.vertex); sb = buffer(g, 'skin weights', s, U.vertex); ib = buffer(g, 'indices', i, U.index); verts = [v]; skins = [s]; idx = [new Uint32Array(i.buffer)];
+    },
+  };
+}
+
+/** Translation of a node in model space (plain LOD meshes have none, wheels and trucks sit at their pivots). */
+function pivotOf(nodes: GNode[], i: number): V3 { const p: V3 = [0, 0, 0]; for (let k = i; k >= 0; k = nodes[k].parent) for (let a = 0; a < 3; a++) p[a] += nodes[k].t[a]; return p; }

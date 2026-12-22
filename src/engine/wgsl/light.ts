@@ -1,0 +1,172 @@
+/** The lighting pass: sun with soft shadows, sky and ground light, reflections, air. Also the precomputed sky panorama. */
+import { FRAME, MATHS, POSITION, SKY } from './common.ts';
+import { MODEL } from './gbuffer.ts';
+import { HEIGHT } from '../terrain.ts';
+
+const MODELS = Object.entries(MODEL).map(([k, v]) => `const M_${k.toUpperCase()} = ${v}.0;`).join(' ');
+
+/** Shadow lookups for the lighting pass, water, particles and the volume pass. Needs shadowMap, sShadow. */
+export const SHADOW = /* wgsl */`
+fn cascadeOf(d: f32) -> i32 { return select(select(select(select(4, 3, d < frame.splits.w), 2, d < frame.splits.z), 1, d < frame.splits.y), 0, d < frame.splits.x); }
+fn shadowPos(c: i32, p: vec3f) -> vec3f { let q = frame.shadow[c] * vec4f(p, 1.0); return vec3f(q.xy * vec2f(0.5, -0.5) + 0.5, q.z); }
+fn shadowTap(c: i32, p: vec3f) -> f32 { let q = shadowPos(c, p); return textureSampleCompareLevel(shadowMap, sShadow, q.xy, c, q.z - 0.15 / frame.misc.x); }
+`;
+
+export const BRDF = /* wgsl */`
+fn ggx(nh: f32, a: f32) -> f32 { let k = nh * nh * (a * a - 1.0) + 1.0; return a * a / (PI * k * k + 1e-7); }
+fn smith(nl: f32, nv: f32, a: f32) -> f32 { let k = a * a; return 0.5 / (nl * sqrt(nv * nv * (1.0 - k) + k) + nv * sqrt(nl * nl * (1.0 - k) + k) + 1e-5); }
+fn schlick(f0: vec3f, c: f32) -> vec3f { let k = pow(1.0 - c, 5.0); return f0 + (max(vec3f(1.0) , f0) - f0) * k; }
+fn envBrdf(f0: vec3f, rough: f32, nv: f32) -> vec3f {
+  let r = rough * vec4f(-1.0, -0.0275, -0.572, 0.022) + vec4f(1.0, 0.0425, 1.04, -0.04); let a = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y; let ab = vec2f(-1.04, 1.04) * a + r.zw;
+  return f0 * ab.x + ab.y;
+}
+// rough diffuse (Fujii's form of Oren-Nayar), times nl
+fn orenNayar(nl: f32, nv: f32, lv: f32, sigma: f32) -> f32 { let s = lv - nl * nv; let t = select(1.0, max(nl, nv), s > 0.0); let a = 1.0 / (1.0 + 0.2877934 * sigma); return nl * (a + a * sigma * s / max(t, 1e-3)); }
+`;
+
+export const LIGHT = /* wgsl */`${FRAME}${MATHS}
+@group(1) @binding(0) var gAlbedo: texture_2d<f32>;
+@group(1) @binding(1) var gNormal: texture_2d<f32>;
+@group(1) @binding(2) var gMat: texture_2d<f32>;
+@group(1) @binding(3) var gDepth: texture_depth_2d;
+@group(1) @binding(4) var shadowMap: texture_depth_2d_array;
+@group(1) @binding(5) var sShadow: sampler_comparison;
+@group(1) @binding(6) var skyLut: texture_2d<f32>;
+@group(1) @binding(7) var cloudTex: texture_2d<f32>;
+@group(1) @binding(8) var skyPano: texture_2d<f32>;
+@group(1) @binding(9) var aoTex: texture_2d<f32>;
+@group(1) @binding(10) var volTex: texture_2d<f32>;
+@group(1) @binding(11) var sunvisTex: texture_2d<f32>;
+@group(1) @binding(12) var lightTex: texture_2d<f32>;
+@group(1) @binding(13) var heightTex: texture_2d<f32>;
+@group(1) @binding(14) var farTex: texture_2d<f32>;
+const NEAR = 4096.0; const NEAR_N = 2048.0; const FAR = 32768.0; const FAR_N = 1024.0;
+override SOFT = true; override CONTACT = true;
+${MODELS}
+${POSITION}${SKY}${SHADOW}${BRDF}${HEIGHT}
+
+fn panoUv(d: vec3f) -> vec2f { return vec2f(atan2(d.x, -d.z) / (2.0 * PI) + 0.5, acos(clamp(d.y, -1.0, 1.0)) / PI); }
+fn reflected(d: vec3f, rough: f32) -> vec3f { return textureSampleLevel(skyPano, sAniso, panoUv(d), sqrt(rough) * 6.5).rgb; }
+
+// sun disc and its glow, seen directly
+fn sunDisc(dir: vec3f) -> vec3f { let c = dot(dir, frame.sun.xyz); return frame.sunE.rgb * (smoothstep(0.999955, 0.999975, c) * 900.0 + pow(sat(c), 2600.0) * 3.2 + pow(sat(c), 180.0) * 0.22); }
+
+const DISC = array<vec2f, 12>(vec2f(0.0, 0.2041), vec2f(-0.3536, 0.0), vec2f(0.0, -0.4564), vec2f(0.5401, 0.0), vec2f(0.4330, 0.4330), vec2f(-0.4787, 0.4787), vec2f(-0.5204, -0.5204), vec2f(0.5590, -0.5590),
+  vec2f(0.3221, 0.7776), vec2f(-0.8162, 0.3381), vec2f(-0.3536, -0.8536), vec2f(0.8847, -0.3665));
+fn sunShadow(p: vec3f, n: vec3f, d: f32, noise: vec2f) -> f32 {
+  let c = cascadeOf(d * (1.0 + 0.12 * (noise.y - 0.5))); if (c > 3) { return 1.0; }
+  let texel = frame.texel[c]; let nl = sat(dot(n, frame.sun.xyz)); let q = shadowPos(c, p + n * texel * (0.9 + 1.8 * (1.0 - nl)) + frame.sun.xyz * texel * 0.5);
+  if (any(q.xy < vec2f(0.0)) || any(q.xy > vec2f(1.0))) { return 1.0; }
+  let size = f32(textureDimensions(shadowMap).x); let uvPerMetre = 1.0 / (texel * size); let a = noise.x * 6.2832; let rot = mat2x2f(cos(a), sin(a), -sin(a), cos(a));
+  // how far away is what blocks the sun? The half shadow grows with it.
+  var radius = texel * 1.4;
+  if (SOFT) {
+    let search = clamp(0.55, texel * 2.0, 1.6) * uvPerMetre; var sum = 0.0; var cnt = 0.0; let depthRange = frame.misc.x;   // metres between the near and far side of a shadow box
+    for (var i = 0; i < 6; i++) { let z = textureLoad(shadowMap, vec2i(clamp((q.xy + rot * DISC[i * 2 + 1] * search), vec2f(0.0), vec2f(0.9999)) * size), c, 0); if (z < q.z - texel * 1.5 / frame.misc.x) { sum += z; cnt += 1.0; } }
+    if (cnt == 0.0) { return 1.0; }
+    radius = clamp((q.z - sum / cnt) * depthRange * 0.016, texel * 1.2, 1.4);
+  }
+  var s = 0.0; for (var i = 0; i < 12; i++) { s += textureSampleCompareLevel(shadowMap, sShadow, q.xy + rot * DISC[i] * radius * uvPerMetre, c, q.z - texel * 0.9 / frame.misc.x); }
+  return s / 12.0;
+}
+// short march through the depth buffer: grounds feet, wheels and stones
+fn contact(p: vec3f, n: vec3f, d: f32, noise: f32) -> f32 {
+  if (d > 60.0) { return 1.0; }
+  let len = 0.05 + 0.022 * d; let base = p + n * (0.004 + 0.0012 * d); var occ = 0.0;
+  for (var i = 0; i < 8; i++) {
+    let q = base + frame.sun.xyz * len * (f32(i) + noise) / 8.0; let c = frame.viewProj * vec4f(q, 1.0); let uv = c.xy / c.w * vec2f(0.5, -0.5) + 0.5; if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { break; }
+    let zs = viewDist(textureLoad(gDepth, vec2i(uv * frame.res.xy), 0)); let dz = c.w - zs; if (dz > 0.003 + 0.0006 * d && dz < len * 0.7 + 0.03) { occ = 1.0 - f32(i) / 9.0; break; }
+  }
+  return 1.0 - occ * smoothstep(60.0, 35.0, d);
+}
+fn aoAt(uv: vec2f, depth: f32) -> f32 {
+  let size = vec2f(textureDimensions(aoTex)); let t = uv * size - 0.5; let i = floor(t); let f = t - i; let z = viewDist(depth); var sum = 0.0; var w = 0.0;
+  for (var k = 0; k < 4; k++) {
+    let o = vec2f(f32(k & 1), f32(k >> 1)); let c = clamp(i + o, vec2f(0.0), size - 1.0); let s = textureLoad(aoTex, vec2i(c), 0).rg; let b = mix(1.0 - f, f, o); let q = b.x * b.y * (1.0 / (0.02 + abs(s.g - z) / z)) + 1e-5; sum += s.r * q; w += q;
+  }
+  return sum / w;
+}
+
+@fragment fn fs(i: FS) -> @location(0) vec4f {
+  let px = vec2i(i.pos.xy); let depth = textureLoad(gDepth, px, 0); let dir = viewRay(i.uv); let vol = textureSampleLevel(volTex, sLinear, i.uv, 0.0);
+  if (depth == 0.0) { return vec4f(skyBehind(dir) * vol.a + vol.rgb, 1.0); }
+  let p = worldAt(i.uv, depth); let d = viewDist(depth); let v = normalize(frame.cam.xyz - p); let noise = blue(vec2u(px));
+  let g0 = textureLoad(gAlbedo, px, 0); let g1 = textureLoad(gNormal, px, 0); let g2 = textureLoad(gMat, px, 0);
+  let albedo = g0.rgb; let n = octDecode(g1.xy * 2.0 - 1.0); let rough = max(g1.z, 0.05); let model = floor(g2.b * 8.0 + 0.001); let trans = g2.g; let metal = g2.r;
+  let S = frame.sun.xyz; let E = frame.sunE.rgb; let nl0 = dot(n, S); let nl = sat(nl0); let nv = max(dot(n, v), 0.03); let h = normalize(S + v); let nh = sat(dot(n, h)); let vh = sat(dot(v, h));
+
+  // big shadows of the hills come baked, for the ground below; a point in the air looks along the sun ray down to it
+  let near = isNear(p.xz); var above = 0.0; if (near) { above = max(p.y - hNear(p.xz, 0), 0.0); }
+  let foot = p.xz - normalize(S.xz) * above * 4.83; let uvN = foot / NEAR + 0.5; var baked = 1.0; if (max(abs(foot.x), abs(foot.y)) < NEAR * 0.5 - 4.0) { baked = textureSampleLevel(sunvisTex, sLinear, uvN, 0.0).r; }
+  let land = textureSampleLevel(lightTex, sLinear, p.xz / NEAR + 0.5, 0.0); let open = select(1.0, mix(land.r, 1.0, sat(above / 14.0)), near);
+  var vis = baked;
+  if (vis > 0.01 && (nl0 > -0.6 || trans > 0.0)) {
+    if (d < frame.splits.w) { vis *= mix(sunShadow(p, select(n, S, model == M_FOLIAGE || model == M_GRASS), d, noise), 1.0 - 0.8 * select(0.0, land.g, near && above < 3.0), smoothstep(frame.splits.w * 0.85, frame.splits.w, d)); }
+    else if (near) { vis *= 1.0 - 0.8 * land.g * sat(1.0 - above / 6.0); }
+    if (CONTACT && vis > 0.05 && model != M_GRASS && model != M_FOLIAGE) { vis *= contact(p, n, d, noise.x); }
+  }
+  let ssao = aoAt(i.uv, depth); let ao = min(g0.a, 1.0) * ssao; let aoSun = mix(1.0, g0.a, 0.35);
+
+  let f0 = mix(vec3f(0.04), albedo, metal); let diffCol = albedo * (1.0 - metal);
+  var diffuse = vec3f(0.0); var spec = vec3f(0.0); var ambN = n; let a = rough * rough;
+  if (model == M_FOLIAGE || model == M_GRASS) {
+    // thin leaves: part of the light goes through and comes out yellower
+    let wrap = select(0.35, 0.55, model == M_GRASS); let front = sat((nl0 + wrap) / (1.0 + wrap)) ; let back = sat((-nl0 + 0.45) / 1.45); let through = pow(sat(dot(-v, S)), 5.0);
+    let glow = pow(albedo, vec3f(0.72, 0.78, 1.0)) * vec3f(1.12, 1.05, 0.62);
+    diffuse = E * vis * aoSun * (albedo * front * (1.0 - 0.35 * trans) + glow * trans * (0.34 * back + 0.95 * through)) / PI * 1.15;
+    spec = E * vis * nl * ggx(nh, a) * smith(nl, nv, a) * schlick(vec3f(0.035), vh) * 0.5;
+  } else if (model == M_FIELD) {
+    // straw land: countless upright stems catch a low sun that flat ground would only graze
+    let stems = 0.52 * sqrt(max(0.0, 1.0 - sq(dot(vec3f(0.0, 1.0, 0.0), S)))); let lv = dot(S, v); let k = trans; let flat_ = orenNayar(nl, nv, lv, 0.7);
+    let through = pow(sat(-lv), 4.0) * 0.55 * k; diffuse = E * vis * aoSun * (albedo * mix(flat_, max(flat_, stems * (0.72 + 0.28 * lv) * smoothstep(-0.35, 0.12, nl0)), k) + pow(albedo, vec3f(0.8, 0.85, 1.0)) * through) / PI;
+    spec = E * vis * nl * ggx(nh, a) * smith(nl, nv, a) * schlick(vec3f(0.03), vh) * (1.0 - 0.8 * k);
+  } else if (model == M_SKIN) {
+    let w = vec3f(0.34, 0.14, 0.07); let sc = sat3((vec3f(nl0) + w) / (1.0 + w)); diffuse = E * mix(vec3f(vis), pow(vec3f(vis), vec3f(0.65, 1.0, 1.1)), 0.7) * diffCol * sc * sc / PI * 1.05;
+    spec = E * vis * nl * (ggx(nh, a) * smith(nl, nv, a) * 0.75 + ggx(nh, a * 0.5) * smith(nl, nv, a * 0.5) * 0.25) * schlick(vec3f(0.028), vh);
+  } else if (model == M_CLOTH) {
+    let w = 0.18; let sheen = pow(1.0 - nv, 3.0) * 0.10; let thru = sat(-nl0) * 0.10 + pow(sat(dot(-v, S)), 6.0) * 0.12;
+    diffuse = E * vis * (diffCol * (sat((nl0 + w) / (1.0 + w)) * (1.0 - 0.3 * sheen) + thru) + sheen * nl) / PI;
+    spec = E * vis * nl * ggx(nh, max(a, 0.4)) * smith(nl, nv, max(a, 0.4)) * schlick(vec3f(0.03), vh) * 0.6;
+  } else {
+    diffuse = E * vis * diffCol * orenNayar(nl, nv, dot(S, v), 0.75 * sat(rough * 1.4 - 0.3)) / PI;
+    // a sun half a degree wide softens the sharpest highlights
+    let as_ = max(a, 0.012); spec = E * vis * nl * ggx(nh, as_) * smith(nl, nv, as_) * schlick(f0, vh);
+    if (model == M_PAINT) { spec += E * vis * nl * ggx(nh, 0.008) * smith(nl, nv, 0.05) * schlick(vec3f(0.04), vh); }
+  }
+  // sky, and warm light from the sunlit land below
+  let bounceVis = mix(0.35, 1.0, textureSampleLevel(sunvisTex, sLinear, uvN, 4.0).r) * (1.0 - 0.45 * land.g * f32(near)); let sky = shIrradiance(ambN) * mix(0.25, 1.0, open) * mix(1.0, 0.62, land.g * f32(near) * sat(1.0 - above / 9.0));
+  let bounce = frame.ground.rgb * bounceVis * (0.5 - 0.5 * n.y * 0.9);
+  let aoC = max(vec3f(ao), ((ao * (2.0404 * albedo - 0.3324) + (-4.7951 * albedo + 0.6417)) * ao + (2.7552 * albedo + 0.6903)) * ao);
+  var amb = diffCol * (sky + bounce) * aoC; if (model == M_FOLIAGE || model == M_GRASS) { amb += albedo * shIrradiance(-n) * trans * 0.45 * ao; }
+  if (model == M_SKIN) { amb *= vec3f(1.06, 0.98, 0.95); }
+  let r = reflect(-v, n); let so = sat(pow(nv + ao, exp2(-16.0 * a - 1.0)) - 1.0 + ao) * mix(0.3, 1.0, open); let horizon = sat(1.0 + 1.2 * dot(r, n)) ;
+  var env = reflected(r, rough) * envBrdf(select(f0, vec3f(0.035), model == M_FOLIAGE || model == M_GRASS || model == M_FIELD), rough, nv) * so * horizon * select(1.0, 0.45, model == M_FOLIAGE || model == M_GRASS || model == M_FIELD || model == M_CLOTH);
+  if (model == M_PAINT) { let fc = schlick(vec3f(0.04), nv); env += reflected(r, 0.03) * fc * so; amb *= 1.0 - fc.x; }
+  var c = diffuse + spec + amb + env + albedo * g2.a * 8.0;
+
+  // air between here and the eye
+  let t = airExtinction(frame.cam.y, p.y, d); c = c * t + airLight(dir) * (1.0 - t);
+  return vec4f(c * vol.a + vol.rgb, 1.0);
+}
+fn clouds(dir: vec3f, sky: vec3f) -> vec3f {
+  if (dir.y < -0.01) { return sky; }
+  let k = textureSampleLevel(cloudTex, sLinear, cloudUv(dir), 0.0); let cs = dot(dir, frame.sun.xyz); let halo = 0.55 + 2.4 * pow(sat(cs), 9.0) + 0.35 * sat(-cs);
+  let lit = mix(frame.sunE.rgb, vec3f(luma(frame.sunE.rgb)), 0.28) * k.r * halo * 0.30 + frame.sh[0].rgb * k.g * 1.9; let far = exp(-max(0.0, 0.10 - dir.y) * 16.0);
+  return mix(sky, mix(airLight(dir), lit, 0.35 + 0.65 * far), k.b);
+}
+fn skyBehind(dir: vec3f) -> vec3f {
+  let s = skyRadiance(dir); let k = textureSampleLevel(cloudTex, sLinear, cloudUv(dir), 0.0).b * step(0.0, dir.y); return clouds(dir, s + sunDisc(dir) * (1.0 - 0.9 * k));
+}
+`;
+
+/** Sky, clouds and a plain ground half as a latitude-longitude panorama for reflections. */
+export const PANORAMA = /* wgsl */`${FRAME}${MATHS}
+@group(1) @binding(0) var skyLut: texture_2d<f32>;
+@group(1) @binding(1) var cloudTex: texture_2d<f32>;
+${SKY}
+@fragment fn fs(i: FS) -> @location(0) vec4f {
+  let a = (i.uv.x - 0.5) * 2.0 * PI; let e = i.uv.y * PI; let dir = vec3f(sin(e) * sin(a), cos(e), -sin(e) * cos(a)); let up = vec3f(dir.x, max(dir.y, 0.004), dir.z);
+  let s = skyRadiance(normalize(up)); let k = textureSampleLevel(cloudTex, sLinear, cloudUv(normalize(up)), 0.0); let cs = dot(dir, frame.sun.xyz); let halo = 0.55 + 2.4 * pow(sat(cs), 9.0) + 0.35 * sat(-cs);
+  let sky = mix(s, frame.sunE.rgb * k.r * halo * 0.30 + frame.sh[0].rgb * k.g * 1.9, k.b);
+  let g = frame.ground.rgb * 1.1; return vec4f(mix(g, sky, smoothstep(-0.03, 0.02, dir.y)), 1.0);
+}`;
