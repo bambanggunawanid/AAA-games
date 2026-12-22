@@ -15,6 +15,7 @@ import { CASCADES, type Scene, createScene, loadInstances } from './scene.ts';
 import { textureBank } from './textures.ts';
 import { createOcean } from './ocean.ts';
 import { createGrass } from './grass.ts';
+import { type Effects, createEffects, createGlass, createWires } from './extras.ts';
 import type { Quality } from './quality.ts';
 import { type Mat4, type V3, clamp, frustumPlanes, m4, v3 } from './math.ts';
 
@@ -27,6 +28,8 @@ export interface Layer {
   opaque?(p: GPURenderPassEncoder, c: FrameContext): void;
   shadow?(p: GPURenderPassEncoder, cascade: number, c: FrameContext): void;
   forward?(p: GPURenderPassEncoder, c: FrameContext): void;
+  /** Drawn last, with depth only to read. */
+  over?(p: GPURenderPassEncoder, c: FrameContext): void;
   resize?(c: Shared): void;
 }
 export interface FrameContext { time: number; dt: number; eye: V3; planes: Float32Array; viewProj: Mat4; speed: number; frame: number; frameGroup: GPUBindGroup; quality: Quality }
@@ -39,7 +42,7 @@ export interface Shared {
 export interface FrameInput { time: number; dt: number; camera: CameraPose; speed: number; hero: V3; fade: number; cut: boolean; motionBlur: number; exposure?: number }
 
 export interface Engine {
-  shared: Shared; road: Road; layers: Layer[]; g: Gpu;
+  shared: Shared; road: Road; effects: Effects; layers: Layer[]; g: Gpu;
   readonly quality: Quality; setQuality(q: Quality): void;
   resize(width: number, height: number): void;
   render(f: FrameInput): void;
@@ -105,7 +108,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const blurU = buffer(g, 'blur options', 16, U.uniform), finalU = buffer(g, 'final options', 16, U.uniform);
   const layers: Layer[] = [];
   const shared: Shared = { g, files, frameLayout, viewLayout: scene.viewLayout, terrain, land, lib, scene, sky, quality: q, track: tr, tex: { skyLut, clouds: cl, pano, sunvis, light, control, shadow, shadowSampler: sShadow, tilesA: tA, tilesN: tN }, targets: { depth: null as any, vol: null as any, hdrFormat: hdr } };
-  progress(0.96, 'Filling the sea'); layers.push(createOcean(shared), createGrass(shared)); await shadersReady();
+  progress(0.96, 'Filling the sea'); const effects = createEffects(shared); layers.push(createOcean(shared), createGrass(shared), createWires(shared), createGlass(shared), effects); await shadersReady();
 
   /* ---- targets ---- */
   const ctx = offscreen ? null : canvas.getContext('webgpu')!; ctx?.configure({ device: dev, format: g.format, alphaMode: 'opaque' }); let screenTex: GPUTexture | null = null;
@@ -163,6 +166,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
       const p = enc.beginRenderPass({ label: 'forward', colorAttachments: [{ view: t!.hdr.createView(), loadOp: 'load', storeOp: 'store' }, { view: t!.g[3].createView(), loadOp: 'load', storeOp: 'store' }], depthStencilAttachment: { view: t!.depth.createView(), depthLoadOp: 'load', depthStoreOp: 'store' } });
       for (const l of layers) { p.setBindGroup(0, frameGroup); p.setBindGroup(1, scene.viewGroup(0)); l.forward?.(p, c); } p.end();
     }
+    { const p = enc.beginRenderPass({ label: 'over', colorAttachments: [{ view: t!.hdr.createView(), loadOp: 'load', storeOp: 'store' }] }); for (const l of layers) l.over?.(p, c); p.end(); }
     flip ^= 1; screen('temporal', t!.hist[flip], taa, frameGroup, G.taa[flip]); screen('tiles', t!.tiles[0], tile1, G.tile1[0]); screen('tiles near', t!.tiles[1], tile2, G.tile2[0]);
     write(g, blurU, 0, new Float32Array([f.cut || !valid ? 0 : clamp(f.motionBlur / 45 / Math.max(f.dt, 1 / 240), 0, 3), f.camera.focus, f.camera.aperture, q.blurSamples])); screen('motion blur', t!.post, blurPass, frameGroup, G.blur[flip]);
     t!.bloom.forEach((b, i) => screen('bloom down', b, i ? down : down0, G.down[i])); for (let i = t!.bloom.length - 2; i >= 0; i--) { const p = enc.beginRenderPass({ label: 'bloom up', colorAttachments: [{ view: t!.bloom[i].createView(), loadOp: 'load', storeOp: 'store' }] }); up.draw(p, G.up[i]); p.end(); }
@@ -180,7 +184,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   }
 
   const engine: Engine = {
-    shared, road, layers, g, get quality() { return q; },
+    shared, road, effects, layers, g, get quality() { return q; },
     setQuality(n) {
       const s = n.shadow !== q.shadow; q = n; shared.quality = n; scale = n.scale;
       if (s) { shadow.destroy(); shadow = target(g, 'shadow', q.shadow, q.shadow, SHADOW_FORMAT, T.sampled | T.target, 1, CASCADES); shared.tex.shadow = shadow; cutShadow(); }

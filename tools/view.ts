@@ -7,12 +7,12 @@ import type { CameraPose, Track, TrackData } from '../src/game/types.ts';
 
 const q = new URLSearchParams(location.search), canvas = document.getElementById('c') as HTMLCanvasElement, log = document.getElementById('log')!;
 const errors: string[] = []; const say = (t: string) => { log.textContent = t; };
-export interface View { s?: number; d?: number; back?: number; up?: number; ahead?: number; aim?: number; side?: number; at?: [number, number, number]; to?: [number, number, number]; above?: boolean; fov?: number; roll?: number; focus?: number; aperture?: number; speed?: number; frames?: number; time?: number; exposure?: number }
+export interface View { s?: number; d?: number; back?: number; up?: number; ahead?: number; aim?: number; side?: number; at?: [number, number, number]; to?: [number, number, number]; above?: boolean; fov?: number; roll?: number; focus?: number; aperture?: number; speed?: number; frames?: number; time?: number; exposure?: number; fx?: { kind: any; s: number; d: number; n: number; spread?: number; size?: number; vel?: [number, number, number] }[] }
 
 async function start() {
   const g = await createGpu(m => { errors.push(m); console.error(m); }), quality = qualityFor((q.get('q') as any) ?? 'high', '', false); quality.name = 'fixed'; if (q.has('scale')) quality.scale = Number(q.get('scale'));
   if (q.has('shadow')) quality.shadow = Number(q.get('shadow'));
-  let track!: Track;
+  if (q.has('grass')) quality.grassFar = Number(q.get('grass')); let track!: Track;
   const engine = await createEngine(g, canvas, q.get('base') ?? '../assets/', async f => (track = createTrack(await f.json<TrackData>('world/track.json'))), quality, (p, l) => say(`${Math.round(p * 100)} % ${l}`), !q.has('live'));
   engine.resize(Number(q.get('w') ?? 960), Number(q.get('h') ?? 540));
   let time = 20;
@@ -29,7 +29,9 @@ async function start() {
     engine: engine as Engine, track, errors,
     async view(v: View) {
       time = v.time ?? time; const n = v.frames ?? 12, dt = 1 / 60, sp = v.speed ?? 0; await g.queue.onSubmittedWorkDone();
+      engine.effects.clear();
       for (let i = 0; i < n; i++) {
+        for (const e of v.fx ?? []) { const p = track.at(e.s); engine.effects.emit(e.kind, [p.x + p.rx * e.d, p.y + p.ry * e.d + 0.05, p.z + p.rz * e.d], e.vel ?? [0, 0.4, 0], e.n, e.spread, e.size); } engine.effects.update(0.06, (x, z) => engine.shared.land.height(x, z));
         const cam = pose(v, (i - n + 1) * sp * dt), h = track.at((v.s ?? 0) + 0); time += dt;
         const f: FrameInput = { time, dt, camera: cam, speed: Math.min(1, sp / 25), hero: [h.x, h.y, h.z], fade: 1, cut: i === 0, motionBlur: sp ? 1 : 0, exposure: v.exposure }; engine.render(f); await g.queue.onSubmittedWorkDone();
       }

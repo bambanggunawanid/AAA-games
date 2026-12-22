@@ -1,0 +1,136 @@
+/** What is drawn besides solid surfaces: window glass, the wires between the poles, smoke, dust, grit and floating pollen. */
+import { U, bind, buffer, layout, shader, write } from './gpu.ts';
+import type { FrameContext, Layer, Shared } from './engine.ts';
+import { FRAME, MATHS, POSITION, SKY } from './wgsl/common.ts';
+import { DEPTH, GBUFFER, G_FORMATS } from './wgsl/gbuffer.ts';
+import { BRDF, SHADOW } from './wgsl/light.ts';
+import { OBJECTS } from './wgsl/objects.ts';
+import { SKIN_LAYOUT, VERTEX_LAYOUT } from './models.ts';
+import { quat, type V3 } from './math.ts';
+
+const SKY_ONLY = SKY.replace(/fn cloudUv[^\n]*\n/, ''), OVER: GPUBlendState = { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } };
+
+/* ---------- glass ---------- */
+const GLASS = /* wgsl */`${OBJECTS}
+@group(3) @binding(0) var skyPano: texture_2d<f32>;
+@group(3) @binding(1) var skyLut: texture_2d<f32>;
+@group(3) @binding(2) var volTex: texture_2d<f32>;
+${SKY_ONLY}${BRDF}
+struct Out { @location(0) c: vec4f, @location(1) v: vec4f }
+@fragment fn fs_glass(i: VO, @builtin(front_facing) front: bool) -> Out {
+  let base = textureSample(tBase, sAniso, i.uv) * mat.color; let v = normalize(frame.cam.xyz - i.wp); var n = normalize(i.n) * select(-1.0, 1.0, front); if (dot(n, v) < 0.0) { n = -n; }
+  let nv = max(dot(n, v), 0.02); let F = 0.04 + 0.96 * pow(1.0 - nv, 5.0); let r = reflect(-v, n); let puv = vec2f(atan2(r.x, -r.z) / (2.0 * PI) + 0.5, acos(clamp(r.y, -1.0, 1.0)) / PI);
+  let S = frame.sun.xyz; let h = normalize(S + v); let nl = sat(dot(n, S)); let spec = frame.sunE.rgb * nl * ggx(sat(dot(n, h)), 0.02) * smith(nl, nv, 0.05) * (0.04 + 0.96 * pow(1.0 - sat(dot(v, h)), 5.0));
+  let body = base.rgb * (shIrradiance(n) + frame.sunE.rgb * 0.04) * 0.35; let a = clamp(base.a, 0.12, 0.92); let see = mix(a, 1.0, F);
+  var c = body * a * (1.0 - F) + textureSampleLevel(skyPano, sLinear, puv, 1.0).rgb * F + min(spec, vec3f(60.0)); let d = distance(i.wp, frame.cam.xyz); let t = airExtinction(frame.cam.y, i.wp.y, d); c = c * t + airLight(-v) * (1.0 - t) * see;
+  let vol = textureSampleLevel(volTex, sLinear, i.pos.xy * frame.res.zw, 0.0); c = c * vol.a + vol.rgb * see; return Out(vec4f(c, see), vec4f(velocity(i.pos, i.prev), 0.0, 1.0));
+}`;
+export function createGlass(s: Shared): Layer {
+  const { g, lib } = s, D = g.device, l = layout(g, 'glass', ['tex', 'tex', 'tex'], 2), module = shader(g, 'glass', GLASS), id: GPUVertexBufferLayout = { arrayStride: 4, stepMode: 'instance', attributes: [{ shaderLocation: 5, offset: 0, format: 'uint32' }] };
+  const make = (entryPoint: string, buffers: GPUVertexBufferLayout[]) => D.createRenderPipeline({
+    label: `glass ${entryPoint}`, layout: D.createPipelineLayout({ bindGroupLayouts: [s.frameLayout, s.viewLayout, lib.layout, l] }), vertex: { module, entryPoint, buffers }, primitive: { topology: 'triangle-list', cullMode: 'back' },
+    fragment: { module, entryPoint: 'fs_glass', targets: [{ format: s.targets.hdrFormat, blend: OVER }, { format: 'rg16float' }] }, depthStencil: { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: false },
+  });
+  const pipes = { inst: make('vs_inst', [VERTEX_LAYOUT, id]), dyn: make('vs_dyn', [VERTEX_LAYOUT]), skin: make('vs_skin', [VERTEX_LAYOUT, SKIN_LAYOUT]) }; let group: GPUBindGroup;
+  return { resize(c) { group = bind(g, l, [c.tex.pano, c.tex.skyLut, c.targets.vol], 'glass'); }, forward(p) { p.setBindGroup(3, group); s.scene.drawGlass(p, pipes); } };
+}
+
+/* ---------- wires ---------- */
+const WIRES = /* wgsl */`${FRAME}${MATHS}
+struct View { viewProj: mat4x4f, opts: vec4f }
+@group(1) @binding(0) var<uniform> view: View;
+${GBUFFER}
+struct VO { @builtin(position) pos: vec4f, @location(0) n: vec3f, @location(1) prev: vec4f, @location(2) @interpolate(flat) cover: f32 }
+@vertex fn vs(@builtin(vertex_index) v: u32, @location(0) a: vec4f, @location(1) b: vec4f) -> VO {
+  let e = f32(v & 1u); let side = select(-1.0, 1.0, (v >> 1u) == 1u); let m = mix(a, b, e);
+  let p = m.xyz + vec3f(frame.wind.x, 0.0, frame.wind.y) * sin(frame.sun.w * 0.9 + m.x * 0.05 + m.z * 0.03) * 0.06 * m.w; let to = frame.cam.xyz - p; let d = length(to); let along = normalize(b.xyz - a.xyz); let across = normalize(cross(along, to / d));
+  let px = d * frame.lens.y * 2.0 * frame.res.w; let r = 0.011; let w = max(r, px * 0.6); let q = p + across * side * w;
+  return VO(view.viewProj * vec4f(q, 1.0), normalize(across * side * 0.9 + to / d * 0.6), frame.prevViewProj * vec4f(q, 1.0), r / w);
+}
+@fragment fn fs(i: VO) -> GOut { if (i.cover < ign(i.pos.xy, frame.lens.z)) { discard; } return gOut(vec3f(0.035, 0.034, 0.033), 1.0, normalize(i.n), 0.55, vec4f(0.0, 0.0, M_STANDARD, 0.0), i.pos, i.prev); }`;
+export function createWires(s: Shared): Layer {
+  const { g } = s, D = g.device, f = s.scene.instances.file, seg: number[] = [], ends: V3[] = [[-0.95, 9.1, 0], [0, 9.55, 0], [0.95, 9.1, 0]], N = 14;
+  const top = (i: number, e: V3): V3 => { const k = f.scale[i] / 1000, q = quat.norm([f.quat[i * 4], f.quat[i * 4 + 1], f.quat[i * 4 + 2], f.quat[i * 4 + 3]]), r = quat.rot(q, [e[0] * k, e[1] * k, e[2] * k]); return [f.pos[i * 3] / 100 + r[0], f.pos[i * 3 + 1] / 100 + r[1], f.pos[i * 3 + 2] / 100 + r[2]]; };
+  for (const line of s.land.info.poles ?? []) for (let i = 0; i + 1 < line.length; i++) for (const e of ends) {
+    const a = top(line[i], e), b = top(line[i + 1], e), L = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]), sag = 0.2 + L * L * 0.00055, at = (t: number) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t - sag * 4 * t * (1 - t), a[2] + (b[2] - a[2]) * t];
+    for (let k = 0; k < N; k++) { const t = k / N; const u = (k + 1) / N; seg.push(...at(t), 4 * t * (1 - t), ...at(u), 4 * u * (1 - u)); }
+  }
+  if (!seg.length) return {}; const vb = buffer(g, 'wires', new Float32Array(seg), U.vertex), module = shader(g, 'wires', WIRES), n = seg.length / 8;
+  const pipe = D.createRenderPipeline({
+    label: 'wires', layout: D.createPipelineLayout({ bindGroupLayouts: [s.frameLayout, s.viewLayout] }), vertex: { module, entryPoint: 'vs', buffers: [{ arrayStride: 32, stepMode: 'instance', attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }, { shaderLocation: 1, offset: 16, format: 'float32x4' }] }] },
+    fragment: { module, entryPoint: 'fs', targets: G_FORMATS.map(format => ({ format })) }, primitive: { topology: 'triangle-strip' }, depthStencil: { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: true },
+  });
+  return { opaque(p) { p.setPipeline(pipe); p.setVertexBuffer(0, vb); p.draw(4, n); } };
+}
+
+/* ---------- smoke, dust, grit, pollen ---------- */
+const PUFFS = /* wgsl */`${FRAME}${MATHS}
+@group(1) @binding(0) var shadowMap: texture_depth_2d_array;
+@group(1) @binding(1) var sShadow: sampler_comparison;
+@group(1) @binding(2) var skyLut: texture_2d<f32>;
+@group(1) @binding(3) var gDepth: texture_depth_2d;
+@group(1) @binding(4) var<storage, read> puffs: array<Puff>;
+struct Puff { at: vec4f, vel: vec4f, color: vec4f, look: vec4f }        // position size | velocity turn | colour alpha | kind seed age stretch
+${POSITION}${SKY_ONLY}${SHADOW}
+struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) @interpolate(flat) light: vec3f, @location(2) @interpolate(flat) amb: vec3f, @location(3) @interpolate(flat) color: vec4f, @location(4) @interpolate(flat) look: vec4f, @location(5) @interpolate(flat) dist: f32 }
+fn sunAt(p: vec3f, d: f32) -> f32 { let c = cascadeOf(d); if (c > 3) { return 1.0; } return shadowTap(c, p); }
+@vertex fn vs_puff(@builtin(vertex_index) v: u32, @builtin(instance_index) id: u32) -> VO {
+  let o = puffs[id]; let q = vec2f(f32(v & 1u), f32(v >> 1u)) * 2.0 - 1.0; let to = frame.cam.xyz - o.at.xyz; let d = length(to); let f = to / d; var r = normalize(cross(vec3f(0.0, 1.0, 0.0), f)); var u = cross(f, r); var size = vec2f(o.at.w);
+  if (o.look.w > 0.0) { let s = o.vel.xyz - f * dot(o.vel.xyz, f); let l = length(s); if (l > 0.05) { u = s / l; r = cross(u, f); size.y += l * o.look.w; } } else { let c = cos(o.vel.w); let s = sin(o.vel.w); let r2 = r * c + u * s; u = u * c - r * s; r = r2; }
+  let p = o.at.xyz + r * q.x * size.x + u * q.y * size.y; let S = frame.sun.xyz; let cs = dot(-f, S);
+  let light = frame.sunE.rgb * sunAt(o.at.xyz, d) * (0.10 + 0.55 * hg(cs, 0.62) * 4.0); return VO(frame.viewProj * vec4f(p, 1.0), q, light, shIrradiance(vec3f(0.0, 0.7, 0.0)) * 0.9 + frame.ground.rgb * 0.35, o.color, o.look, d);
+}
+@fragment fn fs_puff(i: VO) -> @location(0) vec4f {
+  let r = length(i.uv); let z = viewDist(textureLoad(gDepth, vec2i(i.pos.xy), 0)); let mine = viewDist(i.pos.z); var a = i.color.a; var c = i.color.rgb;
+  if (i.look.x < 1.5) { // smoke and dust: a soft ball eaten away by noise as it ages
+    let q = i.uv * 1.6 + i.look.y * 37.0; let n = vnoise(q + i.look.z * 0.8) * 0.55 + vnoise(q * 2.3 - i.look.z) * 0.3 + vnoise(q * 5.1) * 0.15; a *= smoothstep(1.0, 0.15, r) * smoothstep(i.look.z * 0.62, i.look.z * 0.62 + 0.34, n + 0.12); a *= sat((z - mine) / 0.35) * smoothstep(0.25, 0.9, i.dist);
+    return vec4f(c * (i.light + i.amb) * a, a * 0.92);
+  }
+  if (i.look.x < 2.5) { let k = 1.0 - smoothstep(0.55, 1.0, r); a *= k * step(mine, z + 0.05); return vec4f(c * (i.light * 0.8 + i.amb) * a, a); }                       // grit and straw
+  a *= 1.0 - smoothstep(0.2, 1.0, r); return vec4f(c * a * step(mine, z + 0.05), 0.0);                                                                             // sparks shine by themselves
+}
+// pollen and midges: fixed points in a box that repeats around the camera
+@vertex fn vs_mote(@builtin(vertex_index) v: u32, @builtin(instance_index) id: u32) -> VO {
+  let q = vec2f(f32(v & 1u), f32(v >> 1u)) * 2.0 - 1.0; let k = f32(id); let h = vec3f(hash11(k * 1.13 + 0.5), hash11(k * 2.71 + 3.7), hash11(k * 3.37 + 9.1)); let t = frame.sun.w; let box = vec3f(26.0, 7.0, 26.0);
+  var w = h * box + vec3f(frame.wind.x, 0.0, frame.wind.y) * t * (0.5 + h.x * 0.7) + vec3f(sin(t * (0.6 + h.y) + k), sin(t * (0.9 + h.z * 0.7) + k * 1.7) * 0.8, cos(t * (0.7 + h.x) + k * 0.9)) * 0.35; w = (fract((w - frame.cam.xyz) / box + 0.5) - 0.5) * box;
+  let d = max(length(w), 0.3); let p = frame.cam.xyz + w; let px = d * frame.lens.y * 2.0 * frame.res.w; let r = 0.0013 + 0.0022 * h.y * h.y; let s = max(r, px * 0.75); let f = -w / d; let rt = normalize(cross(vec3f(0.0, 1.0, 0.0), f)); let u = cross(f, rt);
+  let edge = smoothstep(13.0, 8.0, max(abs(w.x), abs(w.z))) * smoothstep(0.6, 1.8, d); let cs = dot(-f, frame.sun.xyz); let shine = frame.sunE.rgb * sunAt(p, d) * (0.05 + 1.6 * hg(cs, 0.72)) * (0.6 + 0.4 * sin(t * 5.0 * h.x + k));
+  return VO(frame.viewProj * vec4f(p + (rt * q.x + u * q.y) * s, 1.0), q, shine * edge, vec3f(0.0), vec4f(1.0, 0.93, 0.78, min(1.0, r * r / (s * s) * 3.0)), vec4f(3.0, 0.0, 0.0, 0.0), d);
+}
+@fragment fn fs_mote(i: VO) -> @location(0) vec4f { let z = viewDist(textureLoad(gDepth, vec2i(i.pos.xy), 0)); return vec4f(i.color.rgb * i.light * i.color.a * (1.0 - smoothstep(0.3, 1.0, length(i.uv))) * step(viewDist(i.pos.z), z), 0.0); }`;
+
+export type PuffKind = 'smoke' | 'dust' | 'grit' | 'straw' | 'spark';
+export interface Effects extends Layer {
+  /** Throws `n` bits from a point; velocity in m/s, `spread` its randomness. */
+  emit(kind: PuffKind, at: V3, vel: V3, n: number, spread?: number, size?: number): void;
+  update(dt: number, ground: (x: number, z: number) => number): void;
+  clear(): void;
+}
+const MAX = 900, KIND: Record<PuffKind, { look: number; color: number[]; alpha: number; size: [number, number]; life: number; drag: number; fall: number; stretch: number }> = {
+  smoke: { look: 0, color: [0.74, 0.70, 0.66], alpha: 0.20, size: [0.10, 0.85], life: 1.15, drag: 2.2, fall: -0.35, stretch: 0 }, dust: { look: 1, color: [0.52, 0.39, 0.24], alpha: 0.34, size: [0.14, 1.25], life: 1.7, drag: 1.7, fall: -0.15, stretch: 0 },
+  grit: { look: 2, color: [0.22, 0.18, 0.14], alpha: 1, size: [0.011, 0.011], life: 0.9, drag: 0.4, fall: 9.8, stretch: 0.012 }, straw: { look: 2, color: [0.62, 0.46, 0.22], alpha: 1, size: [0.006, 0.006], life: 2.4, drag: 2.6, fall: 2.2, stretch: 0.02 },
+  spark: { look: 3, color: [9, 4.6, 1.5], alpha: 1, size: [0.006, 0.004], life: 0.45, drag: 0.8, fall: 9.8, stretch: 0.02 },
+};
+export function createEffects(s: Shared, motes = 700): Effects {
+  const { g } = s, D = g.device, l = layout(g, 'puffs', ['depth-array', 'samp-cmp', 'tex', 'depth', 'read'], 1 | 2), module = shader(g, 'puffs', PUFFS), data = new Float32Array(MAX * 16), buf = buffer(g, 'puffs', data.byteLength, U.storage);
+  const make = (vs: string, fs: string) => D.createRenderPipeline({
+    label: vs, layout: D.createPipelineLayout({ bindGroupLayouts: [s.frameLayout, l] }), vertex: { module, entryPoint: vs }, fragment: { module, entryPoint: fs, targets: [{ format: s.targets.hdrFormat, blend: OVER }] }, primitive: { topology: 'triangle-strip' },
+  }), puff = make('vs_puff', 'fs_puff'), mote = make('vs_mote', 'fs_mote'); let group: GPUBindGroup, n = 0;
+  interface Bit { k: typeof KIND[PuffKind]; x: number; y: number; z: number; vx: number; vy: number; vz: number; age: number; life: number; size: number; turn: number; spin: number; seed: number }
+  const bits: Bit[] = []; let seed = 1; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  return {
+    emit(kind, at, vel, count, spread = 1, size = 1) {
+      const k = KIND[kind]; for (let i = 0; i < count; i++) { if (bits.length >= MAX) bits.shift(); const a = rnd() * 6.283, r = Math.sqrt(rnd()) * spread; bits.push({ k, x: at[0] + (rnd() - 0.5) * 0.06, y: at[1], z: at[2] + (rnd() - 0.5) * 0.06, vx: vel[0] + Math.cos(a) * r, vy: vel[1] + rnd() * spread * 0.8, vz: vel[2] + Math.sin(a) * r, age: 0, life: k.life * (0.65 + 0.7 * rnd()), size: size * (0.7 + 0.6 * rnd()), turn: rnd() * 6.28, spin: (rnd() - 0.5) * 2.4, seed: rnd() }); }
+    },
+    update(dt, ground) {
+      n = 0; for (let i = bits.length - 1; i >= 0; i--) {
+        const b = bits[i]; b.age += dt; if (b.age >= b.life) { bits.splice(i, 1); continue; } const d = Math.exp(-b.k.drag * dt), wx = b.k.look < 2 ? 1.1 : 0.4; b.vx = b.vx * d + wx * (1 - d); b.vz = b.vz * d + 0.45 * (1 - d); b.vy = b.vy * d - b.k.fall * dt; b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt; b.turn += b.spin * dt;
+        if (b.k.fall > 1) { const y = ground(b.x, b.z) + 0.01; if (b.y < y) { b.y = y; b.vy = Math.abs(b.vy) * 0.35; b.vx *= 0.55; b.vz *= 0.55; } }
+      }
+      for (const b of bits) { const t = b.age / b.life, k = b.k, o = n++ * 16, a = k.look < 2 ? Math.min(1, b.age * 14) * (1 - t) ** 1.3 : Math.min(1, (1 - t) * 5); data.set([b.x, b.y, b.z, (k.size[0] + (k.size[1] - k.size[0]) * Math.sqrt(t)) * b.size, b.vx, b.vy, b.vz, b.turn, k.color[0], k.color[1], k.color[2], k.alpha * a, k.look, b.seed, t, k.stretch], o); }
+    },
+    clear() { bits.length = 0; n = 0; },
+    resize(c) { group = bind(g, l, [c.tex.shadow, c.tex.shadowSampler, c.tex.skyLut, c.targets.depth, buf], 'puffs'); },
+    over(p: GPURenderPassEncoder, c: FrameContext) { if (n) write(g, buf, 0, data, n * 64); p.setBindGroup(0, c.frameGroup); p.setBindGroup(1, group); p.setPipeline(mote); p.draw(4, motes); if (n) { p.setPipeline(puff); p.draw(4, n); } },
+  };
+}
