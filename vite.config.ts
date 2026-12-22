@@ -1,0 +1,8 @@
+import { defineConfig } from 'vite';
+
+export default defineConfig({
+  base: './',                                  // the build also runs from a sub-path or a sandboxed page
+  server: { port: 5173, strictPort: false, proxy: { '/ws': { target: 'ws://localhost:8787', ws: true } } },
+  build: { target: 'es2022', assetsInlineLimit: 0, chunkSizeWarningLimit: 2000, sourcemap: false },
+  assetsInclude: ['**/*.glb'],
+});

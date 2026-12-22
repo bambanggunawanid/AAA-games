@@ -1,0 +1,10 @@
+node_modules/
+dist/
+dist-artifact/
+.cache/
+*.blend1
+__pycache__/
+*.pyc
+/server/data/
+/shots/
+.DS_Store

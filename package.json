@@ -1,0 +1,32 @@
+{
+  "name": "duskline",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Downhill longboard racing in the browser with friends. Raw WebGPU, Blender-made assets, online rooms.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "vite --host",
+    "build": "tsc --noEmit && vite build",
+    "start": "node server/index.mjs",
+    "play": "npm run build && npm start",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "shot": "node tools/shot.mjs",
+    "artifact": "node tools/build-artifact.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/ws": "^8.18.2",
+    "@webgpu/types": "^0.1.74",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,41 @@
+/** Contract between the game and the sound engine.  Everything is synthesised or rendered by our own scripts. */
+
+export type Surface = 'asphalt' | 'gravel' | 'grass' | 'concrete';
+export interface Mover { id: string; x: number; y: number; z: number; vx: number; vy: number; vz: number }
+
+export interface AudioFrame {
+  dt: number;                 // s, real time
+  speed: number;              // m/s
+  surface: Surface;
+  roughness: number;          // 0 smooth .. 1 broken road
+  slide: number;              // 0..1 how hard the wheels slide
+  slideAngle: number;         // rad
+  lean: number;               // -1..1
+  crouch: number;             // 0..1 (a tuck quietens the wind and lowers its pitch)
+  grounded: boolean;
+  crashed: boolean;
+  draft: number;              // 0..1 shelter behind another rider
+  sea: number;                // 0..1 how close and open the ocean is
+  trees: number;              // 0..1 canopy around the listener
+  cars: (Mover & { kind: 'wagon' | 'pickup' | 'van' })[];
+  riders: (Mover & { slide: number; speed: number })[];      // others
+  listener: { x: number; y: number; z: number; vx: number; vy: number; vz: number; fx: number; fy: number; fz: number };
+  slowmo: number;             // 1 normal .. 0.2 slow motion
+  inRide: boolean;            // false on the title and in menus: quieter, music forward
+}
+
+export type Cue =
+  | 'count' | 'go' | 'push' | 'glove' | 'crash' | 'bump' | 'rail' | 'crack' | 'close_pass' | 'overtake' | 'overtaken'
+  | 'finish' | 'win' | 'ui_move' | 'ui_ok' | 'ui_back' | 'join' | 'leave' | 'horn' | 'gull' | 'cheer';
+
+export interface GameAudio {
+  /** Call from a click or key press. Safe to call twice. */
+  unlock(): Promise<void>;
+  update(f: AudioFrame): void;
+  cue(c: Cue, o?: { gain?: number; x?: number; y?: number; z?: number }): void;
+  music(state: 'off' | 'title' | 'ride' | 'results'): void;
+  volumes(v: { master?: number; effects?: number; music?: number }): void;
+  readonly muted: boolean;
+  mute(on: boolean): void;
+  dispose(): void;
+}
