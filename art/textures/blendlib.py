@@ -351,3 +351,28 @@ def pose(v, xyz, yaw, tilt, seed=0):
     c, d = np.cos(yaw)[:, None], np.sin(yaw)[:, None]
     q = np.stack([p[..., 0] * c - p[..., 1] * d, p[..., 0] * d + p[..., 1] * c, p[..., 2]], -1)
     return (q + np.asarray(xyz)[:, None, :]).astype(np.float32)
+
+
+# ---------------------------------------------------------------- editable sample
+def save_sample(name, win, at):
+    """Cuts a win x win metre square out of the scattered scene at full density and saves it lit, one object per layer, colour and
+    roughness as vertex attributes: art/blend/textures_<name>.blend.  The whole tile would be hundreds of megabytes."""
+    mat = attr_material(shade=True); mat.name = f"tex_{name}"; total = 0
+    for o in [o for o in bpy.data.objects if o.type == "MESH"]:
+        me = o.data; nm = o.name; smooth_ = bool(len(me.polygons)) and me.polygons[0].use_smooth
+        v = np.empty(len(me.vertices) * 3, np.float32); me.vertices.foreach_get("co", v); v = v.reshape(-1, 3)
+        f = np.empty(len(me.loops), np.int32); me.loops.foreach_get("vertex_index", f); f = f.reshape(len(me.polygons), -1)
+        col = np.empty(len(v) * 4, np.float32); me.attributes["col"].data.foreach_get("color", col)
+        rgh = np.empty(len(v), np.float32); me.attributes["rgh"].data.foreach_get("value", rgh)
+        c = v[f].mean(1); k = (np.abs(c[:, 0] - at[0]) < win / 2) & (np.abs(c[:, 1] - at[1]) < win / 2)
+        bpy.data.objects.remove(o, do_unlink=True); bpy.data.meshes.remove(me)
+        if not k.any():
+            continue
+        f = f[k]; u = np.unique(f); m = np.zeros(len(v), np.int32); m[u] = np.arange(len(u)); total += len(f) * (f.shape[1] - 2)
+        n = fast_mesh(nm, v[u] - np.array([at[0], at[1], 0], np.float32), m[f], attrs={"col": col.reshape(-1, 4)[u], "rgh": rgh[u]}, smooth=smooth_)
+        dk.set_material(n, mat)
+    dk.golden_hour(ground=False, sun_azimuth=35, sun_elevation=11.5)
+    cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam")); dk.link(cam); bpy.context.scene.camera = cam; cam.data.lens = 40; cam.data.clip_start = 0.01
+    cam.location = (0, -win * 1.1, win * 0.55); cam.rotation_euler = (Vector((0, 0, 0)) - cam.location).to_track_quat("-Z", "Y").to_euler()
+    bpy.ops.outliner.orphans_purge(do_recursive=True)
+    log(name, "sample", win, "m,", total, "triangles"); dk.save_blend(f"textures_{name}.blend")

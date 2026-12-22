@@ -64,8 +64,9 @@ export function createCues(ctx: BaseAudioContext, desk: Desk, sheets: { buffer: 
     const f = Math.hypot(l.fx, l.fz) || 1, x = l.fx / f, z = l.fz / f;
     return { x: l.x + x * ahead - z * side, y: l.y + up, z: l.z + z * ahead + x * side };
   };
+  const side = () => (random() < 0.5 ? -1 : 1);
   function life(f: AudioFrame): void {
-    const l = f.listener, side = () => (random() < 0.5 ? -1 : 1);
+    const l = f.listener;
     if (f.sea > 0.35) {
       gullIn -= f.dt * (0.4 + f.sea);
       if (gullIn < 0) { gullIn = 4 + 9 * random(); play('gull', { x: l.x - 10 - 45 * random(), y: l.y + 8 + 18 * random(), z: l.z + (random() * 2 - 1) * 45 + l.vz * 1.5, gain: 0.55 + 0.4 * random() }); }

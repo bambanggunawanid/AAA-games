@@ -9,7 +9,7 @@ smoothest surface through them.  Landscape evolution then turns that sketch into
 from __future__ import annotations
 import sys
 import numpy as np
-from scipy.ndimage import gaussian_filter, distance_transform_edt, map_coordinates, zoom
+from scipy.ndimage import gaussian_filter, gaussian_filter1d, distance_transform_edt, zoom
 from scipy.sparse import coo_matrix, diags, identity, kron
 from scipy.sparse.linalg import splu
 from common import *
@@ -97,7 +97,7 @@ def road_guides(r):
     out = []
     S = np.array(SIDES, float); fl = roadmod.flag_ranges()
     side = lambda s, k: np.interp(s, S[:, 0], S[:, k])
-    kn = gaussian_filter1d_(np.clip(r.kappa * 60, -1, 1), 8)
+    kn = gaussian_filter1d(np.clip(r.kappa * 60, -1, 1), 8, mode="nearest")
     for s in range(0, r.n, 7):
         if roadmod.DECK0 - 4 < s < roadmod.DECK1 + 4: continue
         hill = 1 if side(s, 5) > 0 else -1; sw = 1385 < s < 1905
@@ -125,11 +125,6 @@ def canyon_depth(s):
     """Metres from the deck down to the ground, along the bridge: rims 130 m apart, 55 m deep, steeper near the top."""
     u = np.clip(np.abs(np.asarray(s, float) - (roadmod.DECK0 + roadmod.DECK1) / 2), 0, 80)
     return np.interp(u, [0, 7, 14, 24, 36, 48, 58, 65, 72, 80], [55, 54.3, 51.5, 44.5, 33.5, 20.5, 10.0, 5.0, 2.4, 0.8])
-
-
-def gaussian_filter1d_(a, s):
-    from scipy.ndimage import gaussian_filter1d
-    return gaussian_filter1d(a, s, mode="nearest")
 
 
 def thin_plate(P, n, half, start, wstart, bend=1.0, tension=0.004):
@@ -170,7 +165,7 @@ def far_sketch():
     line = np.array([(far_coast_x(np.array([z]))[0], z, 60) for z in np.arange(-19000, 19001, 60)])
     cz = COAST[(np.abs(COAST[:, 1]) < 2600)]
     keep = line[(line[:, 1] < cz[0, 1] - 250) | (line[:, 1] > cz[-1, 1] + 250)]
-    c = np.concatenate([keep[keep[:, 1] < 0], coastline(24, False)[2:-2] if False else polyline(cz, 24), keep[keep[:, 1] > 0]])
+    c = np.concatenate([keep[keep[:, 1] < 0], polyline(cz, 24), keep[keep[:, 1] > 0]])
     d, _ = coast_raster(FN, FHALF, c)
     in_ = np.maximum(d, 0)
     wx = X + fbm(X, Z, 5200, 3, seed=11) * 900; wz = Z + fbm(X, Z, 5200, 3, seed=12) * 900

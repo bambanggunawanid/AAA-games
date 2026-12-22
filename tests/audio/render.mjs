@@ -1,7 +1,7 @@
 /** Renders scenes through the real engine in Chromium and writes wav files.
- *    node tests/audio/render.mjs <out folder> [scene ...] [--fallback] [--built]      without names: all scenes
+ *    node tests/audio/render.mjs <out folder> [scene ...] [--fallback] [--live] [--cost]      without names: all scenes
  *  --fallback renders without AudioWorklet, --live checks the public interface on a running context, --cost measures the page's share. */
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -25,7 +25,7 @@ try {
   for (const name of list) {
     const r = await page.evaluate(([n, w]) => globalThis.dkRender(n, { worklet: w }), [name, !flag('fallback')]), b = Buffer.from(r.wav, 'base64'), x = new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)), n = x.length / 2, c = [new Float32Array(n), new Float32Array(n)];
     for (let i = 0; i < n; i++) { c[0][i] = x[2 * i]; c[1][i] = x[2 * i + 1]; }
-    writeFileSync; wav(join(out, name + (flag('fallback') ? '-fallback' : '') + '.wav'), c);
+    wav(join(out, name + (flag('fallback') ? '-fallback' : '') + '.wav'), c);
     console.log(`${name.padEnd(10)} ${r.seconds} s  worklet ${r.worklet}  rendered in ${(r.ms / 1000).toFixed(1)} s = ${(r.ms / r.seconds / 10).toFixed(1)}% of a core`);
   }
 } finally { await browser.close(); await server.close(); }

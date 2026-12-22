@@ -2,7 +2,8 @@
 import { SOUND_SPEED } from './space.ts';
 import { limiterNode } from './worklet.ts';
 
-const CEILING = 0.84;                          // -1.5 dBFS: what lies between two samples stays under -1
+const CEILING = 0.79;                          // -2 dBFS: what lies between two samples stays under -1
+const BED = 0.56;                              // the continuous sounds against one-shots and music: a fast ride comes to about -16 LUFS
 
 /** Returns a function that moves a parameter without a step and skips calls that would change nothing. */
 export function fader(ctx: BaseAudioContext, p: AudioParam, tau: number, start = p.value): (to: number) => void {
@@ -43,7 +44,7 @@ export interface Desk {
 export function createDesk(ctx: BaseAudioContext, worklet: boolean): Desk {
   const gain = (v = 1) => { const g = ctx.createGain(); g.gain.value = v; return g; };
   const filter = (type: BiquadFilterType, hz: number, q = 0.7) => { const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = hz; f.Q.value = q; return f; };
-  const contact = gain(), wind = gain(), movers = gain(), place = gain(), cues = gain(), ui = gain(), music = gain(), ride = gain(), effects = gain(), master = gain(), gate = gain(0);
+  const contact = gain(BED), wind = gain(BED), movers = gain(BED), place = gain(BED), cues = gain(), ui = gain(), music = gain(), ride = gain(), effects = gain(), master = gain(), gate = gain(0);
   for (const g of [contact, wind, movers, place, cues]) g.connect(ride);
   ride.connect(effects); ui.connect(effects); effects.connect(master); music.connect(master);
 
@@ -66,7 +67,7 @@ export function createDesk(ctx: BaseAudioContext, worklet: boolean): Desk {
     const press = ctx.createDynamicsCompressor(), clip = ctx.createWaveShaper(), n = 2049, curve = new Float32Array(n);
     press.threshold.value = -7; press.knee.value = 5; press.ratio.value = 14; press.attack.value = 0.002; press.release.value = 0.14;
     for (let i = 0; i < n; i++) { const x = (i / (n - 1) * 2 - 1); curve[i] = CEILING * Math.tanh(x / CEILING); }
-    clip.curve = curve; low.connect(press).connect(clip); out = clip;
+    clip.curve = curve; low.connect(press).connect(gain(0.7)).connect(clip); out = clip;                 // browsers add 3 dB of make-up gain here
   }
   out.connect(gate).connect(ctx.destination);
 
@@ -76,9 +77,9 @@ export function createDesk(ctx: BaseAudioContext, worklet: boolean): Desk {
     contact, wind, movers, place, cues, ui, music,
     walls(l, r, distance) {
       const both = Math.sqrt(l * r), t = 2 * distance / SOUND_SPEED;
-      sendL(0.5 * l); sendR(0.5 * r); hallTo(0.16 * (l + r) / 2 + 0.24 * both);
+      sendL(0.6 * l); sendR(0.6 * r); hallTo(0.18 * (l + r) / 2 + 0.32 * both);
       d0(Math.min(0.1, Math.max(0.012, t * 0.92))); d1(Math.min(0.1, Math.max(0.012, t * 1.1)));
-      placeTo(1 - 0.35 * (l + r) / 2 - 0.35 * both); contactTo(1 + 0.12 * (l + r) / 2 + 0.16 * both);          // the rock keeps the sea out and the road in
+      placeTo(BED * (1 - 0.35 * (l + r) / 2 - 0.35 * both)); contactTo(BED * (1 + 0.12 * (l + r) / 2 + 0.16 * both));          // the rock keeps the sea out and the road in
     },
     effects: fader(ctx, ride.gain, 0.18), effectsVolume: fader(ctx, effects.gain, 0.03), musicVolume: fader(ctx, music.gain, 0.03),
     master: fader(ctx, master.gain, 0.03), gate: fader(ctx, gate.gain, 0.025, 0),

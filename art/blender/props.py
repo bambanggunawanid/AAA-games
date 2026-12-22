@@ -218,7 +218,7 @@ def rail_lap(lap=0.30, prof=WB):
         for z, d in prof: V.append((RAIL_X - d * 0.985 + off, y, RAIL_H + z * 0.992))
     for j in range(m - 1):
         q = (j, m + j, m + j + 1, j + 1); u = [(acc[j], 2.0), (acc[j], 2.0 - lap), (acc[j + 1], 2.0 - lap), (acc[j + 1], 2.0)]
-        F += [q, q[::-1]]; U += [(a, 4.0 - (2.0 - b)) if False else (a, 3.99 - (2.0 - b)) for a, b in u] + u[::-1]; P += [RAIL_F, RAIL_B]
+        F += [q, q[::-1]]; U += [(a, 1.99 + b) for a, b in u] + u[::-1]; P += [RAIL_F, RAIL_B]
     b0 = len(V)
     for t in (0.0, 0.0028):
         for z, d in prof: V.append((RAIL_X - d + t, 2.0, RAIL_H + z))

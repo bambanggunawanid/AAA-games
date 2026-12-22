@@ -91,7 +91,7 @@ export async function createSound(ctx: BaseAudioContext, o: Options) {
       horn[v] = Math.max(0, horn[v] - f.dt * tempo);
       if (k < 0) { moveV[i] = 0; moveV[i + 6] = 0; passed[v] = 1; continue; }
       const c = f.cars[k]; hear(l, c, h);
-      moveV[i] = fade(h.dist, 2.8, 220) * (1 - 0.15 * h.back); moveV[i + 1] = h.pan * Math.min(1, h.dist / 2); moveV[i + 2] = h.ratio; moveV[i + 3] = h.dist;
+      moveV[i] = 1.3 * fade(h.dist, 2.8, 220) * (1 - 0.15 * h.back); moveV[i + 1] = h.pan * Math.min(1, h.dist / 2); moveV[i + 2] = h.ratio; moveV[i + 3] = h.dist;
       moveV[i + 4] = Math.hypot(c.vx, c.vz); moveV[i + 5] = KINDS[c.kind] ?? 0; moveV[i + 6] = horn[v] > 0 && !(horn[v] > 0.36 && horn[v] < 0.43) ? 1 : 0;      // two pushes on the button
       // The wall of air that a car pushes along arrives with it.
       approach(l, c, gap);

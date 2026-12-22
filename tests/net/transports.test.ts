@@ -97,6 +97,17 @@ describe('rooms of a hosted page', () => {
     expect(ann.heard('left').map((v) => v.name)).toEqual(['Bo']);
   });
 
+  it('open soon in a tab behind others too, where timers run once a second', { timeout: LIMIT }, async () => {
+    const world = createWorld(8), site = createSite(world), took: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      const own = world.machine(0), env = { ...own, after: (ms: number, fn: () => void) => own.after(Math.max(1000, ms), fn) }, from = own.now();
+      void createArtifactTransport({ env, room: site.tab().room }).open('amber-gull-42').then((l) => { took.push(own.now() - from); expect(l.peers().size).toBe(i); });
+      await world.run(60000);
+    }
+    expect(took).toHaveLength(4);
+    expect(Math.max(...took)).toBeLessThan(5500);
+  });
+
   it('may flicker without anybody noticing, but a real gap is told', { timeout: LIMIT }, async () => {
     const { world, people: [ann, bo] } = await visit(['Ann', 'Bo'], 4);
     bo.tab.drop(1500);
@@ -227,5 +238,12 @@ describe('what the interface is told', () => {
     expect(await Promise.race([first, wait(100)])).toBeUndefined();
     vi.stubGlobal('claude', { use: async (name: string) => (name === 'room' ? { join() {} } : null) });
     expect(await (await fresh()).onlineAvailability()).toEqual({ kind: 'artifact', canPlayOnline: true, reach: 'friends', onlineNote: '' });
+  });
+
+  it('is also what somebody hears who follows a link without being signed in, instead of waiting alone', { timeout: SHORT }, async () => {
+    vi.stubGlobal('claude', { use: async () => null });
+    const net = await fresh(), mp = net.createMultiplayer(), { canPlayOnline, onlineNote } = await net.onlineAvailability();
+    await expect(mp.join('amber-gull-42', { name: 'Ann', look: LOOK })).rejects.toThrow(onlineNote);
+    expect([canPlayOnline, mp.status, mp.room, mp.players.size]).toEqual([false, 'offline', '', 0]);
   });
 });

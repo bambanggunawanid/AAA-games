@@ -1,7 +1,7 @@
 """Ground under oaks and coastal scrub, 4 m tile, 1024: dry earth with curled dead oak leaves, broken leaf, twigs, bark chips,
 grass stems and a few stones.  All of it real geometry on a wrapped tile, rendered straight down in Blender.
 
-    scrub.py passes | build | lit
+    scrub.py passes | build | lit | blend
 """
 from blendlib import *
 from gravel import stones, straws, colours
@@ -104,3 +104,5 @@ if __name__ == "__main__":
         build()
     if "lit" in a:
         scene(); lit_preview(os.path.join(WORK, "scrub_lit.png"), T, [(165, "sun behind"), (15, "backlit")], start=0.05, look=1.1, camh=0.6)
+    if "blend" in a:
+        scene(); save_sample("scrub", 1.2, (T / 2, T / 2))

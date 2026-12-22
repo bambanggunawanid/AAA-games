@@ -519,15 +519,20 @@ def scenery(w, W, at, lines):
 
 
 def shots(w):
-    """Camera places for the title film: name, road metre it watches, where it stands (s, side, e, height above the ground), where it looks (s, d, height above the road)."""
+    """Camera places for the title film, see SHOTS."""
     r = w.r; out = []
-    for name, s, (cs, side, e, up), (ts, td, th) in SHOTS:
-        x, z, _ = w.spot(float(cs), side, float(e)); y = float(w.y(x, z)) + up; tx, ty, tz = r.point(float(ts), float(td)); out.append(dict(name=name, x=round(float(x), 2), y=round(y, 2), z=round(float(z), 2), tx=round(float(tx), 2), ty=round(float(ty) + th, 2), tz=round(float(tz), 2), s=s))
+    for name, s, (cs, side, e, up), aim in SHOTS:
+        x, z, _ = w.spot(float(cs), side, float(e)); y = float(w.y(x, z)) + up
+        if aim[0] == "way": a, t, l = np.radians(aim[1]), np.tan(np.radians(aim[2])), aim[3]; tx, ty, tz = x - np.cos(a) * l, y + t * l, z + np.sin(a) * l
+        else: tx, ty, tz = r.point(float(aim[0]), float(aim[1])); ty = ty + aim[2]
+        out.append(dict(name=name, x=round(float(x), 2), y=round(y, 2), z=round(float(z), 2), tx=round(float(tx), 2), ty=round(float(ty), 2), tz=round(float(tz), 2), s=s))
     return out
 
 
+# name, road metre it watches, where it stands (s, side, e, height above the ground), where it looks: a place by the road (s, d, height above it)
+# or a direction ("way", degrees south of west, degrees up, metres)
 SHOTS = [
-    ("The whole way down", 40, (14, -1, 19, 2.0), (420, -160, -20)),
+    ("The whole way down", 40, (46, -1, 15, 2.2), ("way", 24, -3.4, 900)),
     ("Oak tunnel", 250, (330, 1, 2.6, 0.7), (240, 0, 1.0)),
     ("Golden hills", 700, (775, -1, 9, 2.2), (690, 2, 1.0)),
     ("Through the cut", 1000, (1052, 1, 3.2, 0.9), (985, 0, 1.2)),

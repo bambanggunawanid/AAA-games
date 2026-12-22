@@ -436,6 +436,7 @@ def drape_shirt(who, h=0.0075, snapshot=None, wind_speed=1.5, name="shirt"):
         s = np.where(seam_v[B[:, 0]] & seam_v[B[:, 1]], 5.0, 1.0); s = s * np.where(hem[B].any(1), 3.5, 1.0); return s * np.where((rib[B] > 0).all(1), 9.0, 1.0)
     C = Cloth(G, x, density=0.25, bend=1.3e-5, stretch=750, shear=150, bend_scale=bend_scale, edge_scale=lambda u, L0: 1 - (1 - info["rib_len"]) * np.minimum(rib[u[:, 0]], rib[u[:, 1]]),
               mass_scale=np.where(hem[G.T].any(1), 1.8, 1.0))
+    C.keep_order(["front", "back"], -info["length"] - 0.02, -info["length"] + 0.09, [(0.022, 0.002), (0.044, 0.010)])
     log("shirt", G.ns, "vertices", len(C.E), "springs"); st = C.strain(); log("start strain", np.percentile(st, [1, 50, 99]).round(3))
     sm = lambda a: a * a * (3 - 2 * a); wind = head_wind(wind_speed, (-0.45, 1, 0.0), seed=5, gust=0.55); frame = 0; body = ["core", "arm_l", "arm_r", "leg_l", "leg_r"]; body = [b for b in body if b in mv.sub]
     #         frames pose from,to clearance from,to  damping self-coll substeps wind jeans-clearance from,to

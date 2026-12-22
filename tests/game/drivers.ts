@@ -54,8 +54,8 @@ export function createDriver(track: Road, k: Skill, seed = 1) {
     if (k.analog) { steer += clamp(want * 1.1 - steer, -dt / 0.07, dt / 0.07); }
     else {
       held += dt;
-      const miss = want - r.lean * 0.6 - p.lean * 0.4;
-      const next = Math.abs(want) > 0.9 ? Math.sign(want) : miss > k.dead ? 1 : miss < -k.dead ? -1 : 0;
+      const miss = want - r.lean * 0.6 - p.lean * 0.4, dead = k.dead * clamp((v * v) / 64, 0.15, 1);       // slow bends take little lean, he still sees himself drift
+      const next = Math.abs(want) > 0.9 ? Math.sign(want) : miss > dead ? 1 : miss < -dead ? -1 : 0;
       if (next !== key && held > 0.09) { key = next; held = 0; }
       steer = rampSteer(steer, key, dt);
     }

@@ -5,7 +5,10 @@ above, 3 x 3 repetition sheets, and Cycles golden-hour renders.
     python art/textures/look.py rake asphalt [crop]     # straight down, sun 11.5 degrees, height-field shadows
     python art/textures/look.py sheet asphalt           # 3 x 3 tiles, contrast-boosted low frequencies, channels
     python art/textures/look.py cycles asphalt          # golden_hour, textured plane, low camera
-    python art/textures/look.py displaced asphalt       # golden_hour, real displaced geometry, close up
+    python art/textures/look.py golden [names...]       # contact sheet of all tiles under golden_hour
+    python art/textures/look.py wall rock [crop]        # the tile as an upright face with raking sun
+    python art/textures/look.py road                    # asphalt, cracks, gravel, dirt, scrub and grass side by side
+    python art/textures/look.py check                   # seam test and a table of mean colours
 """
 from texlib import *
 from PIL import ImageDraw
@@ -285,8 +288,8 @@ def wall(rgb, h_m, px, rough, daz, el=11.5, exposure=2.1):
 
 
 def cycles_plane(name, path, views, res=(480, 360), samples=16, lens=32, camh=1.3, look=6.5, size=60, folder=None, normal_strength=1.0,
-                 cols=2, displaced=None):
-    """views: list of (sun azimuth relative to the view direction, label)."""
+                 cols=2, displaced=None, upright=False, keep=None):
+    """views: list of (sun azimuth relative to the view direction, label).  upright: the tile stands as a wall seen at a slant."""
     import dk
     from dk import bpy
     folder = folder or TEX
@@ -316,6 +319,8 @@ def cycles_plane(name, path, views, res=(480, 360), samples=16, lens=32, camh=1.
         c.data.lens = lens; c.data.clip_end = 5000; c.data.clip_start = 0.01
         from mathutils import Vector
         c.location = (0, 0, camh); d = Vector((0, look, 0)) - Vector(c.location)
+        if upright:
+            o.rotation_euler[0] = math.pi / 2; o.location = (0, 3.2, 0); c.location = (0, 0, 1.6); d = Vector((4.4, 3.2, 0.5))
         c.rotation_euler = d.to_track_quat("-Z", "Y").to_euler()
         s.render.engine = "CYCLES"; s.cycles.samples = samples; s.cycles.use_denoising = False; s.cycles.max_bounces = 3
         s.cycles.use_adaptive_sampling = False; s.view_settings.exposure = 1.2
@@ -323,18 +328,104 @@ def cycles_plane(name, path, views, res=(480, 360), samples=16, lens=32, camh=1.
         p = os.path.join(WORK, f"_cy_{os.getpid()}.png"); s.render.filepath = p
         t0 = time.time(); bpy.ops.render.render(write_still=True); log(f"cycles {lab} {time.time() - t0:.1f}s")
         shots.append(Image.open(p).convert("RGB").copy()); os.remove(p)
+    if keep is not None:
+        keep += [(im, f"{name}, {l}") for im, (_, l) in zip(shots, views)]
+        return None
     return sheet(shots, cols, path, [l for _, l in views])
+
+
+GROUND = ["asphalt", "gravel", "dirt", "drygrass", "scrub", "sand"]
+WALLS = ["rock", "concrete"]
+
+
+def golden(names=None, res=(480, 300)):
+    """Contact sheet of all tiles as planes under dk.golden_hour, camera 1.3 m, sunlit and backlit.  Shots are kept, so it can be
+    built up in stages: look.py golden asphalt gravel ; look.py golden dirt ; ..."""
+    for nm in names or GROUND + WALLS:
+        k = []
+        cycles_plane(nm, None, [(150, "sun behind"), (8, "backlit")] if nm in GROUND else [(112, "sun raking"), (215, "sun behind")], res=res, keep=k, look=4.5, upright=nm in WALLS)
+        for i, (im, lab) in enumerate(k):
+            im.save(os.path.join(WORK, f"_golden_{nm}_{i}.png"))
+    have = [(nm, i) for nm in GROUND + WALLS for i in (0, 1) if os.path.exists(os.path.join(WORK, f"_golden_{nm}_{i}.png"))]
+    labs = {0: "sun behind", 1: "backlit"}; labw = {0: "sun raking", 1: "sun behind"}
+    sheet([Image.open(os.path.join(WORK, f"_golden_{nm}_{i}.png")).convert("RGB") for nm, i in have], 4, os.path.join(WORK, "golden_sheet.png"),
+          [f"{nm}, {(labs if nm in GROUND else labw)[i]}" for nm, i in have])
 
 
 VIEWS = [(165, "sun behind"), (90, "sun right"), (35, "sun ahead right"), (0, "backlit")]
 
 
+# ---------------------------------------------------------------- all of them together
+def ground_xy(res, camh, fov, pitch, yaw):
+    """Where every pixel meets the ground: right, forward (m); nan in the sky.  Same camera as _engine."""
+    W, H = res; tf = math.tan(math.radians(fov) / 2); p, y = math.radians(pitch), math.radians(yaw)
+    px, py = np.meshgrid((np.arange(W) + 0.5) / W * 2 - 1, 1 - (np.arange(H) + 0.5) / H * 2)
+    rx, rz = px * tf * W / H, py * tf; fy = math.cos(p) - rz * math.sin(p); fz = math.sin(p) + rz * math.cos(p)
+    wx, wy = rx * math.cos(y) + fy * math.sin(y), -rx * math.sin(y) + fy * math.cos(y)
+    t = np.where(fz < -0.004, camh / np.maximum(-fz, 0.004), np.nan)
+    return wx * t, wy * t
+
+
+def road(path, res=(960, 540), camx=1.6, camh=1.3, fov=52, pitch=-8, views=((150, 0, "sun behind right"), (62, 6, "sun ahead right"), (6, 0, "backlit"))):
+    """The road edge as the renderer should build it: cracks and sealant on asphalt, gravel shoulder, dirt and scrub, straw."""
+    ch = {}
+    for nm in ("asphalt", "gravel", "dirt", "scrub", "drygrass"):
+        rgb, a, nx, ny, r = load_set(nm); m = meta(nm); ch[nm] = (mip_chain(rgb, (a - 0.5) * m["heightRange"], nx, ny, r, variance=True), m["tile"], a)
+    n = 256; k = 0.04 * band(n, 6, 60, 0.8, 3); z = np.zeros((n, n), np.float32)
+    tar = mip_chain(np.broadcast_to(rgb8(42, 41, 40), (n, n, 3)) * np.exp(3 * k)[..., None], z, k, 0.04 * band(n, 6, 60, 0.8, 4), np.full((n, n), 0.50, np.float32), variance=True)
+    cr = np.asarray(Image.open(os.path.join(TEX, "cracks.webp")).convert("RGBA"), np.float32) / 255
+    out = []
+    for az, yaw, lab in views:
+        V = {nm: engine_view(c[0], c[1], az, res=res, camh=camh, fov=fov, pitch=pitch, yaw=yaw, shadow=1.0, tone=False) for nm, c in ch.items()}
+        V["tar"] = engine_view(tar, 1.0, az, res=res, camh=camh, fov=fov, pitch=pitch, yaw=yaw, tone=False)
+        ss = 3; X, Y = ground_xy((res[0] * ss, res[1] * ss), camh, fov, pitch, yaw); X = X + camx
+        q = np.nan_to_num(np.stack([(X + 4.0) / 8.0 % 1, 1 - (Y / 12.0) % 1], -1)); H, W = cr.shape[:2]
+        c = down(cr[np.clip((q[..., 1] * H).astype(int), 0, H - 1), np.clip((q[..., 0] * W).astype(int), 0, W - 1)], ss)
+        X, Y = ground_xy(res, camh, fov, pitch, yaw); sky = ~np.isfinite(X); X = np.nan_to_num(X) + camx; Y = np.nan_to_num(Y)
+        w1 = np.interp(Y, np.arange(400) * 0.25, ndi.gaussian_filter1d(np.random.default_rng(1).normal(0, 1, 400), 2) * 0.5)
+        w2 = np.interp(Y, np.arange(400) * 0.25, ndi.gaussian_filter1d(np.random.default_rng(2).normal(0, 1, 400), 4) * 1.6)
+        def hgt(nm):
+            a = ch[nm][2]; t = ch[nm][1]; g = a.shape[0]
+            return a[((-Y / t) % 1 * g).astype(int) % g, ((X - camx) / t % 1 * g).astype(int) % g]
+        e = lambda x0, w, nm: smooth(-w, w, np.abs(X) - x0 + (hgt(nm) - 0.5) * w * 3)[..., None]
+        im = V["asphalt"] * (1 - 0.45 * c[..., 3:4])
+        im = mix(im, im * 0.80, 0.75 * c[..., 2:3]); im = mix(im, V["tar"], smooth(0.40, 0.60, c[..., 1:2])); im = im * (1 - 0.82 * smooth(0.42, 0.62, c[..., 0:1]))
+        im = mix(im, V["gravel"], e(3.9 + 0.10 * w1, 0.10, "gravel")); im = mix(im, V["dirt"], e(5.0 + 0.35 * w1, 0.30, "gravel"))
+        im = mix(im, V["scrub"], e(5.9 + 0.6 * w2, 0.45, "scrub") * 0.9); im = mix(im, V["drygrass"], e(7.0 + 0.9 * w1 - 0.5 * w2, 0.40, "drygrass"))
+        out.append(agx(np.where(sky[..., None], V["asphalt"], im)))
+    return sheet(out, 1, path, [l for *_, l in views])
+
+
+def check():
+    """Difference across the wrap edge against the usual difference between neighbours: 1 = no seam."""
+    names = [x[:-7] for x in sorted(os.listdir(TEX)) if x.endswith("_a.webp")]
+    def ratio(a):
+        a = a.astype(np.float32); r = lambda d: float(np.sqrt((d ** 2).mean()))
+        return r(a[:, 0] - a[:, -1]) / max(r(np.diff(a, axis=1)), 1e-6), r(a[0] - a[-1]) / max(r(np.diff(a, axis=0)), 1e-6)
+    for nm in names:
+        A = np.asarray(Image.open(os.path.join(TEX, nm + "_a.webp")).convert("RGBA")); B = np.asarray(Image.open(os.path.join(TEX, nm + "_n.jpg")).convert("RGB")); m = meta(nm)
+        q = {"colour": A[..., :3], "height": A[..., 3], "normal": B[..., :2], "rough": B[..., 2]}
+        c = lin(A[..., :3].astype(np.float32) / 255); hsv = [float(x) for x in m["meanColor"]]
+        print(f"{nm:9s} {A.shape[1]} px, {m['tile']} m, mean {m['meanColor']} sat {1 - min(hsv) / max(hsv):.2f}, rough {m['meanRoughness']}, height {m['heightRange'] * 1000:.0f} mm, contrast {float(lum(c).std() / lum(c).mean()):.2f}, {sum(m['mb']):.2f} MB | seam u,v  "
+              + "  ".join(f"{k} {ratio(v)[0]:.2f},{ratio(v)[1]:.2f}" for k, v in q.items()))
+    A = np.asarray(Image.open(os.path.join(TEX, "cracks.webp")).convert("RGBA")); print("cracks   ", A.shape, "seam u,v ", "  ".join(f"{k} {ratio(A[..., i])[0]:.2f},{ratio(A[..., i])[1]:.2f}" for i, k in enumerate("RGBA")))
+
+
 def main():
-    cmd, name = sys.argv[1], sys.argv[2]
+    cmd, name = sys.argv[1], (sys.argv + [""])[2]
+    if cmd == "road":
+        road(os.path.join(WORK, "road.png"))
+        return
+    if cmd == "check":
+        check()
+        return
     arg = sys.argv[3] if len(sys.argv) > 3 else None
     out = lambda s: os.path.join(WORK, f"{name}_{s}.png")
+    if cmd == "golden":
+        golden(sys.argv[2:])
+        return
     if cmd == "cycles":
-        cycles_plane(name, out("cycles"), VIEWS)
+        cycles_plane(name, out("cycles"), VIEWS, upright=name in WALLS)
         return
     rgb, a, nx, ny, rough = load_set(name)
     m = meta(name); h = (a - 0.5) * m["heightRange"]; t = m["tile"]; n = rgb.shape[0]

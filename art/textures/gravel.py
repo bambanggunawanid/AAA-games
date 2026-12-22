@@ -1,7 +1,7 @@
 """Road-shoulder gravel, 2 m tile, 1024: crushed stone 3 to 45 mm graded from large to small, seated in sandy fines, with a
 few straws and twigs blown in.  Real chamfered solids on a wrapped tile, rendered straight down in Blender.
 
-    gravel.py passes | build | lit
+    gravel.py passes | build | lit | blend
 """
 from blendlib import *
 from drygrass import stem_paths, STRAW
@@ -119,3 +119,5 @@ if __name__ == "__main__":
         build()
     if "lit" in a:
         scene(); lit_preview(os.path.join(WORK, "gravel_lit.png"), T, [(165, "sun behind"), (15, "backlit")], start=0.05, look=0.9, camh=0.45)
+    if "blend" in a:
+        scene(); save_sample("gravel", 0.7, (T / 2, T / 2))

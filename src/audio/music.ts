@@ -16,7 +16,7 @@ export function createMusic(ctx: BaseAudioContext, out: AudioNode, book: Book, l
   const cut = door.map(f => fader(ctx, f.frequency, 0.09)), levelTo = fader(ctx, level.gain, 0.12);
   const ready: { [k in 'title' | 'ride']?: Promise<(AudioBuffer | null)[]> } = {};
   const fetchAll = (k: 'title' | 'ride') => (ready[k] ??= Promise.all(book[k].files.map((f, i) => load(f, book[k].rates?.[i]))));
-  let want: Mood = 'off', turn = 0, deck: Deck | null = null, playing: Mood = 'off', stems: ((v: number) => void)[] = [], last = 0, rate = 1, rateTo: ((v: number) => void)[] = [], after = Infinity;
+  let want: Mood = 'off', turn = 0, deck: Deck | null = null, playing: Mood = 'off', stems: ((v: number) => void)[] = [], last = 0, rate = 1, sent = 1, after = Infinity;
 
   const leave = (d: Deck | null, when: number, tau: number) => {
     if (!d) return;
@@ -37,7 +37,7 @@ export function createMusic(ctx: BaseAudioContext, out: AudioNode, book: Book, l
     if (!d.sources.length) { gain.disconnect(); return; }
     last = now; deck = d; playing = k; after = Infinity;
     stems = k === 'ride' ? d.stems.map((g, i) => { g.gain.value = i ? 0 : 0.85; return fader(ctx, g.gain, i ? 0.5 : 0.25); }) : [];
-    rateTo = d.sources.map(s => fader(ctx, s.playbackRate, 0.03, rate));
+    sent = rate;
   }
 
   async function go(mood: Mood): Promise<void> {
@@ -50,9 +50,9 @@ export function createMusic(ctx: BaseAudioContext, out: AudioNode, book: Book, l
       const { start, length, downbeat } = book.results, now = ctx.currentTime, beat = deck ? deck.beat / rate : 0, gone = deck ? (((deck.pos + (now - last) * rate) % deck.beat + deck.beat) % deck.beat) / rate : 0;
       let at = deck ? now + beat - gone : now + downbeat + 0.05;
       while (deck && at - downbeat < now + 0.02) at += beat;
-      leave(deck, at - 0.03, 0.10); deck = null; playing = 'results'; stems = []; rateTo = [];
+      leave(deck, at - 0.03, 0.10); deck = null; playing = 'results'; stems = []; sent = rate;
       if (!b) { after = now + 1; return; }
-      const s = ctx.createBufferSource(), gain = ctx.createGain(); s.buffer = b; s.connect(gain).connect(level); s.start(at - downbeat, start, length);
+      const s = ctx.createBufferSource(), gain = ctx.createGain(); s.buffer = b; s.playbackRate.value = rate; s.connect(gain).connect(level); s.start(at - downbeat, start, length);
       deck = { kind: 'results', sources: [s], stems: [], gain, pos: 0, beat: 1 }; after = at - downbeat + length + 1.2;
       return;
     }
@@ -69,7 +69,8 @@ export function createMusic(ctx: BaseAudioContext, out: AudioNode, book: Book, l
     update(mix: MusicMix, tempo: number): void {
       const now = ctx.currentTime;
       if (deck && now > last) { deck.pos += (now - last) * rate; last = now; }
-      rate = tempo; for (const f of rateTo) f(tempo);
+      rate = tempo;
+      if (deck && Math.abs(tempo - sent) > 1e-3 * sent) { sent = tempo; for (const s of deck.sources) s.playbackRate.setTargetAtTime(tempo, now + 0.012, 0.03); }      // one moment for all stems, a little ahead, or they drift apart
       if (stems.length) { stems[0](mix.drums); stems[1]?.(mix.guitar); stems[2]?.(mix.lead); }
       for (const c of cut) c(mix.cutoff);
       levelTo(playing === 'ride' ? mix.level : 1);

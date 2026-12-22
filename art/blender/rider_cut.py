@@ -272,6 +272,10 @@ def paint_shirt(D: Draped, P: Sheet, occ):
     ph = 0.7 * _noise(P, (30, 6), 1); wale = 0.00185; w = np.sin(2 * np.pi * x / wale + ph); c = np.sin(2 * np.pi * (y / 0.0024 + 0.25 * np.sign(w))); slub = _noise(P, (1.1, 9), 2) * 0.6 + _noise(P, (0.9, 0.9), 3) * 0.55
     P.h[body] += (0.000036 * w * (0.75 + 0.25 * c) + 0.000030 * slub)[body]; P.h[rib] += (0.00024 * (np.abs(np.sin(np.pi * x / 0.0031)) ** 0.7 - 0.6) + 0.00002 * slub)[rib]
     soft = _noise(P, 26, 4, 2); P.h[body] += (0.00016 * soft)[body]                                       # washed cotton is never quite flat
+    fan = np.arctan2(x, -y + 0.35); wx = (x + 0.018 * _noise(P, 95, 41, 2)) * np.cos(fan * 0.6) - y * np.sin(fan * 0.6) * 0.35; crease = np.zeros(len(x))
+    for cell, sd, am in ((0.052, 42, 1.0), (0.027, 43, 0.45)):                                              # ridged noise, stretched along the hang of the cloth
+        q = X.noise3(np.stack([wx / cell, y / (cell * 3.4), P.pan * 7.3], 1), 1.0, sd, 2, 0.45); crease += am * (1 - np.abs(np.clip(q * 1.35, -1, 1))) ** 3.2
+    P.h[body] += (0.00075 * crease * (0.35 + 0.65 * X.smoothstep(-0.25, 0.55, _noise(P, 120, 44, 2))))[body]
     e = D.pattern.edge
     for p in ("front", "back"):
         for q in ("p", "n"):
@@ -305,7 +309,7 @@ def paint_shirt(D: Draped, P: Sheet, occ):
         cv = np.clip(cv * (0.965 + 0.06 * w[m]), 0, 1); col[m] = col[m] * (1 - cv[:, None]) + ink * cv[:, None]; alpha[m] = 1 - cv; rough[m] = rough[m] * (1 - cv) + (0.60 + 0.05 * slub[m]) * cv; P.h[m] += 0.00010 * cv
     put("back", -1, -0.135, -0.058, 0.270, 7); put("front", 1, 0.075, -0.135, 0.078, 12)
     # woven tab on the hem
-    m = np.where(P.sel("front"))[0]; a, b = x[m] - 0.205, y[m] + L - 0.012; k = (np.abs(a) < 0.0065) & (np.abs(b) < 0.013); q = m[k]; col[q] = np.array([0.80, 0.27, 0.12]) * (0.92 + 0.08 * np.sign(np.sin(y[q] * 2 * np.pi / 0.0011)))[:, None]; alpha[q] = 0; P.h[q] += 0.0008; rough[q] = 0.7
+    m = np.where(P.sel("front"))[0]; a, b = x[m] - 0.205, y[m] + L - 0.012; k = (np.abs(a) < 0.0065) & (np.abs(b) < 0.013); q = m[k]; edge = np.minimum(0.0065 - np.abs(a[k]), 0.013 - np.abs(b[k])); col[q] = np.array([0.86, 0.33, 0.14]) * (0.95 + 0.05 * np.sin(y[q] * 2 * np.pi / 0.0016))[:, None]; alpha[q] = 0; P.h[q] += 0.0007 * X.smoothstep(0, 0.0012, edge); rough[q] = 0.7
     aom = np.clip(ao, 0, 1) * (0.55 + 0.45 * P.cav)
     return X.save_maps(f"{D.who}_shirt", P.image(col, 0.9), P.normal_map(), P.image(rough, 0.9), P.image(np.zeros(len(x))), P.image(aom, 1), P.mask, P.image(alpha, 1), q_base=90, q_normal=87, q_orm=80, orm_size=1024)
 

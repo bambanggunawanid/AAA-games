@@ -3,7 +3,7 @@ import { RiderFlags } from '../../src/net/types.ts';
 import type { Solid } from '../../src/game/obstacles.ts';
 import type { Obstacle } from '../../src/game/types.ts';
 import { TrackFlag } from '../../src/game/types.ts';
-import { wrap } from '../../src/game/math.ts';
+import { random, wrap } from '../../src/game/math.ts';
 import { DT, G } from '../../src/game/tuning.ts';
 import { lab } from './plain.ts';
 
@@ -135,6 +135,23 @@ describe('trouble', () => {
     const rocks: Solid[] = Array.from({ length: 60 }, (_, i) => ({ x: -7.2, y: 170, z: -500 + i * 0.8, r: 0.5, h: 40, kind: 'rock' })), L = lab({}, { v: 4, d: 5, obstacles: rocks }); L.q.yaw = -1.4;
     let snap = 0, was = -1.4; for (let i = 0; i < 1200 && Math.abs(L.st.d) > 3; i++) { L.run(DT); expect(L.st.crash).toBeNull(); const w = L.st.yaw + L.st.board; if (i) snap = Math.max(snap, Math.abs(wrap(w - was))); was = w; }
     expect(Math.abs(L.st.d)).toBeLessThan(3.1); expect(L.events.some(e => e.type === 'reset')).toBe(false); expect(snap).toBeLessThan(0.2);
+  });
+  it('is never trapped between posts and bales, whatever is pressed', () => {
+    const things: Solid[] = [-1, 1].flatMap(side => Array.from({ length: 24 }, (_, i): Solid[] => [
+      { x: side * 6.2, y: 170, z: -500 + i * 3, r: 0.06, h: 40, kind: 'sign', soft: true }, { x: side * 7.9, y: 170, z: -500 + i * 1.75, r: 0.5, h: 40, kind: 'prop', soft: true }, { x: side * 7.9, y: 170, z: -499.5 + i * 1.75, r: 0.5, h: 40, kind: 'prop', soft: true }]).flat());
+    const rnd = random(4); let worst = 0;
+    for (let k = 0; k < 120; k++) {
+      const L = lab({}, { v: [0, 2, 5, 9][k % 4], s: 98 + 40 * rnd(), d: (k % 2 ? 1 : -1) * (3.5 + 5.5 * rnd()), obstacles: things }), press = [0, 1, -1, 2][k % 4 ^ (k >> 2 & 3)]; L.q.yaw += (rnd() * 2 - 1) * 3; let x = L.st.x, z = L.st.z, since = 0, steer = 0;
+      for (let i = 0; i < 120 * 14; i++) { if (i % 60 === 0) steer = press === 2 ? Math.round(rnd() * 2 - 1) : press * Math.sign(L.st.d); L.run(DT, { steer }); if (L.st.crash || Math.hypot(L.st.x - x, L.st.z - z) > 4) { x = L.st.x; z = L.st.z; since = i; } else worst = Math.max(worst, i - since); }
+    }
+    expect(worst / 120).toBeLessThan(9);
+  });
+  it('rolls on up the road when he brushes a rail that way, without being spun round', () => {
+    const L = lab({ flags: () => TrackFlag.RailRight }, { v: 11, d: 4.2 }); L.q.yaw = Math.PI + 0.15; let snap = 0, was = L.q.yaw; for (let i = 0; i < 90; i++) { L.run(DT, { steer: 0 }); const w = L.st.yaw + L.st.board; snap = Math.max(snap, Math.abs(wrap(w - was))); was = w; }
+    expect(L.events.some(e => e.type === 'rail')).toBe(true); expect(L.st.crash).toBeNull(); expect(snap).toBeLessThan(0.2); expect(Math.cos(L.st.yaw)).toBeLessThan(-0.8);
+  });
+  it('is still a rider who has finished when he is put back on the road after the line', () => {
+    const L = lab({}, { v: 6, s: 300, d: 3 }); L.rider.parkAt(330, 2.7); L.run(1); L.rider.respawn(); L.run(20); expect(L.st.flags & RiderFlags.Finished).toBeTruthy(); expect(L.st.speed).toBeLessThan(0.1); expect(Math.abs(L.st.s - 330)).toBeLessThan(3);
   });
   it('stays on its side of a rail, and is not carried beside the bridge by thin air', () => {
     const rail = (s: number) => (s > 160 ? TrackFlag.RailRight : 0), L = lab({ flags: rail }, { s: 159, v: 8, d: 6 }); let step = 0, last = L.st.d;

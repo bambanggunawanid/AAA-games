@@ -168,3 +168,5 @@ if __name__ == "__main__":
         build()
     if "lit" in a:
         scene(1.0); lit_preview(os.path.join(WORK, "drygrass_lit.png"), T, [(165, "sun behind"), (15, "backlit")])
+    if "blend" in a:
+        scene(1.0); save_sample("drygrass", 0.75, (T / 2, T / 2))

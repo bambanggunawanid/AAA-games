@@ -466,7 +466,7 @@ export function kernels(sr: number, cars: number, riders: number): Kernels {
   const place = (seed: number): Voice => {
     const r = new Rand(seed + 301), smooth = smoother([0, .1, .5, .5, .5]);
     const wave = [0, 1, 2].map(i => ({
-      rand: new Rand(seed * 19 + i + 60), age: 0.6 - i * 3.1, build: 1.5, amp: .8, from: -0.4 + 0.4 * i, to: 0.3 - 0.3 * i, size: 1, churn: new Drift(r),
+      rand: new Rand(seed * 19 + i + 60), age: 0.6 - i * 3.1, build: 1.5, amp: .8, from: -0.4 + 0.4 * i, to: 0.3 - 0.3 * i, size: 1, soft: 0.2, again: 0.9, more: 0.5, churn: new Drift(r),
       low: new Svf(), boom: new Svf(), body: [new Svf(), new Svf()], fizz: [new Svf(), new Svf()], g: new Float64Array(5),
     }));
     const ear = [0, 1].map(e => ({ rand: new Rand(seed * 23 + e + 80), wash: new Svf().set(e ? 400 : 370, 0.4), grass: new Svf(), leaf: new Svf(), stalk: new Svf(), gust: new Drift(r), breath: new Drift(r), ga: 0, gb: 0, gc: 0 }));
@@ -485,13 +485,14 @@ export function kernels(sr: number, cars: number, riders: number): Kernels {
         for (const W of wave) {
           W.age += T;
           if (W.age < 0) continue;
-          const t = W.age - W.build, hit = t > 0 ? 1 - exp(-t / 0.045) : 0, s = min(1, W.age / W.build);
-          if (t > 9) { W.age = -r.u() * 3.5; W.build = 1.1 + 1.1 * r.u(); W.amp = 0.45 + 0.75 * r.u(); W.size = 0.8 + 0.5 * r.u(); W.from = r.n() * 0.8; W.to = clamp(W.from + r.n() * 0.9, -0.9, 0.9); W.g.fill(0); continue; }
+          // A wave breaks along its length, so it comes down over half a second, and often a second stretch follows.
+          const t = W.age - W.build, u = t - W.again, late = u > 0 ? W.more * pow(1 - exp(-u / (W.soft * 1.4)), 2) : 0, hit = t > 0 ? pow(1 - exp(-t / W.soft), 2) : 0, s = min(1, W.age / W.build);
+          if (t > 9) { W.age = -r.u() * 3.5; W.build = 1.1 + 1.1 * r.u(); W.amp = 0.45 + 0.75 * r.u(); W.size = 0.8 + 0.5 * r.u(); W.soft = 0.1 + 0.2 * r.u() + 0.12 * (1 - sea); W.again = 0.5 + 1.3 * r.u(); W.more = 0.7 * r.u(); W.from = r.n() * 0.8; W.to = clamp(W.from + r.n() * 0.9, -0.9, 0.9); W.g.fill(0); continue; }
           const churn = 1 + 0.3 * W.churn.step(9, n), a = W.amp * near;
-          const body = a * churn * (t < 0 ? 0.16 * s * s * s : 0.16 * exp(-t / 0.3) + hit * (0.62 * exp(-t / 0.8) + 0.3 * exp(-t / 2.4)));
-          const fizz = a * (t < 0 ? 0 : (1 - exp(-t / 0.35)) * exp(-t / 2.3) * 0.2), boom = a * hit * exp(-t / 0.3) * 1.1, low = a * (t < 0 ? 0.55 * s * s : 0.55 * exp(-t / 1.2));
+          const body = a * churn * (t < 0 ? 0.16 * s * s * s : 0.16 * exp(-t / 0.3) + hit * (0.7 * exp(-t / 0.8) + 0.32 * exp(-t / 2.4)) + late * 0.7 * exp(-u / 0.7));
+          const fizz = a * (t < 0 ? 0 : (1 - exp(-t / 0.35)) * exp(-t / 2.3) * 0.2), boom = a * (hit * exp(-t / 0.45) * 1.25 + late * exp(-u / 0.4) * 0.8), low = a * (t < 0 ? 0.55 * s * s : 0.55 * exp(-t / 1.2));
           const where = W.from + (W.to - W.from) * clamp(t / 3, 0, 1), pl = panL(where) * 1.2, pr = panR(where) * 1.2;
-          const fc = ((t < 0 ? 380 + 420 * s : 750 + hit * 2900 * exp(-t / 0.7) + 800 * exp(-t / 2.5)) / W.size) * clear;
+          const fc = ((t < 0 ? 380 + 420 * s : 750 + hit * 2900 * exp(-t / 0.75) + late * 1500 * exp(-u / 0.6) + 800 * exp(-t / 2.5)) / W.size) * clear;
           W.low.set(120 / W.size, 0.6); W.boom.set(62 / W.size, 0.9);
           for (let e = 0; e < 2; e++) { W.body[e].set(fc * (1 + 0.06 * e), 0.6); W.fizz[e].set((3300 + 400 * e) * clear, 0.55); }
           const G = W.g, to0 = body, to1 = fizz, to2 = boom, to3 = low, d0 = (to0 - G[0]) / n, d1 = (to1 - G[1]) / n, d2 = (to2 - G[2]) / n, d3 = (to3 - G[3]) / n, rnd = W.rand;

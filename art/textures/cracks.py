@@ -253,6 +253,9 @@ def build():
 
 
 def write(out):
+    # sealant and patches stop a hand short of the tile's left and right edge (d = -4 and +4 m), so u wraps as well as v
+    n = out.shape[0]; uu, _ = grid(n); du = np.minimum(uu, 1 - uu) * WU
+    w = smooth(0.030, 0.075, du + 0.016 * noise(n, (1, 90), 501) + 0.008 * noise(n, (1, 320), 502)); out = out.copy(); out[..., 1] *= w; out[..., 2] *= w
     q = lambda a, n: np.round(np.clip(a, 0, 1) * n) / n
     im = np.stack([q(out[..., 0], 24), q(out[..., 1], 24), q(out[..., 2], 24), q(ndi.gaussian_filter(out[..., 3], 0.8, mode="wrap"), 128)], -1)
     p = os.path.join(TEX, "cracks.webp"); os.makedirs(TEX, exist_ok=True)

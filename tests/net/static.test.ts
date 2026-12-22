@@ -7,21 +7,23 @@ import { join } from 'node:path';
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startServer, type RunningServer } from '../../server/index.mjs';
+import config from '../../vite.config.ts';
 
 const LIMIT = 10000, SECRET = 'the key to the van', MARK = 'export const fresh = 1;';
+const APP = config.build!.assetsDir!;                    // where the real build puts its hashed files, so that both cannot drift apart
 let home = '', dist = '', server: RunningServer;
 const text = 'fn main() -> f32 { return 1.0; }\n'.repeat(200), picture = randomBytes(5000), model = Buffer.concat([Buffer.alloc(6000, 7), randomBytes(500)]);
 
 beforeAll(async () => {
   home = await mkdtemp(join(tmpdir(), 'dk-static-')); dist = join(home, 'dist');
-  await mkdir(join(dist, 'assets/deep/folder'), { recursive: true });
+  await mkdir(join(dist, 'assets/deep/folder'), { recursive: true }); await mkdir(join(dist, APP));
   await mkdir(join(dist, '.git'));
   const put = (path: string, data: string | Buffer) => writeFile(join(home, path), data);
   await put('secret.txt', SECRET);
   await put('dist/index.html', '<!doctype html><title>Duskline</title>');
   await put('dist/.env', SECRET); await put('dist/.git/config', SECRET);
-  await put('dist/assets/index-BxT3k9_a.js', MARK.repeat(100));
-  await put('dist/assets/rider-material.json', '{"a":1}');                       // eight letters after the dash, but a plain name
+  await put(`dist/${APP}/index-BxT3k9_a.js`, MARK.repeat(100)); await put(`dist/${APP}/licence.txt`, 'MIT');
+  await put('dist/assets/rock-Boulder1.json', '{"a":1}');                         // looks like a hash, but is a plain name
   await put('dist/assets/deep/folder/oak-Ab3dEf7h.glb', model);
   await put('dist/assets/sky.webp', picture); await put('dist/assets/noise.bin', picture); await put('dist/assets/sea.wgsl', text);
   await put('dist/assets/gr\u00fcn 1.json', '{}'); await put('dist/assets/odd.xyz', 'x');
@@ -60,7 +62,7 @@ describe('files', () => {
 
   it('come with the right type', { timeout: LIMIT }, async () => {
     for (const [path, type] of [
-      ['/', 'text/html; charset=utf-8'], ['/index.html', 'text/html; charset=utf-8'], ['/assets/index-BxT3k9_a.js', 'text/javascript; charset=utf-8'], ['/assets/rider-material.json', 'application/json'],
+      ['/', 'text/html; charset=utf-8'], ['/index.html', 'text/html; charset=utf-8'], [`/${APP}/index-BxT3k9_a.js`, 'text/javascript; charset=utf-8'], ['/assets/rock-Boulder1.json', 'application/json'],
       ['/assets/deep/folder/oak-Ab3dEf7h.glb', 'model/gltf-binary'], ['/assets/sky.webp', 'image/webp'], ['/assets/sea.wgsl', 'text/wgsl; charset=utf-8'], ['/assets/gr%C3%BCn%201.json', 'application/json'],
       ['/assets/odd.xyz', 'application/octet-stream'], ['/assets/sky.webp?v=2', 'image/webp'],
     ]) {
@@ -82,14 +84,14 @@ describe('files', () => {
       const plain = await ask('/assets/sea.wgsl', { 'Accept-Encoding': how });
       expect([how, plain.headers['content-encoding'], plain.body.toString() === text]).toEqual([how, undefined, true]);
     }
-    for (const path of ['/assets/noise.bin', '/assets/sky.webp', '/assets/rider-material.json']) expect((await ask(path, { 'Accept-Encoding': 'br' })).headers['content-encoding']).toBeUndefined();
+    for (const path of ['/assets/noise.bin', '/assets/sky.webp', '/assets/rock-Boulder1.json']) expect((await ask(path, { 'Accept-Encoding': 'br' })).headers['content-encoding']).toBeUndefined();
     expect((await ask('/assets/noise.bin', { 'Accept-Encoding': 'br' })).body.equals(picture)).toBe(true);
   });
 
   it('are kept for good only if their name changes with their content', { timeout: LIMIT }, async () => {
     const caching = async (path: string) => (await ask(path)).headers['cache-control'];
-    expect(await caching('/assets/index-BxT3k9_a.js')).toBe('public, max-age=31536000, immutable');
-    for (const path of ['/', '/assets/rider-material.json', '/assets/sea.wgsl', '/assets/deep/folder/oak-Ab3dEf7h.glb']) expect([path, await caching(path)]).toEqual([path, 'no-cache']);
+    expect(await caching(`/${APP}/index-BxT3k9_a.js`)).toBe('public, max-age=31536000, immutable');
+    for (const path of ['/', `/${APP}/licence.txt`, '/assets/rock-Boulder1.json', '/assets/sea.wgsl', '/assets/deep/folder/oak-Ab3dEf7h.glb']) expect([path, await caching(path)]).toEqual([path, 'no-cache']);
     expect((await ask('/missing.js')).headers['cache-control']).toBe('no-store');
   });
 

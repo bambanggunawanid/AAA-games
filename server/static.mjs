@@ -20,9 +20,9 @@ const TYPES = {
 const SHRINKS = new Set(['html', 'js', 'mjs', 'css', 'txt', 'wgsl', 'json', 'map', 'webmanifest', 'xml', 'svg', 'ico', 'glb', 'gltf', 'bin', 'wasm', 'hdr', 'ttf', 'wav']);
 const MEMORY = 128 * 1024 * 1024, RESCAN = 2000;
 
-/** Vite writes its own output as name-<8 characters of hash>.ext straight into assets/. Files copied from public/ keep
- *  their names, also under assets/, and must be asked for again. A hash without a digit or capital counts as a name. */
-const isHashed = (path) => { const m = /^\/assets\/[^/]+-([\w-]{8})\.\w+$/.exec(path); return !!m && /[0-9A-Z]/.test(m[1]); };
+/** The build writes its scripts and styles as app/name-<8 characters of hash>.ext (assetsDir in vite.config.ts). All other
+ *  files, also those under assets/, keep their names when they change and must be asked for again. */
+const isHashed = (path) => /^\/app\/[^/]+-[\w-]{8}\.\w+$/.test(path);
 
 const squeeze = {
   br: (data) => promisify(brotliCompress)(data, { params: { [constants.BROTLI_PARAM_QUALITY]: data.length > 1e6 ? 5 : 9, [constants.BROTLI_PARAM_SIZE_HINT]: data.length } }),

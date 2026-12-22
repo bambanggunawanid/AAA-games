@@ -83,7 +83,7 @@ def main(mod, a):
     if has("view"):
         reset(); i = 1 if has("lod1") else 2 if has("lod2") else 0; k = ([int(x[4:]) for x in a if x.startswith("tint")] or [0])[0]
         if has("plain"):
-            o = car_object(d["lods"][i], name, v.COL); w1, w2 = car_object(d["wheel"], "wl", v.COL), car_object(mirrored(d["wheel"]), "wr", v.COL)
+            col = {**importlib.import_module("vehicles_wagon").COL, **v.COL}; o = car_object(d["lods"][i], name, col); w1, w2 = car_object(d["wheel"], "wl", col), car_object(mirrored(d["wheel"]), "wr", col)
         else:
             m = view_mats(name, files, v.TINTS[k]); o = geo_object(name, lev(i), m); w1, w2 = geo_object("wl", wl, m), geo_object("wr", wr, m)
         for nm, p in v.wheels_at().items():

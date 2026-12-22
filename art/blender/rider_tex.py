@@ -152,7 +152,7 @@ def emblem(width_px, ss=2, seed=7):
     ln = np.where(np.abs(k) % 2 == 0, 0.052, 0.030); ray = step(np.minimum(np.minimum(u - 0.327, 0.327 + ln - u), (0.0068 - 0.045 * (u - 0.327)) - np.abs(w))) * (np.abs(k) <= 6) * step(y - 0.012)
     # hills left and right of the horizon
     hill = lambda c, s, a: a * np.exp(-((x - c) / s) ** 2)
-    ridge = np.maximum(hill(-0.40, 0.11, 0.055), hill(-0.27, 0.06, 0.022)) + np.maximum(hill(0.42, 0.13, 0.070), hill(0.30, 0.05, 0.020))
+    ridge = hill(-0.41, 0.105, 0.052) + hill(-0.29, 0.055, 0.020) + hill(0.43, 0.12, 0.066) + hill(0.31, 0.050, 0.020) + 0.0022 * np.sin(x * 61) * np.clip((np.abs(x) - 0.26) * 12, 0, 1)
     land = step(ridge - y) * step(y - 0.004) * step(0.47 - np.abs(x)) * (1 - step(0.312 - r))
     # road: from the bottom edge to the vanishing point, slightly curved like a mountain road, with a dashed centre line
     d = np.clip(-y, 0, 1); bend = 0.030 * np.sin(d / 0.232 * 2.6) * (1 - d / 0.232); half = 0.006 + d * 0.80; q = x - bend
@@ -176,7 +176,7 @@ def emblem(width_px, ss=2, seed=7):
     from scipy.spatial import cKDTree
     wob = np.stack([smooth_noise((n, n), n / 60, 3), smooth_noise((n, n), n / 60, 4)], -1) * n * 0.006; qy, qx = yy + wob[..., 0], xx + wob[..., 1]
     m = cov > 0.02; dd, _ = cKDTree(pts).query(np.stack([qy[m], qx[m]], 1), k=2, workers=2); cr = np.full((n, n), 9.0, np.float32); cr[m] = (dd[:, 1] - dd[:, 0]) / n
-    wear = smoothstep(-0.10, 0.75, smooth_noise((n, n), n / 7, 11, 3)); crack = (1 - smoothstep(0.0004, 0.0016, cr)) * (0.25 + 0.75 * wear)
+    wear = smoothstep(-0.10, 0.75, smooth_noise((n, n), n / 7, 11, 3)); crack = (1 - smoothstep(0.0004, 0.0016, cr)) * (0.10 + 0.72 * wear)
     pin = smoothstep(0.60, 0.80, smooth_noise((n, n), max(2.2, n / 700), 21)) * (0.18 + 0.55 * wear); cov = cov * np.clip(1 - 0.85 * crack - pin, 0, 1) * (0.93 + 0.07 * smooth_noise((n, n), n / 90, 31, 2))
     if ss > 1:
         cov = cov.reshape(width_px, ss, width_px, ss).mean((1, 3)); rgb = rgb.reshape(width_px, ss, width_px, ss, 3).mean((1, 3))

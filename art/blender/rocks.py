@@ -968,8 +968,12 @@ def make_cliff(seed, beds, joint=1.9, turn=14, master=((-1.6, 0.05), (1.5, 0.04)
                 zc = c[2] - (X - c[0]) * B[0] / B[2]; ys += [front_at(X, zc + t * 0.5 + 0.06), front_at(X, zc - t * 0.5 - 0.06)]
             y_ = float(np.max(ys)) + rng.uniform(0.05, 0.16); n = unit((rng.normal(0, 0.12), -1.0, 1 / math.tan(math.radians(batter))))
             blocks[i] = clip(F, n, n @ (c[0], y_, c[2]), "J2") if y_ < 1.4 else None
-    info = [q for F, q in zip(blocks, info) if F is not None]; blocks = [F for F in blocks if F is not None]
-    ex = exposure(blocks); count = 0
+    info = [q for F, q in zip(blocks, info) if F is not None]; blocks = [F for F in blocks if F is not None]; count = 0
+    for _ in range(6):                                                                               # nothing hangs in the air at the ragged ends
+        ex = exposure(blocks); held = [abs(centre(F)[0]) < 2.8 or centre(F)[2] < 0.4 or any(f[0][2] < -0.6 and q < 0.55 for f, q in zip(F, e)) for F, e in zip(blocks, ex)]
+        if all(held):
+            break
+        blocks = [F for F, h in zip(blocks, held) if h]; info = [q for q, h in zip(info, held) if h]
     for i, F in enumerate(blocks):
         kind, k, t, pid, off = info[i]; c = centre(F); front = max(ex[i] or [0]) > 0.4
         wea = weather * (0.30 + 0.70 * float(smooth01(c[2], top - 2.2, top)))
@@ -1235,53 +1239,52 @@ def free_rock(seed, size, cuts, wea, breaks=1.4, turn=None, sink=0.10, bed_tilt=
 
 def rock_a():
     """Slab: bedding plane on top, broken ends."""
-    return free_rock(301, (1.35, 0.95, 0.40), 5, 0.12, breaks=2.2, bed_tilt=(9, -6), layers=[(0.17, 0.0), (0.035, 0.022), (0.24, 0.0)], sink=0.14, plate=0.016, ledge=0.012)
+    return free_rock(301, (1.35, 0.95, 0.46), 5, 0.12, breaks=2.2, bed_tilt=(8, -5), layers=[(0.17, 0.0), (0.035, 0.022), (0.30, 0.0)], sink=0.22, plate=0.016, ledge=0.012, crack=0.012)
 
 
 def rock_b():
     """Angular block straight from a rock fall."""
-    return free_rock(312, (1.02, 0.86, 0.86), 6, 0.06, breaks=2.6, bed_tilt=(24, 12), sink=0.12, fresh=0.6, coarse=0.06, hack=0.015)
+    return free_rock(312, (1.08, 0.92, 0.98), 6, 0.06, breaks=2.6, bed_tilt=(21, 10), sink=0.32, fresh=0.6, coarse=0.06, hack=0.015, crack=0.012)
 
 
 def rock_c():
     """Wedge, split by a joint; one half has slipped."""
-    M, axes, _ = free_rock(327, (1.15, 0.80, 0.95), 5, 0.10, breaks=1.2, bed_tilt=(34, -15), sink=0.12, coarse=0.05); rng = M.rng; F0, P0 = M.F, M.P; M.F, M.P = [], []
-    M2, ax2, _ = free_rock(327, (1.15, 0.80, 0.95), 5, 0.10, breaks=0.0, bed_tilt=(34, -15), sink=0.12); pl, lo, hi = M2.F[0]; F = box_poly(lo - 0.05, hi + 0.05)
+    a = dict(bed_tilt=(28, -12), sink=0.34); M, ax, _ = free_rock(329, (1.22, 0.88, 1.05), 4, 0.10, breaks=0.0, **a); rng = M.rng; pl, lo, hi = M.F[0]; M.F, M.P = [], []; F = box_poly(lo - 0.05, hi + 0.05)
     for q in pl:
         F = clip(F, unit(q[:3]), float(q[3]), "face") or F
-    c = centre(F); n = unit(ax2[0] + 0.45 * ax2[2] + rng.normal(0, 0.05, 3)); A, C = split(F, n, n @ c + 0.09, "S"); top_ = unit((0.35, -0.25, 1.0)); A = clip(A, top_, top_ @ c + 0.24, "brk") or A
-    for P, dz in ((A, np.zeros(3)), (C, np.array([0.045, -0.03, -0.085]))):
-        for Q, _ in break_block(P, [float(f[2] != "S") for f in P], ax2, rng, 1.5):
-            M.add(Q, gap={"S": 0.007, "brk": -0.001}, move=(rot_axis((0.2, 1, 0.1), 0.05 if dz.any() else 0.0), dz), bed=int(dz.any()), r=0.010, R1=0.075, c1=0.25, k1=0.5, R2=0.024, c2=0.075, k2=0.6, hack=0.014, coarse=0.05, plate=0.014,
-                  ledge=0.014, lam=0.003, grain=0.0019, crack=0.02, fresh=0.4 if dz.any() else 0.0)
-    return M, ax2, None
+    c = centre(F); n = unit(ax[0] + 0.25 * ax[2] + rng.normal(0, 0.05, 3)); A, C = split(F, n, n @ c + 0.12, "S"); top_ = unit((-0.55, -0.20, 1.0)); A = clip(A, top_, top_ @ c + 0.20, "brk") or A
+    for P, dz in ((A, np.zeros(3)), (C, np.array([0.030, -0.045, -0.075]))):
+        for Q, _ in break_block(P, [float(f[2] != "S") for f in P], ax, rng, 0.9):
+            M.add(Q, gap={"S": 0.006, "brk": -0.001}, move=(rot_axis((0.2, 1, 0.1), 0.045 if dz.any() else 0.0), dz), bed=int(dz.any()), r=0.010, R1=0.075, c1=0.25, k1=0.5, R2=0.024, c2=0.075, k2=0.6, hack=0.014, coarse=0.05, plate=0.014,
+                  ledge=0.014, lam=0.003, grain=0.0019, crack=0.010, fresh=0.4 if dz.any() else 0.0)
+    return M, ax, None
 
 
 def rock_d():
     """Layered: hard ribs, soft beds worn back."""
-    return free_rock(345, (1.12, 0.92, 0.80), 7, 0.30, breaks=1.6, bed_tilt=(17, 9), sink=0.10, layers=[(0.21, 0.0), (0.07, 0.045), (0.13, 0.008), (0.05, 0.05), (0.26, 0.0), (0.06, 0.035)], ledge=0.020, lam=0.0045)
+    return free_rock(352, (1.16, 0.96, 0.92), 7, 0.24, breaks=1.8, bed_tilt=(15, 8), sink=0.26, layers=[(0.25, 0.0), (0.045, 0.026), (0.17, 0.010), (0.22, 0.0), (0.05, 0.032), (0.30, 0.0)], ledge=0.020, lam=0.0045, crack=0.010)
 
 
 def rock_e():
     """Half rounded, with weathered hollows."""
-    M, axes, _ = free_rock(368, (1.10, 0.95, 0.88), 9, 0.55, breaks=0.8, bed_tilt=(12, -10), sink=0.12, pit=0.050, coarse=0.03, hack=0.009, crack=0.014); rng = M.rng
+    M, axes, _ = free_rock(368, (1.15, 1.00, 0.98), 9, 0.52, breaks=0.8, bed_tilt=(12, -10), sink=0.24, pit=0.050, coarse=0.03, hack=0.009, crack=0.010); rng = M.rng
     for _ in range(5):
-        q = unit(rng.normal(size=3) * (1, 1, 0.6) + (0, 0, 0.25)); c = np.array([0, 0, 0.34]) + q * (0.47, 0.40, 0.38); r = rng.uniform(0.07, 0.15); M.scoop(c, r, 0.09, squash=(1, 1, rng.uniform(1.2, 1.7)))
+        q = unit(rng.normal(size=3) * (1, 1, 0.6) + (0, 0, 0.25)); c = np.array([0, 0, 0.30]) + q * (0.49, 0.42, 0.40); r = rng.uniform(0.07, 0.15); M.scoop(c, r, 0.09, squash=(1, 1, rng.uniform(1.2, 1.7)))
     return M, axes, None
 
 
 def rock_f():
     """Weathered round, shells peeling off."""
-    M, axes, _ = free_rock(383, (1.05, 0.98, 0.90), 16, 0.86, breaks=0.0, bed_tilt=(10, 8), sink=0.14, coarse=0.018, hack=0.007, plate=0.006, ledge=0.008, crack=0.020, k1=0.25); rng = M.rng; pl, lo, hi = M.F[0]
+    M, axes, _ = free_rock(383, (1.08, 1.00, 0.96), 16, 0.86, breaks=0.0, bed_tilt=(10, 8), sink=0.24, coarse=0.018, hack=0.007, plate=0.006, ledge=0.008, crack=0.014, k1=0.25); rng = M.rng; pl, lo, hi = M.F[0]
     c = 0.5 * (lo + hi)
-    for d, t, w in (((-0.7, -0.6, 0.45), 0.045, 0.16), ((0.55, 0.35, 0.75), 0.034, 0.10), ((0.5, -0.8, -0.1), 0.030, 0.20)):
+    for d, t, w in (((-0.7, -0.6, 0.45), 0.040, 0.16), ((0.55, 0.35, 0.75), 0.030, 0.10), ((0.5, -0.8, 0.1), 0.026, 0.20)):
         F = box_poly(lo - 0.2, hi + 0.2)
         for q in pl:
             F = clip(F, q[:3], q[3] + t, "face") or F
         d = unit(d); F = clip(F, -d, -(d @ c + w), "brk")
         for _ in range(2):
             n = unit(np.cross(d, rng.normal(size=3)) + 0.2 * d); F = clip(F, n, n @ c + rng.uniform(0.16, 0.30), "brk") or F
-        M.add(F, bed=1, r=0.20, R1=0.05, c1=0.16, k1=0.6, R2=0.02, c2=0.06, k2=0.6, hack=0.007, coarse=0.015, plate=0.006, ledge=0.006, grain=0.002, crack=0.012)
+        M.add(F, bed=1, r=0.20, R1=0.05, c1=0.16, k1=0.6, R2=0.02, c2=0.06, k2=0.6, hack=0.007, coarse=0.015, plate=0.006, ledge=0.006, grain=0.002, crack=0.008)
     return M, axes, None
 
 

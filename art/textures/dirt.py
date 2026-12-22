@@ -1,7 +1,7 @@
 """Dry bare earth, 3 m tile, 1024: trodden crust with crumbs and clods, shrinkage cracks where silt settled, half-buried pebbles,
 bits of straw and root.  Height field plus real scattered solids, rendered straight down in Blender.
 
-    dirt.py passes | build | lit
+    dirt.py passes | build | lit | blend
 """
 from blendlib import *
 import gravel
@@ -83,3 +83,5 @@ if __name__ == "__main__":
         build()
     if "lit" in a:
         scene(); lit_preview(os.path.join(WORK, "dirt_lit.png"), T, [(165, "sun behind"), (15, "backlit")], start=0.05, look=1.0, camh=0.5)
+    if "blend" in a:
+        scene(); save_sample("dirt", 0.9, (T / 2, T / 2))

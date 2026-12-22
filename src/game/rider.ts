@@ -43,10 +43,10 @@ export function createRider(track: Road, ground: Ground, hazards: Hazards, assis
     lean: 0, leanV: 0, crouch: 0, arms: 0, draft: 0, wob: 0, wobT: 0, bump: 0, bumpV: 0, nx: 0, ny: 1, nz: 0,
     stride: -1, pushes: 0,
     phase: Slide.None as Slide, ang: 0, angV: 0, dir: 1, slideT: 0, mix: 0, kick: 0, held: false, fromHold: false, metres: 0, widest: 0, dirty: false,
-    air: 0, up: false, airWait: 0, off: 0, idle: 0, safe: 0, wildT: 0, railT: 0,
+    air: 0, up: false, airWait: 0, off: 0, idle: 0, markX: 0, markZ: 0, markT: 0, safe: 0, wildT: 0, railT: 0,
     bend: 0, tooFast: false, outTuck: false,                  // how the asphalt was left, for the words after a crash
     tx: 0, tz: 0, spin: 0, asked: false, what: '',            // tumbling, and after hitting what
-    auto: false, stopS: 0, stopD: 0,
+    auto: false, halt: false, stopS: 0, stopD: 0,             // rolling to his place after the finish, braking for it
     outside: false,                                           // came along behind a guard rail, seen from the road
     goodT: 0, good: 0, fresh: false,                          // fresh: put back on the road during this very step
   };
@@ -163,7 +163,8 @@ export function createRider(track: Road, ground: Ground, hazards: Hazards, assis
     // one wheel after the other crosses the edge, so grip changes over half a metre
     const mu0 = bridge ? T.gripRoad : lerp(lerp(T.gripRoad, T.gripGravel, smooth(-0.1, 0.5, over)), T.gripGrass, smooth(SHOULDER - 0.3, SHOULDER + 0.3, over));
     const tucked = q.phase === Slide.None ? q.crouch : 0, a = Math.abs(q.ang);
-    q.kick = Math.max(q.phase === Slide.Hold || q.fromHold ? 0 : clamp01(a / KICK), q.kick - DT / 0.14);
+    const thrown = q.phase === Slide.Kick || (q.phase === Slide.Release && !q.fromHold);                // a knock turns the board too, but throws nobody into the bend
+    q.kick = Math.max(thrown ? clamp01(a / KICK) : 0, q.kick - DT / 0.14);
     const kick = q.kick;
     const mu = mu0 * (1 - (1 - T.gripTuck / T.gripRoad) * tucked) * (1 - 0.3 * q.wob) * (1 + T.kickGain * kick);
     const full = Math.min(q.v * q.v / T.minRadius, T.overAsk * T.gripRoad * G);
@@ -186,8 +187,8 @@ export function createRider(track: Road, ground: Ground, hazards: Hazards, assis
     let acc = (-T.slope * G * rise * flat - T.roll * G - T.halfRho * cda / T.mass * q.v * q.v) / T.inertia + drive - T.scrub * beyond;
     if (a > 0.03) acc -= G * (paved ? 1 : 0.6) * (slideBrake(a) + T.kickBite * kick * lerp(0.6, 1.3, clamp01((q.v - 8) / 20)));
     if (surface === 'gravel') acc -= 0.6 + 0.1 * q.v; else if (surface === 'grass') acc -= 0.7 + 0.22 * q.v;
-    if (c.brake && q.v < 9) acc -= 2.6 * smooth(9, 5, q.v);                                       // shoe on the road
-    if (q.auto && q.v < 11) acc = Math.min(acc, -q.v * q.v / (2 * Math.max(0.4, q.stopS - q.s)));
+    if (c.brake && q.v < 9 && !q.auto) acc -= 2.6 * smooth(9, 5, q.v);                            // shoe on the road
+    if (q.halt) { const left = q.stopS - q.s; acc = Math.min(acc, left < 0.4 ? -1.6 : -q.v * q.v / (2 * left)); }
     q.v += q.up ? 0 : acc * DT;
     if (q.v < 0.25 && acc < 0) q.v = 0;
     // nearly standing: a foot turns the board down the road, or back to it
@@ -270,8 +271,10 @@ export function createRider(track: Road, ground: Ground, hazards: Hazards, assis
 
     if (q.off > T.offroadTime) return crash(q.tooFast ? 'bend' : 'offroad');
     if (q.wildT > 0.6) return crash('highside');
-    // stuck beside the road, or lost far from it
-    if (!bridge && over > (q.v < 1.5 ? 0 : 5)) { if ((q.idle += q.v < 1.5 ? DT : DT * 0.6) > 2.4) return respawn(); } else q.idle = 0;
+    // standing beside the road, lost far from it, or going nowhere
+    if (over > (q.v < 1.5 ? 0 : 5)) q.idle += q.v < 1.5 ? DT : DT * 0.6; else q.idle = 0;
+    if (over <= 0 || Math.hypot(q.x - q.markX, q.z - q.markZ) > 3) { q.markX = q.x; q.markZ = q.z; q.markT = 0; } else q.markT += DT;
+    if (q.idle > 2.4 || q.markT > 4) return respawn();
 
     const rail = (road.flags & (q.d < 0 ? TrackFlag.RailLeft : TrackFlag.RailRight)) !== 0, line = hw + fenceAt(q.s, bridge);
     if (!rail && !bridge) q.outside = Math.abs(q.d) > line;
@@ -293,7 +296,7 @@ export function createRider(track: Road, ground: Ground, hazards: Hazards, assis
   function touch(into: number, cause: CrashCause, soft = false): boolean {
     const hard = into * q.v;
     if ((soft ? hard > T.softSpeed : into > T.glance || hard > T.glanceSpeed) && q.v > 5) { crash(cause); return false; }
-    q.v = Math.max(Math.min(q.v, 2), q.v - (soft ? 0.7 : 0.55) * hard - (q.railT > 0 ? 3 * DT : 0.9) * clamp01(q.v / 6));
+    q.v = Math.max(0, q.v - (soft ? 0.7 : 0.55) * hard - (q.railT > 0 ? 3 * DT : 0.9) * clamp01(q.v / 6));
     if (hard > 0.6) q.wob = Math.min(0.8, q.wob + 0.05 * hard);
     if (q.railT <= 0) { hooks.emit({ type: soft ? 'bump' : 'rail', strength: clamp01(0.25 + hard / 5) }); q.railT = soft ? 0.4 : 0.22; }
     return true;
@@ -382,23 +385,24 @@ export function createRider(track: Road, ground: Ground, hazards: Hazards, assis
     q.s = s; q.d = d; q.x = road.x - road.tz * l * d; q.z = road.z + road.tx * l * d; q.y = track.surfaceY(s, d); q.yaw = Math.atan2(road.tx, road.tz); q.v = v;
     q.vy = 0; q.lean = 0; q.leanV = 0; q.crouch = 0; q.arms = 0; q.draft = 0; q.wob = 0; q.bump = 0; q.bumpV = 0; q.nx = road.nx; q.ny = road.ny; q.nz = road.nz;
     q.stride = -1; q.pushes = 0; q.phase = Slide.None; q.ang = 0; q.angV = 0; q.mix = 0; q.kick = 0; q.held = true; q.metres = 0; q.widest = 0; q.dirty = false; q.up = false; q.airWait = 0;
-    q.off = 0; q.idle = 0; q.wildT = 0; q.railT = 0; q.bend = 0; q.tooFast = false; q.asked = false; q.goodT = 0; q.auto = false;
+    q.off = 0; q.idle = 0; q.markT = 0; q.wildT = 0; q.railT = 0; q.bend = 0; q.tooFast = false; q.asked = false; q.goodT = 0; q.auto = false; q.halt = false;
     q.outside = Math.abs(d) > track.halfWidth(s, d) + RAIL; q.good = 0; goodS[0] = s; goodD[0] = d;                 // nothing from before counts as a good spot any more
     st.crash = null; publish('asphalt', 0, null);
   }
 
   function respawn(): void {
     const n = Math.max(0, q.good - 5) & 63, s = goodS[n] || goodS[q.good & 63], hw = track.halfWidth(s, 1);
-    place(s, clamp(goodD[n], 0.8, hw - 1.1), T.respawnSpeed);
-    q.safe = 1.5; q.fresh = true; hooks.emit({ type: 'reset' });
+    const home = q.auto; place(s, clamp(goodD[n], 0.8, hw - 1.1), T.respawnSpeed);
+    q.auto = home; q.safe = 1.5; q.fresh = true; hooks.emit({ type: 'reset' });
   }
 
-  /** After the finish: arms out, a slide if it gets tight, and a stop at the chosen spot. */
+  /** After the finish: arms out, a slide if it gets tight, a few pushes if he came slowly, and a stop at the chosen spot. */
   function park(e: number): Controls {
     const left = q.stopS - q.s, need = q.v * q.v / (2 * Math.max(0.5, left)), look = 2 + q.v * 0.5;
     const goal = Math.atan((q.stopD - q.d) / look);
     coast.steer = clamp((goal - e + track.kappaAt(q.s + q.v * 0.25) * q.v * 0.2) * (1.2 + q.v * 0.3), -1, 1);
-    coast.slide = need > (coast.slide ? 2.6 : 4.4) && q.v > 7; coast.brake = true;
+    if (q.v < 11 && need > 1.3) q.halt = true;
+    coast.slide = need > (coast.slide ? 2.6 : 4.4) && q.v > 7; coast.brake = q.halt || q.v > 8; coast.tuck = q.v < 4.5 && !q.halt;
     return coast;
   }
 

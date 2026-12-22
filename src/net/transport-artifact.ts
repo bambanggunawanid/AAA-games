@@ -57,11 +57,11 @@ export function createArtifactTransport(o: { env?: NetEnv; room?: RoomCapability
       catch (e) { throw new Error(FINAL.includes((e as { code: string })?.code) ? NO_ROOMS : BUSY); }
 
       // The others answer one by one during the first second or two, and until then this looks like an empty room.
-      const own = () => room.peers().find((p) => p.sameTab)?.peer;
-      for (let quiet = 0, size = 0, t = 0; t < 4000 && !(own() && (size > 1 ? quiet >= 600 : t >= 2200)); t += 50) {
+      const own = () => room.peers().find((p) => p.sameTab)?.peer, from = env.now();
+      for (let size = 0, grew = from, now = from; now - from < 4000 && !(own() && (size > 1 ? now - grew >= 600 : now - from >= 2200));) {
         await pause(50);
-        const n = room.peers().length;
-        quiet = n === size ? quiet + 50 : 0; size = n;
+        now = env.now();                                 // counting the pauses would not do: a hidden tab gets one a second
+        if (room.peers().length !== size) { size = room.peers().length; grew = now; }
       }
       const selfId = own();
       if (!selfId) { void leave(); throw new Error(BUSY); }

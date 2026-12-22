@@ -27,11 +27,14 @@ async function look(o: FindOptions): Promise<Found> {
     transport: createServerTransport(server),
     says: { kind: 'server', canPlayOnline: true, reach: 'friends', onlineNote: '' },
   };
-  const transport = createTabTransport(o);
-  if (isHosted()) return { transport, says: { kind: 'local', canPlayOnline: false, reach: 'nobody', onlineNote: NO_ROOMS } };
+  // Who follows a link to a hosted page without being signed in must hear why, not wait alone in a room of one tab.
+  if (isHosted()) return {
+    transport: { kind: 'artifact', open: () => Promise.reject(new Error(NO_ROOMS)) },
+    says: { kind: 'artifact', canPlayOnline: false, reach: 'nobody', onlineNote: NO_ROOMS },
+  };
   const tabs = typeof BroadcastChannel === 'function';
   return {
-    transport,
+    transport: createTabTransport(o),
     says: {
       kind: 'local', canPlayOnline: tabs, reach: tabs ? 'tabs' : 'nobody',
       onlineNote: tabs ? 'No game server answered, so a room only connects tabs of this browser.' : 'No game server answered, so there is nobody to ride with.',

@@ -52,15 +52,16 @@ export function approach(l: Listener, s: Source, out: { time: number; gap: numbe
 export function allocator(voices: number, reach: number, rest = 0.2) {
   const ids: (string | null)[] = Array(voices).fill(null), slot = new Int32Array(voices).fill(-1), idle = new Float64Array(voices).fill(1e9);
   const near: number[] = Array(voices).fill(-1);
-  return (list: readonly { id: string; x: number; y: number; z: number }[], l: Listener, dt: number): Int32Array => {
-    const d2 = (i: number) => { const s = list[i], x = s.x - l.x, y = s.y - l.y, z = s.z - l.z; return x * x + y * y + z * z; };
+  type Spot = { id: string; x: number; y: number; z: number };
+  const d2 = (s: Spot, l: Listener) => { const x = s.x - l.x, y = s.y - l.y, z = s.z - l.z; return x * x + y * y + z * z; };
+  return (list: readonly Spot[], l: Listener, dt: number): Int32Array => {
     let count = 0;
     for (let i = 0; i < list.length; i++) {
-      const d = d2(i);
+      const d = d2(list[i], l);
       if (d > reach * reach) continue;
-      let k = count < voices ? count++ : d < d2(near[voices - 1]) ? voices - 1 : -1;
+      let k = count < voices ? count++ : d < d2(list[near[voices - 1]], l) ? voices - 1 : -1;
       if (k < 0) continue;
-      while (k > 0 && d2(near[k - 1]) > d) { near[k] = near[k - 1]; k--; }
+      while (k > 0 && d2(list[near[k - 1]], l) > d) { near[k] = near[k - 1]; k--; }
       near[k] = i;
     }
     for (let v = 0; v < voices; v++) {

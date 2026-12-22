@@ -1,5 +1,4 @@
-/** Renders one DSP kernel straight from Node (no browser) to a wav file, for listening tests and spectrograms.
- *    node tests/audio/kernel.mjs ride accel out.wav */
+/** Runs one DSP kernel straight from Node (no browser) and writes wav files: `render(kind, seconds, t => values)`, `wav(path, channels)`. */
 import { writeFileSync } from 'node:fs';
 import { kernels, RIDE, MOVERS, PLACE, CAR_VOICES, RIDER_VOICES } from '../../src/audio/dsp.ts';
 
