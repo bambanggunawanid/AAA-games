@@ -251,3 +251,59 @@ def shade(h, cell, sun=(-0.6, 0.55, -0.58), z=1.0):
 def save_png(path, a):
     Image.fromarray(np.asarray(a)).save(path, optimize=True)
     log("wrote", os.path.relpath(path, ROOT) if path.startswith(ROOT) else path, f"{os.path.getsize(path) / 1e6:.2f} MB")
+
+
+# ---------------------------------------------------------------- the finished ground, as the engine puts it together
+class Ground:
+    """Height map plus road corridor, the same arithmetic as src/engine/land.ts.  `y` is the surface the player sees."""
+
+    def __init__(self, r, h, s, off):
+        self.r, self.h = r, h.astype(float); s = s.astype(float); a = np.abs(off).astype(float); near_ = (s >= 0) & (a < 26); side = np.sign(off)
+        hw = np.where(side > 0, np.interp(s, r.s, r.hwr), np.interp(s, r.s, r.hwl)); e = np.where(near_, a - hw, 60.0)
+        plane = np.interp(s, r.s, r.y) - side * a * np.tan(np.interp(s, r.s, r.bank)) - np.clip(e, 0, BLEND) * FALL
+        deck = r.has("bridge")[np.clip(s.astype(int), 0, r.n - 1)] & near_
+        self.edge = np.where(deck, np.maximum(e, 7), e); self.add = np.where(near_, np.clip(plane - self.h, -6, 6), 0)
+
+    def raster(self):
+        """Finished surface on the 2 m grid (without the bridge deck)."""
+        return self.h + self.add * (1 - sstep(SHOULDER, BLEND, self.edge))
+
+    def y(self, x, z):
+        from scipy.ndimage import map_coordinates
+        x = np.asarray(x, float); z = np.asarray(z, float); u = (z + HALF) * N / (2 * HALF) - 0.5, (x + HALF) * N / (2 * HALF) - 0.5
+        e = sample(self.edge, x, z); smooth = map_coordinates(self.h, u, order=3, prefilter=False, mode="nearest")     # beyond the road mesh the shader draws a B-spline through the texels
+        return np.where(e < BLEND, sample(self.h, x, z) + sample(self.add, x, z) * (1 - sstep(SHOULDER, BLEND, e)), smooth)
+
+    def normal(self, x, z, step=1.5):
+        gx = (self.y(x + step, z) - self.y(x - step, z)) / (2 * step); gz = (self.y(x, z + step) - self.y(x, z - step)) / (2 * step)
+        n = np.stack([-gx, np.ones_like(gx), -gz], -1); return n / np.linalg.norm(n, axis=-1, keepdims=True)
+
+
+def load_ground(r):
+    g = load("ground"); return Ground(r, g["h"], g["s"], g["off"]), g
+
+
+# size of every model: lowest and highest corner, from the finished files, or as the contract describes them while a file is missing
+NOMINAL = dict(
+    oak_a=((-7, -0.5, -6.3), (7, 9.1, 6.3)), oak_b=((-5.5, -0.5, -5.5), (5.5, 7.8, 5.5)), oak_c=((-6, -0.5, -5), (6, 8, 5)), cypress_a=((-4, -0.5, -4), (5, 11, 4)), cypress_b=((-3.5, -0.5, -3.5), (5.5, 9, 3.5)),
+    shrub_sage=((-0.6, 0, -0.6), (0.6, 0.9, 0.6)), shrub_coyote=((-0.9, 0, -0.9), (0.9, 1.3, 0.9)), shrub_chamise=((-0.8, 0, -0.8), (0.8, 1.4, 0.8)), shrub_toyon=((-1.2, 0, -1.2), (1.2, 2.2, 1.2)),
+    shrub_dry=((-0.6, 0, -0.6), (0.6, 0.8, 0.6)), agave_a=((-0.7, 0, -0.7), (0.7, 0.8, 0.7)), pebbles_a=((-0.6, -0.05, -0.6), (0.6, 0.1, 0.6)),
+    seastack_a=((-10, -6, -8), (10, 24, 8)), seastack_b=((-8, -6, -8), (8, 16, 8)), seastack_c=((-6, -6, -6), (6, 12, 6)), guardrail=((-0.12, -0.6, -2.0), (0.35, 0.8, 2.0)),
+    wagon=((-0.9, 0, -2.4), (0.9, 1.5, 2.4)), van=((-0.95, 0, -2.4), (0.95, 2.1, 2.4)), pickup=((-0.95, 0, -2.6), (0.95, 1.8, 2.6)))
+NOMINAL.update({f"rock_{k}": ((-0.5, -0.3, -0.5), (0.5, 0.45, 0.5)) for k in "abcdef"}); NOMINAL.update({f"outcrop_{k}": ((-2, -0.8, -1.6), (2, 2.4, 1.6)) for k in "ab"})
+NOMINAL.update({f"cliff_{k}": ((-4.7, -0.6, -1.5), (4.7, 5.3, 1.4)) for k in "abcd"})
+
+
+def models():
+    """name -> (low corner, high corner) of the finest level."""
+    import glob, re, struct
+    out = {k: (np.array(a, float), np.array(b, float)) for k, (a, b) in NOMINAL.items()}
+    for f in sorted(glob.glob(os.path.join(MODELS, "*.glb"))):
+        with open(f, "rb") as fo:
+            head = fo.read(20); j = json.loads(fo.read(struct.unpack("<I", head[12:16])[0]))
+        for nd in j.get("nodes", []):
+            m = re.match(r"(.+)_LOD0$", nd.get("name", ""))
+            if not m or "mesh" not in nd: continue
+            ps = [j["accessors"][p["attributes"]["POSITION"]] for p in j["meshes"][nd["mesh"]]["primitives"]]
+            out[m[1]] = (np.min([p["min"] for p in ps], 0), np.max([p["max"] for p in ps], 0))
+    return out

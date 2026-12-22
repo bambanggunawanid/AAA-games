@@ -34,6 +34,9 @@ export function createRiders(s: Shared): Riders | null {
     part(name: string) { let e = this.parts.get(name); if (!e) this.parts.set(name, e = { m: m4.make(), prev: m4.make() }); else { const k = e.prev; e.prev = e.m; e.m = k; } return e; }
     mixIn(name: string, w: number, t = this.clock) { if (w < 0.002) return; const c = this.clips.get(name); if (!c) return; sample(this.rig, c, t, LOOP.has(name), this.tmp); blend(this.pose, this.tmp, Math.min(1, w)); }
 
+    /** Where the front of a bone points now; everybody faces +Z at rest. */
+    facing(j: number): V3 { const o = j * 4, r = this.rig.restQ; return v3.norm(quat.rot(rotOf(this.w, j), quat.rot(quat.inv([r[o], r[o + 1], r[o + 2], r[o + 3]]), [0, 0, 1]))); }
+
     update(v: RiderView, dt: number, time: number, ground: (x: number, z: number, s: number) => number) {
       const st = v.state, flags = st.flags, speed = st.speed ?? Math.hypot(st.vx, st.vy, st.vz), snap = this.fresh, go = (x: number, to: number, rate: number) => (snap ? to : damp(x, to, rate, dt)), crashed = (flags & F.Crashed) !== 0;
       this.clock += dt * (0.8 + 0.4 * sat(speed / 25)); const slid = sat(st.slide), dir = Math.abs(st.board) > 0.12 ? Math.sign(st.board) : -Math.sign(st.lean || 1);
@@ -53,14 +56,14 @@ export function createRiders(s: Shared): Riders | null {
         this.mixIn('tuck', this.tuck * (1 - this.arms) * (1 - 0.75 * this.slide)); this.mixIn('carve_heel', this.heel * (1 - 0.45 * this.tuck)); this.mixIn('carve_toe', this.toe * (1 - 0.45 * this.tuck)); this.mixIn('airbrake', this.arms * free);
         this.mixIn('slide_heel', this.slide * smooth(-0.6, 0.6, this.side)); this.mixIn('slide_toe', this.slide * smooth(0.6, -0.6, this.side)); this.mixIn('airbrake', this.air * 0.3); this.mixIn('push', this.push, this.stride * (this.clips.get('push')?.duration ?? 0.9)); this.mixIn('idle', this.still); this.mixIn('cheer', this.cheer);
       }
-      forward(this.rig, this.pose, this.w); const B = this.bone, planted = crashed ? 0 : (1 - this.still) * (1 - this.cheer * 0), fl = posOf(this.w, B.foot_l), fr = posOf(this.w, B.foot_r), ql = rotOf(this.w, B.foot_l), qr = rotOf(this.w, B.foot_r);
+      forward(this.rig, this.pose, this.w); const B = this.bone, planted = crashed ? 0 : 1 - this.still, fl = posOf(this.w, B.foot_l), fr = posOf(this.w, B.foot_r), ql = rotOf(this.w, B.foot_l), qr = rotOf(this.w, B.foot_r);
 
       if (!crashed) {
         // legs take up the road: the hips sink and rise while the feet stay where they are
-        const shake = Math.sin(time * 61 + this.rig.n) * 0.0016 * sat(speed / 20), dip = clamp(-0.075 * this.bump - 0.05 * this.air + 0.03 * Math.sin(this.clock * 1.9) * 0.3, -0.13, 0.06) + shake; this.pose.t[B.pelvis * 3 + 1] += dip; const lp = this.pose.t; void lp;
-        turn(this.rig, this.pose, this.w, B.spine_02, quat.axis([1, 0, 0], this.bump * 0.05)); forward(this.rig, this.pose, this.w);
+        const shake = Math.sin(time * 61 + this.rig.n) * 0.0016 * sat(speed / 20), dip = clamp(-0.075 * this.bump - 0.05 * this.air + 0.03 * Math.sin(this.clock * 1.9) * 0.3, -0.13, 0.06) + shake; const a = this.rig.parent[B.pelvis], sink = quat.rot(quat.inv(a < 0 ? this.rig.baseQ : rotOf(this.w, a)), [0, dip, 0]); for (let i = 0; i < 3; i++) this.pose.t[B.pelvis * 3 + i] += sink[i];
+        const chest = this.facing(B.spine_02); turn(this.rig, this.pose, this.w, B.spine_02, quat.axis(v3.norm(v3.cross([0, 1, 0], chest)), this.bump * 0.05)); forward(this.rig, this.pose, this.w);
         // eyes stay on the road ahead whatever the board does
-        this.look = go(this.look, -this.lean * 0.34, 5); const head = rotOf(this.w, B.head), rest: Quat = [this.rig.restQ[B.head * 4], this.rig.restQ[B.head * 4 + 1], this.rig.restQ[B.head * 4 + 2], this.rig.restQ[B.head * 4 + 3]], face = quat.rot(head, quat.rot(quat.inv(rest), [0, 0, 1]));
+        this.look = go(this.look, -this.lean * 0.34, 5); const face = this.facing(B.head);
         const turnBy = wrapPi(-st.board + this.look), aim = v3.norm([Math.sin(turnBy), -0.10 + 0.05 * this.tuck, Math.cos(turnBy)]); let d = quat.between(v3.norm(face), aim); const ang = 2 * Math.acos(clamp(Math.abs(d[3]), 0, 1)), lim = ang > 1.05 ? 1.05 / ang : 1, w = lim * 0.92 * (1 - this.cheer * 0.6) * (1 - this.still * 0.5);
         if (d[3] < 0) d = [-d[0], -d[1], -d[2], -d[3]]; const part = (k: number) => quat.norm([d[0] * k, d[1] * k, d[2] * k, 1 + (d[3] - 1) * k]); turn(this.rig, this.pose, this.w, B.neck_01, part(w * 0.4)); forward(this.rig, this.pose, this.w); turn(this.rig, this.pose, this.w, B.head, part(w * 0.6)); forward(this.rig, this.pose, this.w);
         if (planted > 0.01) { const tl = v3.mix(posOf(this.w, B.foot_l), fl, planted), tr = v3.mix(posOf(this.w, B.foot_r), fr, planted); reach(this.rig, this.pose, this.w, B.thigh_l, B.calf_l, B.foot_l, tl, ql); reach(this.rig, this.pose, this.w, B.thigh_r, B.calf_r, B.foot_r, tr, qr); forward(this.rig, this.pose, this.w); }
@@ -70,7 +73,6 @@ export function createRiders(s: Shared): Riders | null {
       const tip = clamp(this.lean, -1, 1) * 0.17 * (1 - 0.55 * this.slide), steer = clamp(this.lean, -1, 1) * 0.15 * (1 - this.slide), wob = (st.wobble ?? 0) * Math.sin(time * 38) * 0.05;
       const tilt = m4.mul(m4.make(), base, m4.trs(m4.make(), [0, DECK * 0.55, 0], quat.axis([0, 0, 1], tip + wob), 1)), body = m4.mul(m4.make(), tilt, m4.trs(m4.make(), [0, DECK * 0.45, 0], quat.axis([0, 0, 1], this.lean * 0.10 * (1 - this.slide * 0.7)), 1));
       if (crashed) m4.trs(body, v3.mad(at, up, DECK * Math.max(0, 1 - this.crashT * 3)), quat.mul(quat.axis([0, 1, 0], st.yaw + (st.crash?.spin ?? 0) * Math.min(1.2, this.crashT)), [0, 0, 0, 1]), 1);
-      if (this.still > 0.5 || this.cheer > 0.5) { /* these stand on the ground or the deck as recorded */ }
       this.root.set(body);
       // a glove on the road, at the height of the road under it
       this.glove = null; if (this.hand > 0.02 && !crashed) {

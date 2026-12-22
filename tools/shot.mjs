@@ -9,7 +9,7 @@ import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeF
 import { join, resolve } from 'node:path';
 
 const args = process.argv.slice(2), opt = (n, d) => { let v = d; for (let i; (i = args.lastIndexOf(`--${n}`)) >= 0;) v = args.splice(i, 2)[1]; return v; };
-const out = opt('out', 'shots'), w = +opt('w', 960), h = +opt('h', 540), quality = opt('q', 'high'), overlay = opt('overlay', ''), scale = opt('scale', '1'), shadow = opt('shadow', ''), port = +opt('port', 5190), prefix = opt('prefix', ''), grass = opt('grass', ''), limit = +opt('limit', 240);
+const out = opt('out', 'shots'), w = +opt('w', 960), h = +opt('h', 540), quality = opt('q', 'high'), overlay = opt('overlay', ''), scale = opt('scale', '1'), shadow = opt('shadow', ''), port = +opt('port', 5190), prefix = opt('prefix', ''), grass = opt('grass', ''), tally = opt('tally', '') !== '', limit = +opt('limit', 240);
 const spec = args[0] ?? '{"start":{"s":60}}', views = JSON.parse(spec.trim().startsWith('{') ? spec : readFileSync(spec, 'utf8'));
 mkdirSync(out, { recursive: true });
 const root = resolve(import.meta.dirname, '..');
@@ -33,6 +33,7 @@ try {
   console.log(`ready after ${at()}: ${await page.evaluate(() => window.dk.engine.stats())}`);
   for (const [name, v] of Object.entries(views)) {
     await page.evaluate(v => window.dk.view(v), v); const f = join(out, `${prefix}${name}.png`); writeFileSync(f, Buffer.from(await page.evaluate(() => window.dk.png()), 'base64')); console.log(`${f} at ${at()}`);
+    if (tally) { const t = await page.evaluate(() => window.dk.engine.shared.scene.tally()), sum = {}, per = {}; for (const e of t) { sum[e.view] = (sum[e.view] ?? 0) + e.tris; const k = `${e.view ? 'shadow' : 'view'} ${e.model} lod${e.lod}`; per[k] ??= [0, 0]; per[k][0] += e.n; per[k][1] += e.tris; } console.log(`  triangles: camera ${Math.round(sum[0] ?? 0)}, shadows ${[1, 2, 3, 4].map(v => Math.round(sum[v] ?? 0)).join(' ')}`); for (const [k, [n, tr]] of Object.entries(per).sort((a, b) => b[1][1] - a[1][1]).slice(0, 12)) console.log(`    ${k}: ${n} x, ${Math.round(tr)}`); }
   }
   const errs = await page.evaluate(() => window.dk.errors); if (errs.length) { failed = 1; console.log(`${errs.length} GPU errors, first: ${errs[0].slice(0, 1500)}`); }
 } catch (e) { failed = 1; console.log(String(e.stack ?? e).slice(0, 4000)); } finally { await browser.close(); await server.close(); }

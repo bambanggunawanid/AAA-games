@@ -29,7 +29,7 @@ const actions = new Proxy({} as UiActions, { get: (_, key: keyof UiActions) => (
 const ui = createUi(document.getElementById('ui')!, actions), audio = createAudio(`${BASE}audio/`), input = createInput(window); input.active = false;
 
 const stop = (title: string, text: string) => { model.unsupported = { title, text }; model.screen = 'unsupported'; canvas.classList.remove('on'); game = null; };
-const invited = cleanRoomCode(query.get('room') ?? decodeURIComponent(location.hash.slice(1)));
+const invited = cleanRoomCode(query.get('room') ?? location.hash.slice(1));
 for (const e of ['pointerdown', 'keydown'] as const) addEventListener(e, () => void audio.unlock(), { capture: true, passive: true });
 document.addEventListener('visibilitychange', () => { if (document.hidden) game?.hidden(); });
 addEventListener('keydown', e => { if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|TEXTAREA)$/.test((e.target as HTMLElement)?.tagName ?? '')) game?.actions.fullscreen(); const n = '1234'.indexOf(e.key); if (n >= 0 && e.key && !/^INPUT$/.test((e.target as HTMLElement)?.tagName ?? '')) game?.actions.emote(n); });

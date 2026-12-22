@@ -93,7 +93,11 @@ export function createGame(p: Parts): Game {
   net.on('finish', pl => { if (!pl.isSelf && ride) ui.toast(`${pl.name} is down`); });
   net.on('emote', (pl, i) => { if (!pl.isSelf) ui.toast(`${pl.name} ${EMOTES[i] ?? 'waves'}`); });
   net.on('notice', t => { ui.toast(t); });
-  net.on('status', s => { if (s === 'offline' && inRoom) { inRoom = false; m.lobby = null; if (isIn('lobby', 'results') || ride?.online) toTitle(); } });
+  net.on('status', s => {
+    if (s !== 'offline' || !inRoom) return; inRoom = false; m.lobby = null; address('');
+    // thrown out in the middle of a race: the ride goes on, only without the others
+    if (ride?.online) { ride.online = false; ride.people.clear(); if (m.results) m.results.online = false; else ui.toast('You ride on alone'); } else if (isIn('lobby', 'results')) toTitle();
+  });
 
   /** Follows what the host started, wherever this player is right now. */
   function followRace(): void {
@@ -112,7 +116,7 @@ export function createGame(p: Parts): Game {
     const s = r.session, out: ResultRow[] = [], waiting = r.online && net.race.phase !== 'results';
     const add = (id: string, name: string, timeMs: number | null, score: number, bot: boolean, me: boolean) => out.push({ id, name, timeMs, place: 0, score, self: me, bot, color: lookOf(id).shirt, note: timeMs === null && !waiting ? 'Not finished' : '' });
     add(net.selfId || 'me', saved.name, s.finished, s.rider.score, false, true);
-    s.bots.forEach((b, i) => add(b.id, b.name, r.online ? b.finishMs : s.expectedFinish(i), 0, true, false));
+    s.bots.forEach((b, i) => add(b.id, b.name, waiting ? b.finishMs : s.expectedFinish(i), 0, true, false));
     if (r.online) for (const pl of net.players.values()) if (!pl.isSelf && (pl.finishMs !== null || r.people.has(pl.id))) add(pl.id, pl.name, pl.finishMs, r.people.get(pl.id)?.state.score ?? 0, false, false);
     out.sort((a, b) => (a.timeMs ?? 1e12) - (b.timeMs ?? 1e12)); out.forEach((x, i) => { x.place = i + 1; }); return out;
   }

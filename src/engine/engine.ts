@@ -50,6 +50,8 @@ export interface Engine {
   render(f: FrameInput): void;
   /** The last picture as raw RGBA, for tests and stills. */
   capture(): Promise<{ w: number; h: number; data: Uint8ClampedArray }>;
+  /** Exposure as it would be after looking at the last picture for a while. For stills, which have no time to adapt. */
+  settle(): Promise<number>;
   project(p: V3): { x: number; y: number; visible: boolean; dist: number };
   stats(): string; destroy(): void;
 }
@@ -211,6 +213,10 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
         const n = slow > 45 && scale > q.minScale + 0.01 ? Math.max(q.minScale, scale * 0.9) : fast > 360 && scale < q.scale - 0.01 ? Math.min(q.scale, scale * 1.08) : scale;
         if (n < scale && t0 - raised < 20000) patience = t0 + 90000; if (n > scale) raised = t0; if (n !== scale && (n < scale || ts || t0 > patience)) { scale = n; slow = fast = 0; allocate(); }
       }
+    },
+    async settle() {
+      const last = t!.bloom[5], lw = Math.min(last.width, 256 / (hdr === 'rgba16float' ? 8 : 4)), lh = Math.min(16, last.height), b = dev.createBuffer({ size: 256 * 16, usage: U.copyDst | U.mapRead }), e = dev.createCommandEncoder();
+      e.copyTextureToBuffer({ texture: last }, { buffer: b, bytesPerRow: 256 }, [lw, lh]); g.queue.submit([e.finish()]); await b.mapAsync(1); exposure = target0 = meter(new Uint32Array(b.getMappedRange()), lw, lh, hdr); b.destroy(); return exposure;
     },
     async capture() {
       const tex = target(g, 'still', W, H, 'rgba8unorm', T.target | T.copySrc), row = Math.ceil(W * 4 / 256) * 256, b = dev.createBuffer({ size: row * H, usage: U.copyDst | U.mapRead }), e = dev.createCommandEncoder(), p = e.beginRenderPass({ colorAttachments: [{ view: tex.createView(), loadOp: 'clear', storeOp: 'store' }] });

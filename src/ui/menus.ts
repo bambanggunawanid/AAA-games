@@ -1,5 +1,5 @@
 /** Loading, title, rider, settings and the pause: everything that needs no other people. */
-import { choice, field, help, item, MORE_KEYS, percent, pictures, RIDE_KEYS, row, slider, swatches, TOUCH_HELP, view, type Ctx, type View } from './controls.ts';
+import { choice, field, help, item, MORE_KEYS, ONLINE_KEYS, percent, pictures, RIDE_KEYS, row, slider, swatches, TOUCH_HELP, view, type Ctx, type View } from './controls.ts';
 import { watch } from './diff.ts';
 import { h, shown, svg, text } from './dom.ts';
 import { cleanName, raceTime } from './format.ts';
@@ -119,13 +119,18 @@ export function settings({ act }: Ctx, back: () => void): View {
 export function paused({ act }: Ctx, openSettings: () => void): View {
   const again = item('Start over', () => act.restart()), note = h('p', { class: 'say' }, 'The race goes on while you are here.'), online = shown(note);
   const heading = h('h1'), say = text(heading);
+  const alone = help('table keys', [...RIDE_KEYS, ...MORE_KEYS]), together = help('table keys', [...RIDE_KEYS, ...ONLINE_KEYS]), keysAlone = shown(alone), keysTogether = shown(together);
   const quiet = (label: string, go: () => void) => h('button', { type: 'button', class: 'quiet', click: go }, label);
   const el = view('paused', heading, note,
     h('nav', { class: 'menu' }, item('Ride on', () => act.resume()).el, again.el, item('Settings', openSettings).el, item('Leave the ride', () => act.quit()).el,
       row('entry small', quiet('Sound on or off', () => act.mute()), document.fullscreenEnabled && quiet('Full screen', () => act.fullscreen()), quiet('Film a clip', () => { act.clip(); act.resume(); }))),
-    help('table keys', [...RIDE_KEYS, ...MORE_KEYS]), h('p', { class: 'help fingers' }, TOUCH_HELP));
+    alone, together, h('p', { class: 'help fingers' }, TOUCH_HELP));
   return {
     el, back: () => act.resume(),
-    update(m) { online(!!m.lobby); again.show(!m.lobby); say(m.lobby ? 'Off the board' : 'Paused'); },
+    update(m) {
+      const room = !!m.lobby;
+      online(room); keysAlone(!room); keysTogether(room);
+      say(room ? 'Off the board' : 'Paused'); again.label(room ? 'Back on the road' : 'Start over');      // online a restart only sets the rider back on the road
+    },
   };
 }

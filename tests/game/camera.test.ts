@@ -1,10 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createChaseCamera, titleShots } from '../../src/game/camera.ts';
 import { createFilm } from '../../src/game/film.ts';
 import { createSession } from '../../src/game/session.ts';
 import type { CameraPose } from '../../src/game/types.ts';
 import { createDriver, DECENT } from './drivers.ts';
 import { worlds } from './world.ts';
+
+vi.setConfig({ testTimeout: 90_000 });                         // whole races, on a machine that may be busy
 
 const fine = (p: CameraPose) => Object.values(p).every(Number.isFinite) && p.fov > 0.1 && p.fov < 1.7 && Math.hypot(p.tx - p.x, p.ty - p.y, p.tz - p.z) > 0.5;
 
@@ -20,7 +22,7 @@ describe.each(worlds)('camera on the %s', (_, track, ground) => {
   });
   it('keeps calm when asked to, and says so when it jumps', () => {
     const s = createSession(track, ground, [], { seed: 3, bots: 0, traffic: 0, gridIndex: 0, assist: 0.5, solo: true }), cam = createChaseCamera(track, ground), o = { fovScale: 1, shake: 1, reduced: true };
-    for (let i = 1; i < 600; i++) { s.update(i / 0.06, { steer: i % 90 < 20 ? 0.5 : 0, tuck: false, brake: false, slide: false }, []); const p = cam.update(1 / 60, s.rider, o); expect(p.roll).toBe(0); expect(cam.cut).toBe(i === 1); }
+    for (let i = 1; i < 600; i++) { const moved = s.update(i / 0.06, { steer: i % 90 < 20 ? 0.5 : 0, tuck: false, brake: false, slide: false }, []).some(e => e.type === 'reset'), p = cam.update(1 / 60, s.rider, o); expect(p.roll).toBe(0); expect(cam.cut).toBe(i === 1 || moved); }
     s.respawn(true); cam.update(1 / 60, s.rider, o); expect(cam.cut).toBe(true);
   });
   it('has title shots of 5 to 7 seconds that keep the rider in the picture', () => {

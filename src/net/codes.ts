@@ -17,9 +17,8 @@ export const makeRoomCode = (random: () => number = Math.random): string => {
 export function cleanRoomCode(raw: unknown): string {
   if (typeof raw !== 'string') return '';
   let s = raw.slice(0, 4000).trim();
-  const link = /[?&#](?:room|join|r)=([^&#\s]+)/i.exec(s);
+  const link = /[?&#](?:room|join|r)=([^&#\s]+)/i.exec(s) ?? (/^[a-z]+:\/\//i.test(s) ? /#([^#]*)$/.exec(s) ?? ['', ''] : null);
   if (link) { try { s = decodeURIComponent(link[1]); } catch { s = link[1]; } }
-  else if (/^[a-z]+:\/\//i.test(s)) s = /#([^#]+)$/.exec(s)?.[1] ?? '';
   return s.normalize('NFKD').toLowerCase()
     .replace(/[\s_.,/+\p{Pd}]+/gu, '-').replace(/[^a-z0-9-]/g, '').replace(/-{2,}/g, '-')
     .replace(/^-/, '').slice(0, 16).replace(/-$/, '');

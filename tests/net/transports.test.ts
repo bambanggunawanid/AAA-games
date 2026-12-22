@@ -19,6 +19,7 @@ async function visit(names: string[], seed = 1, net: Parameters<typeof createSit
   return { world, site, people, guest };
 }
 const ride = (world: Parameters<typeof frames>[0], p: Person) => frames(world, p.env, (now) => { if (p.mp.race.phase !== 'lobby') p.mp.sendState(weave(now - p.mp.race.startAt)); });
+const wait = (ms: number) => new Promise((done) => { setTimeout(done, ms); });
 const oneHost = (people: Person[]) => {
   expect(people.filter((p) => p.mp.isHost)).toHaveLength(1);
   expect(new Set(people.map((p) => [...p.mp.players.values()].find((v) => v.isHost)?.name)).size).toBe(1);
@@ -174,7 +175,6 @@ describe('rooms of a hosted page', () => {
 });
 
 describe('tabs of one browser', () => {
-  const wait = (ms: number) => new Promise((done) => { setTimeout(done, ms); });
   const until = async (ok: () => boolean, ms = 3000) => { for (const end = Date.now() + ms; !ok() && Date.now() < end;) await wait(10); expect(ok()).toBe(true); };
 
   it('find each other, hear changes and notice who leaves', { timeout: SHORT }, async () => {
@@ -222,7 +222,10 @@ describe('what the interface is told', () => {
     expect(await (await fresh()).onlineAvailability()).toMatchObject({ canPlayOnline: false, reach: 'nobody', onlineNote: expect.stringContaining('Sign in') });
     vi.stubGlobal('claude', { use: () => Promise.reject(new Error('no')) });
     expect(await (await fresh()).onlineAvailability()).toMatchObject({ canPlayOnline: false });
+    vi.stubGlobal('claude', { use: () => new Promise(() => {}) });                                       // a site that never answers
+    const net = await fresh(), first = net.onlineAvailability();
+    expect(await Promise.race([first, wait(100)])).toBeUndefined();
     vi.stubGlobal('claude', { use: async (name: string) => (name === 'room' ? { join() {} } : null) });
-    expect(await (await fresh()).onlineAvailability()).toMatchObject({ kind: 'artifact', canPlayOnline: true, reach: 'friends' });
+    expect(await (await fresh()).onlineAvailability()).toEqual({ kind: 'artifact', canPlayOnline: true, reach: 'friends', onlineNote: '' });
   });
 });

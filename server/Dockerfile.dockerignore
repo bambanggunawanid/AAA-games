@@ -7,4 +7,5 @@
 !*.html
 !public
 !src
+!tools/*.mjs
 !server/*.mjs

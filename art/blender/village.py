@@ -779,20 +779,39 @@ def make(name, lod, mats):
     LOD = lod; mb = BUILD[name][0](); o = mb.to_object(f"{name}_LOD{lod}", mats, crease=50); log(o.name, tris(o), "tris", len(o.data.vertices), "welded verts"); return o
 
 
-def occlude(o, rays=36, dist=3.0):
+def corner_ao(o, rays, dist, inset=0.10, seed=5):
+    """Sky visibility for every face corner, seen from a point a little inside the face, so that a long board is not dark
+    from end to end because its ends touch a post.  Corners that share vertex and normal share the value (no extra splits)."""
+    from mathutils.bvhtree import BVHTree
+    me = o.data; V = verts_of(o).astype(float); nl = len(me.loops); vi = np.empty(nl, np.int32); me.loops.foreach_get("vertex_index", vi); N = np.empty(nl * 3, F32); me.corner_normals.foreach_get("vector", N); N = N.reshape(-1, 3).astype(float); ls, lt = (np.empty(len(me.polygons), np.int32) for _ in range(2)); me.polygons.foreach_get("loop_start", ls); me.polygons.foreach_get("loop_total", lt)
+    face = np.repeat(np.arange(len(ls)), lt); C = np.stack([np.bincount(face, V[vi][:, k]) for k in range(3)], 1) / lt[:, None]; off = C[face] - V[vi]; key = np.concatenate([vi[:, None], np.round(N * 50).astype(np.int32)], 1); _, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True); inv = inv.ravel(); cnt = np.bincount(inv)
+    d = np.stack([np.bincount(inv, off[:, k]) for k in range(3)], 1) / cnt[:, None]; n = N[first]; d -= (d * n).sum(1)[:, None] * n; L_ = np.linalg.norm(d, axis=1); P = V[vi[first]] + d * np.minimum(0.4, inset / np.maximum(L_, 1e-6))[:, None] + n * 0.008
+    me.calc_loop_triangles(); T = np.empty(len(me.loop_triangles) * 3, np.int32); me.loop_triangles.foreach_get("vertices", T); cast = BVHTree.FromPolygons(V.tolist(), T.reshape(-1, 3).tolist(), all_triangles=True).ray_cast; r = rng(seed); a = (np.arange(rays) + 0.5) / rays; ph = np.arange(rays) * 2.399963; loc = np.stack([np.sqrt(a) * np.cos(ph), np.sqrt(a) * np.sin(ph), np.sqrt(1 - a)], 1); out = np.empty(len(P))
+    t = np.where(np.abs(n[:, :1]) < 0.7, [[1.0, 0, 0]], [[0, 1.0, 0]]); t = np.cross(n, t); t /= np.linalg.norm(t, axis=1)[:, None]; b = np.cross(n, t); w = r.random(len(P)) * 6.283; c, s_ = np.cos(w)[:, None], np.sin(w)[:, None]; t, b = t * c + b * s_, b * c - t * s_
+    for i in range(len(P)):
+        D = (loc[:, :1] * t[i] + loc[:, 1:2] * b[i] + loc[:, 2:] * n[i]).tolist(); q = Vector(P[i]); hit = back = 0
+        for k in D:
+            k = Vector(k); _, hn, _, ds = cast(q, k, dist)
+            if ds is not None:
+                hit += 1 - (ds / dist) ** 1.2 * 0.95; back += k.dot(hn) > 0
+        out[i] = -1.0 if back > rays * 0.6 else 1 - hit / rays           # -1: this corner sticks inside another board
+    A = out[inv]; ok = A >= 0; m = np.bincount(face, A * ok, len(ls)) / np.maximum(np.bincount(face, ok, len(ls)), 1); m = np.where(np.bincount(face, ok, len(ls)) > 0, m, 0.3); A = np.where(ok, A, m[face]); A = (np.bincount(inv, A) / cnt)[inv]; return A.astype(F32)
+
+
+def occlude(o, rays=32, dist=3.0):
     """COLOR_0 = (0, 0, sky visibility, 1).  Kept on disk by a hash of the geometry, so unchanged pieces rebuild at once."""
     import hashlib
-    v = verts_of(o); f = f"{OUTV}/ao_{o.name}_{hashlib.md5(np.round(v, 5).tobytes() + bytes([rays])).hexdigest()[:12]}.npy"
+    v = verts_of(o); f = f"{OUTV}/ao_{o.name}_{hashlib.md5(b'corner2' + np.round(v, 5).tobytes() + bytes([rays])).hexdigest()[:12]}.npy"
     if not os.path.exists(f):
         for q in os.listdir(OUTV):
             if q.startswith(f"ao_{o.name}_"):
                 os.remove(os.path.join(OUTV, q))
-        t = time.time(); np.save(f, vertex_ao(o, rays, dist)); log(f"  occlusion {o.name} {time.time() - t:.1f}s")
-    a = np.load(f).astype(F32); a = np.clip(0.12 + 0.95 * a, 0, 1); set_colors_from_vertex(o.data, np.stack([a * 0, a * 0, a, a * 0 + 1], 1))
+        t = time.time(); np.save(f, corner_ao(o, rays, dist)); log(f"  occlusion {o.name} {time.time() - t:.1f}s")
+    a = np.clip(0.08 + 0.97 * np.load(f).astype(F32), 0, 1); me = o.data; at = me.color_attributes.new(name="Color", type="FLOAT_COLOR", domain="CORNER"); at.data.foreach_set("color", np.stack([a * 0, a * 0, a, a * 0 + 1], 1).astype(F32).ravel()); me.color_attributes.active_color = at; me.color_attributes.render_color_index = me.color_attributes.find("Color")
 
 
 def village_materials():
-    f = lambda n: (f"{OUTV}/{n}_a.webp", f"{OUTV}/{n}_n.jpg", f"{OUTV}/{n}_o.jpg"); m = [material("village_wood", *f("wood")), material("village_kit", *f("kit")), material("village_glow", *f("kit"), emission=(1.0, 0.70, 0.34))]
+    f = lambda n: (f"{OUTV}/{n}_a.webp", f"{OUTV}/{n}_n.jpg", f"{OUTV}/{n}_o.jpg"); ex = {"dk_ao": 1}; m = [material("village_wood", *f("wood"), extra=ex), material("village_kit", *f("kit"), extra=ex), material("village_glow", *f("kit"), emission=(1.0, 0.70, 0.34))]
     next(n for n in m[2].node_tree.nodes if n.type == "BSDF_PRINCIPLED").inputs["Emission Strength"].default_value = 5.0
     return m
 
@@ -823,7 +842,7 @@ def stage_shot(views, engine="CYCLES", res=tuple(map(int, os.environ.get("RES", 
     """TRY=1 looks at the fast build; LODN=1 at the second detail level; SUN = azimuth."""
     lod = os.environ.get("LODN", "0"); tryit = os.environ.get("TRY")
     for v in views:
-        name, c, l, f = VIEWS[v]; reset(); path = f"{OUTV}/{name}.glb" if tryit and os.path.exists(f"{OUTV}/{name}.glb") else os.path.join(MODELS, "village.glb"); new = load_glb(path, lambda n: n == f"{name}_LOD{lod}"); ignore_vertex_colour(); light(sun_az=float(os.environ.get("SUN", "-48")), ground=False)
+        name, c, l, f = VIEWS[v]; reset(); path = f"{OUTV}/{name}.glb" if tryit and os.path.exists(f"{OUTV}/{name}.glb") else os.path.join(MODELS, "village.glb"); new = load_glb(path, lambda n: n == f"{name}_LOD{lod}"); (only_ao if os.environ.get("AO") else ignore_vertex_colour)(); light(sun_az=float(os.environ.get("SUN", "-48")), ground=False)
         g = material("dk_sand", color=(0.40, 0.31, 0.20), rough=0.95) if name != "pier" else material("dk_sea", color=(0.02, 0.06, 0.08), rough=0.10); q = mesh_from_arrays("g", [(-900, 900, 0), (900, 900, 0), (900, -900, 0), (-900, -900, 0)], [[3, 2, 1, 0]], smooth=False); set_material(q, g)
         if q.data.polygons[0].normal.z < 0:
             q.data.flip_normals()

@@ -84,7 +84,7 @@ export function reach(rig: Rig, o: Pose, w: World, a: number, b: number, c: numb
   const now = acos(v3.dot(ab, ac)), then = acos((lab * lab + want * want - lbc * lbc) / (2 * lab * want)), open0 = acos(v3.dot(v3.mul(ab, -1), v3.norm(v3.sub(C, B)))), open1 = acos((lab * lab + lbc * lbc - want * want) / (2 * lab * lbc));
   const q1 = quat.axis(bend, then - now), dir = v3.norm(v3.sub(to, A)), q2 = quat.between(ac, dir);
   const da = quat.mul(q2, q1); turn(rig, o, w, a, da);
-  const a2 = quat.mul(da, rotOf(w, a)), b0 = quat.mul(q2, quat.mul(q1, quat.mul(quat.axis(bend, open0 - open1), rotOf(w, b)))); o.r.set(quat.norm(quat.mul(quat.inv(a2), b0)), b * 4);
+  const a2 = quat.mul(da, rotOf(w, a)), b0 = quat.mul(q2, quat.mul(q1, quat.mul(quat.axis(bend, open1 - open0), rotOf(w, b)))); o.r.set(quat.norm(quat.mul(quat.inv(a2), b0)), b * 4);
   if (aim) o.r.set(quat.norm(quat.mul(quat.inv(b0), aim)), c * 4);
 }
 

@@ -41,6 +41,7 @@ const GONE_RIDING = 12000, GONE = 90000;                 // and for this long: n
 const TURN = 700;                                        // each client waits this much longer to take over than the one before it
 const REUNION = 4000;                                    // after a reconnect others may still be on their way back
 const RACE_LIMIT = 20 * 60000;
+const RACE_GAP = 800;                                    // no host can throw the others into another race more often than this
 const PEER_CAP = MAX_PLAYERS + 8;
 const ECHOES = 5, ECHO_GAP = 240;
 
@@ -91,12 +92,14 @@ export function createMultiplayer(opts: MultiplayerOptions, find: () => Promise<
   /* ---------- state ---------- */
 
   let link: NetLink | null = null, visit = 0, stops: (() => void)[] = [];
+  let giveUp: (() => void) | null = null;                // ends a join() that is still waiting
   let status: Multiplayer['status'] = 'offline', kind: Multiplayer['kind'] = 'local', room = '', selfId = '';
   let me: Profile = { name: NAMELESS, look: decodeLook(null) };
   let join = 1, ready = false, finishMs: number | null = null;
   let term = 0, topTerm = 0, hostId = '', vacant = 0;    // my own claim, highest claim seen, who I follow, since when nobody claims
   let race = idle(cleanSettings(opts.settings, { bots: 3, traffic: 1 }));
-  let startAt = 0, started = false, firstFinish = 0, allDone = 0;
+  let startAt = 0, started = false, firstFinish = 0, allDone = 0, raceSince = -Infinity;
+  let timed = false;                                     // startAt rests on a round trip to a host, not on a guess
   let raceView: RaceView = { ...race, startAt: 0 };
   let players: ReadonlyMap<string, PlayerView> = new Map();
   const peers = new Map<string, Peer>();
@@ -202,27 +205,29 @@ export function createMultiplayer(opts: MultiplayerOptions, find: () => Promise<
     if (next.id !== race.id) {
       ready = started = false; finishMs = null; firstFinish = allDone = 0; rodeAt = -Infinity;
       for (const p of peers.values()) p.finishMs = null;
-      if (next.id) syncUntil = env.now() + SYNC_TIME;
+      raceSince = env.now();
+      if (next.id) syncUntil = raceSince + SYNC_TIME;
     }
     race = next; touched = dirty = true;
   }
 
   function followRace(now: number, dt: number): void {
     const host = hostId === selfId ? undefined : peers.get(hostId), told = host?.said?.race;
-    if (!host || !told || host.gone) return;
+    if (!host || !told || host.gone || (told.id !== race.id && now - raceSince < RACE_GAP)) return;
     // Bounded, so that no host can hold the others in an endless countdown or hand them an absurd race clock.
     const at = told.phase === 'lobby' ? 0 : Math.max(now - 3600000, Math.min(now + 20000, told.at - host.clock.offset(now)));
     const other = told.id !== race.id, off = at - startAt;
     if (other || !sameRace(told, race)) setRace({ phase: told.phase, id: told.id, seed: told.seed, settings: told.settings, entrants: told.entrants });
-    // Better estimates move the start by hair's breadths: quickly before it, at 1 % afterwards, in one step only when nobody can tell.
-    if (other || Math.abs(off) > 1000 || (Math.abs(off) > 30 && myStatus(now) !== 'riding')) startAt = at;
+    // Better estimates move the start by hair's breadths: quickly before it, at 1 % afterwards.  In one step only while
+    // it is a guess, which lasts a moment for somebody who just came in, and when nobody can tell.
+    if (other || !timed || Math.abs(off) > 1000 || (Math.abs(off) > 30 && myStatus(now) !== 'riding')) startAt = at;
     else startAt = approach(startAt, at, dt * (now < startAt - 300 ? 0.25 : 0.01));
+    timed ||= host.clock.roundTrip(now) >= 0;
   }
 
   function runRace(now: number): void {
-    const running = race.phase === 'countdown' || race.phase === 'racing';
-    if (running && !started) {
-      if (now >= startAt) started = touched = true;
+    if (race.phase !== 'lobby' && !started) {
+      if (race.phase === 'results' || now >= startAt) started = touched = true;
       else if (startAt - now < 2 * TICK) { cancelGo?.(); cancelGo = env.after(startAt - now, tick); }    // on the dot, not a tick late
     }
     if (race.phase !== 'lobby') for (const p of peers.values()) {
@@ -368,16 +373,17 @@ export function createMultiplayer(opts: MultiplayerOptions, find: () => Promise<
 
   async function end(): Promise<void> {
     visit++;
+    giveUp?.(); giveUp = null;
     const old = link;
     link = null;
     for (const stop of stops) stop();
     stops = []; peers.clear(); players = new Map(); news.length = 0;
     room = selfId = hostId = saidStatus = ''; join = 1; term = topTerm = vacant = 0;
-    greeted = warned = started = false; touched = dirty = true;
-    published = echoesAt = syncUntil = reunionUntil = -Infinity; echoes = [];
+    greeted = warned = started = timed = false; touched = dirty = true;
+    published = echoesAt = reunionUntil = -Infinity; echoes = [];
     cancelGo?.(); cancelGo = null;
     sentRider = packed = null; emoteCount = 0; emoteRing = [];
-    setRace(idle(race.settings)); startAt = 0; raceView = { ...race, startAt: 0 };
+    setRace(idle(race.settings)); startAt = 0; raceSince = syncUntil = -Infinity; raceView = { ...race, startAt: 0 };
     setStatus('offline');
     flush();
     await old?.close();
@@ -405,15 +411,19 @@ export function createMultiplayer(opts: MultiplayerOptions, find: () => Promise<
       const left = end(), turn = visit;
       setProfile(profile);
       setStatus('connecting'); flush();
-      try {
+      const enter = async () => {
         await left;
         const transport = opts.transport ?? await find();
-        if (turn !== visit) throw cancelled();
+        if (turn !== visit) return;
         kind = transport.kind;
         const l = await transport.open(clean);
-        if (turn !== visit) { void l.close(); throw cancelled(); }
+        if (turn !== visit) return void l.close();
         if (l.peers().size >= MAX_PLAYERS) { void l.close(); throw new Error('This room is full.'); }
         begin(l, clean);
+      };
+      try {
+        // Whoever changes their mind is free at once, however long the room takes to open.
+        await Promise.race([new Promise<never>((_, fail) => { giveUp = () => fail(cancelled()); }), enter()]);
       } catch (e) {
         if (turn === visit) { setStatus('offline'); flush(); }
         throw e;

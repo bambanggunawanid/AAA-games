@@ -1,7 +1,7 @@
 /** What appears in the middle of the picture and goes again by itself, and the quiet line of news at the top. */
 import { flag, h, shown, text } from './dom.ts';
 import { watch } from './diff.ts';
-import { forInput, type Input } from './format.ts';
+import { crashLine, type Input } from './format.ts';
 import type { GameUi, UiModel } from './types.ts';
 
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -24,17 +24,17 @@ export function createMessages() {
     e.animate([{ ...start, easing: 'cubic-bezier(.16,.8,.3,1)' }, { ...still, offset: Math.min(.4, 200 / ms) }, { ...still, offset: Math.max(.5, 1 - 260 / ms), easing: 'ease-out' }, { opacity: 0 }], { duration: ms });
   }
 
-  const onCrash = watch((m: UiModel['crash']) => { if (m) for (const a of flash.getAnimations()) a.cancel(); });
+  let was = '', wasHint = '', wasBy: Input = 'keys';
+  const onCrash = watch((on: boolean) => { if (on) { for (const a of flash.getAnimations()) a.cancel(); speak(`${was}. ${crashSmall.textContent}`); } });
   return {
     el,
     update(m: UiModel, by: Input): void {
       const c = m.screen === 'ride' && !m.paused ? m.crash : null;
-      if (c) {
-        const go = by === 'touch' ? 'Tap to ride on' : by === 'pad' ? 'A to ride on' : 'Space to ride on';
-        if (crashText(c.title) || !crash.classList.contains('on')) speak(`${c.title}. ${forInput(c.hint, by)}`);
-        crashHint(/ride on|ride again/i.test(c.hint) ? forInput(c.hint, by) : `${forInput(c.hint, by).replace(/[.\s]*$/, '')}. ${go}`);
+      if (c && (c.title !== was || c.hint !== wasHint || by !== wasBy)) {
+        was = c.title; wasHint = c.hint; wasBy = by;
+        crashText(was); crashHint(crashLine(wasHint, by));
       }
-      onCrash(m.crash); crashed(!!c);
+      onCrash(!!c); crashed(!!c);
       filming(m.screen === 'ride' && m.hud.recording);
       hasStats(m.settings.showStats && m.stats !== ''); setStats(m.stats);
     },
@@ -49,11 +49,11 @@ export function createMessages() {
       speak(n > 0 ? String(n) : 'Go');
     },
     toast(t: string): void {
-      const p = h('p', { role: 'status' }, t);
+      const p = h('p', { role: 'status' }, t), ms = Math.max(4200, 1500 + 65 * t.length);     // long enough to read it twice
       news.append(p);
       while (news.children.length > 3) news.firstChild!.remove();
-      show(p, 4200, { transform: 'translateY(-.5rem)' });
-      setTimeout(() => p.remove(), 4200);
+      show(p, ms, { transform: 'translateY(-.5rem)' });
+      setTimeout(() => p.remove(), ms);
     },
   };
 }

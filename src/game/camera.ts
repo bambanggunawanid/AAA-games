@@ -43,7 +43,7 @@ export function createChaseCamera(given: Track, ground: Ground): ChaseCamera {
   function update(dt: number, r: RiderState, o: ChaseOptions): CameraPose {
     const v = r.speed, lying = r.crash !== null, home = (r.flags & RiderFlags.Finished) !== 0;
     const moved = Math.hypot(r.x - q.x, r.z - q.z);
-    q.cut = !q.ready || moved > 8 + v * dt * 2;
+    q.cut = !q.ready || moved > 1.5 + v * dt * 1.5;            // farther than he can have ridden
     // time constants of 0 snap
     const k = (tau: number) => (q.cut ? 1 : ease(dt, tau));
     q.ready = true; q.t += dt;
@@ -204,7 +204,7 @@ export function titleShots(given: Track, shots?: readonly WorldShot[] | null, gr
   for (let s = track.start + 150; s < track.finish - 100; s += 4) { const k = Math.abs(track.kappaAt(s)); if (k > secondK && Math.abs(s - hairpin) > 160) { secondK = k; second = s; } }
   const outside = (s: number) => (track.kappaAt(s) > 0 ? -1 : 1), bridge = track.data.bridge;
 
-  along('beside the board', sea, 6, [-1.5, -seaSide * 1.75, 0.34], [2.3, -seaSide * 1.45, 0.42], 0.72, 46, 0.7);
+  along('beside the board', sea, 6, [-1.6, -seaSide * 2.3, 0.36], [2.5, -seaSide * 2.05, 0.46], 0.78, 47, 0.7);
   stand('hairpin', hairpin, outside(hairpin), 1.1, 0.5, 44, 6, 0.46, 0.45);
   along('behind the wheels', Math.max(track.start + 60, second - 70), 5.5, [-3.6, 0.5, 0.3], [-2.6, -0.5, 0.95], 0.8, 50, 0.45);
   wide('from above', clamp(sea + 160, 0, L - 260), seaSide, 46, 24, 7, 25);

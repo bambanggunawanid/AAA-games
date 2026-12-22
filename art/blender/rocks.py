@@ -66,6 +66,9 @@ def pn(x, y, z, s):
     return p + w * (r - p)
 
 
+_ORD = (0, -1, 1)
+
+
 @njit(cache=True, fastmath=True)
 def wor(x, y, z, s):
     """Cell noise: distance to the nearest and second nearest point, hash of the nearest."""
@@ -73,9 +76,17 @@ def wor(x, y, z, s):
     ix = int(fx); iy = int(fy); iz = int(fz)
     x -= fx; y -= fy; z -= fz
     f1 = 9.0; f2 = 9.0; hid = 0
-    for a in range(-1, 2):
-        for b in range(-1, 2):
-            for c in range(-1, 2):
+    for a in _ORD:
+        qa = 0.0 if a == 0 else (x * x if a < 0 else (1 - x) * (1 - x))
+        if qa > f2:
+            continue
+        for b in _ORD:
+            qb = qa + (0.0 if b == 0 else (y * y if b < 0 else (1 - y) * (1 - y)))
+            if qb > f2:
+                continue
+            for c in _ORD:
+                if qb + (0.0 if c == 0 else (z * z if c < 0 else (1 - z) * (1 - z))) > f2:
+                    continue
                 h = h3(ix + a, iy + b, iz + c, s)
                 dx = a + (h & 1023) / 1023.0 - x; dy = b + ((h >> 10) & 1023) / 1023.0 - y; dz = c + ((h >> 20) & 1023) / 1023.0 - z
                 d = dx * dx + dy * dy + dz * dz
@@ -114,9 +125,17 @@ def facet(x, y, z, s, tilt, step):
     ix = int(fx); iy = int(fy); iz = int(fz)
     x -= fx; y -= fy; z -= fz
     f1 = 9.0; f2 = 9.0; hid = 0; ex = ey = ez = 0.0
-    for a in range(-1, 2):
-        for b in range(-1, 2):
-            for c in range(-1, 2):
+    for a in _ORD:
+        qa = 0.0 if a == 0 else (x * x if a < 0 else (1 - x) * (1 - x))
+        if qa > f2:
+            continue
+        for b in _ORD:
+            qb = qa + (0.0 if b == 0 else (y * y if b < 0 else (1 - y) * (1 - y)))
+            if qb > f2:
+                continue
+            for c in _ORD:
+                if qb + (0.0 if c == 0 else (z * z if c < 0 else (1 - z) * (1 - z))) > f2:
+                    continue
                 h = h3(ix + a, iy + b, iz + c, s)
                 dx = x - a - (h & 1023) / 1023.0; dy = y - b - ((h >> 10) & 1023) / 1023.0; dz = z - c - ((h >> 20) & 1023) / 1023.0
                 d = dx * dx + dy * dy + dz * dz
@@ -316,13 +335,12 @@ def sdf(x, y, z, S, mode):
                     e = -e
                     h -= pd * (1.0 - math.exp(-e / (0.28 * cs)))
         if P[_iC] > 0:                                           # cracks that run through a block
-            f1, f2, hid = wor(qx / 0.62 + 0.05 * wx + 0.05 * jx, qy / 0.75, qz / 0.95 + 0.05 * jx, sd + 60)
-            e = (f2 - f1) * 0.62
             op = 0.35 + 1.3 * pn(qx / 0.34, qy / 0.34, qz / 0.34, sd + 61)
-            wd = 0.003 + 0.007 * op
-            if op > 0 and e < wd * 2:
-                t = 1 - e / (wd * 2)
-                h -= P[_iC] * (1.0 if op > 1 else op) * t
+            if op > 0:
+                f1, f2, hid = wor(qx / 0.62 + 0.05 * wx + 0.05 * jx, qy / 0.75, qz / 0.95 + 0.05 * jx, sd + 60)
+                e = (f2 - f1) * 0.62; wd = 0.003 + 0.007 * op
+                if e < wd * 2:
+                    h -= P[_iC] * (1.0 if op > 1 else op) * (1 - e / (wd * 2))
         if mode > 1:                                             # sand grains and small pits
             f1, f2 = facet(qx / 0.0215, qy / 0.0215, qz / 0.018, sd + 62, 1.0, 0.6)
             h += P[_iG] * f1
@@ -924,6 +942,11 @@ def make_cliff(seed, beds, joint=1.9, turn=14, master=((-1.6, 0.05), (1.5, 0.04)
         if extent(F, (0, 1, 0))[0] < lim:
             n = unit((rng.normal(0, 0.20), -1, rng.normal(0.08, 0.16))); q = np.array([c[0], lim, c[2]])
             blocks[i] = clip(F, n, n @ q, "brk") or F
+    for i, F in enumerate(blocks):                                                                   # nothing pointed on the crest
+        c = centre(F); lim = top + 0.28 + 0.75 * pn1(seed + 5, c[0] / 1.6 + ph[1], ph[2]) + 0.10 * (c[1] - 0.3); e = extent(F, (0, 0, 1))
+        if e[1] > lim:
+            n = unit((rng.normal(0.20, 0.14), rng.normal(-0.05, 0.16), 1)); g = clip(F, n, n @ (c[0], c[1], max(lim - rng.uniform(0, 0.15), e[0] + 0.3 * (e[1] - e[0]))), "brk")
+            blocks[i] = g or F
     ex = exposure(blocks); count = 0
     for i, F in enumerate(blocks):
         kind, k, t, pid, off = info[i]; c = centre(F); front = max(ex[i] or [0]) > 0.4
@@ -1028,6 +1051,7 @@ LOD_SCALE = (1.0, 0.36, 0.17)          # texel density of the lower LODs in the 
 
 
 # camera position, target, lens, sun azimuth (0 = straight at the face, + from the right)
+CLOSE = [((-0.9, -4.2, 1.3), (0.2, -0.7, 1.35), 21, 50), ((-3.6, -3.9, 1.3), (-0.6, -0.7, 1.5), 24, -62)]
 ROAD = [((-6.2, -4.6, 1.3), (0.6, -0.6, 1.9), 26, 62), ((5.6, -4.8, 1.3), (-0.8, -0.6, 1.9), 26, 62), ((0.3, -7.5, 1.5), (0, 0, 2.3), 26, -48), ((-1.6, -4.3, 1.4), (0.4, -0.8, 1.6), 30, 40)]
 
 
@@ -1536,38 +1560,31 @@ def _raster(UV, W, H, tid, b1, b2, grow):
 
 
 @njit(cache=True, fastmath=True)
-def hit(x, y, z, nx, ny, nz, S, mode, din, dout, step):
+def hit(x, y, z, nx, ny, nz, S, mode, din, dout, step, guess, tol):
     """Crossing of the surface nearest to the start along the normal.  Returns signed travel and whether it was found."""
-    d = sdf(x, y, z, S, mode)[0]; t = 0.0
-    if d >= 0:
-        p = 0.0
-        while t < din:
-            p = t; t += min(max(0.6 * d, step), 0.05 * S.g[8])
-            d = sdf(x - nx * t, y - ny * t, z - nz * t, S, mode)[0]
-            if d < 0:
-                a = p; b = t
-                for _ in range(5):
-                    c = 0.5 * (a + b)
-                    if sdf(x - nx * c, y - ny * c, z - nz * c, S, mode)[0] < 0:
-                        b = c
-                    else:
-                        a = c
-                return -0.5 * (a + b), True
-        return -t, False
-    p = 0.0
-    while t < dout:
-        p = t; t += min(max(-0.6 * d, step), 0.05 * S.g[8])
-        d = sdf(x + nx * t, y + ny * t, z + nz * t, S, mode)[0]
-        if d >= 0:
-            a = p; b = t
-            for _ in range(5):
-                c = 0.5 * (a + b)
-                if sdf(x + nx * c, y + ny * c, z + nz * c, S, mode)[0] < 0:
-                    a = c
+    if guess < 1e8:                                               # a neighbour's answer: usually two corrections are enough
+        t = guess
+        for _ in range(3):
+            d = sdf(x + nx * t, y + ny * t, z + nz * t, S, mode)[0]; t -= d
+            if abs(d) < tol:
+                return t, True
+    d = sdf(x, y, z, S, mode)[0]; sg = -1.0 if d >= 0 else 1.0; lim = din if d >= 0 else dout; t = 0.0
+    while t < lim:
+        p = t; dp = d; t += min(max(0.65 * abs(d), step), 0.05 * S.g[8])
+        d = sdf(x + sg * nx * t, y + sg * ny * t, z + sg * nz * t, S, mode)[0]
+        if (d < 0) != (dp < 0):
+            a = p; da = dp; b = t; db = d
+            for _ in range(3):
+                c = a + (b - a) * min(0.9, max(0.1, da / (da - db)))
+                dc = sdf(x + sg * nx * c, y + sg * ny * c, z + sg * nz * c, S, mode)[0]
+                if abs(dc) < tol:
+                    return sg * c, True
+                if (dc < 0) == (da < 0):
+                    a = c; da = dc
                 else:
-                    b = c
-            return 0.5 * (a + b), True
-    return 0.0, False
+                    b = c; db = dc
+            return sg * 0.5 * (a + b), True
+    return (-t if sg < 0 else 0.0), False
 
 
 @njit(cache=True, parallel=True, fastmath=True)
@@ -1575,7 +1592,7 @@ def bake_texels(tid, b1, b2, P, Ns, Nc, Tc, sg, dudx, S, din, dout, ss, r1, r2, 
     """For each texel: point on the detailed surface, world and tangent-space normal, block id, two curvature scales, joint distance."""
     for q in prange(len(tid)):
         t = tid[q]
-        ax = ay = az = 0.0; hx = hy = hz = 0.0; got = 0; first = True
+        ax = ay = az = 0.0; hx = hy = hz = 0.0; got = 0; first = True; gs = 1e9
         for a in range(ss):
             for b in range(ss):
                 ox = (a + 0.5) / ss - 0.5; oy = (b + 0.5) / ss - 0.5
@@ -1583,7 +1600,9 @@ def bake_texels(tid, b1, b2, P, Ns, Nc, Tc, sg, dudx, S, din, dout, ss, r1, r2, 
                 x = w * P[t, 0, 0] + u * P[t, 1, 0] + v * P[t, 2, 0]; y = w * P[t, 0, 1] + u * P[t, 1, 1] + v * P[t, 2, 1]; z = w * P[t, 0, 2] + u * P[t, 1, 2] + v * P[t, 2, 2]
                 nx = w * Ns[t, 0, 0] + u * Ns[t, 1, 0] + v * Ns[t, 2, 0]; ny = w * Ns[t, 0, 1] + u * Ns[t, 1, 1] + v * Ns[t, 2, 1]; nz = w * Ns[t, 0, 2] + u * Ns[t, 1, 2] + v * Ns[t, 2, 2]
                 l = math.sqrt(nx * nx + ny * ny + nz * nz) + 1e-20; nx /= l; ny /= l; nz /= l
-                s, ok = hit(x, y, z, nx, ny, nz, S, 2, din[t], dout[t], r1 * 0.35)
+                s, ok = hit(x, y, z, nx, ny, nz, S, 2, din[t], dout[t], r1 * 0.35, gs, r1 * 0.12)
+                if ok:
+                    gs = s
                 x += nx * s; y += ny * s; z += nz * s
                 if ok:
                     gx, gy, gz = gradient(x, y, z, S, 2, r1 * 0.30)
@@ -1620,10 +1639,19 @@ def bake_texels(tid, b1, b2, P, Ns, Nc, Tc, sg, dudx, S, din, dout, ss, r1, r2, 
             cv[q, s] = e / (6 * r)
 
 
-def nearest_fill(mask):
-    """Index arrays of the nearest valid texel for every texel."""
+def gutter_fill(img, mask, near=3):
+    """Copies the nearest texel into the first few gutter texels and a soft pyramid average beyond them."""
     from scipy.ndimage import distance_transform_edt
-    return distance_transform_edt(~mask, return_distances=False, return_indices=True)
+    d, (fy, fx) = distance_transform_edt(~mask, return_indices=True); near_ = img[fy, fx]
+    lv = [(img * mask[..., None], mask.astype(np.float32))]                          # pull
+    while lv[-1][1].shape[0] > 4:
+        a, w = lv[-1]; n = a.shape[0] // 2; lv.append((a.reshape(n, 2, n, 2, -1).sum((1, 3)), w.reshape(n, 2, n, 2).sum((1, 3))))
+    out = lv[-1][0] / np.maximum(lv[-1][1], 1e-6)[..., None]
+    for a, w in lv[-2::-1]:                                                          # push
+        up = out.repeat(2, 0).repeat(2, 1); up = (up + np.roll(up, 1, 0) + np.roll(up, 1, 1) + np.roll(up, (1, 1), (0, 1))) * 0.25
+        k = np.minimum(w, 1)[..., None]; out = up * (1 - k) + a / np.maximum(w, 1e-6)[..., None] * k
+    t = np.clip((d - near) / 4.0, 0, 1)[..., None].astype(np.float32)
+    return near_ * (1 - t) + out * t
 # ====================================================================== stages
 def P_(name):
     return os.path.join(WORK, name)
@@ -1708,9 +1736,9 @@ def prune(name, V, F, D, h, min_part):
     """Triangles, visibility and normals without anything that cannot be seen from outside."""
     a = ASSETS[name]; u = a.get("unit", 1.0); lo = np.asarray(a["box"][0], float)
     V, F = keep_parts(V, F, min_part); T = quads_to_tris(V, F); N, A = face_normals(V, T)
-    see = lambda V, T, N: openness(V[T].mean(1).astype(float), N.astype(float), D, lo, h, 48, 7.0 * u, a["ground"] - 0.25 * u, a["back"], 0.9 * h, 0.0)
-    vis = see(V, T, N); seen = vis > 0.03
-    for _ in range(2):                                            # keep a rim around everything visible
+    see = lambda V, T, N: openness(V[T].mean(1).astype(float), N.astype(float), D, lo, h, 96, 7.0 * u, a["ground"] - 0.25 * u, a["back"], 0.9 * h, 0.0)
+    vis = see(V, T, N); seen = vis > 0.005
+    for _ in range(3):                                            # keep a rim around everything visible
         v = np.zeros(len(V), bool); v[T[seen].ravel()] = True; seen = seen | v[T].any(1)
     V, T = compact(V, T[seen]); V, T = keep_parts(V, T, min_part); N, A = face_normals(V, T); vis = see(V, T, N)
     say(f"{name}: sculpt h={h} {len(T)} tris, {(~seen).sum()} hidden removed")
@@ -1896,15 +1924,123 @@ def stage_bake(atlas, name, ss=2):
     bake_texels(t, b1.ravel()[idx].astype(float), b2.ravel()[idx].astype(float), P, Ns, Nc, Tc, sg, dudx, S, din, dout, ss, tex, max(0.05 * u, tex * 6), H, Nw, Nt, bid, cv, jd)
     say(f"{name}: surface done, {(bid < 0).mean() * 100:.1f}% in open joints")
     # occlusion on every second texel against a finer grid of the field
-    h = a["voxel"] * 1.15; lo = np.asarray(a["box"][0], float) - 2 * h; dim = np.ceil((np.asarray(a["box"][1]) + 2 * h - lo) / h).astype(np.int64) + 1
+    h = a["voxel"] * 1.35; lo = np.asarray(a["box"][0], float) - 2 * h; dim = np.ceil((np.asarray(a["box"][1]) + 2 * h - lo) / h).astype(np.int64) + 1
     D = np.empty(tuple(dim), np.float32); eval_grid(S, lo, h, dim, 1, D)
     yy, xx = idx // W, idx % W; half = (yy // 2) * (W // 2) + xx // 2; first = np.unique(half, return_index=True)
-    ao = openness(H[first[1]].astype(float), Nw[first[1]].astype(float), D, lo, h, 64, 1.5 * u, a["ground"], a["back"] + 0.6 * u, 1.3 * h, 0.8)
+    ao = openness(H[first[1]].astype(float), Nw[first[1]].astype(float), D, lo, h, 48, 1.5 * u, a["ground"], a["back"] + 0.6 * u, 1.3 * h, 0.8)
     g = np.zeros((W // 2) ** 2, np.float32); m = np.zeros_like(g); g[first[0]] = ao; m[first[0]] = 1; g = g.reshape(W // 2, -1); m = m.reshape(W // 2, -1)
     g = gaussian_filter(g, 0.6) / np.maximum(gaussian_filter(m, 0.6), 1e-6); ao = g.ravel()[half]
     c = np.load(P_(f"{name}_sculpt.npz")); dd, ii = cKDTree(c["V0"]).query(H, k=4, workers=2); w = 1 / (dd + 0.004 * u); fl = (c["flow"][ii] * w[..., None]).sum(1) / w.sum(1)[:, None]
     np.savez(P_(f"{name}_bake.npz"), idx=idx, H=H, Nw=Nw, Nt=Nt, bid=bid, cv=cv, jd=jd, ao=ao.astype(np.float32), fl=fl.astype(np.float32), lod=lod[t].astype(np.int8), tex=tex)
     say(f"{name}: baked")
+
+
+# ====================================================================== paint
+def C_(*rgb):
+    return np.asarray(rgb, np.float32) / 255.0
+
+
+def mix(a, b, t):
+    return a + (b - a) * np.asarray(t, np.float32)[..., None]
+
+
+def rand_of(i, seed, n=1):
+    """Stable random numbers per integer id."""
+    t = np.random.default_rng(seed).random((4096, n)).astype(np.float32); r = t[np.asarray(i) % 4096]
+    return r[..., 0] if n == 1 else r
+
+
+SAND = dict(body=[(180, 149, 109), (196, 168, 130), (186, 141, 92), (163, 137, 108), (176, 154, 124), (170, 132, 94)], shale=[(124, 104, 82), (138, 100, 70), (110, 98, 84)],
+            fresh=(208, 178, 134), crust=(146, 127, 103), cavity=(94, 73, 52), iron=(152, 100, 60), rust=(120, 76, 48), streak=(92, 80, 66), dust=(190, 163, 122),
+            lichen=[(170, 163, 124), (184, 178, 152), (126, 122, 96), (178, 128, 66)], soil=(146, 116, 82))
+
+
+def paint_rock(name, pal=SAND):
+    """Base colour (sRGB 0..1), occlusion and roughness per texel from the baked masks."""
+    a = ASSETS[name]; S, _ = load_field(P_(f"{name}_field.npz")); z = np.load(P_(f"{name}_bake.npz")); u = S.g[8]; sd = int(S.g[7]) % 9973
+    H = z["H"].astype(float); N = z["Nw"]; b = np.maximum(z["bid"], 0); hole = z["bid"] < 0; ao = z["ao"]; cv = z["cv"]; fl = z["fl"]; P = S.bp[b]
+    B = S.g[:3]; w = H @ B; bed = P[:, _ibed].astype(int); typ = P[:, _ityp].astype(int); rnd = P[:, _irnd].astype(np.float32); fresh = P[:, _ifr].astype(np.float32)
+    nz = lambda size, o=1, k=0: noise_at(H, np.asarray(size, float) * u, sd + 100 + k, o).astype(np.float32)
+    plane = np.stack([H[:, 0], H[:, 1], w], 1); lay = lambda size, k: noise_at(plane, np.asarray(size, float) * u, sd + 200 + k).astype(np.float32)
+    ss = lambda x, lo, hi: smooth01(x, lo, hi).astype(np.float32)
+    body = np.asarray(pal["body"], np.float32) / 255; shale = np.asarray(pal["shale"], np.float32) / 255
+    big = nz((1.6, 1.6, 1.0), 2, 1); mid = nz((0.38, 0.38, 0.26), 3, 2); small = nz((0.075, 0.075, 0.06), 2, 3)
+    # stone: bed colour, block to block change, laminae, rusty bands
+    k = rand_of(bed + sd, 1); i0 = (rand_of(bed + sd, 2) * len(body)).astype(int); i1 = (rand_of(b + sd, 3) * len(body)).astype(int)
+    c = mix(body[i0], body[i1], 0.40 * np.ones(len(i0))) * (0.92 + 0.15 * k)[:, None]; c = mix(c, body[2], ss(big, 0.05, 0.6) * 0.45)
+    lam = lay((1.6, 1.6, 0.030), 1) * 0.6 + lay((2.2, 2.2, 0.011), 2) * 0.4; bands = lay((1.1, 1.1, 0.17), 3)
+    c = c * (1 + 0.10 * (rnd - 0.5) + 0.075 * lam + 0.05 * bands + 0.07 * mid + 0.05 * big)[:, None]
+    rust = ss(lay((0.9, 0.9, 0.055), 4) + 0.5 * bands, 0.34, 0.75) * ss(rand_of(bed + sd, 4), 0.35, 0.75)
+    c = mix(c, C_(*pal["iron"]), 0.42 * rust)
+    sh = typ == 1; c[sh] = (shale[(rand_of(bed + sd, 5) * len(shale)).astype(int)] * (1 + 0.16 * lam + 0.10 * mid)[:, None])[sh]
+    # weathered crust against fresh breaks
+    old = (1 - fresh) * ss(0.5 + big + 0.7 * mid, 0.25, 0.9); c = mix(c, C_(*pal["crust"]) * (1 + 0.10 * mid)[:, None], 0.58 * old * ~sh); c = mix(c, C_(*pal["fresh"]), 0.45 * fresh * ~sh)
+    edge = ss(cv[:, 0] + 0.10 * small, 0.07, 0.30); edge2 = ss(cv[:, 1], 0.10, 0.38); cav = ss(-cv[:, 0] - 0.06 * small, 0.05, 0.30); cav2 = ss(-cv[:, 1], 0.08, 0.40)
+    # rain and iron
+    st = ss(nz((0.045, 0.045, 0.9), 2, 5) + 0.4 * small, -0.35, 0.45)
+    c = mix(c, C_(*pal["iron"]), np.clip(fl[:, 0] * 1.5, 0, 1) * (0.35 + 0.65 * st) * 0.62); c = mix(c, C_(*pal["rust"]), ss(fl[:, 0], 0.45, 1.0) * st * 0.38)
+    c = mix(c, C_(*pal["streak"]), np.clip(fl[:, 1] * 1.9, 0, 1) * st * 0.62 * (1 - 0.6 * fresh))
+    # dirt in hollows, pale broken edges
+    c = mix(c, C_(*pal["cavity"]), np.clip(0.50 * cav + 0.30 * cav2 + 0.55 * ss(1 - ao, 0.45, 1.0), 0, 0.80))
+    c = mix(c, np.minimum(c * 1.20 + 0.035, C_(222, 196, 156)), np.clip(0.60 * edge + 0.35 * edge2, 0, 0.8) * (0.55 + 0.45 * ss(mid, -0.4, 0.4)))
+    # dust on ledges
+    dust = ss(N[:, 2] + 0.18 * mid + 0.10 * small, 0.62, 0.93) * ss(ao, 0.05, 0.5); c = mix(c, C_(*pal["dust"]) * (1 + 0.06 * small)[:, None], 0.62 * dust)
+    foot = ss(0.55 * u + 0.35 * u * big - H[:, 2], 0.0, 0.7 * u) * float(a.get("foot", 1.0)); c = mix(c, C_(*pal["soil"]), 0.38 * foot)
+    # lichen: tops and the shaded side
+    face = np.clip(0.75 * N[:, 2] + 0.55 * -N[:, 0] + 0.15, 0, 1) if a.get("back", 1e9) < 1e6 else np.clip(0.85 * N[:, 2] + 0.45 * N[:, 1] + 0.1, 0, 1)
+    li = np.zeros(len(c), np.float32); lt = np.asarray(pal["lichen"], np.float32) / 255
+    for j, (sz, thr) in enumerate(((0.052, 0.36), (0.026, 0.33), (0.085, 0.34), (0.030, 0.30))):
+        f1, f2, hid = _wor_many(H / (sz * u) + 0.22 * np.stack([small, mid, small], 1), sd + 300 + j)
+        colony = ss(nz((0.30, 0.30, 0.30), 2, 20 + j) + 0.55 * face - 0.30, 0.12, 0.38) * (1 - fresh * 0.85) * (hid % 7 < (4, 4, 3, 2)[j])
+        m = ss(thr * (0.55 + 0.45 * ((hid >> 8) % 256) / 255.0) - f1, -0.03, 0.05) * colony * a.get("lichen", 1.0) * ~sh * (1 - dust * 0.7)
+        c = mix(c, lt[j] * (1 + 0.12 * small)[:, None], m * (0.62, 0.55, 0.42, 0.50)[j]); li = np.maximum(li, m)
+    # sand grains
+    g = noise_at(H, 0.0105 * u, sd + 400).astype(np.float32); g2 = noise_at(H, 0.021 * u, sd + 401).astype(np.float32)
+    c = c * (1 + 0.075 * g + 0.055 * g2)[:, None]; c = np.where((g < -0.52)[:, None], c * 0.80, c)
+    c[hole] = c[hole] * 0.55 + 0.3 * C_(*pal["cavity"])
+    rough = 0.86 + 0.05 * dust + 0.04 * cav - 0.05 * edge - 0.12 * np.clip(fl[:, 1], 0, 1) * st + 0.03 * mid + 0.03 * li - 0.02 * (typ == 0) * (1 - fresh) + 0.02 * g
+    occ = np.clip(ao * (1 - 0.30 * cav - 0.15 * cav2), 0.03, 1); occ[hole] = np.minimum(occ[hole], 0.08)
+    return np.clip(c, 30 / 255, 240 / 255), occ.astype(np.float32), np.clip(rough, 0.45, 0.97).astype(np.float32)
+
+
+@njit(cache=True, parallel=True, fastmath=True)
+def _wor_many(q, s):
+    a = np.empty(len(q), np.float32); b = np.empty(len(q), np.float32); c = np.empty(len(q), np.int64)
+    for i in prange(len(q)):
+        a[i], b[i], c[i] = wor(q[i, 0], q[i, 1], q[i, 2], s)
+    return a, b, c
+
+
+def stage_paint(atlas):
+    import dk
+    from PIL import Image
+    at = ATLASES[atlas]; W = at["size"]; col = np.zeros((W * W, 3), np.float32); nrm = np.zeros((W * W, 3), np.float32); nrm[:, 2] = 1; orm = np.zeros((W * W, 3), np.float32); has = np.zeros(W * W, bool)
+    for name in at["items"]:
+        z = np.load(P_(f"{name}_bake.npz")); i = z["idx"]; c, o, r = at.get("paint", paint_rock)(name)
+        col[i] = c; nrm[i] = z["Nt"]; orm[i, 0] = o; orm[i, 1] = r; has[i] = True
+        say(f"{name}: painted, mean colour {np.round(c.mean(0) * 255)}, occlusion {o.mean():.2f}")
+    m = has.reshape(W, W); col, nrm, orm = (gutter_fill(q.reshape(W, W, 3), m) for q in (col, nrm, orm))
+    nrm /= np.linalg.norm(nrm, axis=2, keepdims=True) + 1e-9
+    dk.save_img(P_(f"{atlas}_b.webp"), col, at.get("qb", 84)); dk.save_normal(P_(f"{atlas}_n.jpg"), nrm, at.get("qn", 86))
+    small = orm.reshape(W // 2, 2, W // 2, 2, 3).mean((1, 3)); dk.save_img(P_(f"{atlas}_o.jpg"), small, at.get("qo", 86))
+    say(atlas, *[f"{k}: {os.path.getsize(P_(atlas + '_' + k)) / 1e6:.2f} MB" for k in ("b.webp", "n.jpg", "o.jpg")])
+
+
+def load_lods(items, lods=None, mats=None):
+    """Final objects <asset>_LOD<n> with their shared atlas materials."""
+    import dk
+    mats = mats if mats is not None else {}; obs = []
+    for atlas, at in ATLASES.items():
+        for name in at["items"]:
+            if name not in items:
+                continue
+            if atlas not in mats:
+                mats[atlas] = dk.material(at.get("material", atlas), P_(f"{atlas}_b.webp"), P_(f"{atlas}_n.jpg"), P_(f"{atlas}_o.jpg"), shader="rock")
+            z = np.load(P_(f"{name}_uv.npz"))
+            for i in range(len(ASSETS[name]["lods"])):
+                if lods is None or i in lods:
+                    ob = build_lod(f"{name}_LOD{i}", z[f"V{i}"], z[f"T{i}"], z[f"uv{i}"], z[f"nc{i}"]); dk.set_material(ob, mats[atlas]); obs.append(ob)
+    return obs
 
 
 def stage_clay(name, h=None, mode=1, crop=None, sharp=0.0):
@@ -1966,3 +2102,12 @@ if __name__ == "__main__":
         stage_atlas(arg[0])
     elif cmd == "bake":
         stage_bake(arg[0], arg[1])
+    elif cmd == "paint":
+        stage_paint(arg[0])
+    elif cmd == "look":                                            # look <asset> [lod]: the finished low poly at golden hour
+        import dk
+        dk.reset(); i = int(arg[1]) if len(arg) > 1 else 0; load_lods([arg[0]], [i])
+        look(P_(f"{arg[0]}_look{i}.png"), ROAD, res=(800, 500), samples=16)
+    elif cmd == "close":
+        import dk
+        dk.reset(); load_lods([arg[0]], [0]); look(P_(f"{arg[0]}_near.png"), CLOSE, res=(1280, 720), samples=16, cols=1)

@@ -17,7 +17,7 @@ WORK = os.environ.get("DK_WORK", "/tmp")
 RECIPES = {
     # old tree, 9 m tall, 13 m wide: short leaning trunk, low fork, long elbowed limbs, broken dome
     "oak_a": dict(
-        kind="oak", seed=5, trunk_r=0.47, tip_r=0.0050, clusters=940, cards=(3, 4), size=(0.50, 0.78), clear=(1.9, 3.3), droop=0.26, lumps=1.4, flare=0.95, burls=5,
+        kind="oak", seed=5, trunk_r=0.47, tip_r=0.0050, clusters=930, cards=(3, 4), size=(0.50, 0.78), clear=(1.7, 2.7), droop=0.26, look=(18.0, 3.7), lumps=1.4, scale=(0.90, 0.95, 0.96), flare=0.95, burls=5,
         crown=((0.3, 0.0, 3.3), (6.7, 5.9, 5.8)),
         limbs=[
             (None, [(0, 0, -0.55), (0, 0, 0), (0.10, 0.02, 0.55), (0.30, 0.0, 1.05), (0.50, -0.04, 1.5)]),
@@ -32,14 +32,63 @@ RECIPES = {
             (1, [(1.15, 0.25, 4.7), (1.9, -0.1, 5.2), (2.3, -0.7, 6.0), (2.7, -0.9, 6.8)]),
         ],
         masses=[  # x y z rx ry rz
-            (0.6, 0.2, 7.85, 1.9, 1.8, 1.1), (-1.8, -0.6, 7.1, 1.65, 1.6, 1.0), (2.8, -0.9, 7.0, 1.6, 1.5, 1.0), (0.2, 2.3, 6.9, 1.7, 1.45, 1.0), (0.9, -2.6, 6.6, 1.6, 1.5, 1.0),
-            (4.6, 0.8, 5.75, 1.55, 1.5, 0.95), (3.4, 3.3, 5.3, 1.5, 1.4, 0.95), (-1.0, 4.1, 5.2, 1.6, 1.3, 0.9), (-3.9, 2.1, 5.7, 1.5, 1.5, 0.95), (-4.4, -1.2, 5.5, 1.55, 1.5, 0.95),
-            (-2.2, -3.9, 5.0, 1.5, 1.35, 0.9), (3.1, -3.7, 5.0, 1.55, 1.4, 0.95),
-            (5.6, -1.6, 4.2, 1.05, 1.3, 0.85), (5.4, 2.6, 4.0, 1.25, 1.2, 0.8), (1.7, 4.9, 4.1, 1.35, 1.05, 0.8), (-3.3, 4.4, 3.9, 1.35, 1.1, 0.8),
-            (-5.5, 0.8, 4.2, 1.2, 1.35, 0.85), (-4.9, -3.2, 3.8, 1.25, 1.2, 0.8), (-0.3, -5.0, 3.9, 1.45, 1.05, 0.8), (4.4, -4.1, 3.9, 1.15, 1.1, 0.75),
-            (6.1, 0.7, 3.35, 0.75, 0.8, 0.6), (-6.0, -0.6, 3.2, 0.75, 0.9, 0.65), (-1.6, -5.2, 3.2, 0.8, 0.6, 0.55),
+            (0.5, 0.3, 7.95, 2.0, 1.9, 1.05), (-2.1, -0.6, 7.45, 1.7, 1.6, 1.0), (3.1, -0.8, 7.35, 1.65, 1.5, 1.0), (0.3, 2.6, 7.1, 1.7, 1.45, 1.0), (0.8, -2.8, 6.9, 1.65, 1.5, 1.0),
+            (4.7, 1.0, 6.45, 1.55, 1.5, 0.95), (3.3, 3.5, 5.9, 1.5, 1.4, 0.95), (-1.1, 4.4, 5.75, 1.6, 1.3, 0.9), (-3.9, 2.2, 6.45, 1.5, 1.5, 0.95), (-4.6, -1.2, 6.15, 1.55, 1.5, 0.95),
+            (-2.4, -4.0, 5.75, 1.5, 1.35, 0.9), (3.3, -3.8, 5.7, 1.55, 1.4, 0.95),
+            (6.0, -1.5, 4.3, 1.05, 1.3, 0.85), (5.7, 2.7, 3.9, 1.2, 1.2, 0.8), (1.8, 5.2, 4.0, 1.35, 1.05, 0.8), (-3.4, 4.6, 3.8, 1.35, 1.1, 0.8),
+            (-6.0, 0.8, 4.2, 1.15, 1.35, 0.85), (-5.2, -3.2, 3.7, 1.25, 1.2, 0.8), (-0.3, -5.3, 3.8, 1.45, 1.05, 0.8), (4.6, -4.2, 3.8, 1.15, 1.1, 0.75),
+            (6.5, 0.8, 2.9, 0.9, 1.0, 0.65), (-6.3, -0.8, 2.85, 0.85, 1.0, 0.65), (-1.8, -5.4, 2.85, 0.9, 0.7, 0.55), (3.4, 5.0, 2.95, 0.9, 0.8, 0.55), (-4.8, 3.5, 2.9, 0.85, 0.9, 0.55), (3.0, -5.0, 2.9, 0.8, 0.7, 0.5),
+        ]),
+    # younger and rounder, 7 m tall, 8 m wide
+    "oak_b": dict(
+        kind="oak", seed=21, trunk_r=0.29, tip_r=0.0048, clusters=760, cards=(3, 4), size=(0.46, 0.70), clear=(1.2, 2.4), droop=0.26, lumps=1.2, flare=0.85, burls=2, bark=(7000, 2700, 430), old_width=0.62,
+        crown=((0.1, 0.0, 3.4), (4.1, 3.9, 3.7)), look=(13.0, 3.0),
+        limbs=[
+            (None, [(0, 0, -0.5), (0, 0, 0), (-0.06, 0.02, 0.5), (-0.15, 0.05, 0.95), (-0.12, 0.06, 1.3)]),
+            (0, [(-0.12, 0.05, 1.3), (-0.5, 0.2, 1.95), (-0.72, 0.03, 2.7), (-1.3, -0.12, 3.35), (-1.45, 0.2, 4.2), (-1.9, 0.3, 5.0)]),
+            (0, [(-0.13, 0.05, 1.2), (0.32, -0.1, 1.8), (0.95, -0.05, 2.4), (1.1, 0.3, 3.15), (1.75, 0.5, 3.8), (2.0, 0.4, 4.6)]),
+            (0, [(-0.12, 0.06, 1.3), (0.06, 0.3, 2.1), (-0.12, 0.24, 3.0), (0.28, 0.0, 3.8), (0.1, -0.1, 4.7), (0.3, 0.1, 5.6)]),
+            (1, [(-0.55, 0.18, 2.1), (-1.3, 0.5, 2.45), (-2.0, 0.38, 2.7), (-2.7, 0.8, 3.2), (-3.3, 0.7, 3.15)]),
+            (2, [(0.8, -0.05, 2.3), (1.5, -0.5, 2.55), (2.2, -0.6, 3.0), (3.0, -0.35, 3.1), (3.5, -0.6, 2.95)]),
+            (3, [(0.02, 0.3, 2.3), (0.2, 1.1, 2.75), (-0.12, 1.9, 3.1), (0.1, 2.7, 3.5), (0.3, 3.3, 3.35)]),
+            (3, [(-0.1, 0.25, 2.6), (0.1, -0.7, 3.0), (-0.22, -1.5, 3.2), (0.1, -2.3, 3.7), (-0.1, -3.0, 3.55)]),
+            (1, [(-1.2, -0.1, 3.25), (-1.6, -0.9, 3.65), (-2.0, -1.7, 3.8), (-2.5, -2.1, 4.1)]),
+            (2, [(1.1, 0.3, 3.15), (1.6, 1.2, 3.6), (2.0, 1.9, 3.75), (2.5, 2.3, 4.1)]),
+        ],
+        masses=[
+            (0.3, 0.1, 6.15, 1.45, 1.35, 0.85), (-1.8, 0.4, 5.6, 1.3, 1.25, 0.85), (2.0, 0.2, 5.35, 1.3, 1.2, 0.85), (0.1, 1.9, 5.25, 1.3, 1.1, 0.8), (-0.2, -2.0, 5.1, 1.3, 1.15, 0.8),
+            (3.1, -0.5, 4.1, 1.0, 1.15, 0.8), (2.5, 2.0, 4.2, 1.15, 1.05, 0.8), (0.4, 3.1, 3.8, 1.2, 0.9, 0.75), (-2.3, 2.2, 4.3, 1.15, 1.1, 0.8), (-3.2, 0.4, 4.0, 1.0, 1.15, 0.8),
+            (-2.4, -2.0, 4.3, 1.15, 1.1, 0.8), (0.1, -3.2, 3.8, 1.2, 0.9, 0.75), (2.4, -2.3, 4.0, 1.15, 1.1, 0.8),
+            (3.4, 1.0, 2.75, 0.8, 0.9, 0.6), (-3.4, -0.8, 2.8, 0.75, 0.9, 0.6), (-1.2, 3.2, 2.7, 0.9, 0.75, 0.55), (1.5, -3.1, 2.65, 0.9, 0.7, 0.55), (1.7, 3.0, 2.6, 0.8, 0.7, 0.5), (-2.9, 1.9, 2.55, 0.7, 0.8, 0.5), (-1.6, -2.9, 2.7, 0.75, 0.7, 0.5),
+        ]),
+    # shorn by the sea wind: leans to +X, windward side low and dense, 6 m tall, 9 m long
+    "oak_c": dict(
+        kind="oak", seed=33, trunk_r=0.33, tip_r=0.0048, clusters=800, cards=(3, 4), size=(0.42, 0.66), clear=(1.1, 1.7), droop=0.16, lumps=1.6, flare=0.9, burls=4, bark=(7400, 2900, 440), old_width=0.65, tropism=(0.10, 0, 0.05),
+        crown=((3.2, 0.0, 2.4), (5.2, 3.7, 3.7)), look=(14.0, 2.6), up_shade=0.16, blow=(0.55, 0, 0.05),
+        limbs=[
+            (None, [(0, 0, -0.5), (0, 0, 0), (0.22, 0.02, 0.5), (0.62, 0.05, 0.95), (1.1, 0.02, 1.35)]),
+            (0, [(1.1, 0.02, 1.35), (1.85, 0.2, 1.75), (2.6, 0.12, 2.3), (3.3, -0.22, 2.8), (4.3, -0.12, 3.35), (5.4, 0.22, 3.75), (6.3, 0.2, 4.15)]),
+            (0, [(0.95, 0.03, 1.22), (1.0, -0.14, 2.0), (1.55, 0.12, 2.75), (2.05, 0.02, 3.5), (3.0, 0.16, 4.1), (3.9, 0.1, 4.85), (4.8, 0.0, 5.15)]),
+            (0, [(0.3, 0.02, 0.6), (0.02, 0.38, 1.3), (0.25, 0.92, 1.95), (0.62, 1.32, 2.5), (1.4, 1.95, 3.1), (2.4, 2.45, 3.55), (3.5, 2.9, 3.75)]),
+            (0, [(0.5, 0.04, 0.82), (0.3, -0.5, 1.5), (0.55, -1.2, 2.05), (1.1, -1.75, 2.6), (2.1, -2.4, 3.05), (3.3, -2.9, 3.35)]),
+            (1, [(2.0, 0.2, 1.85), (2.6, -0.8, 2.2), (3.2, -1.5, 2.45), (4.2, -1.95, 2.95), (5.2, -2.3, 3.3)]),
+            (1, [(2.7, 0.1, 2.35), (3.3, 0.9, 2.7), (4.1, 1.5, 3.05), (5.1, 2.0, 3.45), (5.9, 2.4, 3.5)]),
+            (2, [(1.5, 0.1, 2.7), (1.5, -0.8, 3.2), (2.2, -1.4, 3.75), (3.2, -1.7, 4.1)]),
+            (2, [(2.05, 0.02, 3.5), (2.5, 0.8, 4.0), (3.3, 1.4, 4.35), (4.3, 1.5, 4.7)]),
+        ],
+        masses=[
+            (-0.15, 0.25, 2.45, 0.95, 1.3, 0.7), (1.0, -1.6, 3.0, 1.25, 1.2, 0.75), (1.1, 1.6, 3.2, 1.25, 1.2, 0.75), (1.9, 0.0, 3.95, 1.45, 1.35, 0.8), (3.2, -1.8, 4.15, 1.5, 1.25, 0.8), (3.3, 1.7, 4.45, 1.5, 1.25, 0.8),
+            (4.3, 0.0, 5.1, 1.65, 1.45, 0.85), (5.8, -1.3, 4.6, 1.4, 1.25, 0.8), (5.7, 1.5, 4.6, 1.4, 1.25, 0.8), (6.9, 0.2, 4.3, 1.1, 1.25, 0.75), (2.9, -3.0, 3.3, 1.3, 0.9, 0.65), (3.2, 3.0, 3.6, 1.3, 0.9, 0.7),
+            (5.0, -2.6, 3.4, 1.2, 0.9, 0.65), (5.3, 2.8, 3.5, 1.2, 0.9, 0.65), (7.1, -0.7, 3.25, 0.8, 0.9, 0.55), (0.1, -1.1, 2.0, 0.8, 0.9, 0.5), (6.6, 1.6, 3.2, 0.8, 0.8, 0.5),
         ]),
 }
+
+
+def recipe(name):
+    """The recipe with its overall scale applied to limbs, leaf masses and crown (the trunk below 1.2 m keeps its size)."""
+    R = dict(RECIPES[name]); k = np.array(R.get("scale", (1, 1, 1)), float); f = lambda p: tuple(np.array(p, float) * (1 + (k - 1) * float(np.clip((p[2] - 0.3) / 2.0, 0, 1))))
+    R["limbs"] = [(p, [f(q) for q in pts]) for p, pts in R["limbs"]]; R["masses"] = [tuple(np.array(m[:3]) * k) + tuple(np.array(m[3:]) * k ** 0.5) for m in R["masses"]]
+    R["crown"] = (tuple(np.array(R["crown"][0]) * k), tuple(np.array(R["crown"][1]) * k)); return R
 
 
 # ================================================================================================ skeleton
@@ -320,7 +369,7 @@ def pick_n(P, prio, n):
     return poisson_pick(P, prio, hi)
 
 
-def twig_sites(X, par, r, order, ch, n, seed, back=0.95, clear=None):
+def twig_sites(X, par, r, order, ch, n, seed, back=0.95, clear=None, R=None):
     """Places where leafy twigs leave the thin branches: every tip first, then along the last stretch of each branch."""
     rng = np.random.default_rng(seed); tip = np.zeros(len(X))
     for i in order[::-1]:
@@ -330,6 +379,8 @@ def twig_sites(X, par, r, order, ch, n, seed, back=0.95, clear=None):
     ok = (tip < back) & (par >= 0)
     if clear:                                           # keep the fork open: no leaves close to the trunk below this height
         ok &= ~((np.linalg.norm(X[:, :2] - X[0, :2], axis=1) < clear[0]) & (X[:, 2] < clear[1]))
+    if R is not None:                                   # leaves stay inside the leaf masses, so the bays between them stay open
+        ok &= dome_normal(X, R)[1] < R.get("mass_edge", 1.16)
     cand = np.nonzero(ok)[0]; pr = rng.random(len(cand)) + 2.0 * (tip[cand] < 1e-6) - 0.8 * tip[cand]
     k = cand[pick_n(X[cand], pr, n)]; d = norm(X[k] - X[par[k]]); return k, d
 
@@ -372,10 +423,10 @@ def facing(a, want, rng, avoid=None, tries=14, views=0.9):
     return n[int(np.argmax(sc))]
 
 
-def twig_cards(R, X, sites, dirs, rng, per=(3, 4), size=(0.42, 0.68), cells=range(8), up=0.18, spread=0.75, bend=(0.05, 0.28), twist=0.55, sag=0.10, back=0.10, style_p=0.35, out=0.55):
+def twig_cards(R, X, sites, dirs, rng, per=(3, 4), size=(0.42, 0.68), cells=range(8), up=0.18, spread=0.92, bend=(0.08, 0.36), twist=0.80, sag=0.10, back=0.10, style_p=0.35, out=0.45):
     C = Cards(); O, depth = dome_normal(X[sites], R); weights = np.array(R.get("cell_w", [1, 1, 1, .7, 1, 1, 1, .6]), float)[:len(list(cells))]; weights /= weights.sum(); cells = list(cells)
     for i, s in enumerate(sites):
-        m = rng.integers(per[0], per[1] + 1); ph = rng.random(); prev = []; main = norm(dirs[i] * 0.55 + O[i] * out + (0, 0, up))
+        m = rng.integers(per[0], per[1] + 1); ph = rng.random(); prev = []; main = norm(dirs[i] * 0.55 + O[i] * out + (0, 0, up) + np.array(R.get("blow", (0, 0, 0))))
         for j in range(m):
             side = norm(np.cross(main, rng.normal(size=3))); a = norm(main + side * spread * (0.25 if j == 0 else rng.uniform(0.6, 1.25)))
             want = norm(O[i] + (0, 0, 0.25) + rng.normal(size=3) * 0.35); n = facing(a, want, rng, prev or None); prev.append(n); L = rng.uniform(*size) * (1.0 if j else 1.06)
@@ -464,15 +515,17 @@ def bake_view(M, tex, az, W, H, pxm, x0, z1, grid, ss=4, shade_ao=0.40):
     return dict(rgb=enc(down(rgb) / k[..., None]), a=cov, n=norm(down(n) + (0, 0, 1e-6)), ao=np.where(cov > 0, down(ao) / k, 1), rough=np.where(cov > 0, down(x[:, 8]) / k, 0.6), trans=np.where(cov > 0, down(tr) / k, 0))
 
 
-def far_cards(M, tex, atlas, box, grid, R, planes=3, push=0.30):
-    """Row 3 of the atlas gets 2 x planes views; the far LOD is one card per view, pushed a little toward its viewer."""
-    x0, x1, z0, z1 = box; n = 2 * planes; W = ATLAS // n; H = CELL; g = 4; pxm = min((W - 2 * g) / (x1 - x0), (H - 2 * g) / (z1 - z0)); w, h = int((x1 - x0) * pxm), int((z1 - z0) * pxm)
+def far_cards(M, tex, atlas, box, grid, R, n=6, push=0.30, fold=0.0):
+    """Row 3 of the atlas gets n views; the far LOD is one card per view, pushed a little toward its viewer and folded forward along its middle."""
+    x0, x1, z0, z1 = box; W = ATLAS // n; H = CELL; g = 4; pxm = min((W - 2 * g) / (x1 - x0), (H - 2 * g) / (z1 - z0)); w, h = int((x1 - x0) * pxm), int((z1 - z0) * pxm)
     P, UV, T, N, views = [], [], [], [], []
     for k in range(n):
         az = k / n * TAU; px, py = k * W + g, 3 * CELL + g; views.append((px, py, bake_view(M, tex, az, w, h, pxm, x0, z1, grid)))
         f = np.array([math.sin(az), -math.cos(az), 0]); rt = np.array([math.cos(az), math.sin(az), 0]); A = f * push; zz = np.array([0, 0, 1.0])
-        P += [A + rt * x0 + zz * z0, A + rt * x1 + zz * z0, A + rt * x1 + zz * z1, A + rt * x0 + zz * z1]; b = 4 * k; T += [[b, b + 1, b + 2], [b, b + 2, b + 3]]; N += [f] * 4
-        u0, u1, v1, v0 = px / ATLAS, (px + w) / ATLAS, 1 - py / ATLAS, 1 - (py + h) / ATLAS; UV += [(u0, v0), (u1, v0), (u1, v1), (u0, v1)]
+        xs = (0.0, 0.5, 1.0) if fold else (0.0, 1.0); b = len(P); m = len(xs)
+        for zf in (0.0, 1.0):
+            P += [A + rt * (x0 + (x1 - x0) * q) + zz * (z0 + (z1 - z0) * zf) + f * fold * (1 - abs(2 * q - 1)) for q in xs]; UV += [((px + w * q) / ATLAS, 1 - (py + h * (1 - zf)) / ATLAS) for q in xs]
+        T += [t for i in range(m - 1) for t in ([b + i, b + i + 1, b + m + i + 1], [b + i, b + m + i + 1, b + m + i])]; N += [f] * (2 * m)
     P = np.array(P); z = (P[:, 2] - z0) / (z1 - z0); F = dict(P=P, UV=np.array(UV), T=np.array(T), N=np.array(N), C=np.stack([0 * z, 0.35 * z, 0 * z + 1, 0 * z + 0.5], 1), H=z)
     # the cards overlap, so each view has to be a little thinner than the tree itself
     import trees_view as V
@@ -485,7 +538,7 @@ def far_cards(M, tex, atlas, box, grid, R, planes=3, push=0.30):
         im = np.zeros((CELL, ATLAS, 4), np.uint8); im[..., 3] = u8(row); TX, lev = V.pack_textures([dict(base=im, normal=None, orm=None, alpha=True)], False)
         got = np.mean([c.mean() for c in coverage(T1, (TX, lev, np.array([True])), box, SWITCH[2])]); lo, hi = (s, hi) if got < want else (lo, s)
     for px, py, c in views:
-        lin_ = np.clip(c["rgb"], 0, 1) ** 2.2 * R.get("far_gain", 1.0); c = dict(c, a=np.clip(c["a"] * s, 0, 1), rgb=np.clip(lin_, 0, 1) ** (1 / 2.2), trans=np.clip(c["trans"] * R.get("far_trans", 1.0), 0, 1)); atlas.put(px, py, c)
+        lin_ = np.clip(c["rgb"], 0, 1) ** 2.2 * np.array(R.get("far_gain", (1.08, 1.12, 1.40))); c = dict(c, a=np.clip(c["a"] * s, 0, 1), rgb=np.clip(lin_, 0, 1) ** (1 / 2.2), trans=np.clip(c["trans"] * R.get("far_trans", 1.0), 0, 1)); atlas.put(px, py, c)
     print(f"  LOD3 {n} views at {w} x {h} px, {pxm:.0f} px/m, alpha x {s:.2f}, cover {got:.3f} of {want:.3f}", flush=True); return F
 
 
@@ -522,10 +575,19 @@ def tex_arrays(atlas, kind):
 def build(name, blend=True):
     import dk, bpy
     from trees_twigs import load_cells
-    R = RECIPES[name]; kind = R["kind"]; t0 = time.time(); rng = np.random.default_rng(R["seed"] + 7); atlas = Atlas(load_cells(f"{WORK}/cells_{kind}.npz")); tex = tex_arrays(atlas, kind)
+    R = recipe(name); kind = R["kind"]; t0 = time.time(); rng = np.random.default_rng(R["seed"] + 7); cells = load_cells(f"{WORK}/cells_{kind}.npz")
+    for c in cells[8:12]:                                # the lower levels have fewer layers of leaves to stop the light
+        c["trans"] = c["trans"] * R.get("spray_trans", 0.85)
+    atlas = Atlas(cells); tex = tex_arrays(atlas, kind)
     print(f"== {name}  atlas ready {time.time() - t0:.1f}s", flush=True)
     X, par, r, order, ch = skeleton(R); sway = sway_field(X, par, r, order); np.savez(f"{WORK}/skel_{name}.npz", X=X, par=par, r=r)
-    sites, dirs = twig_sites(X, par, r, order, ch, R["clusters"], R["seed"] + 3, clear=R.get("clear")); bb = R.get("bark", (8000, 3300, 460))
+    sites, dirs = twig_sites(X, par, r, order, ch, R["clusters"], R["seed"] + 3, clear=R.get("clear"), R=R); bb = R.get("bark", (8000, 3300, 460))
+    # branch ends that carry no leaves are cut, except a few that stay as dead twigs
+    live = np.zeros(len(X), bool); live[sites] = True; size = np.ones(len(X), int)
+    for i in order[::-1]:
+        if par[i] >= 0:
+            live[par[i]] |= live[i]; size[par[i]] += size[i]
+    drng = np.random.default_rng(R["seed"] + 11); ch = [[c for c in q if live[c] or (size[c] < 9 and X[c, 2] > 0.45 * X[:, 2].max() and drng.random() < R.get("dead", 0.10))] for q in ch]
     # LOD0
     K0 = twig_cards(R, X, sites, dirs, rng, per=R["cards"], size=R["size"], **R.get("card_opts", {})); lod0 = K0.mesh(atlas); grid = density_grid([(lod0, K0)], atlas)
     leaves = [finish_cards(K0, atlas, R, sway, grid, rng)]; print(f"  LOD0 {len(sites)} clusters, {len(K0.rows)} cards, {len(leaves[0]['T'])} tris, leaf area {grid[3]:.0f} m2  {time.time() - t0:.1f}s", flush=True)
@@ -546,18 +608,51 @@ def build(name, blend=True):
     for lv, (bud, det) in enumerate(zip(bb, (1.0, 0.62, 0.30))):
         b = limbs_mesh(X, par, r, ch, bud, sway, detail=det, seed=R["seed"], lumps=R.get("lumps", 1.0), flare=R.get("flare", 0.8), old_r=R.get("old_r", 0.085), old_width=R.get("old_width", 0.8), burls=R.get("burls", 3))
         ao = occlusion(b["P"] + b["N"] * 0.05, b["N"], grid, wrap=0.5); ao *= 0.62 + 0.38 * smoothstep(-0.05, 0.7, b["P"][:, 2]); b["C"] = np.stack([0 * ao, b["S"], ao, 0 * ao + 0.5], 1); full.append(merge(b, leaves[lv]))
-    far = far_cards(full[0], tex, atlas, box, grid, R); atlas.finish(f"{WORK}/{name}_leaves", *R.get("q", (80, 82, 74)))
+    import pickle
+    with open(f"{WORK}/cache_{name}.pkl", "wb") as fh:
+        pickle.dump(dict(M=full, box=box, grid=grid), fh)
+    far = far_cards(full[0], tex, atlas, box, grid, R, **FAR); atlas.finish(f"{WORK}/{name}_leaves", *R.get("q", (78, 74, 66)))
     far["mat"] = np.ones(len(far["T"]), int); full.append(far)
     dk.reset(); bk = f"{WORK}/bark_{kind}"
     mats = [dk.material("bark", bk + "_b.webp", bk + "_n.jpg", bk + "_o.jpg", shader="standard"), dk.material("leaves", f"{WORK}/{name}_leaves_b.webp", f"{WORK}/{name}_leaves_n.jpg", f"{WORK}/{name}_leaves_o.jpg", shader="foliage", cutout=True, two_sided=True)]
     obs = [to_object(f"{name}_LOD{i}", M, mats if i < 3 else mats[1:]) if i < 3 else to_object(f"{name}_LOD3", dict(M, mat=0 * M["mat"]), mats[1:]) for i, M in enumerate(full)]
-    print("  tris", [dk.tris(o) for o in obs]); path = dk.export_glb(f"{name}.glb", obs); print(f"  built {name}: {os.path.getsize(path) / 1e6:.2f} MB  {time.time() - t0:.1f}s", flush=True)
+    print("  tris", [dk.tris(o) for o in obs]); path = slim(dk.export_glb(f"{name}.glb", obs)); print(f"  built {name}: {os.path.getsize(path) / 1e6:.2f} MB  {time.time() - t0:.1f}s", flush=True)
     if blend:
         skeleton_curve(name, X, par, r, ch)
         for i, o in enumerate(obs):
             o.hide_set(i > 0); o.hide_render = i > 0
         dk.save_blend(f"{name}.blend")
     return path
+
+
+def slim(path):
+    """Rewrites a GLB with 8-bit colours and, where they stay in 0..1, 16-bit texture coordinates (core glTF, no extension): 48 bytes a vertex and not 56."""
+    import json, struct
+    b = open(path, "rb").read(); n = struct.unpack("<I", b[12:16])[0]; g = json.loads(b[20:20 + n]); blob = b[28 + n:28 + n + struct.unpack("<I", b[20 + n:24 + n])[0]]
+    use = {}
+    for m in g["meshes"]:
+        for p in m["primitives"]:
+            for k, i in p["attributes"].items():
+                use[i] = k
+    data = []
+    for i, v in enumerate(g["bufferViews"]):
+        o = v.get("byteOffset", 0); data.append(blob[o:o + v["byteLength"]])
+    for i, a in enumerate(g["accessors"]):
+        v = a.get("bufferView"); k = use.get(i, "")
+        if k == "COLOR_0" and a["componentType"] == 5123 and a["type"] == "VEC4":
+            x = np.frombuffer(data[v], np.uint16)[:a["count"] * 4]; data[v] = np.rint(x / 257.0).astype(np.uint8).tobytes(); a["componentType"] = 5121
+        if k == "TEXCOORD_0" and a["componentType"] == 5126:
+            x = np.frombuffer(data[v], np.float32)[:a["count"] * 2]
+            if x.min() >= 0 and x.max() <= 1:
+                data[v] = np.rint(x * 65535.0).astype(np.uint16).tobytes(); a["componentType"] = 5123; a["normalized"] = True; a.pop("min", None); a.pop("max", None)
+    out = b""; parts = []
+    for v, d in zip(g["bufferViews"], data):
+        pad = -len(out) % 4; out += b"\0" * pad; v["byteOffset"] = len(out); v["byteLength"] = len(d); out += d
+    out += b"\0" * (-len(out) % 4); g["buffers"][0]["byteLength"] = len(out); j = json.dumps(g, separators=(",", ":")).encode(); j += b" " * (-len(j) % 4)
+    open(path, "wb").write(struct.pack("<4sII", b"glTF", 2, 28 + len(j) + len(out)) + struct.pack("<I4s", len(j), b"JSON") + j + struct.pack("<I4s", len(out), b"BIN\0") + out); return path
+
+
+FAR = dict(n=6, fold=0.0)
 
 
 def skeleton_curve(name, X, par, r, ch):
@@ -605,9 +700,9 @@ if __name__ == "__main__":
         if cmd == "build":
             build(nm, blend="noblend" not in opt)
         if cmd == "look" or "look" in opt:
-            look(nm, f"{WORK}/{nm}_look.png")
+            d, h = RECIPES[nm].get("look", (18.0, 3.7)); look(nm, f"{WORK}/{nm}_look.png", dist=d, aim=h)
         if cmd == "near" or "near" in opt:
-            look(nm, f"{WORK}/{nm}_near.png", views=((20, 60), (200, 40), (110, 130), (300, 100)), dist=8.5, aim=3.0, fov=52)
+            look(nm, f"{WORK}/{nm}_near.png", views=((20, 60), (200, 40), (110, 130), (300, 100)), dist=RECIPES[nm].get("look", (18.0, 3.7))[0] * 0.47, aim=RECIPES[nm].get("look", (18.0, 3.7))[1] * 0.8, fov=52)
         if cmd == "match" or "match" in opt:
             match(nm)
         if cmd == "lods" or "lods" in opt:

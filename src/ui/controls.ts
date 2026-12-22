@@ -86,6 +86,9 @@ export function field(label: string, o: { max: number; hint?: string; clean: (t:
 
 const ARROW = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8.5 3L3.5 8l5 5M4 8h9"/></svg>';
 const arrow = (dir: string) => { const k = h('kbd', { class: `arrow ${dir}`, 'aria-label': dir }); k.innerHTML = ARROW; return k; };
+const SIGNS: Record<string, string> = { '\u2190': 'left', '\u2192': 'right', '\u2191': 'up', '\u2193': 'down' };
+/** A sentence with arrow signs in it, the signs drawn like in the key help. The text face has no left and right arrow. */
+export const drawn = (line: string): Kid[] => line.split(/([\u2190-\u2193])/).map(s => SIGNS[s] ? arrow(SIGNS[s]) : s);
 export type Help = readonly (readonly [keys: string, what: string])[];
 /** `[['left right', 'steer']]`: the four arrow words are drawn, everything else is set as it is. */
 export const help = (kind: string, lines: Help) => h('ul', { class: `help ${kind}` }, ...lines.map(([keys, what]) =>
@@ -94,4 +97,5 @@ export const help = (kind: string, lines: Help) => h('ul', { class: `help ${kind
 /** The keys of the ride. The interface shows them, the game listens to them. */
 export const RIDE_KEYS: Help = [['left right', 'steer'], ['up', 'tuck'], ['down', 'brake'], ['Space', 'slide']];
 export const MORE_KEYS: Help = [['R', 'start over'], ['C', 'film a clip'], ['H', 'hide the numbers'], ['M', 'sound'], ['F', 'full screen'], ['Esc', 'pause']];
+export const ONLINE_KEYS: Help = [['R', 'back on the road'], ['1 2 3 4', 'greet the others'], ...MORE_KEYS.slice(1)];
 export const TOUCH_HELP = 'Left thumb steers. Right thumb tucks, slides and brakes.';

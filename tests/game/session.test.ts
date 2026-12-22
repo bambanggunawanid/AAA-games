@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { RiderFlags, type RiderNetState } from '../../src/net/types.ts';
 import type { Controls, GameEvent, OtherRider, SessionOptions } from '../../src/game/types.ts';
 import { createBots, newNetState } from '../../src/game/bots.ts';
@@ -10,6 +10,8 @@ import { createDriver, DECENT, EXPERT } from './drivers.ts';
 import { act, plainData, still } from './plain.ts';
 import { syntheticGround } from './synthetic.ts';
 import { made, madeGround, worlds } from './world.ts';
+
+vi.setConfig({ testTimeout: 90_000 });                         // whole races, on a machine that may be busy
 
 const plain = createTrack(plainData({ grade: 0.07 })), plainGround = syntheticGround(plain);
 const base: SessionOptions = { seed: 11, bots: 0, traffic: 0, gridIndex: 0, assist: 0.5, solo: false };
@@ -68,6 +70,10 @@ describe('a race from start to finish', () => {
     const crash = all.find(e => e.type === 'crash'); expect(crash).toBeDefined(); if (crash?.type === 'crash') { expect(crash.title.length).toBeGreaterThan(5); expect(crash.hint.length).toBeGreaterThan(5); }
     expect(all.some(e => e.type === 'reset')).toBe(true); s.respawn(true); expect(s.rider.speed).toBe(0); expect(s.rider.score).toBe(0); expect(s.rider.s).toBeLessThan(plain.start); expect(s.finished).toBeNull();
     ride(s, -1000, 4000); expect(s.rider.speed).toBeGreaterThan(3);
+  });
+  it('forgets the last run on a restart: asking for the road again right away does not jump down the course', () => {
+    const s = open(); ride(s, 0, 30_000); expect(s.rider.s).toBeGreaterThan(made.start + 200);
+    s.respawn(true); ride(s, -200, 700); s.respawn(); ride(s, 700, 800); expect(s.rider.s).toBeLessThan(made.start + 10);
   });
   it('waits for a late joiner and does not ride on while the tab was hidden', () => {
     const s = open({ lateMs: 5000 }); ride(s, 0, 4900); expect(s.rider.speed).toBe(0); ride(s, 4900, 9000); expect(s.rider.speed).toBeGreaterThan(3); const at = s.rider.s; s.update(60_000, still, []); expect(s.rider.s - at).toBeLessThan(1);

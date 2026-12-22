@@ -1,6 +1,6 @@
 /** Friends, lobby and results. */
 import type { PlayerView, RaceSettings } from '../net/types.ts';
-import { choice, field, item, view, type Ctx, type View } from './controls.ts';
+import { choice, field, item, row, view, type Ctx, type View } from './controls.ts';
 import { keyed, watch } from './diff.ts';
 import { flag, h, shown, text } from './dom.ts';
 import { codeChars, gap, hex, pingText, placeWords, points, raceTime, roomCode, speedIn, unitName } from './format.ts';
@@ -9,7 +9,7 @@ import type { ResultRow } from './types.ts';
 export function friends({ act }: Ctx): View {
   const lead = h('p', { class: 'say' }, 'Create a room and send the link. Whoever opens it meets you at the start.');
   const note = h('p', { class: 'say', role: 'status' }), say = text(note);
-  const create = item('Create a room', () => act.createRoom());
+  const create = item('Create a room', () => { mine = ''; act.createRoom(); });
   let mine = '', busy = false;
   const join = () => {
     const c = roomCode(code.input.value);
@@ -27,10 +27,13 @@ export function friends({ act }: Ctx): View {
     update(m) {
       busy = m.screen === 'friends' && m.lobby?.status === 'connecting';
       able(m.canPlayOnline); wait(busy);
-      say(busy ? 'Connecting.' : m.onlineNote || m.lobby?.notice || mine);
+      say(busy ? 'Connecting.' : mine || m.onlineNote || m.lobby?.notice || '');
     },
   };
 }
+
+/** What `emote(id)` stands for, in the order of the number keys. */
+const GREETINGS = [[0, 'Wave'], [1, 'Cheer'], [2, 'Point'], [3, 'Laugh']] as const;
 
 export function lobby({ act }: Ctx): View {
   const code = h('span', { class: 'code' }), setCode = text(code), link = h('span', { class: 'link' }), setLink = text(link);
@@ -50,9 +53,14 @@ export function lobby({ act }: Ctx): View {
   const traffic = choice<0 | 1 | 2>('Traffic', [[0, 'None'], [1, 'Some'], [2, 'Busy']], n => rules({ traffic: n }));
   const plan = h('p', { class: 'plan' }), setPlan = text(plan), planShown = shown(plan);
   const start = item('Start', () => act.start(), { kind: 'lead' }), ready = item('I am ready', () => act.ready(!on)), leave = item('Leave', () => act.leaveRoom(), { back: true });
+  // the word lights up for a moment, everybody else reads "Mira waves"
+  const greet = row('entry small greet', ...GREETINGS.map(([id, word]) => {
+    const b = h('button', { type: 'button', class: 'quiet', click: () => { act.emote(id); b.classList.add('on'); setTimeout(() => b.classList.remove('on'), 900); } }, word);
+    return b;
+  })), company = shown(greet);
   const el = view('lobby',
-    h('header', null, h('h1', null, h('small', null, 'Room'), code), copy.el), h('div', { class: 'who' }, list, status),
-    h('div', { class: 'menu' }, bots.el, traffic.el, plan, start.el, ready.el, leave.el));
+    h('header', null, h('h1', null, h('small', null, 'Room'), code), copy.el),
+    h('div', { class: 'menu' }, bots.el, traffic.el, plan, start.el, ready.el, leave.el), h('div', { class: 'who' }, list, status, greet));
   const people = keyed<PlayerView, ReturnType<typeof riderLine>>(p => p.id, p => { const r = riderLine(p); list.append(r.el); return r; }, r => r.el.remove());
   const each = (r: ReturnType<typeof riderLine>, p: PlayerView) => r.update(p);
   const pressed = watch((v: boolean) => { ready.btn.setAttribute('aria-pressed', String(v)); ready.mark(v); });
@@ -67,7 +75,7 @@ export function lobby({ act }: Ctx): View {
       if (!l) { say('Connecting.'); return; }
       url = l.link; on = l.selfReady; host = l.isHost;
       if (setCode(l.code)) code.style.setProperty('--n', String(Math.max(8, l.code.length))); setLink(l.link.replace(/^https?:\/\/(www\.)?/, '')); copy.show(!!l.link);
-      people(l.players, each);
+      people(l.players, each); company(l.players.length > 1 && l.status === 'online');
       bots.show(host); traffic.show(host); planShown(!host);
       bots.update(l.settings.bots); traffic.update(l.settings.traffic); planText(l.settings.bots << 2 | l.settings.traffic);
       start.show(host); start.off(!l.canStart); start.note(l.canStart ? '' : 'Waiting for everyone');
@@ -141,7 +149,7 @@ function orderLine() {
     update(r: ResultRow, first: number | null) {
       setPlace(r.timeMs == null ? '' : String(r.place)); setName(r.name); color(r.color); me(r.self);
       setTime(r.timeMs == null ? r.note || 'Still riding' : raceTime(r.timeMs)); setNote(r.timeMs == null ? '' : r.note);
-      setGap(gap(r.timeMs, first)); setScore(points(r.score));
+      setGap(gap(r.timeMs, first)); setScore(r.bot && !r.score ? '' : points(r.score));       // rivals do not collect points
     },
   };
 }

@@ -18,8 +18,8 @@ interface Car { id: number; kind: CarView['kind']; tint: number; t0: number; pac
  *  `steer` turns the front wheels about +Y (positive = to the left), `wheel` spins them about +X. */
 export interface Traffic {
   readonly cars: readonly CarView[];
-  /** Moves every car to race clock `ms`. */
-  sample(ms: number): void;
+  /** Moves every car to race clock `ms`; those for which `hide` says so are left out of the list. */
+  sample(ms: number, hide?: (i: number) => boolean): void;
   /** Cheap: distance along the road of car i at `ms`, or -1 while it is not on the road. */
   where(i: number, ms: number): number;
   readonly count: number;
@@ -99,9 +99,9 @@ export function createTraffic(track: Road, seed: number, density: 0 | 1 | 2): Tr
 
   return {
     cars, count: list.length, where, pose,
-    sample(ms) {
+    sample(ms, hide) {
       let k = 0;
-      for (let i = 0; i < list.length; i++) if (pose(i, ms, pool[i])) cars[k++] = pool[i];
+      for (let i = 0; i < list.length; i++) if (!hide?.(i) && pose(i, ms, pool[i])) cars[k++] = pool[i];
       cars.length = k;
     },
   };

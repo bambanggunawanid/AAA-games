@@ -107,6 +107,18 @@ describe('trouble', () => {
   it('comes back from the grass when quick about it', () => {
     const L = lab({}, { v: 15, d: 5.9 }); L.q.yaw = -0.09; L.run(6, () => ({ steer: L.st.d > 3 ? -1 : 0.3 * Math.sign(L.st.yaw) }), () => L.st.d < 3); expect(L.st.crash).toBeNull(); expect(L.st.d).toBeLessThan(3);
   });
+  it('turns round and rolls on when it stopped facing up the hill', () => {
+    for (const yaw of [2.6, -2.6]) { const L = lab({}, { v: 3, d: 0 }); L.q.yaw = yaw; L.run(8); expect(Math.abs(L.st.yaw)).toBeLessThan(0.6); expect(L.st.speed).toBeGreaterThan(2); expect(L.st.crash).toBeNull(); }
+  });
+  it('puts a rider back who is stuck in the grass or rolls onto another pass of the road', () => {
+    const L = lab({}, { v: 1, d: 9 }); L.q.yaw = -1.5; const t = L.run(8, {}, () => L.events.some(e => e.type === 'reset')); expect(t).toBeLessThan(6); expect(Math.abs(L.st.d)).toBeLessThan(3);
+    const M = lab({ kappa: s => (s > 160 && s < 160 + Math.PI * 17 ? 1 / 17 : 0) }, { s: 150, v: 8, d: 3 }), last = M.st.s; M.q.yaw = -1.2; M.run(6, {}, () => M.events.length > 0); expect(M.st.s - last).toBeLessThan(40);
+  });
+  it('stays on its side of a rail, and is not carried beside the bridge by thin air', () => {
+    const rail = (s: number) => (s > 160 ? TrackFlag.RailRight : 0), L = lab({ flags: rail }, { s: 159, v: 8, d: 6 }); let step = 0, last = L.st.d;
+    for (let i = 0; i < 240; i++) { L.run(1 / 120, { steer: -0.3 }); step = Math.max(step, Math.abs(L.st.d - last)); last = L.st.d; } expect(step).toBeLessThan(0.12); expect(L.st.d).toBeGreaterThan(3.9 + 1.1);
+    const M = lab({ flags: s => (s > 160 ? TrackFlag.Bridge : 0) }, { s: 150, v: 8, d: 7 }); M.run(3, {}, () => M.events.some(e => e.type === 'crash')); expect(M.st.crash?.cause).toBe('offroad'); expect(M.st.s).toBeLessThan(163);
+  });
   it('scrapes along a rail at a small angle and crashes into it at a large one', () => {
     const rail = { flags: () => TrackFlag.RailRight }, L = lab(rail, { v: 20, d: 3.9 }); L.q.yaw = -0.08; L.run(1.5); expect(L.st.crash).toBeNull(); expect(L.events.some(e => e.type === 'rail')).toBe(true); expect(L.st.d).toBeLessThan(4.8);
     const M = lab(rail, { v: 20, d: 3 }); M.q.yaw = -0.5; M.run(1, {}, () => M.st.crash !== null); expect(M.st.crash?.cause).toBe('rail');

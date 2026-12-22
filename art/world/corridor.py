@@ -12,8 +12,8 @@ from erode import droplets, thermal
 import land as L, road as roadmod
 
 # flat ground beside the road that is more than the blend zone: (s0, s1, side, width)
-TURNOUTS = [(4, 58, -1, 17), (2, 40, 1, 5), (742, 792, -1, 8), (1352, 1392, -1, 8), (1530, 1566, 1, 5), (1668, 1702, -1, 5), (1776, 1812, 1, 5),
-            (2276, 2322, 1, 7), (2706, 2744, -1, 6), (3076, 3118, 1, 7), (3452, 3486, 1, 6), (3930, 3978, 1, 9), (4300, 4344, 1, 6)]
+TURNOUTS = [(742, 792, -1, 8), (1352, 1392, -1, 8), (1530, 1566, 1, 5), (1668, 1702, -1, 5), (1776, 1812, 1, 5),
+            (2276, 2322, 1, 7), (2706, 2744, -1, 6), (3076, 3118, 1, 7), (3452, 3486, 1, 6), (3930, 3978, 1, 9), (4286, 4326, 1, 5)]
 LOT = dict(s=4408.0, half_len=54.0, left=27.0, right=21.0)            # parking lot around the end of the road
 
 
@@ -118,7 +118,7 @@ def corridor(h, r, X, Z, S, D, d):
     for m in (0, 1):
         ok = S[..., m] >= 0; s = np.where(ok, S[..., m], 0).astype(float); dd = np.where(ok, D[..., m], 1e6).astype(float); side = np.where(dd >= 0, 1, -1); a = np.abs(dd)
         E, hw = edge_height(r, s, side); wide = turnout(s, side); deck = (s > roadmod.DECK0 + 0.5) & (s < roadmod.DECK1 - 0.5)
-        gone = np.maximum(np.minimum(s - roadmod.DECK0, roadmod.DECK1 - s), 0) * 1.2                 # on the bridge the limits open up quickly
+        gone = np.maximum(np.minimum(s - roadmod.DECK0, roadmod.DECK1 - s), 0) * 0.75                # the embankment ends in a cone at the bridge
         flat = hw + BLEND + 0.4 + wide + 0.5 * n14 * (wide < 1); out = np.maximum(a - flat, 0)
         rock = np.where(side > 0, np.interp(s, r.s, c["cut_r"]), np.interp(s, r.s, c["cut_l"]))
         ca = np.tan(np.radians(np.clip(np.maximum(lerp(43 + 8 * n40, 61 + 4 * n40, rock), steep + 13), 34, 64))); fa = np.tan(np.radians(np.clip(33 + 4 * n40, 26, 37)))
@@ -141,17 +141,19 @@ def corridor(h, r, X, Z, S, D, d):
     return h
 
 
-def spurs(h, r, X, Z, S, D):
-    """Where the flags promise a rock wall the land gets the nose of a spur that the road then cuts through."""
-    s = S[..., 0].astype(float); d = D[..., 0].astype(float); n = fbm(X, Z, 46, 3, seed=130); n2 = fbm(X, Z, 17, 3, seed=131); fr = roadmod.flag_ranges()
+def spurs(h, r, X, Z):
+    """Where the flags promise a rock wall the land gets a spur that runs out from the hill, so that the road has to cut through it."""
+    fr = roadmod.flag_ranges(); k = 0
     for name, side in (("cut_l", -1), ("cut_r", 1)):
-        for k, (a, b) in enumerate(fr[name]):
-            m = (s > a - 40) & (s < b + 40) & (d * side > 0) & (np.abs(d) < 170); out = np.abs(d[m]) - 10.5; ss = s[m] + 6 * n[m]
-            top = (9.5 if a < 1400 else 7.0) * (0.86 + 0.28 * ((k * 0.618) % 1)) * (1 + 0.22 * n[m]) + 0.9 * n2[m]
-            w = sstep(a - 16, a + 12, ss) * (1 - sstep(b - 12, b + 16, ss)); y = np.interp(s[m], r.s, r.y)
-            # rises behind the wall, then runs down into the slope below
-            q = y + top * w - (1 - w) * 14 - np.maximum(out - 13 - 7 * w, 0) * (0.55 + 0.15 * n[m]) - 0.006 * np.maximum(out - 20, 0) ** 2
-            h[m] = smax(h[m], q, 5.0)
+        for a, b in fr[name]:
+            k += 1; i = int((a + b) / 2); L = (b - a) / 2; upper = a < 1400; reach = 125 if upper else 62; top = 10.5 if upper else 7.5
+            ox, oz = side * r.rx[i], side * r.rz[i]; m = np.hypot(X - r.x[i], Z - r.z[i]) < reach + L + 60; px, pz = X[m] - r.x[i], Z[m] - r.z[i]
+            v = px * ox + pz * oz; u = px * r.tx[i] + pz * r.tz[i]
+            q = np.arange(-L * 0.7, L * 0.7, 4); nat = np.mean([sample(h, r.x[i] + ox * o + r.tx[i] * q, r.z[i] + oz * o + r.tz[i] * q).mean() for o in (17, 22, 27)]) - r.y[i]
+            A = np.clip(top - nat, 0, 24)
+            if A < 1: continue
+            n = fbm(X[m], Z[m], 70, 3, seed=130 + k); n2 = fbm(X[m], Z[m], 24, 3, seed=150 + k); u = u + 11 * n * sstep(5, 40, v) + 3 * n2
+            w = 1 - sstep(L * 0.45, L + 26 + 0.16 * np.maximum(v, 0), np.abs(u)); f = sstep(-12, 6, v) * (1 - sstep(24, reach, v + 14 * n)); h[m] += A * w * f * (1 + 0.16 * n2)
     return h
 
 
@@ -169,31 +171,40 @@ def lot_frame(r):
     return np.array([r.x[i], r.z[i]]), t, np.array([-t[1], t[0]]), r.y[i], r.grade[i]
 
 
+def rounded(u, v, u0, u1, v0, v1, rad):
+    """Distance outside of a rectangle with round corners (negative inside)."""
+    a = np.maximum(np.abs(u - (u0 + u1) / 2) - (u1 - u0) / 2 + rad, 0); b = np.maximum(np.abs(v - (v0 + v1) / 2) - (v1 - v0) / 2 + rad, 0)
+    return np.hypot(a, b) - rad
+
+
+def on_road(r, S, D):
+    return (S[..., 0] > 0.5) & (S[..., 0] < r.n - 1.5) & (np.abs(D[..., 0]) < r.hwl.max() + SHOULDER)
+
+
 def lot(h, r, X, Z, S, D):
     p, t, n, y, g = lot_frame(r); u = (X - p[0]) * t[0] + (Z - p[1]) * t[1]; v = (X - p[0]) * n[0] + (Z - p[1]) * n[1]
-    qu = np.maximum(np.abs(u - 4) - LOT["half_len"], 0); qv = np.maximum(np.where(v > 0, v - LOT["right"], -v - LOT["left"]), 0); q = np.hypot(qu, qv) + 1.6 * fbm(X, Z, 12, 3, seed=110)
+    q = rounded(u, v, 4 - LOT["half_len"], 4 + LOT["half_len"], -LOT["left"], LOT["right"], 17) + 2.4 * fbm(X, Z, 21, 3, seed=110)
     road_y = np.interp(np.clip(LOT["s"] + u, 0, r.n - 1), r.s, r.y) + np.maximum(LOT["s"] + u - (r.n - 1), 0) * g * 0.7
     plane = road_y - 0.10 - 0.012 * np.abs(v) + 0.05 * fbm(X, Z, 7, 2, seed=111)
-    keep = (S[..., 0] > 0.5) & (S[..., 0] < r.n - 1.5) & (np.abs(D[..., 0]) < r.hwl.max() + SHOULDER)
-    return np.where(keep, h, pad(h, q, plane, X, Z, 114))
+    return np.where(on_road(r, S, D), h, pad(h, q, plane, X, Z, 114))
 
 
-def ends(h, r, X, Z):
-    """Behind the first sample: a gravel turning place level with the road."""
+def ends(h, r, X, Z, S, D):
+    """The overlook: a gravel lay-by around the first metres, level with the road, on the lip of the ridge."""
     t = np.array([r.tx[0], r.tz[0]]); u = (X - r.x[0]) * t[0] + (Z - r.z[0]) * t[1]; v = -(X - r.x[0]) * t[1] + (Z - r.z[0]) * t[0]
-    q = np.hypot(np.maximum(-u - 15, 0), np.maximum(np.where(v < 0, -v - 23, v - 9), 0)) + 1.4 * fbm(X, Z, 11, 2, seed=112)
-    plane = r.y[0] - 0.06 - 0.010 * np.abs(v) + u * 0.012 + 0.04 * fbm(X, Z, 7, 2, seed=113)
-    return np.where(u < 0, pad(h, q, plane, X, Z, 115), h)
+    q = rounded(u, v, -16, 50, -24, 11, 10) + 1.8 * fbm(X, Z, 17, 3, seed=112)
+    plane = np.interp(u, r.s, r.y) + np.minimum(u, 0) * 0.012 - 0.06 - 0.011 * np.abs(v) + 0.04 * fbm(X, Z, 7, 2, seed=113)
+    return np.where(on_road(r, S, D), h, pad(h, q, plane, X, Z, 115))
 
 
 def bridge(h, r, X, Z):
     """Under the deck the canyon takes its designed section, fading into the evolved land on both sides."""
     b = r.bridge; t = np.array([np.sin(b["yaw"]), np.cos(b["yaw"])]); u = (X - b["x"]) * t[0] + (Z - b["z"]) * t[1]; v = -(X - b["x"]) * t[1] + (Z - b["z"]) * t[0]
     s = b["s0"] + u; dep = L.canyon_depth(s); sec = b["y"] + u * np.tan(b["pitch"]) - dep - v * 0.17 * sstep(6, 40, dep)
-    rock = (fbm(X, Z, 19, 4, seed=120) * 2.6 + fbm(X, Z, 7, 3, seed=121) * 0.8) * sstep(4, 14, dep) * (1 - sstep(49, 54, dep) * 0.75)
     q = np.clip(np.minimum(u, roadmod.DECK1 - roadmod.DECK0 - u), 0, 45) / 45
     w = (1 - sstep(5 + 13 * q, 13 + 50 * q, np.abs(v))) * sstep(0.5, 4, np.minimum(u, roadmod.DECK1 - roadmod.DECK0 - u))
-    return lerp(h, sec + rock, w)
+    h = lerp(h, sec, w); m = slope(gaussian_filter(h, 3), 2.0)[2]                           # ledges on the steep walls up and down the canyon
+    return h + (fbm(X, Z, 23, 4, seed=120, mode=1) - 0.45) * 3.2 * sstep(0.62, 0.95, m) * sstep(3, 12, dep) * (1 - sstep(60, 210, np.abs(v))) * (u > 0) * (u < roadmod.DECK1 - roadmod.DECK0)
 
 
 def join_border(h, fh, X, Z):
@@ -218,7 +229,7 @@ def encode(h, lo, hi):
 def cut():
     r = load_road(); de = load("detail"); h = de["h"].astype(float); d = de["d"].astype(float); X, Z = grid(N, HALF)
     S, D = nearest(r, X, Z, 170); S = S.astype(float); D = D.astype(float); log("nearest")
-    h = settle(h, r, X, Z, D); h = spurs(h, r, X, Z, S, D); h = bridge(h, r, X, Z); base = h.copy(); h = corridor(h, r, X, Z, S, D, d); h = lot(h, r, X, Z, S, D); h = ends(h, r, X, Z)
+    h = settle(h, r, X, Z, D); h = spurs(h, r, X, Z); h = bridge(h, r, X, Z); base = h.copy(); h = corridor(h, r, X, Z, S, D, d); h = lot(h, r, X, Z, S, D); h = ends(h, r, X, Z, S, D)
     h = np.where(d > 0, np.maximum(h, 0.12), h)
     fa = load("far"); fh = fa["h"].astype(float); fh = far_with_near(fh); h = join_border(h, fh, X, Z)
     # the far map repeats the near land in its middle, and agrees with it along the border

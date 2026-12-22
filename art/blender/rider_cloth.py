@@ -253,7 +253,7 @@ def _locate2d(P, A):
 # ------------------------------------------------------------------------------------------------ solver
 @nb.njit(cache=True, fastmath=True)
 def _frame(x, v, w, E, L0, Ce, B, K, Cb, pairs, dself, cp0, cp1, cn, cd, mu, npart, pin, pinpos0, pinpos1, pink,
-           force, nsub, dt, g, damp, it_e, vmax):
+           force, nsub, dt, g, damp, it_e, vmax, ordp, ords):
     h = dt / nsub; h2 = h * h; n = len(x); xp = x.copy(); kd = math.exp(-damp * h); ne = len(E); nb_ = len(B)
     for s in range(nsub):
         f = (s + 1) / nsub
@@ -297,6 +297,10 @@ def _frame(x, v, w, E, L0, Ce, B, K, Cb, pairs, dself, cp0, cp1, cn, cd, mu, npa
                 for m in range(3):                                  # a little cloth-on-cloth friction
                     vi = x[i, m] - xp[i, m]; vj = x[j, m] - xp[j, m]; av = 0.5 * (vi + vj)
                     x[i, m] += 0.10 * (av - vi) * (w[i] > 0); x[j, m] += 0.10 * (av - vj) * (w[j] > 0)
+        for q in range(len(ordp)):                                  # hem order: cloth further up the leg stays above cloth further down
+            i, j = ordp[q, 0], ordp[q, 1]; ws = w[i] + w[j]; c = ords[q] - (x[i, 2] - x[j, 2])
+            if c > 0 and ws > 0:
+                x[i, 2] += 0.5 * c * w[i] / ws; x[j, 2] -= 0.5 * c * w[j] / ws
         for i in range(n):
             if w[i] == 0: continue
             for p in range(npart):
@@ -363,11 +367,22 @@ class Cloth:
         # self-collision: ignore pairs that are close on the flat cloth
         self.nbr = None
         self.parts = []; self.pin = np.zeros(0, np.int64); self.pin0 = np.zeros((0, 3)); self.pin1 = np.zeros((0, 3)); self.pink = np.zeros(0)
+        self.ordp = np.zeros((0, 2), np.int64); self.ords = np.zeros(0)
 
     def lengthwise(self, scale):
         """Shrink the cloth along the grain: scale is a factor per vertex or a number. 1 gives the true pattern back."""
         s = np.broadcast_to(np.asarray(scale, float), (self.G.ns,)); s = 0.5 * (s[self.E[:, 0]] + s[self.E[:, 1]])
         self.L0 = np.sqrt(np.maximum(self.Lfull ** 2 - self.ey ** 2, 0) + (self.ey * s) ** 2)
+
+    def keep_order(self, panels, lo, hi, rules):
+        """Cloth between pattern heights lo and hi may stack in folds but never turn upside down. rules: (distance along the
+        grain, smallest height difference it may be pressed to)."""
+        G = self.G; P, S = [], []
+        for p in panels:
+            m = np.where(G.sel(p))[0]; tree = cKDTree(G.uv[m]); q = m[(G.uv[m, 1] > lo) & (G.uv[m, 1] < hi)]
+            for d, sep in rules:
+                r, i = tree.query(G.uv[q] + (0, d)); ok = r < G.h; a, b = G.sv[m[i[ok]]], G.sv[q[ok]]; k = a != b; P.append(np.stack([a[k], b[k]], 1)); S.append(np.full(k.sum(), sep))
+        self.ordp = np.vstack(P).astype(np.int64); self.ords = np.concatenate(S)
 
     def normals(self):
         return vertex_normals(self.x, self.G.T)
@@ -410,7 +425,7 @@ class Cloth:
             force = nrm * (f / self.m)[:, None] + rel * 0.25
         pairs = self.self_pairs(dself * 1.8) if dself > 0 else np.zeros((0, 2), np.int64)
         _frame(self.x, self.v, self.w, self.E, self.L0, self.Ce, self.B, self.K, self.Cb, pairs, dself, cp0, cp1, cn, cd, mu, P,
-               self.pin, self.pin0, self.pin1, self.pink, force, nsub, dt, g, damp, it_e, vmax)
+               self.pin, self.pin0, self.pin1, self.pink, force, nsub, dt, g, damp, it_e, vmax, self.ordp, self.ords)
         self.pin0 = self.pin1.copy()
 
     def strain(self):

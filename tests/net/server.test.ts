@@ -9,6 +9,7 @@ import type { NetLink } from '../../src/net/link.ts';
 import { createServerTransport, probeServer } from '../../src/net/transport-server.ts';
 import { LOOK, blank, weave } from './sim.ts';
 
+globalThis.WebSocket ??= Client as never;                                       // Node 20 has none of its own
 const LIMIT = 15000;
 const wait = (ms: number) => new Promise<void>((done) => { setTimeout(done, ms); });
 async function until(ok: () => unknown, ms = 4000): Promise<void> {
@@ -183,7 +184,7 @@ describe('the room server', () => {
     }));
     const silent = raw(port), fast = raw(port);
     await fast.join('fast');
-    for (let i = 0; i < 300; i++) fast.say({ t: 'ping', c: i });
+    for (let i = 0; i < 500; i++) fast.say({ t: 'ping', c: i });
     await until(() => fast.closed && silent.closed);
     expect([fast.closed, silent.closed]).toEqual([4008, 4004]);
     expect(stats().players).toBeGreaterThan(0);
@@ -238,8 +239,10 @@ describe('the room server', () => {
   });
 
   it('tells how it is, and closes in good order', { timeout: LIMIT }, async () => {
-    const s = await serve(), a = raw(s.port);
+    const s = await serve(), a = raw(s.port), undecided = raw(s.port), deaf = raw(s.port);
     await a.join('x');
+    await until(() => undecided.got.length && deaf.got.length);
+    deaf.ws.pause();                                                            // will not even answer the goodbye
     const health = await fetch(`http://127.0.0.1:${s.port}/health`);
     expect(health.headers.get('content-type')).toBe('application/json');
     expect(await health.json()).toEqual({ ok: true, seconds: expect.any(Number), rooms: 1, players: 1 });
@@ -247,7 +250,7 @@ describe('the room server', () => {
     await Promise.all([s.close(), s.close()]);
     expect(Date.now() - begun).toBeLessThan(1500);
     await until(() => a.closed);
-    expect(a.closed).toBe(1012);
+    expect([a.closed, undecided.closed]).toEqual([1012, 1012]);
     expect(await probeServer({ url: url(s.port) })).toBe(false);
   });
 });
@@ -380,6 +383,28 @@ describe('a game over real connections', () => {
     await until(() => people.every((p) => p.mp.race.phase === 'results'));
     for (const p of people) expect([...p.mp.players.values()].map((v) => v.finishMs)).toEqual([3000, 3001, 3002]);
     expect([ann, cy].flatMap((p) => p.notices)).toEqual([]);
+  });
+
+  it('goes on when the server is restarted', { timeout: LIMIT }, async () => {
+    const first = await serve(), { port } = first, people = [await player(port, 'Ann'), await player(port, 'Bo')], left: string[] = [];
+    for (const { mp } of people) mp.on('left', (p) => left.push(p.name));
+    await until(() => people.every((p) => p.mp.players.size === 2) && people[0].mp.isHost);
+    people[0].mp.startRace();
+    const ride = setInterval(() => { for (const { mp } of people) if (mp.race.phase !== 'lobby') mp.sendState(weave(performance.now() - mp.race.startAt)); }, 16);
+    cleanup.push(() => clearInterval(ride));
+    await until(() => people.every((p) => p.mp.race.phase === 'racing'));
+    const ids = people.map((p) => p.mp.selfId), race = people[0].mp.race;
+    await first.close();
+    await until(() => people.every((p) => p.mp.status === 'reconnecting'));
+    await wait(1000);
+    await serve({ port });
+    await until(() => people.every((p) => p.mp.status === 'online'), 6000);
+    await wait(1500);
+    expect(people.map((p) => p.mp.selfId)).toEqual(ids);
+    expect(people.map((p) => p.mp.isHost)).toEqual([true, false]);
+    for (const p of people) { expect(p.mp.players.size).toBe(2); expect(p.mp.race).toMatchObject({ id: race.id, phase: 'racing', entrants: race.entrants }); }
+    expect(people[1].mp.sample(ids[0], performance.now(), blank())!.s).toBeGreaterThan(50);
+    expect(left).toEqual([]);
   });
 
   it('works for a full room', { timeout: LIMIT }, async () => {

@@ -1,5 +1,6 @@
 /** The numbers over the ride. Runs every frame: single digits are swapped in place, everything else moves by transform. */
 import { createAhead } from './ahead.ts';
+import { drawn } from './controls.ts';
 import { keyed, stepped, watch } from './diff.ts';
 import { flag, h, shown, text } from './dom.ts';
 import { forInput, hex, unitName, type Input } from './format.ts';
@@ -36,14 +37,18 @@ export function createHud() {
   const speed = h('div', { class: 'speed' }), fast = h('b'), speedDigits = digits(fast, 3), unit = h('small'), unitText = text(unit), draft = h('span', { class: 'draft' }, 'Draft');
   speed.append(fast, unit, draft);
   const score = h('div', { class: 'score' }), scoreDigits = digits(score, 6, true);
-  const hint = h('p', { class: 'hint' }), hintText = text(hint), tags = h('div', { class: 'tags' }), ahead = createAhead();
+  const hint = h('p', { class: 'hint' }), tags = h('div', { class: 'tags' }), ahead = createAhead();
   const el = h('div', { class: 'hud', 'aria-hidden': 'true' }, tags, h('div', { class: 'race' }, clock, place, course, section), ahead.el, speed, score, hint);
 
-  const visible = flag(el, 'on'), hasPlace = shown(place), hintOn = flag(hint, 'on'), sectionOn = flag(section, 'on'), inDraft = flag(draft, 'on'), before = flag(clock, 'before');
+  const visible = flag(el, 'on'), hasPlace = shown(place), hintOn = flag(hint, 'on'), sectionOn = flag(section, 'on'), inDraft = flag(draft, 'on'), before = flag(clock, 'before'), noTags = flag(tags, 'off');
   const units = watch((u: 'mph' | 'kmh') => { unitText(unitName(u)); fast.classList.toggle('wide', u === 'kmh'); });
   let sectionUntil = 0, count = 0, countFrom = 0;
   const enterSection = watch((name: string) => { if (name) { sectionText(name); sectionUntil = performance.now() + 4200; } });
-  const showHint = (t: string, by: Input) => { if (t) hintText(by === 'keys' || by === 'mouse' ? t : forInput(t, by)); hintOn(t !== ''); };
+  let said = '', saidBy: Input = 'keys';
+  const showHint = (t: string, by: Input) => {
+    if (t && (t !== said || by !== saidBy)) hint.replaceChildren(...drawn(forInput(said = t, saidBy = by)) as string[]);    // the old line stays readable while it fades
+    hintOn(t !== '');
+  };
 
   const dots = keyed<HudModel['others'][number], ReturnType<typeof dot>>(o => o.id, () => dot(course), d => d.el.remove());
   const eachDot = (d: ReturnType<typeof dot>, o: HudModel['others'][number]) => d.update(o);
@@ -70,10 +75,10 @@ export function createHud() {
       if (u.score < count || now - countFrom > 1000) count = u.score; else if (u.score > count) count = Math.min(u.score, count + Math.max(1, (u.score - count) * .16));
       countFrom = now; scoreDigits(Math.round(count));
       inDraft(u.draft > .25);
-      enterSection(u.section); sectionOn(now < sectionUntil);
-      showHint(u.hint, by);
+      enterSection(u.section); sectionOn(now < sectionUntil && !m.crash);
+      showHint(m.crash ? '' : u.hint, by);
       dots(u.others, eachDot);
-      near = u.tags; names(near, eachTag);
+      noTags(!!m.crash); near = u.tags; names(near, eachTag);
       ahead.draw(u.road, u.roadHeat, now);
     },
     dispose: ahead.dispose,

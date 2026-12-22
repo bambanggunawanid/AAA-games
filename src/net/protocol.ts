@@ -71,11 +71,12 @@ export function decodeLook(raw: unknown): Appearance {
 /* ---------- rider ---------- */
 
 // Field, steps per unit, smallest and largest value. A tenth of a millisecond matters: at 25 m/s one ms is 2.5 cm.
+// Millimetres matter too: a rider three metres away trembles when it is rounded to centimetres.
 const FIELDS: readonly [keyof RiderNetState, number, number, number][] = [
-  ['t', 10, -864e5, 864e5], ['x', 100, -2e4, 2e4], ['y', 100, -2e3, 5e3], ['z', 100, -2e4, 2e4],
+  ['t', 10, -864e5, 864e5], ['x', 1000, -2e4, 2e4], ['y', 1000, -2e3, 5e3], ['z', 1000, -2e4, 2e4],
   ['vx', 100, -90, 90], ['vy', 100, -90, 90], ['vz', 100, -90, 90],
   ['yaw', 1000, -4, 4], ['board', 1000, -4, 4],
-  ['lean', 100, -1, 1], ['crouch', 100, 0, 1], ['slide', 100, 0, 1], ['steer', 100, -1, 1],
+  ['lean', 1000, -1, 1], ['crouch', 1000, 0, 1], ['slide', 100, 0, 1], ['steer', 100, -1, 1],
   ['s', 100, -1e3, 1e5], ['flags', 1, 0, 127], ['score', 1, 0, 1e7],
 ];
 export const RIDER_NUMBERS = FIELDS.length;

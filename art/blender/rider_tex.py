@@ -77,7 +77,7 @@ def to_tangent(ras, fr, nw):
 
 def add_height(n, h, texel, mask=None, strength=1.0):
     """Adds the slopes of a height field (metres, texel size in metres, scalar or (du,dv)) to a tangent-space normal image."""
-    du, dv = (texel, texel) if np.isscalar(texel) else texel
+    du, dv = texel if isinstance(texel, tuple) else (texel, texel)
     gx = (np.roll(h, -1, 1) - np.roll(h, 1, 1)) / (2 * du); gy = (np.roll(h, 1, 0) - np.roll(h, -1, 0)) / (2 * dv)        # +y is up in the image
     if mask is not None:
         e = ndi.binary_erosion(mask, iterations=1); gx = np.where(e, gx, 0); gy = np.where(e, gy, 0)

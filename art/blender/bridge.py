@@ -737,7 +737,7 @@ def parapet(mb, R, lod=0):
                         F = [[(int(q[1:]) + n) if isinstance(q, str) else q for q in t] for t in rim]
                         mb.add(P, [f[::-1] for f in F] if sg > 0 else F, U, TRIM, T_SLOT)
         # cap, kerb and gutter run through; stations at every post, plus one between for colour
-        st = np.linspace(0, L, 47 if lod == 0 else 10)
+        st = np.linspace(0, L, 47 if lod == 0 else 7)
         co, ko, go = R.random(3) * 5.12
         cap = np.array([(4.86, 0.79), (4.80, 0.79), (4.80, 0.875), (4.825, 0.90), (5.095, 0.90), (5.12, 0.875), (5.12, 0.79), (5.06, 0.79)])
         cs = [0.0, 0.0, 0.110, 0.145, 0.415, 0.450, None, None]
@@ -746,11 +746,12 @@ def parapet(mb, R, lod=0):
             mb.next(); P = np.array(pts)
             loft(mb, [np.stack([sg * (P[:, 0] + jog[a][0]), P[:, 1] + jog[a][1], np.full(len(P), z)], 1) for a, z in enumerate(st)],
                  lambda a, b: ((st[a] * us + off) / 5.12, rowv(row, svals[b])), TRIM, False, tag=tag, face=(sg * face[0], face[1], 0))
-        strip(cap[1:6], [0.012, 0.110, 0.145, 0.415, 0.450], "cap", co, T_CAP, (-1, 0))
-        strip(cap[5:7], [0.110, 0.012], "cap", co + 2.2, T_CAP, (1, 0))
-        if lod == 0:
+        if lod:
+            strip([(4.80, 0.79), (4.80, 0.897), (5.12, 0.897)], [0.012, 0.130, 0.450], "cap", co, T_CAP, (-1, 0)); strip([(5.12, 0.897), (5.12, 0.79)], [0.110, 0.012], "cap", co + 2.2, T_CAP, (1, 0))
+        else:
+            strip(cap[1:6], [0.012, 0.110, 0.145, 0.415, 0.450], "cap", co, T_CAP, (-1, 0)); strip(cap[5:7], [0.110, 0.012], "cap", co + 2.2, T_CAP, (1, 0))
             strip([cap[1], cap[0]], [0.0, 0.05], "kerb", co, T_CAP, (0, -1)); strip([cap[6], cap[7]], [0.0, 0.05], "kerb", co, T_CAP, (0, -1))
-        strip([(XK, -0.06), (XK, 0.135), (XK + 0.035, 0.17), (XW + 0.004, 0.17)], [0.004, 0.196, 0.240, 0.256], "kerb", ko, T_KERB, (-1, 0))
+        strip([(XK, -0.06), (XK, 0.135), (XK + 0.035, 0.17), (XW + 0.004, 0.17)] if lod == 0 else [(XK, -0.06), (XK + 0.01, 0.17), (XW + 0.004, 0.17)], [0.004, 0.196, 0.240, 0.256] if lod == 0 else [0.004, 0.225, 0.256], "kerb", ko, T_KERB, (-1, 0))
         strip([(3.84, -0.06), (4.35, -0.06), (XK, -0.06)] if lod == 0 else [(3.84, -0.06), (XK, -0.06)], [0.0, 0.40, 0.748] if lod == 0 else [0.0, 0.748], "gutter", go, T_GUT, (0, 1), 0.78)
         mb.next(); loft(mb, [np.array([(sg * 0.0, -0.06, z), (sg * 3.84, -0.06, z)]) for z in np.linspace(0, L, 24 if lod == 0 else 2)],
                         lambda a, b: (a * L / (23 if lod == 0 else 1) / TILE_M, b * 3.84 / TILE_M), TILE, False, tag=T_GUT, face=(0, 1, 0))
@@ -855,7 +856,7 @@ def pylon(mb, R, sg, z, lod, end=False):
 
 def deck(mb, R, lod=0):
     """Edge beam, soffit, girders with arched haunches, floor beams and corbels, all in the tile."""
-    st = np.linspace(0, L, 47 if lod == 0 else 12)
+    st = np.linspace(0, L, 47 if lod == 0 else 7)
     prof = np.array([(5.06, 0.17), (5.06, -0.02), (5.235, -0.045), (5.265, -0.08), (5.265, -0.40), (5.235, -0.43), (5.03, -0.43), (4.99, -0.36), (3.30, -0.34)])
     if lod:
         prof = prof[[0, 1, 3, 4, 6, 8]]
@@ -933,7 +934,7 @@ def strut(mb, R, z, y, w, d, x, n, lod, tag=T_COL):
 
 
 def arch(mb, R, lod=0):
-    n = 44 if lod == 0 else 16; zs = ZC + (HALF + 1.6) * np.sin(np.linspace(-1, 1, n + 1) * math.pi / 2 * 0.86) / math.sin(math.pi / 2 * 0.86); c = 0.10
+    n = 44 if lod == 0 else 14; zs = ZC + (HALF + 1.6) * np.sin(np.linspace(-1, 1, n + 1) * math.pi / 2 * 0.86) / math.sin(math.pi / 2 * 0.86); c = 0.10
     ax = np.stack([zs, [arch_y(z) for z in zs]], 1); s = perimeter(ax, False)
     for sg in (1, -1):
         rings = []
@@ -1127,8 +1128,8 @@ def split_report(o, mb):
 
 def stage_build(ao=True):
     reset(); t = time.time()
-    trim_m = material("bridge_trim", f"{OUT}/trim_a.webp", f"{OUT}/trim_n.jpg", f"{OUT}/trim_o.jpg")
-    tile_m = material("bridge_concrete", f"{OUT}/tile_a.webp", f"{OUT}/tile_n.jpg", f"{OUT}/tile_o.jpg")
+    ex = {"dk_ao": 1, "dk_stain": 1}; trim_m = material("bridge_trim", f"{OUT}/trim_a.webp", f"{OUT}/trim_n.jpg", f"{OUT}/trim_o.jpg", extra=ex)
+    tile_m = material("bridge_concrete", f"{OUT}/tile_a.webp", f"{OUT}/tile_n.jpg", f"{OUT}/tile_o.jpg", extra=ex)
     objs = []
     for lod in (0, 1):
         mb = bridge_mesh(lod); o = mb.to_object(f"bridge_LOD{lod}", [trim_m, tile_m], soft=lambda a, b, t: (t == T_SLOT))
@@ -1174,6 +1175,14 @@ def color_layer_preview(prefix="bridge_", stain=(0.36, 0.32, 0.27), salt=(0.62, 
             n = nt.nodes.new("ShaderNodeMix"); n.data_type = "RGBA"; n.blend_type = mode; nt.links.new(fac, n.inputs[0]); nt.links.new(a, n.inputs[6]); n.inputs[7].default_value = (*colr, 1); return n.outputs[2]
         k = nt.nodes.new("ShaderNodeMath"); k.operation = "MULTIPLY"; k.inputs[1].default_value = 0.5; nt.links.new(sp.outputs[1], k.inputs[0])
         nt.links.new(mix(mix(src, stain, sp.outputs[0], "MULTIPLY"), salt, k.outputs[0], "MIX"), b.inputs["Base Color"])
+
+
+def only_ao(channel="Blue"):
+    """Preview of one channel of COLOR_0 as plain grey light."""
+    for m in bpy.data.materials:
+        if m.node_tree is None or not any(n.type == "BSDF_PRINCIPLED" for n in m.node_tree.nodes):
+            continue
+        nt = m.node_tree; o = next(n for n in nt.nodes if n.type == "OUTPUT_MATERIAL"); at = nt.nodes.new("ShaderNodeVertexColor"); at.layer_name = "Color"; sp = nt.nodes.new("ShaderNodeSeparateColor"); em = nt.nodes.new("ShaderNodeEmission"); nt.links.new(at.outputs[0], sp.inputs[0]); nt.links.new(sp.outputs[channel], em.inputs[0]); nt.links.new(em.outputs[0], o.inputs["Surface"])
 
 
 def shot(path, cam, look, lens=32, res=(960, 540), samples=16, engine="CYCLES", dof=None):
@@ -1229,9 +1238,9 @@ def bridge_context():
 
 
 def stage_shot(views, engine="CYCLES", res=tuple(map(int, os.environ.get("RES", "720x405").split("x"))), lod=0, path=None):
-    reset(); load_glb(path or os.path.join(MODELS, "bridge.glb"), lambda n: n.endswith(f"LOD{lod}")); color_layer_preview(); light(); bridge_context()
+    reset(); load_glb(path or os.path.join(MODELS, "bridge.glb"), lambda n: n.endswith(f"LOD{lod}")); (only_ao if os.environ.get("AO") else color_layer_preview)(); light(); bridge_context()
     for v in views:
-        c, l, f = BRIDGE_VIEWS[v]; shot(f"{WORK}/bridge_{v}{'' if lod == 0 else '_lod1'}{'_wb' if engine != 'CYCLES' else ''}.png", c, l, f, res, engine=engine)
+        c, l, f = BRIDGE_VIEWS[v]; shot(f"{WORK}/bridge_{v}{'' if lod == 0 else '_lod1'}{'_wb' if engine != 'CYCLES' else ''}{os.environ.get('TAG', '')}.png", c, l, f, res, engine=engine)
 
 
 if __name__ == "__main__":

@@ -240,6 +240,7 @@ def near():
     h8, _ = evolve(dn(h), dn(T), b8, 8.0, 130, dn(K), dn(DD) * 42.0, 0.85, sigma=165, hold=0.5, seed=5, pin=dn(strip) * 0.35); log("near 8 m")
     h = h + zoom(h8 - dn(h), 2, order=1, mode="nearest", grid_mode=True)
     h, A = evolve(h, T, base, 4.0, 20, K, DD * 28.0, 0.88, sigma=150, hold=0.35, seed=6, pin=strip * 0.35); log("near 4 m")
+    h = np.where(land, gaussian_filter(h, 0.7), h)                                         # nothing real is smaller than two cells
     save("land", h=h.astype(np.float32), target=T.astype(np.float32), d=d.astype(np.float32), cliff=cl.astype(np.float32), area=A.astype(np.float32))
     save_view(np.where(land, h, -2), 4.0, "dev_near.png", r, EDGE)
 

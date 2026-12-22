@@ -14,6 +14,7 @@ const RAD = Math.PI / 180, KICK = T.kickAngle * RAD;
 const enum Slide { None, Kick, Hold, Release }
 const PUSH_ON = 0.22, PUSH_OFF = 0.58;                        // the part of a stride in which the foot drives
 const BODY = 0.3;                                             // radius of the rider for posts, rails and cars
+const PASS = 12;                                              // a jump along the road this long within one step means another pass of it
 /** Metres from the asphalt edge to the face of a guard rail, unless the placed ones say otherwise, and to the kerb of the bridge. */
 export const RAIL = 1.1, PARAPET = 0.9;
 const k = (tau: number) => 1 - Math.exp(-DT / tau);
@@ -42,10 +43,11 @@ export function createRider(track: Road, ground: Ground, hazards: Hazards, assis
     lean: 0, leanV: 0, crouch: 0, arms: 0, draft: 0, wob: 0, wobT: 0, bump: 0, bumpV: 0, nx: 0, ny: 1, nz: 0,
     stride: -1, pushes: 0,
     phase: Slide.None as Slide, ang: 0, angV: 0, dir: 1, slideT: 0, mix: 0, kick: 0, held: false, fromHold: false, metres: 0, widest: 0, dirty: false,
-    air: 0, up: false, airWait: 0, off: 0, idle: 0, safe: 0, wildT: 0, scrapeT: 0, railT: 0,
+    air: 0, up: false, airWait: 0, off: 0, idle: 0, safe: 0, wildT: 0, railT: 0,
     bend: 0, tooFast: false, outTuck: false,                  // how the asphalt was left, for the words after a crash
     tx: 0, tz: 0, spin: 0, asked: false,                      // tumbling
     auto: false, stopS: 0, stopD: 0,
+    outside: false,                                           // came along behind a guard rail, seen from the road
     goodT: 0, good: 0, fresh: false,                          // fresh: put back on the road during this very step
   };
   const goodS = new Float64Array(64), goodD = new Float64Array(64);
@@ -54,7 +56,8 @@ export function createRider(track: Road, ground: Ground, hazards: Hazards, assis
   /** Height of whatever is under (x, z). Beyond the shoulder the land already meets the road; the short ease hides what little is left. */
   function heightAt(x: number, z: number, s: number, d: number, bridge: boolean): number {
     const over = Math.abs(d) - track.halfWidth(s, d);
-    if (over <= SHOULDER || bridge) return track.surfaceY(s, d);
+    if (over <= (bridge ? PARAPET + 0.5 : SHOULDER)) return track.surfaceY(s, d);
+    if (bridge) return ground.height(x, z);
     const land = ground.height(x, z), ease = smooth(SHOULDER, SHOULDER + 1, over);
     return ease === 1 ? land : lerp(track.surfaceY(s, d), land, ease);
   }
@@ -182,16 +185,16 @@ export function createRider(track: Road, ground: Ground, hazards: Hazards, assis
     if (c.brake && q.v < 9) acc -= 2.6 * smooth(9, 5, q.v);                                       // shoe on the road
     if (q.auto && q.v < 11) acc = Math.min(acc, -q.v * q.v / (2 * Math.max(0.4, q.stopS - q.s)));
     q.v += q.up ? 0 : acc * DT;
-    if (q.v < 0.25 && acc < 0) {
-      q.v = 0;
-      if (!q.auto) q.yaw += clamp(e, -1, 1) * -1.6 * DT;       // rolled to a stop against the hill: turn the board down the road
-    }
+    if (q.v < 0.25 && acc < 0) q.v = 0;
+    // nearly standing: a foot turns the board down the road, or back to it
+    if (q.v < 2.5 && !q.auto) q.yaw += clamp(e + (over > 0 ? Math.sign(q.d) * 0.7 : 0), -1, 1) * 1.8 * (1 - q.v / 2.5) * DT;
 
     // move
     const shake = q.wob * (paved ? 0.35 : 0.6) * Math.sin(q.wobT);
     const turn = q.v > 0.3 ? lat / q.v + shake * 0.25 : 0, mid = q.yaw - turn * DT / 2, run = q.v * flat * DT;
     q.yaw -= turn * DT; q.x += Math.sin(mid) * run; q.z += Math.cos(mid) * run;
     track.projectTo(q.x, q.z, q.s + run * ce, at);
+    if (Math.abs(at.s - q.s) > PASS && !q.auto) { respawn(); return; }           // rolled down onto another pass of the road: no short cuts
     const joint = bridge !== ((track.flagsAt(at.s) & TrackFlag.Bridge) !== 0), cell = Math.floor(at.s);
     const crack = joint ? 1 : cell !== Math.floor(q.s) && paved && hash(cell, 11) < 1 / 60 ? 0.25 + 0.6 * hash(cell, 12) : 0;
     q.s = at.s; q.d = at.d;
@@ -259,21 +262,23 @@ export function createRider(track: Road, ground: Ground, hazards: Hazards, assis
     q.wob = clamp01(q.wob + (grow > 0 ? grow : -(0.55 + 0.9 * q.crouch + 0.4 * q.wob)) * DT);
     q.wobT = (q.wobT + TAU * (4.2 + 0.05 * q.v) * DT) % TAU;
     q.wildT = q.wob > 0.97 && paved ? q.wildT + DT : 0;
-    q.scrapeT -= DT; q.railT -= DT;
+    q.railT -= DT;
 
     if (q.off > T.offroadTime) return crash(q.tooFast ? 'bend' : 'offroad');
     if (q.wildT > 0.6) return crash('highside');
-    if (over > SHOULDER && !bridge && q.v < 1.5) { if ((q.idle += DT) > 2.5) return respawn(); } else q.idle = 0;
+    // stuck in the grass, or lost far from the road
+    if (over > SHOULDER && !bridge && (q.v < 1.5 || over > 5)) { if ((q.idle += q.v < 1.5 ? DT : DT * 0.6) > 2.4) return respawn(); } else q.idle = 0;
 
-    const rail = (road.flags & (q.d < 0 ? TrackFlag.RailLeft : TrackFlag.RailRight)) !== 0;
-    if (rail || bridge) {
-      const face = hw + (bridge ? PARAPET : railAt) - BODY, out = Math.sign(q.d);
-      if (Math.abs(q.d) > face && Math.abs(q.d) < face + 1.5) {
-        const p = q.d - out * face;
-        const tx = road.tx, tz = road.tz, l = 1 / Math.sqrt(tx * tx + tz * tz);
-        q.x -= -tz * l * p; q.z -= tx * l * p; q.d = out * face;
-        const into = Math.sin(e) * out;                        // sine of the angle toward the rail
-        if (into > 0 && touch(into, 'rail')) q.yaw = Math.atan2(tx, tz) + out * 0.035;                // leaves it at two degrees
+    const rail = (road.flags & (q.d < 0 ? TrackFlag.RailLeft : TrackFlag.RailRight)) !== 0, line = hw + (bridge ? PARAPET : railAt);
+    if (!rail && !bridge) q.outside = Math.abs(q.d) > line;
+    else if (q.outside && bridge) return q.v > 5 ? crash('offroad') : respawn();                      // beside the deck there is only air
+    else {
+      const side = q.outside ? 1 : -1, out = Math.sign(q.d), face = line + side * BODY;               // which side of the beam he is on
+      if ((Math.abs(q.d) - face) * side < 0) {
+        const p = q.d - out * face, tx = road.tx, tz = road.tz, l = 1 / Math.sqrt(tx * tx + tz * tz);
+        q.x += tz * l * p; q.z -= tx * l * p; q.d = out * face;
+        const into = -Math.sin(e) * out * side;                // sine of the angle toward the rail
+        if (into > 0 && touch(into, 'rail')) q.yaw = Math.atan2(tx, tz) - side * out * 0.035;         // leaves it at two degrees
       }
     }
     const o = hazards.hit(q.x, q.y, q.z, BODY);
@@ -327,10 +332,11 @@ export function createRider(track: Road, ground: Ground, hazards: Hazards, assis
       const over = Math.abs(q.d) - track.halfWidth(q.s, q.d), f = Math.max(0, 1 - (over > SHOULDER ? 9 : over > 0 ? 8 : 6.4) * (q.up ? 0.4 : 1) * DT / v);
       q.tx *= f; q.tz *= f; q.x += q.tx * DT; q.z += q.tz * DT;
     }
-    track.projectTo(q.x, q.z, q.s, at); q.s = at.s; q.d = at.d;
+    track.projectTo(q.x, q.z, q.s, at); if (Math.abs(at.s - q.s) < PASS) { q.s = at.s; q.d = at.d; }
     const flags = track.flagsAt(q.s), rail = (flags & (q.d < 0 ? TrackFlag.RailLeft : TrackFlag.RailRight)) !== 0;
     const face = track.halfWidth(q.s, q.d) + (bridge ? PARAPET : railAt) - 0.4;
-    if ((rail || bridge) && Math.abs(q.d) > face && Math.abs(q.d) < face + 1.5) {                     // rails catch the body
+    if (!rail && !bridge) q.outside = Math.abs(q.d) > face + 0.4;
+    if ((rail || bridge) && !q.outside && Math.abs(q.d) > face) {                                     // rails catch the body
       track.at(q.s, road); const l = 1 / Math.hypot(road.tx, road.tz), p = q.d - Math.sign(q.d) * face, along = (q.tx * road.tx + q.tz * road.tz) * l;
       q.x += road.tz * l * p; q.z -= road.tx * l * p; q.d -= p; q.tx = road.tx * l * along * 0.98; q.tz = road.tz * l * along * 0.98;
     }
@@ -341,7 +347,7 @@ export function createRider(track: Road, ground: Ground, hazards: Hazards, assis
       q.x += nx * p; q.z += nz * p; q.tx = (q.tx - 1.3 * into * nx) * 0.8; q.tz = (q.tz - 1.3 * into * nz) * 0.8;
     }
     const y = heightAt(q.x, q.z, q.s, q.d, bridge);
-    if (q.up) { q.vy -= G * DT; q.y += q.vy * DT; if (q.y <= y) { q.y = y; if (q.vy < -1.5) q.vy *= -0.25; else q.up = false; } } else { q.vy = (y - q.y) / DT; q.y = y; }
+    if (q.up) { q.vy -= G * DT; q.y += q.vy * DT; if (q.y <= y) { q.y = y; if (q.vy < -1.5) q.vy *= -0.25; else q.up = false; } } else if (y < q.y - 0.25) q.up = true; else { q.vy = (y - q.y) / DT; q.y = y; }
     const now = Math.hypot(q.tx, q.tz); q.v = now;
     q.spin *= 1 - DT * 1.1; c.spin += q.spin * clamp01(now / 3) * DT;
     q.crouch += (0 - q.crouch) * K_UP; q.arms = 0; q.lean *= 1 - K_UP; q.leanV = 0; q.wob = 0; q.bump *= 0.95; q.draft = 0;
@@ -359,21 +365,21 @@ export function createRider(track: Road, ground: Ground, hazards: Hazards, assis
     q.vy = 0; q.lean = 0; q.leanV = 0; q.crouch = 0; q.arms = 0; q.draft = 0; q.wob = 0; q.bump = 0; q.bumpV = 0; q.nx = road.nx; q.ny = road.ny; q.nz = road.nz;
     q.stride = -1; q.pushes = 0; q.phase = Slide.None; q.ang = 0; q.angV = 0; q.mix = 0; q.kick = 0; q.held = true; q.metres = 0; q.widest = 0; q.dirty = false; q.up = false; q.airWait = 0;
     q.off = 0; q.idle = 0; q.wildT = 0; q.railT = 0; q.bend = 0; q.tooFast = false; q.asked = false; q.goodT = 0; q.auto = false;
-    goodS[q.good & 63] = s; goodD[q.good & 63] = d;
+    q.outside = Math.abs(d) > track.halfWidth(s, d) + railAt; q.good = 0; goodS[0] = s; goodD[0] = d;                 // nothing from before counts as a good spot any more
     st.crash = null; publish('asphalt', 0, null);
   }
 
   function respawn(): void {
     const n = Math.max(0, q.good - 5) & 63, s = goodS[n] || goodS[q.good & 63], hw = track.halfWidth(s, 1);
-    q.good = 0; place(s, clamp(goodD[n], 0.8, hw - 1.1), T.respawnSpeed);
+    place(s, clamp(goodD[n], 0.8, hw - 1.1), T.respawnSpeed);
     q.safe = 1.5; q.fresh = true; hooks.emit({ type: 'reset' });
   }
 
   /** After the finish: arms out, a slide if it gets tight, and a stop at the chosen spot. */
   function park(e: number): Controls {
-    const left = q.stopS - q.s, need = q.v * q.v / (2 * Math.max(0.5, left)), look = 7 + q.v * 0.8;
+    const left = q.stopS - q.s, need = q.v * q.v / (2 * Math.max(0.5, left)), look = 2 + q.v * 0.5;
     const goal = Math.atan((q.stopD - q.d) / look);
-    coast.steer = clamp((goal - e + track.kappaAt(q.s + q.v * 0.25) * q.v * 0.2) * q.v * 0.35, -1, 1);
+    coast.steer = clamp((goal - e + track.kappaAt(q.s + q.v * 0.25) * q.v * 0.2) * (1.2 + q.v * 0.3), -1, 1);
     coast.slide = need > (coast.slide ? 2.6 : 4.4) && q.v > 7; coast.brake = true;
     return coast;
   }

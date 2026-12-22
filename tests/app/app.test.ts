@@ -1,0 +1,31 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createCoach, type CoachView } from '../../src/app/coach.ts';
+import { LOOKS, rivalLook } from '../../src/app/looks.ts';
+import { openStore } from '../../src/app/store.ts';
+
+let kept: Record<string, string> = {};
+beforeEach(() => { kept = {}; vi.useFakeTimers(); vi.stubGlobal('window', globalThis); vi.stubGlobal('localStorage', { getItem: (k: string) => kept[k] ?? null, setItem: (k: string, v: string) => { kept[k] = v; } }); });
+
+describe('what is remembered', () => {
+  it('starts with a name, an outfit and sensible settings', () => { const { data } = openStore(); expect(data.name.length).toBeGreaterThan(1); expect(LOOKS).toContainEqual(data.look); expect(data.settings.master).toBeGreaterThan(0); expect(data.best.timeMs).toBeNull(); });
+  it('comes back as it was', () => { const a = openStore(); a.data.name = 'Mira'; a.data.settings.units = 'kmh'; a.data.best.timeMs = 201234; a.save(); vi.runAllTimers(); const b = openStore().data; expect([b.name, b.settings.units, b.best.timeMs]).toEqual(['Mira', 'kmh', 201234]); });
+  it('survives nonsense', () => {
+    for (const bad of ['{', 'null', '[]', '7', JSON.stringify({ name: 4, look: { shirt: -1, body: 9, board: 77 }, settings: { quality: 'max', fov: 1e9, master: 'loud', units: 'knots' }, best: { timeMs: 5 }, learned: { slide: 'x' } })]) {
+      kept['duskline.1'] = bad; const { data } = openStore(); expect(typeof data.name).toBe('string'); expect(data.settings.quality).toBe('auto'); expect(data.settings.fov).toBeLessThanOrEqual(90); expect(['mph', 'kmh']).toContain(data.settings.units); expect(data.best.timeMs).toBeNull(); expect(data.look.body).toBeLessThanOrEqual(1); expect(data.look.board).toBeLessThanOrEqual(3); expect(data.learned.slide).toBeUndefined();
+    }
+  });
+  it('works where storage is closed', () => { vi.stubGlobal('localStorage', { getItem() { throw new Error('closed'); }, setItem() { throw new Error('closed'); } }); const s = openStore(); s.save(); expect(() => vi.runAllTimers()).not.toThrow(); });
+});
+
+describe('the coach', () => {
+  const view = (o: Partial<CoachView> = {}): CoachView => ({ clock: 4000, speed: 14, controls: { steer: 0, tuck: false, brake: false, slide: false }, worst: 0, bend: 0, lying: false, done: false, device: 'keys', ...o });
+  const run = (c: ReturnType<typeof createCoach>, seconds: number, v: CoachView) => { let t = ''; for (let i = 0; i < seconds * 20; i++) t = c.update(0.05, v); return t; };
+  it('asks for a slide the moment a bend comes too fast, whatever it was saying', () => { const c = createCoach({}, () => {}); expect(run(c, 0.5, view())).toMatch(/steer/i); expect(run(c, 0.1, view({ worst: 0.9 }))).toMatch(/space/); });
+  it('names the control of the device in hand', () => { const c = createCoach({ steer: 9, tuck: 9 }, () => {}); expect(run(c, 0.1, view({ worst: 0.9, device: 'touch' }))).not.toMatch(/space/); });
+  it('stops explaining what the rider can do', () => {
+    const learned: Record<string, number> = {}, save = vi.fn(), c = createCoach(learned, save); for (let k = 0; k < 4; k++) { run(c, 0.6, view({ controls: { steer: 0, tuck: false, brake: false, slide: true } })); run(c, 0.1, view()); }
+    expect(learned.slide).toBeGreaterThanOrEqual(3); expect(save).toHaveBeenCalled(); expect(run(c, 0.2, view({ worst: 0.9 }))).not.toMatch(/Hold space/);
+  });
+  it('is quiet while somebody lies on the road or has finished', () => { const c = createCoach({}, () => {}); expect(run(c, 1, view({ lying: true, worst: 1 }))).toBe(''); expect(run(c, 1, view({ done: true, worst: 1 }))).toBe(''); });
+});
+it('gives rivals outfits of their own', () => { expect(new Set([0, 1, 2, 3, 4, 5, 6].map(i => rivalLook(i).shirt)).size).toBe(7); expect(rivalLook(0)).not.toEqual(LOOKS[0]); });

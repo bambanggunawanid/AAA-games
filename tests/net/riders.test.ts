@@ -6,6 +6,12 @@ import { blank, createParty, createWorld, frames, percentile, weave } from './si
 
 const QUICK = 5000;
 
+/** Straight on at 25 m/s for 12 s, then a fall that ends at rest 0.6 s later. */
+function fall(t: number): RiderNetState {
+  const u = Math.min(0.6, Math.max(0, t - 12000) / 1000), z = 25 * Math.max(0, Math.min(t, 12000)) / 1000 + 25 * u - 25 / 1.2 * u * u;
+  return { ...blank(), t, z, s: z, vz: t > 0 ? 25 * (1 - u / 0.6) : 0, flags: u ? 2 : 0 };
+}
+
 /** A rides, B watches at 60 frames a second. Errors in centimetres against where A really was, or is. */
 async function watch(net: Omit<HubOptions, 'env'>, o: { lead?: boolean; radius?: number; seconds?: number } = {}) {
   const world = createWorld(5), party = createParty(world, net);
@@ -55,6 +61,30 @@ describe('remote riders at 25 m/s through 70 m bends', () => {
       const plain = await watch(net), lead = await watch(net, { lead: true });
       console.log(`[riders] ${name}, predicted: ${cm(lead.now)} from the true place now; without prediction ${(percentile(plain.now, 0.5) / 100).toFixed(1)} m behind it`);
       expect(percentile(lead.now, 0.99)).toBeLessThan(limit);
+    }
+  });
+});
+
+describe('a predicted rider who falls', () => {
+  it('slides back less than a metre', { timeout: 30000 }, async () => {
+    for (const lead of [false, true]) {
+      const world = createWorld(3), party = createParty(world, { latency: 30, jitter: 15 }), a = party.person('A'), b = party.person('B', {}, { lead }), out = blank();
+      await party.join(world, [a, b]);
+      await world.run(1500);
+      a.mp.startRace();
+      frames(world, a.env, (now) => { if (a.mp.race.phase !== 'lobby') a.mp.sendState(fall(now - a.mp.race.startAt)); });
+      let furthest = 0, back = 0, off = 0;
+      frames(world, b.env, (now) => {
+        const s = b.mp.sample(a.mp.selfId, now, out), clock = now - b.mp.race.startAt;
+        if (!s || b.mp.race.phase !== 'racing') return;
+        furthest = Math.max(furthest, s.z); back = Math.max(back, furthest - s.z);
+        if (clock > 11000) off = Math.max(off, Math.abs(s.z - fall(clock).z));
+      });
+      await world.run(20000);
+      console.log(`[riders] a fall from 25 m/s to rest in 0.6 s, 60 ms away, ${lead ? 'predicted' : 'shown late'}: slides back ${back.toFixed(2)} m, at most ${off.toFixed(2)} m from the true place`);
+      expect(back).toBeLessThan(lead ? 0.8 : 0.01);
+      expect(out.z).toBeCloseTo(fall(20000).z, 1);
+      if (lead) expect(off).toBeLessThan(0.8);
     }
   });
 });

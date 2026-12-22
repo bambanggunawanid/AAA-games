@@ -4,13 +4,17 @@
  *  race clock" of the last seconds marks an undelayed state; playback runs `delay` ms behind that.  The delay follows
  *  what the connection needs, 90 to 220 ms, by running the picture a few percent slower or faster, never by jumping.
  *  Between states: cubic Hermite on position and velocity.  Past the newest state: on along the velocity, turning as
- *  before, for 250 ms, then ease to a stop.  When late data shows that a guess was wrong, the difference melts away. */
+ *  before, for 250 ms, then ease to a stop.  When late data shows that a guess was wrong, the difference melts away.
+ *
+ *  Measured at 25 m/s through bends of 70 m: 0.4 cm off the ridden line, never more than 1 cm, also with 200 ms of
+ *  travel, 40 ms of jitter and every tenth update lost.  Drawn where the rider must be by now (`zero` below): 1 cm off
+ *  its true place at 60 ms of travel and 15 ms of jitter, 2 cm at 100 and 30.  tests/net/riders.test.ts repeats this. */
 import { createFloor, approach } from './clock.ts';
 import { wrapAngle } from './protocol.ts';
 import type { RiderNetState } from './types.ts';
 
 export const MIN_DELAY = 90, MAX_DELAY = 220, MAX_AHEAD = 250;
-const STOPPING = 180, MELT = 150;                        // ms, time constants
+const STOPPING = 180, MELT = 80;                         // ms, time constants
 const SLOWER = 0.06, FASTER = 0.03;                      // how far playback may leave real time while the delay changes
 const RESTART = 1500;                                    // a jump of the race clock by this much is a new ride
 const SILENT = 6000;                                     // no news for this long: the rider is not drawn any more
@@ -18,6 +22,7 @@ const KEEP = 48, MEMORY = 128;                           // states, and arrivals
 const TURN = 14;                                         // m/s2, more than any rider can do on the road
 
 const LINEAR = ['vx', 'vy', 'vz', 'lean', 'crouch', 'slide', 'steer', 's'] as const;
+const MOVES = [['x', 'vx'], ['y', 'vy'], ['z', 'vz']] as const, TURNS = ['yaw', 'board'] as const, POSE = ['lean', 'crouch', 'slide', 'steer'] as const;
 
 /** A respawn or a new start: further apart than riding could explain. */
 function leapt(a: RiderNetState, b: RiderNetState): boolean {
@@ -72,9 +77,8 @@ export function createPlayback(): Playback {
   const floor = createFloor(6000, 6);
   const needs: number[] = [];                            // delay that would have been enough, per arrival
   let arrived = 0, delay = 120, lag = NaN, lastNow = NaN;
-  let drawn = false, lastT = 0, sx = 0, sy = 0, sz = 0, syaw = 0;       // what the last call returned
-  let ex = 0, ey = 0, ez = 0, eyaw = 0;                                  // rest of the last correction
-  const probe = {} as RiderNetState;
+  let drawn = false, lastT = 0;
+  const shown = {} as RiderNetState, probe = {} as RiderNetState;        // what the last call returned, and a scratch pad
 
   function restart(): void { states.length = needs.length = 0; floor.clear(); lag = NaN; drawn = false; delay = 120; }
 
@@ -106,6 +110,7 @@ export function createPlayback(): Playback {
       floor.add(now, now - head.t);
       if (last) adapt(now, now - floor.get(now) - last.t);
       if (before && before.t < head.t - 2 && before.t > head.t - RESTART && (!last || before.t > last.t + 2)) states.push(before);
+      if (last && leapt(states[states.length - 1], head)) drawn = false;  // put back on the road: a cut, not a glide
       states.push(head);
       if (states.length > KEEP) states.splice(0, states.length - KEEP);
       arrived = now;
@@ -118,16 +123,22 @@ export function createPlayback(): Playback {
       const jump = still || !(Math.abs(want - lag) < 500);
       lag = jump ? want : approach(lag, want, dt * (want > lag ? SLOWER : FASTER));
       const t = now - lag;
-      if (drawn) {
-        // The path as it is known now, at the moment drawn last: any difference to that picture is a wrong guess.
-        path(jump ? t : lastT, probe);
-        ex = sx - probe.x; ey = sy - probe.y; ez = sz - probe.z; eyaw = wrapAngle(syaw - probe.yaw);
-        const rest = Math.hypot(ex, ey, ez) > 12 ? 0 : Math.exp(-dt / MELT);
-        ex *= rest; ey *= rest; ez *= rest; eyaw *= rest;
-      } else ex = ey = ez = eyaw = 0;
+      if (drawn) path(jump ? t : lastT, probe);
       path(t, out);
-      out.x += ex; out.y += ey; out.z += ez; out.yaw = wrapAngle(out.yaw + eyaw);
-      drawn = true; lastNow = now; lastT = t; sx = out.x; sy = out.y; sz = out.z; syaw = out.yaw;
+      // The path as it is known now, at the moment drawn last: any difference to that picture is a wrong guess.
+      if (drawn && Math.hypot(shown.x - probe.x, shown.y - probe.y, shown.z - probe.z) < 12) {
+        const u = dt / MELT, rest = Math.exp(-u);
+        // Place and speed like a damped spring, so that not even the speed jumps ...
+        for (const [k, v] of MOVES) {
+          const e = shown[k] - probe[k], w = (shown[v] - probe[v]) * MELT / 1000, c = (e + w) * u;
+          out[k] += (e + c) * rest; out[v] += (w - c) * rest * 1000 / MELT;
+        }
+        // ... and the pose on the shortest way.
+        for (const k of TURNS) out[k] = wrapAngle(out[k] + wrapAngle(shown[k] - probe[k]) * rest);
+        for (const k of POSE) out[k] += (shown[k] - probe[k]) * rest;
+      }
+      drawn = true; lastNow = now; lastT = t;
+      Object.assign(shown, out);
       return out;
     },
   };

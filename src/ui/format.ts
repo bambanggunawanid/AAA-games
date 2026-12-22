@@ -59,4 +59,8 @@ export function forInput(text: string, by: Input): string {
 }
 const match = (was: string, now: string) => /^[A-Z]/.test(was) ? now[0].toUpperCase() + now.slice(1) : now;
 
+/** Under a crash stands what to do better and how to go on: "Hold space sooner. Space to ride on". */
+export const crashLine = (hint: string, by: Input): string =>
+  forInput(/\bto ride (on|again)\b/i.test(hint) ? hint : `${hint.replace(/[.\s]+$/, '')}${hint ? '. ' : ''}Space to ride on`, by);
+
 export const hex = (c: number): string => '#' + (c & 0xffffff).toString(16).padStart(6, '0');

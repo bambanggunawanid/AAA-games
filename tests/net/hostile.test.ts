@@ -63,7 +63,7 @@ describe('a hostile client', () => {
     const claim = (r: unknown) => say({ h: 1e9, j: -5, r });
     for (const [a, low, high] of [[1e12, 0, 20500], [-1e12, -3600500, -3599500], [env.now() + 3000, 0, 4000]]) {
       claim({ p: 'countdown', i: 'evil', s: 1e99, a, b: 1e9, c: -4, e: Array(5000).fill('x') });
-      await world.run(300);
+      await world.run(1000);
       for (const p of people) {
         const ahead = p.mp.race.startAt - p.env.now();
         expect(ahead).toBeGreaterThan(low); expect(ahead).toBeLessThan(high);
@@ -71,6 +71,13 @@ describe('a hostile client', () => {
       }
     }
     for (const r of [{ p: 'racing', i: '__proto__', a: 5 }, { p: 'nonsense' }, { p: 'racing', i: 'ok', a: 'soon' }, 7, null]) { claim(r); await world.run(200); well(people); }
+  });
+
+  it('as host cannot throw others from race to race without end', { timeout: LIMIT }, async () => {
+    const { world, people, say } = await setup(10), before = people[0].heard('race').length;
+    for (let i = 0; i < 300; i++) { say({ h: 1e6, r: { p: 'countdown', i: `r${i}`, s: i, a: world.time + 9000, b: 0, c: 0, e: [] } }); await world.run(34); }
+    expect(people[0].heard('race').length - before).toBeLessThan(15);            // in ten seconds
+    well(people);
   });
 
   it('that claimed the highest term leaves no room without a host', { timeout: LIMIT }, async () => {

@@ -103,6 +103,9 @@ export async function parseGltf(files: Files, path: string): Promise<Gltf> {
     if (a.bufferView === undefined) data = new A(n);
     else if (stride && stride !== tight) { data = new A(n); const src = new DataView(bin.buffer, start), g = ({ 1: 'getUint8', 2: 'getUint16', 4: A === Float32Array ? 'getFloat32' : 'getUint32' } as const)[A.BYTES_PER_ELEMENT as 1 | 2 | 4]; for (let k = 0; k < a.count; k++) for (let c = 0; c < size; c++) data[k * size + c] = (src as any)[g](k * stride + c * A.BYTES_PER_ELEMENT, true); }
     else { const B = A as unknown as new (b: ArrayBufferLike, o: number, n: number) => Accessor['data']; data = start % A.BYTES_PER_ELEMENT ? new B(bin.buffer.slice(start, start + n * A.BYTES_PER_ELEMENT), 0, n) : new B(bin.buffer, start, n); }
+    // written by tools/pack-models.mjs: values on a 16-bit grid, normals as two numbers
+    const x = a.extras; if (x?.dk_s) { const o = new Float32Array(n); for (let k = 0; k < n; k++) o[k] = data[k] / 65535 * x.dk_s[k % size] + x.dk_o[k % size]; return { data: o, size, normalized: false, count: a.count }; }
+    if (x?.dk_oct) { const o = new Float32Array(a.count * 3); for (let k = 0; k < a.count; k++) o.set(unfold(data[k * 2] / 32767, data[k * 2 + 1] / 32767), k * 3); return { data: o, size: 3, normalized: false, count: a.count }; }
     return { data, size, normalized: !!a.normalized, count: a.count };
   };
   const tex = (t: any) => (t ? (j.textures[t.index].extensions?.EXT_texture_webp?.source ?? j.textures[t.index].source) : -1);
@@ -143,6 +146,9 @@ export async function parseGltf(files: Files, path: string): Promise<Gltf> {
     }),
   };
 }
+
+/** Direction from its two octahedral numbers. */
+function unfold(a: number, b: number): [number, number, number] { let x = a, z = b; const y = 1 - Math.abs(a) - Math.abs(b); if (y < 0) { x = (1 - Math.abs(b)) * (a < 0 ? -1 : 1); z = (1 - Math.abs(a)) * (b < 0 ? -1 : 1); } const l = 1 / (Math.hypot(x, y, z) || 1); return [x * l, y * l, z * l]; }
 
 /** Integer accessors to floats, honouring `normalized`. */
 export function toFloat(a: Accessor): Float32Array {

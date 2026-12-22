@@ -242,7 +242,7 @@ def report(C, G, frame, verbose=False):
 
 
 JEANS_FIT = {
-    "rider_a": dict(rise_f=0.160, rise_b=0.195, rise_side=0.200, waist_ease=0.004, hip_ease=0.062, thigh_ease=0.070, hem=0.420, knee=0.440, inseam=0.925, rise_ease=0.095),
+    "rider_a": dict(rise_f=0.160, rise_b=0.195, rise_side=0.200, waist_ease=0.004, hip_ease=0.062, thigh_ease=0.070, hem=0.430, knee=0.440, inseam=0.835, rise_ease=0.095),
 }
 
 
@@ -317,12 +317,12 @@ def drape_jeans(who, h=0.0075, snapshot=None):
     def bend_scale(B):
         s = np.ones(len(B)); s *= np.where(seam_v[B[:, 0]] & seam_v[B[:, 1]], 7.0, 1.0); s *= np.where(hem[B].any(1), 4.0, 1.0); return s * np.where(top[B].any(1), 6.0, 1.0)
     C = Cloth(G, x, density=0.42, bend=9.0e-5, stretch=3000, shear=450, bend_scale=bend_scale, mass_scale=np.where(hem[G.T].any(1), 2.6, 1.0))
-    log("jeans", G.ns, "vertices", len(C.E), "springs")
+    log("jeans", G.ns, "vertices", len(C.E), "springs"); C.keep_order(G.names, -info["ins"] - 0.02, -info["ins"] + 0.20, [(0.024, 0.001), (0.050, 0.014)])
     sm = lambda a: a * a * (3 - 2 * a); wind = head_wind(2.2, (-0.35, 1, 0)); frame = 0
     below = smoothstep(0.0, -0.06, uv[:, 1]); s_ini = (t.crotch - 0.150) / info["ins"]
     #         frames  pose from,to  clearance from,to   damping  self-collision  substeps  leg length from,to  shoe friction
-    phases = [(22, 0, 0, -0.012, 0.0035, 6.0, False, 14, s_ini, s_ini, 0.05), (50, 0, 1, 0.0035, 0.0035, 2.0, True, 16, s_ini, s_ini + 0.055, 0.05),
-              (56, 1, 1, 0.0035, 0.0035, 2.0, True, 18, s_ini + 0.055, 1, 0.12), (26, 1, 1, 0.0035, 0.0035, 2.0, True, 18, 1, 1, 0.4), (24, 1, 1, 0.0035, 0.0035, 9.0, True, 22, 1, 1, 0.5)]
+    phases = [(22, 0, 0, -0.012, 0.0035, 6.0, False, 14, s_ini, s_ini, 0.05), (50, 0, 1, 0.0035, 0.0035, 2.0, True, 16, s_ini, s_ini + 0.02, 0.05),
+              (56, 1, 1, 0.0035, 0.0035, 2.5, True, 18, s_ini + 0.02, 1, 0.12), (26, 1, 1, 0.0035, 0.0035, 2.0, True, 18, 1, 1, 0.4), (24, 1, 1, 0.0035, 0.0035, 9.0, True, 22, 1, 1, 0.5)]
     for n, s0, s1, c0, c1, damp, selfc, nsub, l0, l1, mus in phases:
         for k in range(n):
             C.lengthwise(1 + below * (l0 + (l1 - l0) * (k + 1) / n - 1))
@@ -441,8 +441,18 @@ def drape_shirt(who, h=0.0075, snapshot=None, wind_speed=1.5, name="shirt"):
     #         frames pose from,to clearance from,to  damping self-coll substeps wind jeans-clearance from,to
     phases = [(24, 0, 0, -0.018, 0.0030, 7.0, False, 14, 0.0, -0.018, 0.0020), (52, 0, 1, 0.0030, 0.0030, 2.0, True, 16, 0.4, 0.0020, 0.0020),
               (80, 1, 2, 0.0030, 0.0030, 1.5, True, 16, 0.5, 0.0020, 0.0020), (30, 1, 1, 0.0030, 0.0030, 2.5, True, 18, 1.0, 0.0020, 0.0020), (26, 1, 1, 0.0030, 0.0030, 9.0, True, 20, 1.0, 0.0020, 0.0020)]
+    # slack that gathers when the wearer straightens up: small of the back, sleeves, belly
+    slack = np.zeros(len(uv)); yy = uv[:, 1]
+    for p in ("front", "back"):
+        m = G.sel(p); mid = smoothstep(-0.16, -0.40, yy[m]) * (1 - smoothstep(-info["length"] + 0.13, -info["length"] + 0.03, yy[m])); side = np.abs(uv[m, 0]) / info["chest"]
+        slack[m] = (0.030 + 0.105 * mid * (0.75 + 0.25 * np.cos(3.0 * uv[m, 0] / info["chest"] + 0.6))) if p == "back" else 0.02 + 0.045 * mid
+    for p in ("sleeve_l", "sleeve_r"):
+        slack[G.sel(p)] = 0.05
+    slack = G.weld(slack); grown = 0
     for n, s0, s1, c0, c1, damp, selfc, nsub, wk, j0, j1 in phases:
         for k in range(n):
+            if frame > 108 and grown < 1:
+                grown = min(1.0, grown + 1 / 55); C.lengthwise(1 + slack * grown)
             ta, tb = s0 + (s1 - s0) * sm(k / n), s0 + (s1 - s0) * sm((k + 1) / n); a = (k + 1) / n
             prt = mv.parts(ta, tb, body, c0 + (c1 - c0) * a, 0.5) + mv.parts(ta, tb, ["jeans"], j0 + (j1 - j0) * a, 1.1 if s1 > 1 or frame > 100 else 0.5)
             C.step(prt, nsub=nsub, damp=damp, dself=min(0.0050, h * 0.70) if selfc else 0.0, it_e=2, wind=(lambda q, f=frame, wk=wk: wk * wind(q, f / 60)))

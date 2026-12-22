@@ -10,7 +10,7 @@ import dirt
 T = 4.0
 RES = 2048
 CACHE = os.path.join(WORK, "scrub_pass.npz")
-LEAF = [(0.34, (128, 95, 63), 0.14), (0.22, (150, 119, 82), 0.12), (0.20, (111, 90, 68), 0.12), (0.12, (173, 147, 110), 0.09), (0.12, (139, 92, 58), 0.12)]
+LEAF = [(0.15, (192, 166, 128), 0.08), (0.24, (160, 126, 86), 0.11), (0.23, (124, 90, 59), 0.13), (0.15, (90, 68, 49), 0.12), (0.12, (136, 119, 98), 0.10), (0.11, (144, 91, 56), 0.11)]
 TWIG = [(0.45, (118, 88, 62), 0.12), (0.35, (131, 114, 94), 0.10), (0.20, (92, 70, 50), 0.12)]
 BARK = [(0.6, (104, 82, 62), 0.14), (0.4, (134, 110, 84), 0.12)]
 
@@ -28,7 +28,7 @@ def twig_paths(n, rng, length, p, x, y, z, bend=0.35, lift=0.006):
 def scene():
     dk.reset(); mat = attr_material(); rng = np.random.default_rng(55)
     g = 1200; h, c = dirt.soil(g)
-    c = c * np.array([0.80, 0.78, 0.76]); h = h * 1.2 + 0.0035 * band(g, 7, 26, 1.4, 71)
+    c = c * np.array([0.60, 0.585, 0.58]); h = h * 1.2 + 0.0035 * band(g, 7, 26, 1.4, 71)
     ground_mesh("soil", h, T, c, 0.93, mat)
     H = lambda x, y: sample_wrap(h, x % T, y % T, T)
     pts = lambda n: (rng.uniform(0, T, n), rng.uniform(0, T, n))
@@ -93,7 +93,7 @@ def passes():
 
 def build():
     P = np.load(CACHE); P = {k: P[k] for k in P.files}
-    finish_ground("scrub", T, P, 1024, (128, 102, 72), 0.060, 0.55, keep=0.15, relief=0.45, smax=1.2, contrast=1.05)
+    finish_ground("scrub", T, P, 1024, (128, 102, 72), 0.060, 0.55, keep=0.15, relief=0.45, smax=1.2, contrast=1.15)
 
 
 if __name__ == "__main__":

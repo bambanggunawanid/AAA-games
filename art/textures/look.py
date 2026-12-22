@@ -277,6 +277,13 @@ def tiles(rgb, n=3, size=1152):
 
 
 # ---------------------------------------------------------------- Cycles
+def wall(rgb, h_m, px, rough, daz, el=11.5, exposure=2.1):
+    """The tile as an upright face; daz = sun azimuth away from the face normal, positive to the right."""
+    a, e = math.radians(daz), math.radians(el)
+    u, v, n = math.sin(a) * math.cos(e), math.sin(e), math.cos(a) * math.cos(e)
+    return rake(rgb, h_m, px, rough, az=math.degrees(math.atan2(u, v)), el=math.degrees(math.asin(n)), tilt=0, exposure=exposure, ao_sigma=0.05 / px)
+
+
 def cycles_plane(name, path, views, res=(480, 360), samples=16, lens=32, camh=1.3, look=6.5, size=60, folder=None, normal_strength=1.0,
                  cols=2, displaced=None):
     """views: list of (sun azimuth relative to the view direction, label)."""
@@ -341,6 +348,9 @@ def main():
         im = rake(rgb, h, t / n, rough)[sl, sl]
         f = max(1, 1024 // c)
         png(out("rake"), np.repeat(np.repeat(im, f, 0), f, 1))
+    elif cmd == "wall":
+        k = np.s_[: n, : n] if arg is None else np.s_[n // 4: n // 4 + int(arg), n // 4: n // 4 + int(arg)]
+        sheet([wall(rgb, h, t / n, rough, d)[k] for d in (72, 25, -60)] + [srgb(rgb)[k]], 2, out("wall"), ["sun 72 right", "sun 25 right", "sun 60 left", "base colour"])
     elif cmd == "sheet":
         a3 = tiles(rgb, 3, 768); b3 = boost(rgb, t, 3, 768)
         hh = np.repeat(np.tile(a, (3, 3))[..., None], 3, 2); hh = np.asarray(Image.fromarray((hh * 255).astype(np.uint8)).resize((768, 768), Image.BOX)) / 255

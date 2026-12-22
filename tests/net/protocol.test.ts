@@ -155,7 +155,8 @@ describe('room codes', () => {
     for (const [raw, out] of [
       ['Amber Gull 42', 'amber-gull-42'], [' AMBER_GULL_42 ', 'amber-gull-42'], ['amber\u2013gull\u201442', 'amber-gull-42'], ['amber--gull---42-', 'amber-gull-42'],
       ['https://ride.example.com/?room=amber-gull-42', 'amber-gull-42'], ['Join me: https://x.io/a?lang=de&room=Amber%20Gull%2042#top', 'amber-gull-42'],
-      ['https://ride.example.com/#amber-gull-42', 'amber-gull-42'], ['https://ride.example.com/', ''], ['\u00c1mber', 'amber'], ['../../etc/passwd', 'etc-passwd'],
+      ['https://ride.example.com/#amber-gull-42', 'amber-gull-42'], ['https://ride.example.com/a#Amber%20Gull%2042', 'amber-gull-42'],
+      ['https://ride.example.com/', ''], ['https://ride.example.com/?test&bar=256#', ''], ['\u00c1mber', 'amber'], ['../../etc/passwd', 'etc-passwd'],
       ['<script>', 'script'], ['', ''], ['---', ''], ['a-very-long-code-indeed', 'a-very-long-code'], ['?room=%E0%A4%A', 'e0a4a'],
     ]) expect(cleanRoomCode(raw)).toBe(out);
     for (const raw of [null, undefined, 42, {}]) expect(cleanRoomCode(raw)).toBe('');

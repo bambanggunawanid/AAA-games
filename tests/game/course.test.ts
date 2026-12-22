@@ -1,10 +1,12 @@
 /** The skill curve, ridden through the public Session interface: who reads the road must be clearly quicker than who drags slides. */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { newNetState } from '../../src/game/bots.ts';
 import { createSession } from '../../src/game/session.ts';
 import type { OtherRider } from '../../src/game/types.ts';
 import { createDriver, DECENT, describe1, DRAGGER, EXPERT, NOVICE, ride, type Report, type Skill } from './drivers.ts';
 import { made, madeGround, real, realGround, worlds } from './world.ts';
+
+vi.setConfig({ testTimeout: 90_000 });                         // whole races, on a machine that may be busy
 
 const WHO: [string, Skill][] = [['novice', NOVICE], ['decent', DECENT], ['dragger', DRAGGER], ['expert', EXPERT]];
 

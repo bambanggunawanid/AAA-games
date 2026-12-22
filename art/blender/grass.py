@@ -308,11 +308,14 @@ def rings(P, S, n):
     return idx
 
 
+UPMIX = 0.35            # exported normal = blade normal + UPMIX * up.  The renderer turns it round on back faces and adds more up itself.
+
+
 class Tuft:
     """Collects ribbons and patches, then tessellates them per level of detail."""
 
     def __init__(s, name, seed):
-        s.name = name; s.rng = np.random.default_rng(seed); s.items = []; s.group = 0
+        s.name = name; s.rng = np.random.default_rng(seed); s.items = []; s.group = 0; s.upmix = UPMIX
 
     # ---- description
     def new_group(s):
@@ -397,7 +400,7 @@ class Tuft:
                         F += [(x, y, z), (x, z, u)]
             prev = cur
         V, N = np.array(V), np.array(N)
-        N = unit(unit(N) * (1 - it.up) + UP * it.up)
+        N = unit(unit(N) + UP * s.upmix)
         return V, wind(V, N, F), np.array(UV), N, np.array(R), np.array(G)
 
     def _patch(s, it, lod):
@@ -411,7 +414,7 @@ class Tuft:
                     N[k] += n
         else:
             N = it.soft.copy()
-        N = unit(unit(N) * (1 - it.up) + UP * it.up)
+        N = unit(unit(N) + UP * s.upmix)
         return V, wind(V, N, F), it.UV, N, it.R, it.G
 
 
@@ -1041,6 +1044,7 @@ def card_tile(m, sel, az, off, box):
     At = np.concatenate([m["UV"], m["N"], m["C"][:, 2:3]], 1)
     depth = np.full((H, W), 1e9); out = np.zeros((H, W, At.shape[1])); cov = np.zeros((H, W), np.uint8)
     raster(P, m["F"][sel].astype(np.int64), At, W, H, depth, out, cov)
+    n = unit(out[..., 2:5] + 1e-9); n = np.where((n @ nrm)[..., None] > 0, -n, n); out[..., 2:5] = unit(n + UP * UPMIX)
     a, o = blade_maps(); u = np.clip((out[..., 0] * A).astype(int), 0, A - 1); v = np.clip(((1 - out[..., 1]) * A).astype(int), 0, A - 1); k = cov[..., None].astype(float)
     maps = np.concatenate([a[v, u], unit(out[..., 2:5] + 1e-9), out[..., 5:6], o[v, u, 1:3]], -1) * k             # rgb, normal, ao, rough, trans
     box_ = lambda q: q.reshape(TILE, SS, TILE, SS, -1).mean((1, 3))
@@ -1055,29 +1059,22 @@ def mip_cover(a, level, cut=0.5):
 CARD_PAD = 5
 
 
-def encode_alpha(cov, levels=(2, 3, 4), sigma=16):
-    """Cut-out alpha that keeps its coverage under plain box-filtered mips.
-
-    Fine strands average to well under 0.5 two mips down, so a normal cut-out thins out and vanishes with distance.  Here the
-    gaps near strands hold a value a little under the cut-off instead of 0: alpha = 0.5 + g (coverage - c), with c a smooth map
-    solved so that at the mips a card is seen at, the share of texels above 0.5 equals the true local coverage.  Averaging is
-    linear, so the test 'mean coverage > c' survives every mip.  Only the 0.5 crossing has meaning: never blend with this alpha."""
-    from scipy.ndimage import gaussian_filter, zoom
-    box = lambda q, n: q.reshape(q.shape[0] // n, n, q.shape[1] // n, n).mean((1, 3)); up = lambda q, n: np.repeat(np.repeat(q, n, 0), n, 1)
-    q4 = box(cov, 4); G = lambda q: gaussian_filter(q, sigma / 4, mode="constant"); want = G(q4); c = np.clip(want * 1.6, 0.02, 0.5); near = want > want.max() * 0.004
-    for _ in range(80):
-        got = sum(G(up((box(q4, 2 ** (l - 2)) > box(c, 2 ** (l - 2))).astype(float), 2 ** (l - 2))) for l in levels) / len(levels)
-        c = np.where(near, np.clip(c * (np.maximum(got, 1e-5) / np.maximum(want, 1e-5)) ** 0.2, 0.010, 0.6), c); c = gaussian_filter(c, 1)
-    c, want = zoom(c, 4, order=1), zoom(want, 4, order=1)
-    a = 0.5 + 0.5 * (cov - c) / (1 - c)
-    return np.clip(a * sstep(0.0, 1.0, want / (want.max() * 0.02)), 0, 1)
+def engine_pass(a, level):
+    """Share of texels that survive the renderer's grass test: a (1 + mip/4) against a threshold dithered over 0.12..0.67."""
+    n = 2 ** level; h, w = a.shape; b = a.reshape(h // n, n, w // n, n).mean((1, 3)) * (1 + level / 4)
+    if level == 0:
+        return float((b >= 0.42).mean())
+    k = min(1, level * 0.5); lo = 0.42 * (1 - k) + 0.12 * k; hi = 0.42 * (1 - k) + 0.67 * k
+    return float(np.clip((b - lo) / (hi - lo), 0, 1).mean())
 
 
 def make_cards(gain=1.0):
+    """LOD2.  Alpha is true coverage, so ordinary and dithered cut-out tests both work.  Tangent space is the usual one: u along the
+    card, v up, normal the way the card faces (plus UPMIX up, like the blades)."""
     t = time.time(); rgb = np.zeros((CARD_H, CARD_W, 3)); alpha = np.zeros((CARD_H, CARD_W)); nm = np.zeros((CARD_H, CARD_W, 3)); orm = np.zeros((CARD_H, CARD_W, 3))
     nm[...] = (0, 0, 1)
     for ai, name in enumerate(ASSETS):
-        fn, seed = MAKERS[name]; T = Tuft(name, seed); fn(T); m = T.mesh(0, WIDEN2)
+        fn, seed = MAKERS[name]; T = Tuft(name, seed); fn(T); T.upmix = 0.0; m = T.mesh(0, WIDEN2)
         thin = load(name, 0); m["C"][:, 2] = thin["C"][:, 2]; which = assign_cards(m); fg = m["GR"][m["F"][:, 0]]
         zmax = thin["V"][:, 2].max(); bins = np.linspace(0, zmax, 9)
         aoz = np.array([np.percentile(thin["C"][(thin["V"][:, 2] >= a - 0.02) & (thin["V"][:, 2] <= b + 0.02), 2], 85) for a, b in zip(bins[:-1], bins[1:])]); zc = (bins[:-1] + bins[1:]) / 2
@@ -1085,25 +1082,25 @@ def make_cards(gain=1.0):
         wt = lambda z, k: np.interp(z, zc, [np.average(thin["C"][(thin["V"][:, 2] >= a - 0.03) & (thin["V"][:, 2] <= b + 0.03), k]) for a, b in zip(bins[:-1], bins[1:])])
         V, F, UV, N, C = [], [], [], [], []; true = np.zeros(len(CARDS))
         for k, (az, off) in enumerate(CARDS):
-            sel = np.array([k in which[g] for g in fg]); vs = np.unique(m["F"][sel]); e = np.array([math.cos(az), math.sin(az), 0]); nn = np.array([-math.sin(az), math.cos(az), 0]); q = m["V"][vs]
+            sel = np.array([k in which[g] for g in fg]); vs = np.unique(m["F"][sel]); e = np.array([math.cos(az), math.sin(az), 0]); nn = np.array([math.sin(az), -math.cos(az), 0]); q = m["V"][vs]; n3 = unit(nn + UP * UPMIX); b3 = np.cross(n3, e)       # seen from the side nn looks to
             x0, x1 = (q @ e).min() - 0.004, (q @ e).max() + 0.004; z0, z1 = -0.02, q[:, 2].max() + 0.004
             cov, mp = card_tile(m, sel, az, off, (x0, x1, z0, z1))
             c, r = ai, k; sl = (slice(r * TILE, (r + 1) * TILE), slice(c * TILE, (c + 1) * TILE)); w = np.maximum(cov, 1e-6)[..., None]; mask = cov > 0.02
-            col = mp[..., :3] / w * gain; T3 = np.stack([e, nn, UP]); n_obj = unit(mp[..., 3:6] / w + 1e-9); n_ts = n_obj @ T3.T          # tangent = along the card, bitangent = into it, normal = up
+            col = mp[..., :3] / w * gain; n_ts = unit(mp[..., 3:6] / w + 1e-9) @ np.stack([e, b3, n3]).T
             zz = z0 + (TILE - (np.arange(TILE) + 0.5)) / (TILE - CARD_PAD) * (z1 - z0); ao = np.clip(mp[..., 6] / w[..., 0] / env(zz)[:, None], 0, 1)
             fill = lambda q: dk.dilate_rgb(q, mask, 48)
             rgb[sl] = fill(col); nm[sl] = unit(fill(n_ts)); orm[sl] = fill(np.stack([ao, mp[..., 7] / w[..., 0], mp[..., 8] / w[..., 0]], -1))
-            alpha[sl] = encode_alpha(cov); true[k] = cov.mean()
+            alpha[sl] = cov; true[k] = cov.mean()
             # geometry: two stacked quads so the stem line can bend
             b = len(V); zs = [z0, z0 + (z1 - z0) * 0.5, z1]; ww = (x1 - x0) / (TILE - 2 * CARD_PAD) * CARD_PAD; hh = (z1 - z0) / (TILE - CARD_PAD) * CARD_PAD
             for z, tv in zip([zs[0], zs[1], zs[2] + hh], (0.0, 0.5 * (TILE - CARD_PAD) / TILE, 1.0)):
                 for x, tu in ((x0 - ww, 0.0), (x1 + ww, 1.0)):
-                    V.append(e * x + nn * off + UP * z); UV.append(((c + tu) * TILE / CARD_W, 1 - ((r + 1) - tv) * TILE / CARD_H)); N.append(UP)
+                    V.append(e * x - nn * off + UP * z); UV.append(((c + tu) * TILE / CARD_W, 1 - ((r + 1) - tv) * TILE / CARD_H)); N.append(n3)
                     zc_ = max(z, 0); C.append((0.35 * float(wt(zc_, 0)) * (z > 0), float(wt(zc_, 1)) * (z > 0), float(env(zc_)), (k * 0.27 + ai * 0.11) % 1))
             F += [(b, b + 1, b + 3), (b, b + 3, b + 2), (b + 2, b + 3, b + 5), (b + 2, b + 5, b + 4)]
         np.savez(os.path.join(TMP, f"{name}_LOD2.npz"), V=np.array(V), F=np.array(F), UV=np.array(UV), N=np.array(N), C=np.array(C), GR=np.zeros(len(V), int))
         a2 = alpha[:, ai * TILE:(ai + 1) * TILE]
-        dk.log(f"{name}_LOD2: {len(F)} tris, coverage {true.mean():.3f}, at mips 0..5 " + " ".join(f"{mip_cover(a2, l):.3f}" for l in range(6)))
+        dk.log(f"{name}_LOD2: {len(F)} tris, coverage {true.mean():.3f}, drawn at mips 0..6 " + " ".join(f"{engine_pass(a2, l):.3f}" for l in range(7)))
     dk.save_img(CARD_A, np.concatenate([np.clip(dk.srgb(np.clip(rgb, 0, 1)), 30 / 255, 240 / 255), alpha[..., None]], -1), 88)
     dk.save_normal(CARD_N, nm, 90); dk.save_img(CARD_O, orm, 88)
     dk.log(f"cards {time.time() - t:.1f}s  " + " ".join(f"{os.path.getsize(f) // 1024} KB" for f in (CARD_A, CARD_N, CARD_O)))
@@ -1332,6 +1329,53 @@ def stage_field(tag="a", lod=0, mode="true", names="grass_tall_a", weights="1", 
 
 
 # ================================================================ export
+def compact_glb(path):
+    """Blades carry no normal map, so their tangents are dead weight and split vertices: drop them and weld.  A tuft is drawn
+    tens of thousands of times, every vertex counts."""
+    import struct
+    b = open(path, "rb").read(); n = struct.unpack("<I", b[12:16])[0]; g = json.loads(b[20:20 + n]); blob = b[20 + n + 8:]
+    size = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}; dt = {5126: np.float32, 5123: np.uint16, 5121: np.uint8, 5125: np.uint32}
+
+    def arr(i):
+        a = g["accessors"][i]; bv = g["bufferViews"][a["bufferView"]]; o = bv.get("byteOffset", 0) + a.get("byteOffset", 0)
+        return np.frombuffer(blob, dt[a["componentType"]], a["count"] * size[a["type"]], o).reshape(a["count"], -1)
+    views, accs, data = [], [], bytearray()
+
+    def add(raw, target=None):
+        while len(data) % 4:
+            data.append(0)
+        v = {"buffer": 0, "byteOffset": len(data), "byteLength": len(raw)}
+        if target:
+            v["target"] = target
+        data.extend(raw); views.append(v)
+        return len(views) - 1
+    saved = 0
+    for mesh in g["meshes"]:
+        for pr in mesh["primitives"]:
+            at = {k: arr(i) for k, i in pr["attributes"].items()}; old = {k: g["accessors"][i] for k, i in pr["attributes"].items()}; idx = arr(pr["indices"]).ravel().astype(np.int64)
+            if "normalTexture" not in g["materials"][pr["material"]]:
+                at.pop("TANGENT", None)
+            key = np.concatenate([np.round(at["POSITION"], 6), np.round(at["NORMAL"], 3), np.round(at["TEXCOORD_0"], 5), np.round(at["COLOR_0"] / 65535.0, 3)] + ([np.round(at["TANGENT"], 3)] if "TANGENT" in at else []), 1)
+            _, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True); inv = inv.ravel(); order = np.argsort(first); rank = np.empty_like(order); rank[order] = np.arange(len(order))
+            idx = rank[inv[idx]]; keep = first[order]; saved += len(key) - len(keep); pr["attributes"] = {}
+            for k, v in at.items():
+                v = v[keep]; a = {"bufferView": add(v.tobytes(), 34962), "componentType": old[k]["componentType"], "count": len(v), "type": old[k]["type"]}
+                if old[k].get("normalized"):
+                    a["normalized"] = True
+                if k == "POSITION":
+                    a["min"], a["max"] = [float(x) for x in v.min(0)], [float(x) for x in v.max(0)]
+                accs.append(a); pr["attributes"][k] = len(accs) - 1
+            accs.append({"bufferView": add(idx.astype(np.uint16).tobytes(), 34963), "componentType": 5123, "count": len(idx), "type": "SCALAR"}); pr["indices"] = len(accs) - 1
+    for im in g["images"]:
+        bv = g["bufferViews"][im["bufferView"]]; im["bufferView"] = add(blob[bv.get("byteOffset", 0):bv.get("byteOffset", 0) + bv["byteLength"]])
+    while len(data) % 4:
+        data.append(0)
+    g["accessors"], g["bufferViews"], g["buffers"] = accs, views, [{"byteLength": len(data)}]
+    j = json.dumps(g, separators=(",", ":")).encode(); j += b" " * (-len(j) % 4)
+    open(path, "wb").write(struct.pack("<4sII", b"glTF", 2, 28 + len(j) + len(data)) + struct.pack("<I4s", len(j), b"JSON") + j + struct.pack("<I4s", len(data), b"BIN\0") + bytes(data))
+    dk.log(f"compacted: {saved} duplicate vertices removed, {os.path.getsize(path) / 1e6:.2f} MB")
+
+
 def stage_export():
     dk.reset()
     blades = dk.material("grass_blades", base=BLADE_A, orm=BLADE_O, shader="foliage", two_sided=True)
@@ -1341,7 +1385,8 @@ def stage_export():
         for lod in range(3):
             m = load(name, lod); o = to_object(f"{name}_LOD{lod}", m, cards if lod == 2 else blades); o.data.attributes.remove(o.data.attributes["nrm"]); objs.append(o)
             assert tri_count(m) <= BUDGET[lod], f"{o.name}: {tri_count(m)} triangles"
-    dk.export_glb("grass.glb", objs)
+    compact_glb(dk.export_glb("grass.glb", objs))
+    bpy.context.preferences.filepaths.save_version = 0                                     # no .blend1 backups in the repo
     for i, o in enumerate(objs):                                                           # laid out on a table for whoever opens the .blend
         o.location = ((i // 3) * 1.6, (i % 3) * 1.6, 0)
     dk.save_blend("grass.blend")

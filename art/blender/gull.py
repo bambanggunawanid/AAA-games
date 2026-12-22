@@ -63,7 +63,7 @@ def feather(name, h, w, seed):
     for _ in range(int(r.integers(2, 5))):                              # vanes part where the barbules let go
         x0, up_, ln = (0.35 + 0.55 * r.random()) * w, r.random() < 0.45, 0.45 + 0.5 * r.random(); side = (dy < 0) if up_ else (dy > 0); d = np.abs(ph - x0) * 0.6; g = np.exp(-(d / (0.5 + 1.5 * ad / h)) ** 2) * side * sstep((1 - ln) * h * 0.4, h * 0.45, ad); c = mixc(c, c * 0.45, g * 0.8); z -= 1.6 * g
     sh = np.exp(-(dy / 1.1) ** 2) * sstep(1.0, 0.86, u); c = mixc(c, np.where(lum[..., None] > 0.5, rgb(168, 160, 146), rgb(38, 36, 36)) if not under else np.full(3, 0.62, F32), sh * 0.8); z += (2.2 if under else 1.5) * np.exp(-(dy / 1.7) ** 2) * sstep(1.0, 0.8, u); tr *= 1 - 0.5 * sh
-    z -= 0.0032 * dy * dy * (1 if not under else -0.4)                                          # each vane curls down from its shaft
+    z -= 0.0011 * dy * dy * (1 if not under else -0.4)                                          # each vane curls down from its shaft
     c = mixc(c, c * 0.80, np.exp(-((yy + 0.5) / 2.0) ** 2) * 0.6 + np.exp(-((h - yy - 0.5) / 2.0) ** 2) * 0.35); fr = sstep(0.988, 1.0, u) * 0.4; c = mixc(c, c * 0.8, fr)
     return z.astype(F32), np.clip(c, 0, 1), (0.52 + 0.03 * broad + 0.10 * (lum > 0.6)).astype(F32), np.clip(tr, 0.05, 0.85)
 
@@ -93,7 +93,7 @@ def atlas():
         x, y, w, h = R_[n]; put(n, *feather(n, h, w, 500 + 7 * i))
     # ---- body, both flanks alike: u from the rump to the face, v from the spine to the keel
     x, y, w, h = R_["body"]; yy, xx = np.mgrid[0:h, 0:w].astype(F32); u, v = xx / w, yy / h; cell = lambda px, py: float(np.interp(px / w, (0, 0.12, 0.35, 0.62, 0.78, 0.90, 1.0), (16, 24, 27, 22, 13, 7, 5.5))) * (1.15 if py / h < 0.4 else 1.0)
-    z, e, ids, sh = scales(h, w, cell, 601, 0.8); n1 = fbm(h, w, 9, 4, 603, 5, 0.6); down = gn(h, w, 70, 60, 604, 6) * 0.5; c = np.empty((h, w, 3), F32); c[:] = WHITE; c = mixc(c, rgb(206, 201, 192), sstep(0.25, 1.0, v) * 0.25 + sstep(-0.1, 0.9, n1) * 0.18)
+    z, e, ids, sh = scales(h, w, cell, 601, 0.8); n1 = fbm(h, w, 9, 4, 603, 5, 0.6); down = gn(h, w, 70, 60, 604) * 0.5; c = np.empty((h, w, 3), F32); c[:] = WHITE; c = mixc(c, rgb(206, 201, 192), sstep(0.25, 1.0, v) * 0.25 + sstep(-0.1, 0.9, n1) * 0.18)
     lim = np.interp(u, (0, 0.14, 0.22, 0.32, 0.55, 0.66, 0.73), (-0.2, 0.02, 0.24, 0.40, 0.46, 0.28, -0.2)) + 0.030 * (ids - 0.5) + 0.02 * n1; mant = sstep(0.016, -0.016, v - lim); c = mixc(c, SLATE * (0.94 + 0.14 * ids[..., None]), mant); c = mixc(c, lerp(SLATE, WHITE, 0.40), mant * e ** 3 * 0.55); c = mixc(c, WHITE, np.exp(-((v - lim - 0.01) / 0.022) ** 2) * sstep(0.2, 0.3, u) * sstep(0.62, 0.5, u) * 0.5)
     c = mixc(c, c * 0.72, np.clip(sh, 0, 1) * np.where(mant > 0.5, 0.42, 0.13)); c *= (1 + (0.02 + 0.03 * mant) * (ids - 0.5) + 0.018 * down)[..., None]; z = z * (0.30 + 0.45 * mant) + 0.16 * down
     zb = SPINE[0, 0] + u * (SPINE[-1, 0] - SPINE[0, 0]); d = np.hypot(zb - EYE[0], (v - EYE[1]) * np.pi * 0.033); dx, dy = zb - EYE[0], (EYE[1] - v) * np.pi * 0.033; mm = 1e-3      # all in metres on the head
@@ -109,7 +109,7 @@ def atlas():
             c[:] = SLATE; c = c * (0.95 + 0.13 * ids[..., None] + 0.05 * n1[..., None]); c = mixc(c, lerp(SLATE, WHITE, 0.42), e ** 3 * 0.42); c = mixc(c, WHITE, sstep(0.975, 0.995, v) * 0.5); t = 0.0
         else:
             c[:] = WHITE; c = c * (0.965 + 0.05 * ids[..., None] + 0.02 * n1[..., None]); c = mixc(c, rgb(190, 187, 180), sstep(0.35, 0.0, v) * 0.35); z = z * 0.45; t = 0.0
-        c = mixc(c, c * 0.66, np.clip(sh, 0, 1) * (0.45 if top else 0.16)); put(name, z * (0.75 if top else 1), c, 0.62 + 0.05 * n1, t)
+        c = mixc(c, c * 0.66, np.clip(sh, 0, 1) * (0.45 if top else 0.16)); put(name, z * (0.42 if top else 1), c, 0.64 + 0.05 * n1, t)
     # ---- bill: yellow, red spot, gape; feet; dark filler
     x, y, w, h = R_["bill"]; yy, xx = np.mgrid[0:h, 0:w].astype(F32); u, v = xx / w, yy / h; n1 = fbm(h, w, 6, 3, 621, 4, 0.6); c = np.empty((h, w, 3), F32); c[:] = BILL; c = mixc(c, rgb(234, 200, 118), sstep(0.7, 1.0, u) * 0.6); c = mixc(c, rgb(206, 140, 62), sstep(0.25, 0.0, u) * 0.6)
     c = mixc(c, RED, sstep(1.0, 0.7, np.hypot((u - 0.70) / 0.12, (v - 0.80) / 0.17))); gape = np.exp(-((v - 0.56 + 0.05 * np.sin(u * 3)) / 0.022) ** 2) * sstep(0.97, 0.85, u); c = mixc(c, rgb(84, 58, 40), gape * 0.9); nos = sstep(1.0, 0.6, np.hypot((u - 0.42) / 0.075, (v - 0.36) / 0.055)); c = mixc(c, rgb(70, 50, 38), nos); put("bill", 0.8 * n1 - 2.5 * gape - 3 * nos, c * (1 + 0.05 * n1[..., None]), 0.34 + 0.06 * n1, 0.0)
@@ -154,7 +154,7 @@ def flight_feather(mb, base, tip, w, top, bot, ts, bow=0.0, flat=1.0, half=False
     b, t = np.asarray(base, float), np.asarray(tip, float); d = t - b; L_ = np.linalg.norm(d); d /= L_; lead = np.array([d[1], -d[0]]) * (-1); lead = lead if lead @ np.array([0.5, 1.0]) > 0 else -lead
     f = np.interp(ts, *PROFILE) ** pointy; P = []
     for s, ww in zip(ts, f):
-        c = b + d * L_ * s + lead * bow * 4 * s * (1 - s); P.append([(c + lead * w * RACHIS * ww, 0.0008 * flat), (c, 0.0011), (c - lead * w * (1 - RACHIS) * ww, -0.0009 * flat)])
+        c = b + d * L_ * s + lead * bow * 4 * s * (1 - s); P.append([(c + lead * w * RACHIS * ww, 0.0006 * flat), (c, 0.0004), (c - lead * w * (1 - RACHIS) * ww, -0.0004 * flat)])
     n = len(ts); V = np.array([(q[0], 0, q[1]) for r in P for q, _ in r]); dy = np.array([h for r in P for _, h in r]); V[:, 1] = wing_y(V[:, 0], V[:, 2]) + dy + lift
     F = [[i * 3 + j, i * 3 + j + 1, i * 3 + j + 4, i * 3 + j + 3] for i in range(n - 1) for j in range(2)]
     if newell(V[F[0]])[1] < 0:
@@ -210,7 +210,7 @@ def wing_feathers(mb):
     T5 = np.array([0.24, 0.60, 0.84, 0.955, 1.0]); T6 = np.array([0.12, 0.44, 0.70, 0.87, 0.965, 1.0]); r = rng(77)
     tips = [(0.311, -0.0240), (0.339, -0.0270), (0.369, -0.0315), (0.401, -0.0375), (0.434, -0.0450), (0.467, -0.0545), (0.501, -0.0665), (0.535, -0.0790), (0.569, -0.0910), (0.600, -0.1020)]; tops = ["Pi", "Pi", "Pi", "Pi", "P5", "P6", "P7", "P8", "P9", "P10"]; bots = ["uPi", "uPi", "uPi", "uPi", "uP7", "uP7", "uP7", "uP9", "uP9", "uP10"]
     for i in range(10):                                                 # primaries, inner to outer
-        f = i / 9; b = (0.272 + 0.160 * f ** 1.05, 0.090 - 0.012 * f - 0.010 * f * f); w = 0.0385 - 0.0085 * f; flight_feather(mb, b, tips[i], w, tops[i], bots[i], T6, 0.004 + 0.012 * f, 1.0, pointy=1.0 + 0.5 * f)
+        f = i / 9; b = (0.272 + 0.158 * f ** 1.05, 0.090 - 0.012 * f - 0.018 * f * f); w = 0.0385 - 0.0085 * f; flight_feather(mb, b, tips[i], w, tops[i], bots[i], T6, 0.004 + 0.002 * f, 1.0, pointy=1.0 + 0.5 * f)
     n = 17
     for i in range(n):                                                  # secondaries, longer and broader next to the body
         f = i / (n - 1); x = 0.052 + (0.292 - 0.052) * f; zt = float(zte(x)); j = r.normal(0, 0.0012); inner = max(0, 1 - f * 5); b = (x + 0.004 + 0.012 * inner, zt + 0.098 + 0.010 * f); flight_feather(mb, b, (x - 0.006 * (1 - f) + 0.010 * f, zt + j - 0.012 * inner), 0.0275 + 0.008 * inner, f"S{r.integers(0, 3)}", "uS", T5, 0.002, pointy=0.75)
@@ -287,7 +287,7 @@ def stage_tex():
     t = time.time(); z, c, r, tr = atlas(); c = bake_far(c); n = normals(z); a = cavity(z)
     for q in ("far", "ufar"):
         x, y, w, h = R_[q]; n[y:y + h, x:x + w] = (0, 0, 1); a[y:y + h, x:x + w] = 1; r[y:y + h, x:x + w] = 0.6; tr[y:y + h, x:x + w] = 0.35
-    save_img(f"{OUTG}/gull_a.webp", np.clip(c, 0.12, 0.94), 82); save_normal(f"{OUTG}/gull_n.jpg", n, 74)
+    save_img(f"{OUTG}/gull_a.webp", np.clip(c, 0.12, 0.94), 90); save_normal(f"{OUTG}/gull_n.jpg", n, 74)
     orm = np.stack([a, np.clip(r, 0.12, 1), tr], -1).reshape(N // 2, 2, N // 2, 2, 3).mean((1, 3)); save_img(f"{OUTG}/gull_o.jpg", orm, 78)
     log(f"gull atlas {time.time() - t:.1f}s", {f: os.path.getsize(f"{OUTG}/{f}") // 1024 for f in sorted(os.listdir(OUTG)) if f.startswith("gull_")})
 

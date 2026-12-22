@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { createMultiplayer } from '../../src/net/index.ts';
+import type { Transport } from '../../src/net/types.ts';
 import { LOOK, blank, createParty, createWorld, frames, weave, type Person } from './sim.ts';
 
 const LIMIT = 20000;
@@ -86,6 +88,21 @@ describe('lobby', () => {
     await world.run(1000);
     expect([name, p.mp.status, party.hub.members()]).toEqual(['AbortError', 'offline', 0]);
   });
+
+  it('sets a player free at once who does not wait for a slow room, and closes that when it opens after all', { timeout: LIMIT }, async () => {
+    const world = createWorld(6), party = createParty(world), line = party.hub.transport(world.machine()), gates: (() => void)[] = [];
+    const slow: Transport = { kind: 'server', async open(room) { await new Promise<void>((done) => { gates.push(done); }); return line.open(room); } };
+    const mp = createMultiplayer({ env: world.machine(), transport: slow }), profile = { name: 'Ann', look: LOOK };
+    const first = mp.join('x', profile).then(() => 'in', (e) => e.name);
+    await world.run(100);
+    void mp.leave();
+    expect([await first, mp.status]).toEqual(['AbortError', 'offline']);         // no time has passed
+    const second = mp.join('y', profile);
+    await world.run(100); gates[0](); await world.run(100);
+    expect([mp.status, party.hub.members()]).toEqual(['connecting', 0]);
+    gates[1](); await world.run(100); await second;
+    expect([mp.status, mp.room, mp.players.size, party.hub.members()]).toEqual(['online', 'y', 1, 1]);
+  });
 });
 
 describe('race', () => {
@@ -144,6 +161,19 @@ describe('race', () => {
     cy.mp.finish(clock(cy));
     await world.run(500);
     expect(see(bo, 'Cy')!.status).toBe('finished');
+  });
+
+  it('shows the results to those who only come for them', { timeout: LIMIT }, async () => {
+    const { world, party, people: [ann, bo] } = await setup(['Ann', 'Bo'], 17);
+    ann.mp.startRace(); ride(world, ann); ride(world, bo);
+    await world.run(9000);
+    ann.mp.finish(3500); bo.mp.finish(3600);
+    await world.run(3000);
+    const cy = party.person('Cy');
+    await party.join(world, [cy]);
+    await world.run(1000);
+    expect(cy.mp.race.phase).toBe('results');
+    expect([...cy.mp.players.values()].map((v) => [v.name, v.finishMs, v.status])).toEqual([['Ann', 3500, 'finished'], ['Bo', 3600, 'finished'], ['Cy', null, 'watching']]);
   });
 
   it('takes people back who reload the page, as someone new', { timeout: LIMIT }, async () => {

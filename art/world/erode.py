@@ -101,7 +101,7 @@ def creep(h, base, D, cell, Sc, steps):
                 s = 0.0; r = min(D[y, x], 0.08 * c2)
                 for k in range(0, 8, 2):
                     xx = min(max(x + _DX[k], 0), W - 1); yy = min(max(y + _DY[k], 0), H - 1)
-                    d = a[yy, xx] - a[y, x]; g = min(abs(d) / cell / Sc, 0.74)
+                    d = a[yy, xx] - a[y, x]; g = min(abs(d) / cell / Sc, 0.62)
                     s += d / (1 - g * g)
                 b[y, x] = a[y, x] + r * s / c2
         a, b = b, a

@@ -9,7 +9,13 @@
  *  This is the classic two-way exchange behind a minimum round trip filter, except that the best trip of each
  *  direction is chosen on its own.  One lucky message per direction is enough, and an echo that gets lost or
  *  replaced costs nothing because the next one says the same.  The error that remains is half of the difference
- *  between the fastest trips there and back; jitter and batching vanish from it.  Figures: tests/net/countdown.test.ts. */
+ *  between the fastest trips there and back; jitter and batching vanish from it.
+ *
+ *  Measured, first to last of six riders at the start signal, messages under way for 20 to 200 ms, ten races each:
+ *      20 ms of jitter                            2 ms apart, at worst 2 ms
+ *      60 ms of jitter, 5 % of updates lost       6 ms apart, at worst 11 ms
+ *      30 ms of jitter, one way 10 ms slower      9 ms apart, at worst 12 ms
+ *  and under 1 ms between browser windows on one machine.  tests/net/countdown.test.ts repeats this. */
 
 /** Smallest value of the last `span` ms, kept in a few buckets.  Holds on to the last answer when nothing new comes. */
 export function createFloor(span: number, buckets = 8) {

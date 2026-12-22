@@ -9,7 +9,7 @@ export interface OnlineAvailability {
   kind: Transport['kind'];                               // the transport that rooms would use
   canPlayOnline: boolean;                                // rooms work here, at least between tabs
   reach: 'friends' | 'tabs' | 'nobody';                  // who can join
-  onlineNote: string;                                    // one plain sentence for the interface
+  onlineNote: string;                                    // one plain sentence about what is missing, '' when friends can join
 }
 export interface FindOptions { server?: string; env?: NetEnv; WebSocket?: typeof WebSocket }
 
@@ -20,12 +20,12 @@ const known = new Map<string, { until: number; found: Promise<Found> }>();
 async function look(o: FindOptions): Promise<Found> {
   if (!o.server && await roomCapability()) return {
     transport: createArtifactTransport(o),
-    says: { kind: 'artifact', canPlayOnline: true, reach: 'friends', onlineNote: 'Everyone who can open this page can join with the room code.' },
+    says: { kind: 'artifact', canPlayOnline: true, reach: 'friends', onlineNote: '' },
   };
   const server = { url: o.server, env: o.env, WebSocket: o.WebSocket };
   if (await probeServer(server)) return {
     transport: createServerTransport(server),
-    says: { kind: 'server', canPlayOnline: true, reach: 'friends', onlineNote: 'Friends anywhere can join with your link.' },
+    says: { kind: 'server', canPlayOnline: true, reach: 'friends', onlineNote: '' },
   };
   const transport = createTabTransport(o);
   if (isHosted()) return { transport, says: { kind: 'local', canPlayOnline: false, reach: 'nobody', onlineNote: NO_ROOMS } };
@@ -41,11 +41,11 @@ async function look(o: FindOptions): Promise<Found> {
 
 /** The best transport here. Good news is kept, bad news only for a few seconds, so a server started later is found. */
 export function findTransport(o: FindOptions = {}): Promise<Found> {
-  const key = o.server ?? '', now = Date.now(), old = known.get(key);
-  if (old && now < old.until) return old.found;
-  const entry = { until: now + 5000, found: look(o) };
+  const key = o.server ?? '', old = known.get(key);
+  if (old && Date.now() < old.until) return old.found;
+  const entry = { until: Infinity, found: look(o) };
   known.set(key, entry);
-  void entry.found.then(({ says }) => { if (says.reach === 'friends') entry.until = now + 60000; });
+  void entry.found.then(({ says }) => { entry.until = Date.now() + (says.reach === 'friends' ? 60000 : 5000); });
   return entry.found;
 }
 

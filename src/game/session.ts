@@ -2,9 +2,10 @@
 import { RiderFlags, type RiderNetState } from '../net/types.ts';
 import type { BotView, CarView, Controls, GameEvent, Ground, Obstacle, OtherRider, RiderState, Session, SessionOptions, Track } from './types.ts';
 import { clamp, clamp01, lerp, smooth, wrap } from './math.ts';
-import { createBots, gridSpot, newNetState, parkSpot } from './bots.ts';
+import { createBots, newNetState } from './bots.ts';
 import { createHazards, type Placed } from './obstacles.ts';
 import { blankRider, createRider } from './rider.ts';
+import { gridSpot, parkSpot } from './spots.ts';
 import { asRoad } from './track.ts';
 import { CAR, createTraffic } from './traffic.ts';
 import { DT, STEP_MS, T } from './tuning.ts';
@@ -107,9 +108,10 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
     if (live.surface === 'grass') q.clean = false;
     if (live.speed > q.top && !live.crash) q.top = live.speed;
 
-    if (!live.crash && finished === null) {
-      for (let i = 0; i < bots.length; i++) { bump(near[i], rel[i], 0, now, 1); passing(near[i], rel[i], bots[i].id, bots[i].name, now); }
-      for (let i = 0; i < people.length; i++) { const p = people[i]; if (p.bot) continue; const r = relOf(p.id); bump(p.state, r, ago, now, 0.5); passing(p.state, r, p.id, p.name, now); }
+    if (!live.crash) {
+      const racing = finished === null;
+      for (let i = 0; i < bots.length; i++) { bump(near[i], rel[i], 0, now, 1); if (racing) passing(near[i], rel[i], bots[i].id, bots[i].name, now); }
+      for (let i = 0; i < people.length; i++) { const p = people[i]; if (p.bot) continue; const r = relOf(p.id); bump(p.state, r, ago, now, 0.5); if (racing) passing(p.state, r, p.id, p.name, now); }
     }
     for (let i = 0; i < people.length; i++) if (!people[i].bot && people[i].state.flags & RiderFlags.Finished) { const r = relOf(people[i].id); if (r.done < 0) r.done = now; }
     roadUsers(now);
@@ -126,7 +128,8 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
       finished = now - STEP_MS * clamp01((live.s - track.finish) / Math.max(1e-6, live.s - was));
       const points = 250 + Math.max(0, Math.round((300 - finished / 1000)) * 10);
       q.score += points; emit({ type: 'finish', timeMs: finished, points });
-      const p = parkSpot(track, slot); rider.parkAt(p.s, p.d);
+      let before = 0; for (const r of others.values()) if (r.done >= 0) before++;
+      const p = parkSpot(track, before, false); rider.parkAt(p.s, p.d);
     }
   }
 
@@ -151,11 +154,11 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
     const d = Math.sqrt(d2), b = rider.q; nx /= d; nz /= d;
     const fx = Math.sin(b.yaw), fz = Math.cos(b.yaw), front = nx * fx + nz * fz, right = nz * fx - nx * fz, out = right >= 0 ? 1 : -1;
     const mine = -(live.vx * nx + live.vz * nz), close = Math.max(0, mine + o.vx * nx + o.vz * nz), fresh = now - r.hit > 500; r.hit = now;
-    if (close > (mine > 0 ? 7 : front > 0.7 ? Infinity : 9) && live.speed > 8 && now > startMs + 5000) { b.tx = nx; b.tz = nz; rider.crash('rider'); return; }
+    if (close > (mine > 0 ? 7 : front > 0.7 ? Infinity : 9) && live.speed > 8 && finished === null && now > startMs + 5000) { b.tx = nx; b.tz = nz; rider.crash('rider'); return; }
     // slip past each other instead of pushing like carts: mostly sideways, to the side that is free already
     const push = Math.min(0.022, 0.006 + (BODIES - d) * 0.25) * (0.5 + share / 2);
     b.x -= fz * out * push; b.z += fx * out * push;
-    if (front < 0) b.v = Math.max(1, b.v + front * close * 0.3); else if (fresh) b.v += Math.min(1.2, front * close * 0.12);
+    if (front < 0) b.v = Math.max(Math.min(1, b.v), b.v + front * close * 0.3); else if (fresh) b.v += Math.min(1.2, front * close * 0.12);
     if (!fresh) return;
     b.yaw -= out * Math.min(0.05, 0.008 + close * 0.012); b.wob = Math.min(0.7, b.wob + 0.1 + 0.05 * close);
     emit({ type: 'bump', strength: clamp01(0.3 + close / 7) });
@@ -174,6 +177,13 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
     r.shelter = 0;
   }
 
+  /** Cars set off inside the parking lot. When this rider already stands there, new ones stay out of the picture until the bend up the road hides them. */
+  function unseen(i: number, now = q.clock): boolean {
+    if (finished === null) return false;
+    const s = traffic.where(i, now), then = traffic.where(i, finished);
+    return s > track.finish - 300 && (then < 0 || s > then);
+  }
+
   /** Hits, close passes and horns. */
   function roadUsers(now: number): void {
     const listen = n % 12 === 0;
@@ -184,7 +194,7 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
         if (!live.crash) { const points = Math.round(lerp(170, 120, clamp01(c.gap / 1.4)) / 10) * 10; q.score += points; emit({ type: 'close_pass', gap: Math.max(0, c.gap), points, carId: i + 1 }); }
       }
       const s = traffic.where(i, now);
-      if (s < 0) { c.ahead = 0; continue; }
+      if (s < 0 || unseen(i, now)) { c.ahead = 0; continue; }
       if (listen && Math.abs(s - live.s) < 140 && now - c.horn > 2600 && inTheWay(i, s, now)) { c.horn = now; emit({ type: 'horn', carId: i + 1 }); }
       if (Math.abs(s - live.s) > 16) { c.ahead = s > live.s ? 1 : -1; continue; }
       if (live.crash || !traffic.pose(i, now, car)) continue;
@@ -248,7 +258,7 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
       if (goal - n > 120) { q.rival = opt.solo ? q.rival + (goal - 1 - n) * STEP_MS * q.rate : (goal - 1) * STEP_MS; n = goal - 1; }
       while (n < goal) { if (n === goal - 1) copy(prev, live); advance(controls, people, clock); n++; }
       const f = clamp01(1 - (n * STEP_MS - clock) / STEP_MS);
-      show(f); rivals.sample(lerp(q.rivalWas, q.rival, f)); traffic.sample(clock);
+      show(f); rivals.sample(lerp(q.rivalWas, q.rival, f)); traffic.sample(clock, unseen);
       return events;
     },
     respawn(restart = false) {

@@ -108,7 +108,7 @@ def make(kind, out):
         rows.append((c, n, ro, ao, H))
     C, N, Ro, AO, Hh = [np.concatenate([rows[0][k], rows[1][k]], 1) for k in range(5)]
     dk.save_img(f"{out}/bark_{kind}_b.webp", enc(np.clip(C, 0.012, 0.86)), 80)
-    dk.save_normal(f"{out}/bark_{kind}_n.jpg", N, 66)
+    dk.save_normal(f"{out}/bark_{kind}_n.jpg", N, 60)
     from PIL import Image
     orm = np.stack([AO, Ro, 0 * Ro], -1); half = orm.reshape(S // 2, 2, S // 2, 2, 3).mean((1, 3)); dk.save_img(f"{out}/bark_{kind}_o.jpg", half, 70)
     return C, N, Ro, AO, Hh

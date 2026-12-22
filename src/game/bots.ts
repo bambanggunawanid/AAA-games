@@ -4,6 +4,7 @@ import { RiderFlags, type RiderNetState } from '../net/types.ts';
 import type { BotView } from './types.ts';
 import { clamp, clamp01, lerp, noise, random, smooth, wrap } from './math.ts';
 import { ridingLine } from './line.ts';
+import { gridSpot, parkSpot } from './spots.ts';
 import { newSample, type Road } from './track.ts';
 import { G, T } from './tuning.ts';
 
@@ -12,13 +13,7 @@ const DT = 1 / 40, KEEP = 2, RATE = 40 / KEEP;                    // simulated a
 const RAD = Math.PI / 180;
 export const MAX_BOTS = 11;
 
-/** Where a rider stands before the start. Slot 0 is the front row on the right. */
-export function gridSpot(track: Road, slot: number): { s: number; d: number } {
-  const right = slot % 2 === 0;
-  return { s: Math.max(1, track.start - 1 - 4 * (slot >> 1) - (right ? 0 : 0.8)), d: right ? 1.9 : -1.5 };
-}
-/** Where riders come to rest in the parking lot, well apart. */
-export const parkSpot = (track: Road, slot: number) => ({ s: Math.min(track.length - 14, track.finish + 58 + 5.5 * (slot % 9)), d: 0.9 + 1.25 * ((slot * 2) % 3) });
+export { gridSpot };
 
 const enum C { x, y, z, vx, vy, vz, yaw, board, lean, crouch, slide, steer, s, flags, size }
 
@@ -97,7 +92,7 @@ function pilot(track: Road, seed: number, skill: number, slot: number): Pilot {
     skill, corner: lerp(0.84, 0.985, skill), brake: lerp(3.4, 5.4, skill), low: lerp(0.62, 1, skill), wait: lerp(0.95, 0.12, skill),
     bias: (rnd() - 0.5) * 0.7, seed, react: lerp(0.42, 0.12, skill) + rnd() * 0.12, errors,
     s: at.s, d: at.d, v: 0, dv: 0, crouch: 0, arms: 0, stride: -1, pushes: 4, phase: 0, slideT: 0, goal: 0, ang: 0, angV: 0, dir: 1, aside: 0, calm: 0,
-    wobble: 0, wide: 0, lean: 0, steer: 0, draft: 0, stop: parkSpot(track, slot), finish: 0, acc: 0,
+    wobble: 0, wide: 0, lean: 0, steer: 0, draft: 0, stop: { s: 0, d: 0 }, finish: 0, acc: 0,
   };
 }
 
@@ -123,7 +118,7 @@ function race(track: Road, pilots: Pilot[]): Run[] {
   }
 
   const rec = pilots.map(() => [] as number[]), order = pilots.map((_, i) => i);
-  const steps = 420 / DT; let parked = 0;
+  const steps = 420 / DT; let parked = 0, down = 0;
   const save = (i: number) => {
     const p = pilots[i], over = p.phase === 2;
     rec[i].push(p.s, p.d, p.v, -p.ang + 0.1 * p.wobble * Math.sin(p.s * 1.7), p.phase === 2 || p.phase === 1 ? lerp(p.lean, p.dir * 0.95, smooth(0.05, 0.35, p.slideT)) : p.lean, p.crouch,
@@ -144,6 +139,7 @@ function race(track: Road, pilots: Pilot[]): Run[] {
     // whatever else happens, two boards never share one spot
     for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) {
       const p = pilots[order[a]], q = pilots[order[b]], ds = p.s - q.s, dd = p.d - q.d;
+      if ((p.finish > 0 && p.v === 0) || (q.finish > 0 && q.v === 0)) continue;
       if (Math.abs(ds) < 1.9 && Math.abs(dd) < 0.95) {
         const by = Math.sign(dd || 1) * 0.9 * DT; p.d = clamp(p.d + by, -1.6, 3); q.d = clamp(q.d - by, -1.6, 3);
         if (ds > 0.2) q.v = Math.max(0.5, Math.min(q.v, p.v - 0.4));
@@ -164,6 +160,7 @@ function race(track: Road, pilots: Pilot[]): Run[] {
     let shelter = 0, room = 0, leader = 99, dodge = 0;
     for (let j = 0; j < n; j++) if (j !== i) {
       const o = pilots[j], ds = o.s - s, dd = o.d - p.d;
+      if (done && ds > 0 && ds < 3.4) leader = Math.min(leader, o.v + (ds - 2) * 0.9);                  // down the parking lot one after the other
       if (ds > 0.8 && ds < 9) shelter = Math.max(shelter, (1 - smooth(4, 9, ds)) * (1 - smooth(0.5, 1.1, Math.abs(dd))));
       const reach = 3.2 + Math.max(0, v - o.v) * 1.3;
       if (ds > -1.6 && ds < reach && Math.abs(dd) < 1.25) {
@@ -175,7 +172,7 @@ function race(track: Road, pilots: Pilot[]): Run[] {
     p.draft += (shelter - p.draft) * 0.12; p.aside += (room - p.aside) * (room > p.aside ? 0.16 : 0.035);
     const goal = done ? p.stop.d : read(line.d, s + v * 0.12) + p.bias * smooth(0, 60, s - track.start) + 0.25 * noise(s / 55, p.seed) - Math.sign(kl) * p.wide * 1.1;
     const lane = clamp(lerp(goal, room ? dodge : p.d, p.aside), -0.3, read(wide, s) - 0.8);
-    const w = done ? 0.9 : 1.5 + v * 0.03, dA = clamp(w * w * (lane - p.d) - 2 * w * p.dv, -3.2, 3.2);
+    const w = done ? 1.4 : 1.5 + v * 0.03, dA = clamp(w * w * (lane - p.d) - 2 * w * p.dv, -3.2, 3.2);
     p.dv += dA * DT; if (v < 5) p.dv = clamp(p.dv, -v * 0.35, v * 0.35);
 
     // slide when the brake curve says so, long enough to look like one, off once the speed for the bend is reached
@@ -211,14 +208,14 @@ function race(track: Road, pilots: Pilot[]): Run[] {
     if (deg > 2) acc -= G * (deg < 55 ? T.brakeLow * Math.pow(deg / 55, 0.6) : T.brakeLow + (T.brakeHigh - T.brakeLow) * (deg - 55) / 25);
     const fast = v - read(limit[i], s); if (fast > 0 && p.phase === 0 && !done) acc -= Math.min(T.scrub, fast * 5);
     acc -= p.wobble > 0 ? 1.1 : 0;
-    if (leader < v) acc = Math.min(acc, (leader - v) * 4);
+    if (leader < v) acc = Math.min(acc, Math.max(done ? -6 : -99, (leader - v) * 4));
     if (done && v < 11) acc = Math.min(acc, -v * v / (2 * Math.max(0.3, p.stop.s - s)));
     if (p.stride < 0 && p.pushes > 0 && v < 7.5 && !done) { p.stride = 0; p.pushes--; }
     if (p.stride >= 0) { p.stride += DT / T.pushTime; if (p.stride > 0.22 && p.stride <= 0.58) acc += T.pushGain / (T.pushTime * 0.36); if (p.stride >= 1) p.stride = -1; }
     p.acc = acc;
     const v1 = Math.max(0, v + acc * DT), along = Math.sqrt(Math.max(0.2, 1 - (p.dv / Math.max(v, 1)) ** 2));
     const ds = (v + v1) / 2 * along * DT / (1 - k * p.d);
-    if (!done && s + ds >= track.finish) p.finish = (time - DT + DT * (track.finish - s) / ds) * 1000;
+    if (!done && s + ds >= track.finish) { p.finish = (time - DT + DT * (track.finish - s) / ds) * 1000; p.stop = parkSpot(track, down++, true); }
     p.s += ds; p.d += p.dv * DT; p.v = done && (v1 < 0.2 || p.s > p.stop.s) ? 0 : v1;
 
     // body: leaning with the path it rides

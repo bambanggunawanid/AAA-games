@@ -999,12 +999,260 @@ def lookup(cv, im, x, y):
     return map_coordinates(np.asarray(im, np.float32), [(np.asarray(y) + cv.h / 2) * cv.ppu - 0.5, (np.asarray(x) + cv.w / 2) * cv.ppu - 0.5], order=1, mode="nearest").astype(np.float32)
 
 
+# ---------------------------------------------------------------- sign artwork: every function returns black coverage on a canvas in metres, y down
+def _dia(cv):
+    a, b, r = (cv.X + cv.Y) * math.sqrt(0.5), (cv.Y - cv.X) * math.sqrt(0.5), 0.048; qx, qy = np.abs(a) - (DIA / 2 - r), np.abs(b) - (DIA / 2 - r)
+    return np.hypot(np.maximum(qx, 0), np.maximum(qy, 0)) + np.minimum(np.maximum(qx, qy), 0) - r
+
+
+def _rim(cv, d, m, b):
+    return np.minimum(cv.cov(d + m), 1 - cv.cov(d + m + b))
+
+
+def _mx(*a):
+    o = a[0]
+    for q in a[1:]: o = np.maximum(o, q)
+    return o
+
+
+def _pts(*a):
+    return np.concatenate([np.asarray(q, float).reshape(-1, 2) for q in a])
+
+
+def art_turn(cv):                                                      # one hard corner to the left
+    return _mx(_rim(cv, _dia(cv), 0.0127, 0.0200), cv.stroke(_pts((0.112, 0.235), (0.112, -0.012), arc(0.042, -0.012, 0.070, 0, -90, 12), (-0.080, -0.082)), 0.088, caps="butt"), cv.poly([(-0.250, -0.082), (-0.066, -0.208), (-0.066, 0.044)]))
+
+
+def art_hairpin(cv):                                                   # up, round and back down
+    return _mx(_rim(cv, _dia(cv), 0.0127, 0.0200), cv.stroke(_pts((0.128, 0.235), (0.128, -0.070), arc(0.016, -0.070, 0.112, 0, -180, 30), (-0.096, 0.045)), 0.080, caps="butt"), cv.poly([(-0.096, 0.215), (-0.214, 0.036), (0.022, 0.036)]))
+
+
+def art_winding(cv):                                                   # first to the left
+    from scipy.interpolate import CubicSpline
+    y = [0.270, 0.235, 0.125, 0.010, -0.090, -0.145]; f = CubicSpline(y[::-1], [0.0, 0.004, 0.062, -0.058, 0.040, 0.052], bc_type="natural"); t = np.linspace(0.270, -0.145, 60)
+    return _mx(_rim(cv, _dia(cv), 0.0127, 0.0200), cv.stroke(np.stack([f(t), t], 1), 0.066, caps="butt"), cv.poly([(0.0, -0.300), (-0.098, -0.130), (0.098, -0.130)]))
+
+
+def art_grade(cv):                                                     # lorry on a wedge, downhill to the right
+    a = math.atan2(0.150, 0.50); ca, sa = math.cos(a), math.sin(a); L = lambda P: [(-0.005 + s * ca + t * sa, 0.0935 + s * sa - t * ca) for s, t in P]
+    w = cv.poly([(-0.262, 0.0165), (0.262, 0.1735), (0.262, 0.186), (-0.262, 0.186)]); body = _mx(cv.poly(L([(-0.215, 0.056), (0.028, 0.056), (0.028, 0.196), (-0.215, 0.196)])), cv.poly(L([(-0.215, 0.036), (0.150, 0.036), (0.150, 0.060), (-0.215, 0.060)])), cv.poly(L([(0.040, 0.050), (0.150, 0.050), (0.150, 0.100), (0.128, 0.106), (0.104, 0.166), (0.040, 0.166)])))
+    body = np.minimum(body, 1 - cv.poly(L([(0.058, 0.108), (0.110, 0.108), (0.093, 0.150), (0.058, 0.150)])))
+    for s in (-0.165, -0.098, 0.100):
+        x, y = L([(s, 0.030)])[0]; body = np.minimum(body, 1 - cv.cov(cv.circle(x, y, 0.0355))); body = np.maximum(body, cv.cov(cv.circle(x, y, 0.0275)))
+    return _mx(_rim(cv, _dia(cv), 0.0127, 0.0200), np.where(w > 0, np.maximum(w, 0), body))
+
+
+def art_speed(cv):
+    d = cv.rrect(0, 0, 24 * IN, 30 * IN, 0.038); return _mx(_rim(cv, d, 0.0100, 0.0160), text(cv, "SPEED", 0, -0.305, 0.104, 0.17, weight=0.165, sx=0.98), text(cv, "LIMIT", 0, -0.163, 0.104, 0.17, weight=0.165, sx=0.98), text(cv, "35", 0, -0.012, 0.290, 0.16, weight=0.170, sx=1.02))
+
+
+def art_chev(cv):
+    return cv.poly([(-0.182, -0.272), (0.004, -0.272), (0.186, 0.0), (0.004, 0.272), (-0.182, 0.272), (0.000, 0.0)])
+
+
+def _plq(w, h, *rows):
+    def f(cv):
+        o = _rim(cv, cv.rrect(0, 0, w * IN, h * IN, 0.030), 0.0095, 0.0130)
+        for t, y, hh, sx, wt in rows: o = np.maximum(o, text(cv, t, 0, y, hh, 0.17, weight=wt, sx=sx))
+        return o
+    return f
+
+
+FACES = {   # artwork, sheeting colour, faded colour, seed, fade, bolts, how clean
+    "turn": (art_turn, (214, 162, 44), (222, 184, 102), 500, 0.34, (-0.29, 0.29)), "hairpin": (art_hairpin, (216, 160, 40), (220, 180, 94), 520, 0.22, (-0.29, 0.29)), "winding": (art_winding, (208, 154, 46), (222, 190, 122), 540, 0.62, (-0.29, 0.29)), "grade": (art_grade, (214, 164, 46), (224, 188, 110), 560, 0.42, (-0.29, 0.29)),
+    "speed": (art_speed, (214, 209, 196), (206, 192, 164), 580, 0.35, (-0.27, 0.27)), "chev": (art_chev, (216, 162, 40), (222, 184, 98), 600, 0.26, (-0.20, 0.20)),
+    "plq_15": (_plq(18, 18, ("15", -0.168, 0.205, 1.05, 0.175), ("MPH", 0.082, 0.082, 1.0, 0.175)), (214, 160, 42), (220, 182, 98), 620, 0.30, (-0.15, 0.15)), "plq_20": (_plq(18, 18, ("20", -0.168, 0.205, 1.0, 0.175), ("MPH", 0.082, 0.082, 1.0, 0.175)), (214, 162, 44), (222, 186, 104), 640, 0.40, (-0.15, 0.15)),
+    "plq_8": (_plq(24, 12, ("8% GRADE", -0.053, 0.106, 0.76, 0.170)), (212, 160, 46), (222, 188, 112), 660, 0.45, (-0.085, 0.085)), "plq_next": (_plq(24, 18, ("NEXT 2", -0.150, 0.124, 0.90, 0.170), ("MILES", 0.030, 0.124, 0.95, 0.170)), (208, 156, 48), (222, 190, 120), 680, 0.58, (-0.15, 0.15))}
+
+
+def _seg_d(x, z, a, b):
+    ex, ez = b[0] - a[0], b[1] - a[1]; t = np.clip(((x - a[0]) * ex + (z - a[1]) * ez) / (ex * ex + ez * ez + 1e-12), 0, 1); return np.hypot(x - a[0] - t * ex, z - a[1] - t * ez), t
+
+
+def paint_face(K, key):
+    art, base, pale, sd, fade, bolts = FACES[key]; k = K.m("face_" + key); q = K.tx.p[k]; x, z = q[:, 0], q[:, 2]; ol = np.array(SIGN[key][0]); W, H = np.ptp(ol[:, 0]) + 0.02, np.ptp(ol[:, 1]) + 0.02; e = K.cx[k]; rng = np.random.default_rng(sd); o_ = x * 0
+    cv = Canvas(W, H, 1500, "center"); ink = lookup(cv, art(cv), x, -z)
+    f1, f2, cid = nw(P3(x, z, o_ + sd), 105.0, sd); cell = sst(0.03, 0.20, f2 - f1); fd = np.clip(fade + 0.38 * nz(q, 2.4, 4, sd + 1) + 0.34 * z / H, 0, 1)
+    c = mix(C(*base), C(*pale), fd) * (1 + 0.05 * nz(q, 14, 4, sd + 2) + 0.03 * nz(q, 260, 2, sd + 3))[:, None]; c = c * (0.955 + 0.045 * cell)[:, None]
+    # screen print: black that went grey-brown, rubbed through in places
+    rub = 0.42 * sst(0.10, 0.50, nz(q, 9, 5, sd + 4)) + 0.55 * sst(0.34, 0.52, nz(q, 60, 3, sd + 5)); c = mix(c, mix(C(36, 34, 33), C(74, 68, 60), np.clip(fd * 0.75 + 0.2 * nz(q, 30, 4, sd + 6), 0, 1)), ink * (1 - 0.40 * np.clip(rub, 0, 1)))
+    r = 0.33 + 0.24 * fd + 0.05 * nz(q, 26, 3, sd + 7) + 0.06 * ink; m = np.zeros(len(q), np.float32); h = 0.0010 * nz(q, 3.6, 3, sd + 8) + 0.000025 * cell + 0.00005 * nz(q, 45, 3, sd + 9)
+    # rain marks run straight down, stronger under the bolts and along the upper edges
+    s1 = nz(P3(x * 46, z * 1.2, o_ + 3), 1.0, 4, sd + 10); st_ = sst(0.05, 0.55, s1) * (0.30 + 0.70 * sst(-0.35, 0.45, nz(q, 4.5, 3, sd + 11))); c = mix(c, C(122, 104, 80), 0.36 * st_); r = mix(r, 0.75, 0.55 * st_)
+    gr = np.zeros(len(q), np.float32)
+    for zb in bolts:
+        d = np.hypot(x, z - zb); gr = np.maximum(gr, 0.75 * np.exp(-(d / 0.018) ** 2) + 0.60 * np.exp(-((x - 0.004 * np.sin(z * 30)) / 0.0085) ** 2) * sst(0.0, -0.012, z - zb) * np.exp(np.minimum(z - zb, 0) / 0.10)); h = h - 0.0016 * np.exp(-(d / 0.030) ** 2)
+    c, r, m, h = rust(q, c, r, m, h, gr * (0.65 + 0.8 * nz(q, 80, 3, sd + 12)), sd)
+    # scratches from branches and gravel
+    for i in range(20):
+        a = np.array([rng.uniform(-W / 2, W / 2), rng.uniform(-H / 2, H / 2)]); t = rng.normal(0.35, 0.5); L = rng.uniform(0.04, 0.26) * W; b = a + L * np.array([math.cos(t), math.sin(t)]); d, tt = _seg_d(x, z + 0.008 * np.sin(x * 21 + i), a, b); w = rng.uniform(0.0006, 0.0014); s_ = np.exp(-(d / w) ** 2) * (0.35 + 0.65 * sst(-0.2, 0.3, nz(q, 40, 2, sd + 20 + i))) * sst(0, 0.1, tt) * sst(1.0, 0.8, tt)
+        c = mix(c, C(196, 188, 170) if i % 3 else C(110, 98, 82), 0.42 * s_); r = mix(r, 0.7, 0.5 * s_); h = h - 0.00010 * s_
+    # sheeting lifts at the edges and shows bare aluminium
+    fl = sst(0.30, 0.40, nz(q, 26, 5, sd + 13) + 0.42 * np.exp(-e / 0.007)); fl = fl * sst(0.028, 0.012, e); c = mix(c, C(150, 152, 151) * (1 + 0.08 * nz(q, 120, 3, sd + 14))[:, None], fl); m = mix(m, 0.75, fl); r = mix(r, 0.48, fl); h = h - 0.00025 * fl
+    c, r, m = dirt(q, c, r, m, 0.50 * sst(0.35, -0.55, z / H + 0.25 * nz(q, 7, 4, sd + 15)) * sst(-0.05, 0.45, nz(q, 38, 4, sd + 16)) + 0.35 * np.exp(-e / 0.0035), sd)
+    if key == "winding":                                                                 # somebody's shotgun, years ago
+        P = [(0.105 + rng.normal(0, 0.115), -0.035 + rng.normal(0, 0.110), rng.uniform(0.0034, 0.0048), 0) for _ in range(44)] + [(0.02 + rng.normal(0, 0.10), 0.05 + rng.normal(0, 0.10), rng.uniform(0.0052, 0.0064), 1) for _ in range(7)]
+        for px, pz, rr, hole in P:
+            d = np.hypot(x - px, z - pz); ragged = d * (1 + 0.35 * nz(q, 170, 2, sd + 17)); chip = sst(rr * 2.3, rr * 1.7, ragged); c = mix(c, C(134, 133, 129), 0.92 * chip); m = mix(m, 0.75, chip); r = mix(r, 0.52, chip)
+            tail = 0.55 * np.exp(-((x - px) / (rr * 0.8)) ** 2) * sst(0.0, -rr, z - pz) * np.exp(np.minimum(z - pz, 0) / 0.045); c = mix(c, C(96, 78, 60), tail)
+            h = h - (0.0042 if hole else 0.0024) * np.exp(-(d / (rr * 1.25)) ** 2) + 0.0008 * np.exp(-((d - rr * 1.9) / (rr * 0.6)) ** 2); core = sst(rr * 1.05, rr * 0.75, d); c = mix(c, C(32, 30, 29) if hole else C(96, 92, 86), core * (0.96 if hole else 0.55)); m = m * (1 - core * (1.0 if hole else 0.3)); r = mix(r, 0.92 if hole else 0.6, core)
+    K.put(k, c, r, m, h)
+
+
+def sticker_art(i, cv):
+    """own designs, flat colours"""
+    w, h, rd = STICKERS[i]; f = lambda col: np.broadcast_to(C(*col), cv.X.shape + (3,)).copy(); ov = lambda im, col, a: mix(im, C(*col), a); X, Y = cv.X, cv.Y
+    if i == 0:                                                         # half sun on a road
+        im = f((38, 46, 66)); d = cv.circle(0, 0.004, 0.026); im = ov(im, (226, 104, 48), np.minimum(cv.cov(d), cv.cov(Y - 0.004)))
+        for y in (-0.004, -0.011): im = ov(im, (38, 46, 66), np.minimum(cv.cov(np.abs(Y - y) - 0.0009), cv.cov(d)))
+        im = ov(im, (232, 214, 176), np.minimum(cv.cov(np.abs(X) - 0.0030 - 0.35 * (Y - 0.007)), np.minimum(cv.cov(0.007 - Y), cv.cov(cv.circle(0, 0, 0.0385))))); return ov(im, (232, 214, 176), cv.cov(np.abs(cv.circle(0, 0, 0.0395)) - 0.0012))
+    if i == 1: im = f((214, 74, 36)); return ov(im, (240, 226, 196), _mx(text(cv, "RIDE TILL DARK", 0, -0.0085, 0.017, 0.17, weight=0.18, sx=0.72), cv.cov(np.abs(cv.rrect(0, 0, w - 0.007, h - 0.007, 0.004)) - 0.0007)))
+    if i == 2:                                                         # stripes and a bend
+        im = f((234, 216, 178))
+        for y0, y1, col in ((0.004, 0.012, (226, 156, 60)), (0.012, 0.020, (212, 92, 46)), (0.020, 0.028, (140, 58, 58)), (0.028, 0.05, (52, 56, 78))): im = ov(im, col, np.minimum(cv.cov(y0 - Y), cv.cov(Y - y1)))
+        im = ov(im, (44, 42, 44), text(cv, "DUSKLINE", 0, -0.024, 0.0165, 0.16, weight=0.19, sx=0.88)); return ov(im, (234, 216, 178), cv.stroke(np.stack([0.012 * np.sin(np.linspace(0, 5.5, 30)), np.linspace(0.006, 0.040, 30)], 1), 0.0035))
+    if i == 3: im = f((46, 108, 112)); return ov(im, (238, 230, 208), _mx(text(cv, "LOW TIDE", 0, -0.0080, 0.016, 0.17, weight=0.18, sx=0.92), cv.cov(np.abs(cv.rrect(0, 0, w - 0.006, h - 0.006, 0.0185)) - 0.0008)))
+    if i == 4:                                                         # name tag with a marker scrawl
+        im = f((232, 228, 216)); im = ov(im, (52, 62, 128), np.maximum(cv.cov(Y + 0.030), cv.cov(0.044 - Y))); t = np.linspace(0, 1, 90); s_ = np.stack([-0.028 + 0.054 * t + 0.006 * np.sin(t * 31), 0.006 + 0.013 * np.sin(t * 23) * (1 - 0.5 * t)], 1); im = ov(im, (40, 38, 40), cv.stroke(s_, 0.0024)); return ov(im, (232, 228, 216), text(cv, "HELLO", 0, -0.0445, 0.0095, 0.17, weight=0.18))
+    im = f((42, 40, 42)); return ov(im, (226, 170, 46), _mx(text(cv, "8% IS FLAT", 0, -0.0075, 0.015, 0.17, weight=0.18, sx=0.76), cv.cov(np.abs(cv.rrect(0, 0, w - 0.005, h - 0.005, 0.003)) - 0.0006)))
+
+
+def coat(q, e, seed, t=0.30, f=20.0, w=0.006):
+    """where paint has come off: (gone, raised rim), wear gathers on edges"""
+    n_ = nz(q, f, 5, seed) + 0.60 * np.exp(-e / w); return sst(t, t + 0.03, n_), sst(t - 0.10, t - 0.01, n_) * (1 - sst(t, t + 0.03, n_))
+
+
+def paint_a():
+    t0 = time.time(); K = Skin("a"); tx = K.tx; p, n = tx.p, tx.n; up = np.clip(n[:, 2], 0, 1)
+    for key in FACES: paint_face(K, key)
+    # ---- back of the sheets: mill finish along the edge, chalk and drips that stay direction-free (diamonds read this turned by 45 degrees)
+    k = K.m("back"); q = p[k]; x, z = q[:, 0], q[:, 2]; o_ = x * 0; ln = nz(P3(x * 1.5, z * 260, o_), 1.0, 3, 700); bl = nz(q, 5, 5, 701); c = C(152, 155, 155)[None] * (1 + 0.05 * ln + 0.10 * bl)[:, None]; ch = sst(0.05, 0.45, nz(q, 16, 5, 702)); c = mix(c, C(174, 173, 166), 0.45 * ch); c = mix(c, C(118, 108, 94), 0.45 * sst(0.10, 0.50, nz(q, 9, 5, 703)))
+    r = 0.44 + 0.06 * ln + 0.16 * ch; m = 0.80 - 0.40 * ch; h = 0.0008 * nz(q, 4, 3, 704) + 0.00001 * ln; cv = Canvas(0.080, 0.052, 1500, "center"); u_, v_ = x - 0.17, z + 0.15                                                    # maker's decal: nobody can read it any more
+    d1 = np.maximum(np.abs(u_) - 0.036, np.abs(v_) - 0.022); dec = sst(0.0008, -0.0008, d1 + 0.004 * nz(q, 120, 3, 705)); ln_ = sst(0.35, 0.2, np.abs(np.mod(v_ / 0.0085, 1) - 0.5)) * (nz(P3(x * 130, np.floor(v_ / 0.0085), o_), 1.0, 1, 706) > -0.12) * (np.abs(u_) < 0.030) * (np.abs(v_) < 0.017); c = mix(c, mix(C(206, 200, 184), C(92, 84, 78), 0.8 * ln_), 0.92 * dec); m = m * (1 - dec); r = mix(r, 0.6, dec); K.put(k, c, r, m, h)
+    k = K.part("ALU_RIM"); q = p[k]; K.put(k, C(156, 158, 157)[None] * (1 + 0.10 * nz(q, 300, 3, 710))[:, None], 0.42, 0.85, 0.00004 * nz(q, 400, 2, 711))
+    k = K.part("CABLE"); q = p[k]; K.put(k, C(52, 50, 49)[None] * (1 + 0.16 * nz(q, 90, 4, 712))[:, None], 0.62, 0.0, 0.00005 * nz(q, 200, 3, 713))
+    # ---- stickers
+    for i in range(6):
+        k = K.m(f"sticker_{i}"); q = p[k]; w, h_, rd = STICKERS[i]; cv = Canvas(w + 0.004, h_ + 0.004, 5000, "center"); im = sticker_art(i, cv); c = np.stack([lookup(cv, im[..., j], q[:, 0], -q[:, 2]) for j in range(3)], 1); g = c.mean(1, keepdims=True); c = mix(c, 0.35 * g + 0.65 * c, 0.8); c = mix(c, C(214, 204, 184), 0.22 + 0.12 * nz(q, 30, 3, 720 + i))
+        wr = nz(q, 70, 4, 730 + i); tear = sst(0.20, 0.26, nz(q, 26, 4, 740 + i) + 0.35 * np.exp(-K.cx[k] / 0.004)); c = mix(c, C(196, 188, 172) * (1 + 0.10 * wr)[:, None], 0.9 * tear); r = np.full(len(q), 0.42, np.float32) + 0.1 * wr + 0.35 * tear; c, r, m = dirt(q, c, r, 0 * r, 0.30 * sst(0.0, 0.5, wr) + 0.35 * np.exp(-K.cx[k] / 0.0015), 740 + i); K.put(k, c, r, 0.0, 0.00012 * wr - 0.00015 * tear)
+    # ---- cone
+    k = K.m("cone_body"); q = p[k]; z = q[:, 2]; th = np.arctan2(q[:, 1], q[:, 0]); sun = 0.5 + 0.5 * np.cos(th - 0.6); c = mix(C(222, 84, 28), C(230, 128, 74), np.clip(0.15 + 0.45 * sun + 0.35 * nz(q, 5, 4, 750), 0, 1)) * (1 + 0.04 * nz(q, 90, 3, 751))[:, None]; r = 0.46 + 0.14 * sun + 0.05 * nz(q, 40, 3, 752); h = 0.0006 * nz(q, 9, 3, 753)
+    for a, b in ((0.452, 0.600), (0.300, 0.402)):
+        zz = z + 0.003 * np.sin(th + a * 9); bd = sst(a - 0.0010, a + 0.0010, zz) * sst(b + 0.0010, b - 0.0010, zz); f1, f2, cid = nw(q, 150.0, 754); w = mix(C(216, 213, 204), C(196, 186, 164), np.clip(0.4 + 0.8 * nz(q, 12, 4, 755), 0, 1)) * (0.94 + 0.06 * sst(0.03, 0.2, f2 - f1))[:, None]; gone = sst(0.30, 0.38, nz(q, 24, 5, 756) + 0.25 * np.exp(-np.minimum(np.abs(zz - a), np.abs(zz - b)) / 0.006)); bd = bd * (1 - gone); c = mix(c, w, bd); r = mix(r, 0.36, bd); h = h + 0.00035 * bd
+    sc = sst(0.16, 0.42, nz(P3(th * 2.2 + z * 6, z * 46 - th * 3, z * 0), 1.0, 4, 757)) * sst(0.60, 0.05, z) * sst(-0.15, 0.3, nz(q, 5, 3, 758)); c = mix(c, C(48, 45, 43), 0.62 * sc); r = mix(r, 0.72, sc); c, r, m = dirt(q, c, r, 0 * r, np.clip(0.75 * sst(0.20, 0.03, z + 0.05 * nz(q, 16, 4, 759)) + 0.30 * sst(0.05, 0.5, nz(q, 26, 5, 760)) + 0.8 * sst(0.690, 0.660, z) * (n[k][:, 2] < -0.2), 0, 0.85), 761, (112, 96, 78)); K.put(k, c, r, 0.0, h)
+    k = K.m("cone_base"); q = p[k]; g = nz(q, 60, 4, 765); c = C(50, 47, 45)[None] * (1 + 0.16 * g)[:, None]; w = 1 - sst(0.001, 0.010, K.cx[k]); c = mix(c, C(96, 88, 78), 0.5 * w); c, r, m = dirt(q, c, np.full(len(q), 0.80, np.float32), 0 * g, np.clip(0.42 * up[k] + 0.35 * nz(q, 14, 4, 766) + 0.6 * np.clip(0.9 - K.fine[k], 0, 1), 0, 0.85), 767, (128, 108, 84)); K.put(k, c, r, 0.0, 0.0004 * g + 0.0003 * nz(q, 260, 3, 768))
+    # ---- flexible delineator
+    k = K.part("DELIN"); q, nn = p[k], n[k]; z = q[:, 2]; x = q[:, 0] - 0.012 * (np.maximum(z, 0) / 1.2) ** 2; front = nn[:, 1] < 0; c = mix(C(214, 211, 202), C(198, 186, 160), np.clip(0.35 + 0.7 * nz(q, 6, 4, 770), 0, 1)) * (1 + 0.03 * nz(P3(x * 300, z * 8, x * 0), 1.0, 3, 771))[:, None]; r = 0.50 + 0.08 * nz(q, 30, 3, 772); h = 0.00005 * nz(P3(x * 300, z * 8, x * 0), 1.0, 3, 771)
+    d = np.maximum(np.abs(x) - 0.037, np.abs(z - 1.085) - 0.100); rf = sst(0.0008, -0.0008, d) * front; g = np.maximum(np.abs(np.mod(x / 0.009, 1) - 0.5), np.abs(np.mod((z + (np.floor(x / 0.009) % 2) * 0.0045) / 0.009, 1) - 0.5)) * 2; c = mix(c, mix(C(236, 160, 44), C(206, 120, 30), sst(0.55, 1.0, g)), rf); r = mix(r, 0.27, rf); h = h + rf * (0.0008 - 0.00025 * g); c = mix(c, C(92, 84, 76), 0.8 * sst(0.0018, 0.0002, np.abs(d)) * front)
+    sc = sst(0.10, 0.40, nz(P3(x * 26, z * 5 + x * 30, x * 0), 1.0, 4, 773)) * sst(0.95, 0.30, z) * sst(0.05, 0.16, z); c = mix(c, C(58, 54, 52), 0.72 * sc); r = mix(r, 0.75, sc); c, r, m = dirt(q, c, r, 0 * r, np.clip(0.9 * sst(0.24, 0.0, z + 0.07 * nz(q, 14, 4, 774)) + 0.25 * sst(0.0, 0.5, nz(P3(x * 60, z * 2, x * 0), 1.0, 4, 775)), 0, 0.9), 776); K.put(k, c, r, 0.0, h)
+    # ---- mailbox: teal paint over zinc, chipped at every edge
+    zc_, zr, zm, zh = galv(p, 780, 140.0, 0.6)
+    for nm in ("MAIL_BODY", "MAIL_DOOR"):
+        k = K.part(nm); q, nn = p[k], n[k]; e = np.minimum(K.cx[k], K.cc[k] + 0.004); gone, rim = coat(q, e, 781, 0.31, 21.0, 0.0045); fd = np.clip(0.30 + 0.45 * up[k] + 0.5 * nz(q, 7, 4, 782), 0, 1); c = mix(C(70, 108, 106), C(134, 152, 142), fd) * (1 + 0.05 * nz(q, 120, 3, 783))[:, None]; r = 0.42 + 0.28 * fd; h = 0.00006 * nz(q, 160, 3, 784)
+        if nm == "MAIL_BODY":                                          # stick-on house number on both flanks
+            s_ = np.sign(q[:, 0]); cv = Canvas(0.24, 0.10, 2500, "center"); a = lookup(cv, text(cv, "2817", 0, -0.027, 0.054, 0.22, weight=0.19), s_ * (q[:, 1] - 0.045), -(q[:, 2] - 0.066)) * (np.abs(nn[:, 0]) > 0.7) * (np.abs(q[:, 1] - 0.045) < 0.115) * (np.abs(q[:, 2] - 0.066) < 0.045); a = a * (1 - 0.7 * sst(0.2, 0.4, nz(q, 45, 4, 785))); c = mix(c, C(224, 214, 190), a); r = mix(r, 0.4, a); h = h + 0.0002 * a
+        c = mix(c, mix(zc_[k], C(150, 150, 146), 0.4), gone); r = mix(r, zr[k], gone); m = zm[k] * gone; h = h - 0.00035 * gone + 0.00012 * rim; c = mix(c, C(196, 194, 178), 0.35 * rim); c, r, m, h = rust(q, c, r, m, h, np.clip(0.9 * gone * sst(-0.10, 0.30, nz(q, 60, 4, 786)) + 0.45 * sst(0.22, 0.5, nz(P3(q[:, 0] * 30, q[:, 1] * 30, q[:, 2] * 3), 1.0, 4, 787)) * sst(0.03, 0.0, q[:, 2] - 0.03), 0, 1), 11)
+        c, r, m = dirt(q, c, r, m, np.clip(0.30 * up[k] * (0.6 + nz(q, 20, 4, 788)) + 0.8 * np.clip(0.75 - K.fine[k], 0, 1), 0, 0.7), 789, (142, 124, 100)); K.put(k, c, r, m, h)
+    k = K.m("mail_flag"); q = p[k]; gone, rim = coat(q, K.cx[k], 791, 0.36, 40.0, 0.002); c = mix(C(192, 46, 30), C(206, 98, 76), np.clip(0.35 + 0.8 * nz(q, 14, 4, 792), 0, 1)); c = mix(c, zc_[k], gone); K.put(k, c, mix(0.46, zr[k], gone), zm[k] * gone, -0.0002 * gone)
+    # ---- drum: park green over steel, rust on hoops and rims, stencil
+    k = K.m("can_body"); q, nn = p[k], n[k]; z = q[:, 2]; th = np.arctan2(q[:, 0], -q[:, 1]); s_ = th * 0.292; hoop = np.exp(-((z - 0.289) / 0.012) ** 2) + np.exp(-((z - 0.593) / 0.012) ** 2) + sst(0.030, 0.004, z) + sst(0.848, 0.866, z); fd = np.clip(0.35 + 0.55 * nz(q, 3.5, 4, 800) + 0.2 * z, 0, 1); c = mix(C(50, 74, 56), C(104, 118, 92), fd) * (1 + 0.05 * nz(q, 90, 3, 801))[:, None]; r = 0.44 + 0.26 * fd; h = 0.00010 * nz(q, 60, 3, 802)
+    cv = Canvas(0.56, 0.26, 1600, "center"); a = _mx(text(cv, "COUNTY", 0, -0.105, 0.088, 0.22, weight=0.17, sx=0.88), text(cv, "PARK", 0, 0.018, 0.088, 0.24, weight=0.17, sx=0.98)); br = np.abs(np.mod(cv.X / 0.0367 + 0.5, 1.0) - 0.5) * 0.0367; a = np.minimum(a, 1 - cv.cov(np.maximum(br - 0.0022, np.minimum(np.abs(cv.Y + 0.061), np.abs(cv.Y - 0.062)) - 0.052)) * 0.9); st_ = lookup(cv, a, s_, -(z - 0.441)) * (np.abs(s_) < 0.27) * (np.abs(z - 0.441) < 0.125); st_ = st_ * (1 - 0.75 * sst(0.0, 0.35, nz(q, 34, 5, 803))); c = mix(c, C(214, 206, 184), 0.92 * st_); r = mix(r, 0.62, st_)
+    n_ = nz(q, 13, 6, 804) + 0.34 * np.clip(hoop, 0, 1); gone = sst(0.32, 0.36, n_); rim = sst(0.22, 0.31, n_) * (1 - gone); run_ = sst(0.10, 0.50, nz(P3(np.cos(th) * 12, np.sin(th) * 12, z * 1.1), 1.0, 4, 805)) * (np.exp(-np.maximum(0.284 - z, 0) / 0.09) * (z < 0.284) + np.exp(-np.maximum(0.588 - z, 0) / 0.09) * (z < 0.588) * (z > 0.30) + 0.8 * sst(0.70, 0.86, z)); c, r, m, h = rust(q, c, r, 0 * r, h, np.clip(gone + 0.55 * rim + 0.62 * run_, 0, 1), 12); h = h - 0.0004 * gone + 0.0002 * rim; bare = sst(0.42, 0.52, n_) * np.clip(hoop, 0, 1); c = mix(c, C(140, 134, 126), 0.55 * bare); m = 0.7 * bare; r = mix(r, 0.45, bare)
+    c, r, m = dirt(q, c, r, m, np.clip(0.85 * sst(0.20, 0.0, z + 0.07 * nz(q, 12, 4, 806)) + 0.25 * sst(0.0, 0.5, nz(q, 9, 4, 807)), 0, 0.88), 808, (132, 112, 86)); K.put(k, c, r, m, h)
+    k = K.m("can_bag"); q, nn = p[k], n[k]; th = np.arctan2(q[:, 1], q[:, 0]); cr = nr(P3(np.cos(th) * 2.4, np.sin(th) * 2.4, q[:, 2] * 5), 2.2, 5, 810); f = nz(P3(np.cos(th) * 9, np.sin(th) * 9, q[:, 2] * 5), 1.0, 4, 811); c = C(44, 44, 46)[None] * (1 + 0.20 * f)[:, None]; c, r, m = dirt(q, c, 0.34 + 0.10 * f, 0 * f, np.clip(0.28 * up[k] + 0.20 * nz(q, 14, 4, 812), 0, 0.5), 813, (128, 112, 90)); K.put(k, c, r, 0.0, 0.0050 * cr + 0.0030 * f)
+    # ---- transformer
+    for key in ("xf_can", "xf_lid"):
+        k = K.m(key); q, nn = p[k], n[k]; z = q[:, 2]; th = np.arctan2(q[:, 0], -q[:, 1]); s_ = th * 0.222; fd = np.clip(0.45 + 0.5 * nz(q, 4, 4, 820), 0, 1); c = mix(C(128, 134, 136), C(166, 168, 164), fd) * (1 + 0.04 * nz(q, 100, 3, 821))[:, None]; r = 0.40 + 0.22 * fd; h = 0.0004 * nz(q, 10, 3, 822)
+        if key == "xf_can":
+            cv = Canvas(0.30, 0.22, 1600, "center"); a = _mx(text(cv, "25", 0, -0.085, 0.105, 0.2, weight=0.17), text(cv, "7200", 0, 0.045, 0.030, 0.22, weight=0.17)); a = lookup(cv, a, s_ - 0.02, -(z - 0.33)) * (np.abs(s_ - 0.02) < 0.145) * (np.abs(z - 0.33) < 0.105); c = mix(c, C(44, 46, 48), a * (1 - 0.5 * sst(0.1, 0.4, nz(q, 40, 4, 823))))
+            d1 = np.maximum(np.abs(s_ + 0.20) - 0.030, np.abs(z - 0.42) - 0.042); pl = sst(0.0008, -0.0008, d1); c = mix(c, C(168, 168, 162) * (1 + 0.1 * nz(P3(s_ * 60, z * 300, z * 0), 1.0, 2, 824))[:, None], pl); r = mix(r, 0.42, pl); h = h + 0.0006 * pl
+        e = K.cx[k]; gone, rim = coat(q, e, 825, 0.33, 17.0, 0.006); run_ = sst(0.06, 0.45, nz(P3(np.cos(th) * 13, np.sin(th) * 13, z * 1.0), 1.0, 4, 826)) * (sst(0.35, 0.72, z) + 0.8 * sst(0.16, 0.02, z)); c, r, m, h = rust(q, c, r, 0 * r, h, np.clip(gone + 0.4 * rim + 0.60 * run_, 0, 1), 13); wh = sst(0.38, 0.5, nz(P3(np.cos(th) * 10, np.sin(th) * 10, z * 0.8 + 5), 1.0, 3, 827)) * (z > 0.25); c = mix(c, C(214, 210, 200), 0.62 * wh)
+        c, r, m = dirt(q, c, r, m, 0.40 * up[k] * (0.6 + nz(q, 14, 4, 828)) + 0.8 * np.clip(0.7 - K.fine[k], 0, 1), 829); K.put(k, c, r, m, h)
+    k = K.part("XF_FIT"); q = p[k]; c, r, m, h = galv(q, 830, 150.0, 0.6); c, r, m, h = rust(q, c, r, m, h, np.clip(0.8 * sst(0.0, 0.40, nz(q, 60, 4, 831)), 0, 0.9), 14); K.put(k, c, r, m, h)
+    k = K.part("PORC_GREY"); q = p[k]; c = C(158, 166, 166)[None] * (1 + 0.05 * nz(q, 30, 4, 835))[:, None]; c, r, m = dirt(q, c, np.full(len(q), 0.14, np.float32), 0 * q[:, 0], np.clip(0.45 * up[k] + 0.9 * np.clip(0.75 - K.fine[k], 0, 1) + 0.25 * nz(q, 40, 4, 836), 0, 0.8), 837, (138, 122, 102)); K.put(k, c, r, 0.0, 0.0)
+    # ---- end of the guard rail: zinc boxes and the striped plate
+    k = K.part("BUFFER"); q = p[k]; e = np.minimum(K.cx[k], 0.03); c, r, m, h = galv(q, 840, 60.0, 0.65); c, r, m, h = rust(q, c, r, m, h, np.clip(0.8 * (1 - sst(0.0005, 0.006, e * (1 + nz(q, 50, 3, 841)))) + 0.7 * sst(0.22, 0.5, nz(q, 11, 5, 842)) + 0.6 * np.clip(0.8 - K.fine[k], 0, 1), 0, 0.92), 15); c, r, m = dirt(q, c, r, m, np.clip(0.85 * sst(0.34, 0.02, q[:, 2] + 0.08 * nz(q, 13, 4, 843)) + 0.35 * up[k], 0, 0.88), 844); K.put(k, c, r, m, h)
+    k = K.part("OBJMARK"); q = p[k]; x, z = q[:, 0], q[:, 2] - RAIL_H; e = K.cx[k]; st_ = np.mod((z - x) * math.sqrt(0.5) / 0.1016 / 1.0, 1.0); ink = sst(0.0, 0.012, st_) * sst(0.512, 0.500, st_); f1, f2, cid = nw(q, 105.0, 850); fd = np.clip(0.4 + 0.6 * nz(q, 5, 4, 851), 0, 1); c = mix(C(214, 160, 42), C(222, 184, 100), fd) * (0.955 + 0.045 * sst(0.03, 0.2, f2 - f1))[:, None]; c = mix(c, C(46, 43, 41), 0.94 * ink); r = 0.36 + 0.2 * fd; h = 0.0014 * nz(q, 7, 3, 852)
+    gone, rim = coat(q, e, 853, 0.36, 15.0, 0.010); zc2, zr2, zm2, zh2 = galv(q, 854, 60.0, 0.6); c = mix(c, zc2, gone); r = mix(r, zr2, gone); m = zm2 * gone; h = h - 0.0003 * gone; rubm = sst(0.12, 0.42, nz(P3(x * 5, z * 60, x * 0), 1.0, 4, 855)) * np.exp(-((z + 0.05) / 0.10) ** 2); c = mix(c, C(52, 49, 47), 0.6 * rubm); c, r, m, h = rust(q, c, r, m, h, 0.8 * gone * sst(-0.1, 0.3, nz(q, 50, 4, 856)), 16); c, r, m = dirt(q, c, r, m, 0.5 * sst(0.05, -0.25, z + 0.08 * nz(q, 12, 4, 857)), 858); K.put(k, c, r, m, h)
+    # ---- park sign: stained planks, routed letters filled with cream paint
+    cv = Canvas(2.16, 0.86, 1100, "center"); fit = lambda t, y, hh, x0, x1, wt, tr=0.15: text(cv, t, (x0 + x1) / 2, y, hh, tr, weight=wt, sx=min(1.12, (x1 - x0) / text_width(t, hh, tr))); cy = lambda z_: 1.0 - z_
+    a = _mx(fit("LAST LIGHT COVE", cy(1.345), 0.140, -0.36, 0.93, 0.165), fit("COUNTY PARK", cy(1.072), 0.104, -0.36, 0.50, 0.160), fit("BEACH ACCESS 2 MI", cy(0.787), 0.088, -0.36, 0.60, 0.165), cv.stroke([(0.67, cy(0.743)), (0.80, cy(0.743))], 0.018), cv.poly([(0.90, cy(0.743)), (0.79, cy(0.743) - 0.048), (0.79, cy(0.743) + 0.048)]))
+    ex, ey = -0.665, cy(0.955); d = cv.circle(ex, ey, 0.165); sun = np.minimum(cv.cov(d), cv.cov(cv.Y - ey))
+    for i in range(3): sun = np.minimum(sun, 1 - cv.cov(np.abs(cv.Y - (ey - 0.026 - 0.036 * i)) - 0.0065 + 0.0015 * i))
+    a = _mx(a, sun); rays = [cv.stroke([(ex + 0.195 * math.cos(t), ey - 0.195 * math.sin(t)), (ex + 0.245 * math.cos(t), ey - 0.245 * math.sin(t))], 0.014) for t in np.radians(np.linspace(12, 168, 9))]; a = _mx(a, *rays)
+    for i in range(3): xs = np.linspace(ex - 0.215 + 0.03 * i, ex + 0.215 - 0.03 * i, 50); a = np.maximum(a, cv.stroke(np.stack([xs, ey + 0.045 + 0.045 * i + 0.010 * np.sin((xs - ex) * 34 + i * 1.6)], 1), 0.013))
+    a = np.maximum(a, np.minimum(cv.cov(np.abs(cv.rrect(0, 0, 2.02, 0.735, 0.03)) - 0.005), 1.0))
+    k = K.part("SIGN_FACE"); q, nn = p[k], n[k]; z = q[:, 2]; pl = np.zeros(len(q), np.float32)
+    for i in range(3): pl[K.m(f"plank_{i}")[k]] = i
+    off = P3(0 * z, 0.31 * pl, 0.17 * pl); c, r, h, ck = wood(q + off, nn, (1, 0, 0), 860, ring=0.012, pith=(0.05, 0.10), grey=0.38, checks=0.70, brown=(98, 64, 42), silver=(140, 116, 92), knots=0.22); front = nn[:, 1] < -0.6; ink = lookup(cv, a, q[:, 0], 1.0 - z) * front; inn = lookup(cv, gaussian_filter(a, 5), q[:, 0], 1.0 - z)
+    e = K.cx[k]; w = (1 - sst(0.001, 0.010, e * (1 + 0.8 * nz(q, 40, 3, 861)))); c = mix(c, C(166, 142, 114), 0.55 * w * (1 - ink)); c = mix(c, C(152, 136, 116), 0.40 * up[k]); wear = np.clip(0.9 * ck + 0.55 * sst(0.10, 0.42, nz(P3(q[:, 0] * 3, q[:, 1] * 3, z * 26), 1.0, 5, 862)), 0, 1); c = mix(c, mix(C(228, 214, 182), C(196, 176, 140), np.clip(0.4 + nz(q, 20, 4, 863), 0, 1)), ink * (1 - 0.72 * wear)); r = mix(r, 0.62, ink); h = h * (1 - 0.5 * ink) - 0.0070 * ink; K.occ[k] = 1 - 0.45 * ink * (1 - inn)
+    for zb in (0.74, 1.02, 1.28):
+        for xb in (-0.86, 0.86): d = np.hypot(q[:, 0] - xb, z - zb); c, r, _, h = rust(q, c, r, 0 * r, h, front * (0.8 * np.exp(-(d / 0.024) ** 2) + 0.5 * np.exp(-((q[:, 0] - xb) / 0.010) ** 2) * sst(0, -0.02, z - zb) * np.exp(np.minimum(z - zb, 0) / 0.07)), 17)
+    c, r, _ = dirt(q, c, r, 0 * r, 0.7 * np.clip(0.75 - K.fine[k], 0, 1), 864); K.put(k, c, r, 0.0, h)
+    K.write("props_a"); log(f"paint A {time.time() - t0:.0f}s")
+
+
+# =====================================================================================================================
+#  previews in the light of the game
+# =====================================================================================================================
+def prop_materials():
+    w = lambda f: os.path.join(W_, f); return [material(nm, w(f"props_{a}_base.webp"), w(f"props_{a}_normal.jpg"), w(f"props_{a}_orm.jpg"), shader="standard") for nm, a in (("props_signs", "a"), ("props_wood_steel", "b"))]
+
+
+def dress(o, mats):
+    pt = get_part(o); ina = np.isin(pt, list(IN_A)); o.data.materials.clear(); use = [m for m, on in zip(mats, (ina.any(), (~ina).any())) if on]
+    for m in use: o.data.materials.append(m)
+    o.data.polygons.foreach_set("material_index", np.where(ina | (len(use) == 1), 0, 1).astype(np.int32)); return o
+
+
+SETS = {   # group -> [(prop, x, y, turn)], shots
+    "signs": ([("sign_turn_l", -2.4, 0, 0), ("sign_hairpin_l", -1.2, 0, 0), ("sign_winding", 0, 0, 0), ("sign_grade", 1.2, 0, 0), ("sign_speed", 2.3, 0, 0), ("chevron", 3.2, 0, 0)], [dict(loc=(-1.2, -4.6, 1.3), tgt=(-1.25, 0, 1.55), lens=48), dict(loc=(1.9, -4.6, 1.3), tgt=(1.95, 0, 1.55), lens=48)]),
+    "backs": ([("sign_turn_l", -2.4, 0, 0), ("sign_hairpin_l", -1.2, 0, 0), ("sign_winding", 0, 0, 0), ("sign_grade", 1.2, 0, 0), ("sign_speed", 2.3, 0, 0), ("chevron", 3.2, 0, 0)], [dict(loc=(-1.2, 4.6, 1.3), tgt=(-1.25, 0, 1.55), lens=48), dict(loc=(1.9, 4.6, 1.3), tgt=(1.95, 0, 1.55), lens=48)]),
+    "signclose": ([("sign_winding", 0, 0, 0), ("sign_hairpin_l", 1.3, 0, 0)], [dict(loc=(0.55, -1.7, 1.5), tgt=(0.03, 0, 2.05), lens=50), dict(loc=(0.75, -1.3, 1.25), tgt=(1.32, 0, 1.72), lens=50)]),
+    "rail": ([("guardrail", 0, 4, 0), ("guardrail", 0, 0, 0), ("guardrail", 0, -4, 0), ("guardrail_end", 0, -6, 0)], [dict(loc=(-2.4, 4.0, 1.3), tgt=(0.1, -1.5, 0.45), lens=40), dict(loc=(-1.7, -7.6, 1.1), tgt=(0.1, -5.6, 0.5), lens=45), dict(loc=(-0.9, 1.0, 0.9), tgt=(0.05, 1.95, 0.60), lens=45), dict(loc=(1.9, 2.6, 1.2), tgt=(0.1, 0.6, 0.45), lens=45)]),
+    "pole": ([("pole_transformer", 0, 0, 0), ("pole", 5, 2, 0)], [dict(loc=(2.2, -6.0, 1.4), tgt=(1.2, 0, 4.9), lens=24), dict(loc=(1.8, -5.2, 5.6), tgt=(0.0, 0, 8.2), lens=50), dict(loc=(0.9, -1.6, 1.4), tgt=(0.0, 0, 1.45), lens=45), dict(loc=(-1.6, -3.0, 7.4), tgt=(-0.1, 0, 7.6), lens=60)]),
+    "road": ([("cone", -1.0, 0, 20), ("delineator", -0.3, 0.2, 0), ("mailbox", 0.5, 0.3, 0), ("trash_can", 1.5, 0.3, 0)], [dict(loc=(0.2, -4.2, 1.2), tgt=(0.25, 0, 0.62), lens=50), dict(loc=(-0.2, -2.2, 0.8), tgt=(-0.65, 0, 0.45), lens=45), dict(loc=(-0.35, -1.6, 1.55), tgt=(0.5, 0.2, 1.12), lens=55), dict(loc=(2.2, -1.9, 1.25), tgt=(1.5, 0.3, 0.5), lens=45)]),
+    "farm": ([("haybale", -1.2, 0, 15), ("fence", 1.5, 1.0, 0), ("fence", 4.5, 1.0, 0)], [dict(loc=(0.8, -4.2, 1.2), tgt=(0.7, 0.4, 0.45), lens=42), dict(loc=(-1.0, -1.9, 0.85), tgt=(-1.2, 0, 0.22), lens=45), dict(loc=(0.6, -1.0, 1.3), tgt=(0.1, 1.0, 0.75), lens=45), dict(loc=(2.0, 4.6, 1.2), tgt=(1.0, 0.4, 0.5), lens=42)]),
+    "park": ([("boulder_sign", 0, 0, 0)], [dict(loc=(0.7, -4.4, 1.3), tgt=(0.0, 0, 0.72), lens=50), dict(loc=(-1.0, -1.9, 1.15), tgt=(-0.35, 0, 1.0), lens=45), dict(loc=(-2.2, -1.9, 0.8), tgt=(-1.0, 0, 0.35), lens=50), dict(loc=(1.6, 3.6, 1.3), tgt=(0.0, 0, 0.7), lens=50)])}
+
+
+def stage_look(group="signs", sun=30, tag=""):
+    reset(); kit = Kit(); P = placements(kit); mats = prop_materials(); items, shots = SETS[group]
+    for i, (nm, x, y, a) in enumerate(items):
+        o = dress(assemble(kit, P[nm + "_LOD0"], f"{nm}_{i}"), mats); o.matrix_world = T(x, y, 0) @ R("Z", a)
+    for o in kit.G.values(): o.hide_render = True
+    golden_hour(ground=group not in ("signs", "backs", "signclose", "rail"), sun_azimuth=float(sun), sun_elevation=11.5)
+    if group in ("signs", "backs", "signclose", "rail"): asphalt_ground()
+    shoot(os.path.join(W_, f"look_{group}{tag}.png"), shots, (620, 460), 2, 14)
+
+
+# =====================================================================================================================
+#  export
+# =====================================================================================================================
+def stage_export():
+    reset(); kit = Kit(); P = placements(kit); mats = prop_materials(); X = []; tot = [0, 0]
+    for n, items in P.items():
+        o = dress(assemble(kit, items, n), mats); triangulate(o); at = o.data.attributes.get("part"); o.data.attributes.remove(at); o.data.name = n; X.append(o); tot[int(n[-1])] += tris(o)
+    purge(list(kit.G.values())); bpy.context.view_layer.update()
+    for o in X: log(f"{o.name:24s} {tris(o):6d} tris {len(o.data.vertices):6d} verts")
+    log("LOD0", tot[0], "LOD1", tot[1]); dk.export_glb("props.glb", X)
+    # the editable file: near level in front, far level behind it
+    names = sorted({o.name[:-5] for o in X}); w = {n: max(1.2, max(o.dimensions.x for o in X if o.name.startswith(n + "_LOD"))) for n in names}; x = 0.0
+    for n in names:
+        x += w[n] / 2 + 0.4
+        for o in X:
+            if o.name[:-5] == n: o.location = (x, 0 if o.name.endswith("0") else 6.0, 0)
+        x += w[n] / 2 + 0.4
+    dk.save_blend("props.blend")
+
+
 def main(argv):
     what = argv[0] if argv else "mesh"
     if what == "mesh": stage_mesh(argv[1:])
     if what == "ao": stage_ao()
-    if what == "paint": {"a": paint_a, "b": paint_b}[argv[1]]()
+    if what == "paint": (paint_a if argv[1] == "a" else paint_b)()
     if what == "look": stage_look(*argv[1:])
+    if what == "export": stage_export()
 
 
 if __name__ == "__main__":

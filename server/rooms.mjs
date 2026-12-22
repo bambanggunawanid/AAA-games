@@ -15,7 +15,7 @@ import { WebSocketServer } from 'ws';
 export const LIMITS = {
   message: 4096, presence: 3500, fields: 32, depth: 6,   // bytes, bytes, count, nesting
   perRoom: 16, rooms: 500, perAddress: 24,
-  rate: 45, burst: 120,                                  // messages a second, and saved up after a stall
+  rate: 45, burst: 300,                                  // messages a second, and at once after the network held them back
   joinRate: 0.5, joinBurst: 40,                          // new connections a second per address, and at once
   flush: 33, hold: 20000, joinWait: 8000, beat: 5000,    // ms
   lag: 2500, stuck: 25000, buffer: 262144,               // ms behind, ms until dropped, bytes
@@ -39,9 +39,9 @@ function network(address) {
 
 export function createRooms({ trustProxy = 0, limits: given = {} } = {}) {
   const limits = { ...LIMITS, ...given }, clock = () => performance.now();
-  const rooms = new Map(), addresses = new Map();
+  const rooms = new Map(), addresses = new Map(), sockets = new Set();
   const wss = new WebSocketServer({ noServer: true, clientTracking: false, maxPayload: limits.message, perMessageDeflate: false });
-  let players = 0, closing = false;
+  let players = 0, closing = false, hinted = false;
 
   /* ---------- sending ---------- */
 
@@ -145,11 +145,11 @@ export function createRooms({ trustProxy = 0, limits: given = {} } = {}) {
       ws, room: null, id: '', key: '', fields: new Map(), dirty: new Set(), fresh: false, heldUntil: 0,
       seq: 0, acked: 0, mark: 0, markAt: now, behind: 0, tokens: limits.burst, tokensAt: now, alive: 2, waiting: null,
     };
-    address.open++;
+    address.open++; sockets.add(ws);
     ws.on('error', () => {});                              // 'close' follows
     ws.on('pong', () => { c.alive = 2; });
     ws.on('close', (code) => {
-      address.open--; clearTimeout(c.waiting);
+      address.open--; sockets.delete(ws); clearTimeout(c.waiting);
       if (c.ws !== ws) return;
       c.ws = null;
       // Left on purpose, or the page was closed: gone. Anything else may be back in a moment.
@@ -189,7 +189,8 @@ export function createRooms({ trustProxy = 0, limits: given = {} } = {}) {
 
   /** The nearest proxy appends the address it sees at the end of the list, everything before that anyone can invent. */
   function addressOf(req) {
-    const hops = trustProxy > 0 ? String(req.headers['x-forwarded-for'] ?? '').split(',').map((s) => s.trim()).filter(Boolean) : [];
+    const list = String(req.headers['x-forwarded-for'] ?? ''), hops = trustProxy > 0 ? list.split(',').map((s) => s.trim()).filter(Boolean) : [];
+    if (list && !trustProxy && !hinted) { hinted = true; console.warn('Visitors come through a proxy. Set TRUST_PROXY=1, or all of them together count as one address.'); }
     return network(hops[hops.length - trustProxy] || req.socket.remoteAddress || '?');
   }
 
@@ -206,9 +207,12 @@ export function createRooms({ trustProxy = 0, limits: given = {} } = {}) {
     stats: () => ({ rooms: rooms.size, players }),
     async close() {
       closing = true; clearInterval(pulse);
-      const open = [...rooms.values()].flatMap((r) => { clearTimeout(r.timer); return [...r.clients.values()]; }).filter((c) => c.ws).map((c) => c.ws);
+      for (const room of rooms.values()) clearTimeout(room.timer);
+      const open = [...sockets];
       for (const ws of open) ws.close(RESTART, 'the server restarts');
-      await Promise.race([Promise.all(open.map((ws) => new Promise((done) => { ws.once('close', done); }))), new Promise((done) => { setTimeout(done, 1000); })]);
+      let late;
+      await Promise.race([Promise.all(open.map((ws) => new Promise((done) => { ws.once('close', done); }))), new Promise((done) => { late = setTimeout(done, 1000); })]);
+      clearTimeout(late);
       for (const ws of open) ws.terminate();
       wss.close();
     },
