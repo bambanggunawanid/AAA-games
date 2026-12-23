@@ -79,6 +79,14 @@ Board clips keep their frame (soles at y = 0 = deck top). On wheel shoes the sol
 * `style_0` .. `style_7` (loop 3 s): how each character stands on the character screen and after the finish, on the ground beside the board like `idle`: Dax easy, thumbs in the pockets; Mika braid thrown back, hand on hip; Otto arms crossed, rocking;
   Pip bouncing on the toes, waving; Vance helmet high, slow nod, hands on hips; Nova salute; Zix head tilting, fingers tapping; Brugg beating the chest, slow.
 
+**Measured on the finished file** (40 clips, `rider_anim.glb`), for `riders.ts`:
+
+* Launcher as a child of bone `hand_r`: translation (-0.0071, 0.0930, 0.0448), quaternion xyzw (0.2316, 0.7422, 0.5577, -0.2907), scale 1. In `aim` its origin is then at (-0.239, 1.287, 0.285) of the model frame, barrel exactly +Z, up +Y.
+* Upper-body clips (`aim fire shove_l shove_r cast signal`): take `spine_02` with its turn in the **model** frame, everything above it bone-local; `spine_02` of `aim` at t = 0 in the model frame is xyzw (0.1121, -0.3926, 0.0472, 0.9116). Taken bone-local the barrel only points to +Z on cruise legs.
+* The turn of the head towards the road is weak during `aim` and `fire`: the head is beside the tube. `rider_b` has shorter arms: her left hand goes to the front grip by IK (wrist `hand_l` in launcher space: (0.0691, -0.0603, 0.2520)).
+* `leap`, `struck`, `stomp` have board feet: on wheel shoes keep the feet of the current `sk_` clip. The `sk_` carves and stops lean by themselves, so the root leans less there.
+* `style_0..7` stand like `idle`: ground at y = -0.118, centre at x about -0.50. `sk_stride`: left foot pushes from phase 0.05 to 0.45, right half a loop later. Key moments (phase): stomp fist on the deck 0.51 to 0.66, shove hits 0.42 to 0.58, cast hand out 0.47 to 0.66, fire strongest recoil 0.24.
+
 ## 6. Physics of the gear and stats (src/game)
 
 Rider 3/3/3/3 on a longboard feels and times exactly as before chapter two (existing tests keep passing). Per point away from 3: speed 2.5 % drag, grip 2.5 % grip, push 10 % stride, balance 14 % on wobble and on what shoves do.

@@ -134,7 +134,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const ALB = [0.30, 0.215, 0.125], panoPass = screenPass(g, 'panorama', PANORAMA, ['rgba16float'], ['tex', 'tex'], [frameLayout]); let night = false;
   /** Sun and sky, or moon and stars. Moonlight is sunlight once more, only blue to our eyes and faint: one matrix turns the day into the night. */
   function daylight(on: boolean): void {
-    night = on; const L = (c: ArrayLike<number>, o = 0) => c[o] * 0.2126 + c[o + 1] * 0.7152 + c[o + 2] * 0.0722, dim = (c: ArrayLike<number>, k: number[], o = 0) => (on ? k.map(x => x * L(c, o)) : [c[o], c[o + 1], c[o + 2]]), MOON = [0.050, 0.068, 0.105], SKY = [0.022, 0.036, 0.072];
+    night = on; const L = (c: ArrayLike<number>, o = 0) => c[o] * 0.2126 + c[o + 1] * 0.7152 + c[o + 2] * 0.0722, dim = (c: ArrayLike<number>, k: number[], o = 0) => (on ? k.map(x => x * L(c, o)) : [c[o], c[o + 1], c[o + 2]]), MOON = [0.074, 0.100, 0.152], SKY = [0.029, 0.047, 0.092];
     const sunE = dim(sky.sunE, MOON), zen = dim(sky.zenithE, SKY), lut = sky.lut.slice(); if (on) for (let i = 0; i < lut.length; i += 4) { const l = Math.min(L(lut, i), 1.1) ** 0.8, w = Math.min(1, l * 0.5); for (let k = 0; k < 3; k++) lut[i + k] = l * (SKY[k] * (1 - w) + MOON[k] * 0.62 * w) + [0.0011, 0.0019, 0.0042][k]; }
     g.queue.writeTexture({ texture: skyLut }, halves(lut), { bytesPerRow: SKY_W * 8 }, [SKY_W, SKY_H]);
     fu.set([...ALB.map((a, i) => a * (sunE[i] * 0.33 + zen[i]) / Math.PI), 0], F.ground); fu.set([...sky.fogBeta, 0], F.fogBeta); for (let k = 0; k < 9; k++) fu.set(dim(sky.sh, SKY, k * 3), F.sh + k * 4); if (on) for (let k = 0; k < 3; k++) fu[F.sh + k] += [0.0010, 0.0016, 0.0032][k];

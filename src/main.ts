@@ -53,9 +53,10 @@ async function load(): Promise<void> {
   }); void g.lost.then(i => { if (i.reason !== 'destroyed') stop('The picture is gone', 'The graphics card stopped answering. Reload the page to ride on.'); });
   let track!: Track; const quality = qualityFor(saved.settings.quality === 'auto' && saved.light ? 'low' : saved.settings.quality, g.adapter, mobile); if (test) { quality.name = 'fixed'; quality.shadow = Number(query.get('shadow') ?? 1024); quality.scale = Number(query.get('scale') ?? 1); }
   engine = await createEngine(g, canvas, query.get('base') ?? BASE, async f => (track = createTrack(await f.json<TrackData>('world/track.json'))), quality, (p, label) => { model.loading = { progress: p, label }; }, test, saved.step);
-  const stage = createStage(engine), obstacles = collectObstacles(engine.placed, track);
-  const made = createGame({ canvas, ui, audio, input, model, store, mobile }); if (failed) return; size(); made.enter({ engine, stage, track, obstacles }, invited); game = made; canvas.classList.add('on');
-  if (test) Object.assign(window, { duskline: { game, engine, model, ui, input, track, stage, obstacles, size } });
+  const stage = createStage(engine), world = engine, first = collectObstacles(world.placed.slice(0, 1), track), all = collectObstacles(world.placed, track);
+  const made = createGame({ canvas, ui, audio, input, model, store, mobile }); if (failed) return; size(); made.enter({ engine, stage, track, get obstacles() { return world.enriched ? all : first; } }, invited);       // nothing is solid before it can be seen
+  game = made; canvas.classList.add('on');
+  if (test) Object.assign(window, { duskline: { game, engine, model, ui, input, track, stage, get obstacles() { return world.enriched ? all : first; }, size } });
 }
 load().catch(e => {
   console.error(e); if (test) Object.assign(window, { dusklineFailed: String(e?.stack ?? e) });

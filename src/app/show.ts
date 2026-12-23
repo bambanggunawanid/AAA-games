@@ -12,6 +12,8 @@ export interface Show {
   draw(put: Put, lights: Lights, eye: V3, time: number, dt: number, arena: ArenaView | null): void;
   /** The drone that flies beside a rider. */
   drone(put: Put, lights: Lights, id: string, st: RiderNetState, eye: V3, time: number, dt: number): void;
+  /** Sound and light of a drone that is drawn with its rider. */
+  hum(lights: Lights, id: string, p: V3, st: RiderNetState, eye: V3): void;
   /** Something bursts at `at`. */
   blast(kind: 'rocket' | 'plasma' | 'zap' | 'board' | 'quake' | 'ground', at: V3, size: number): void;
   fireworks(shells: number): void;
@@ -48,6 +50,7 @@ export function createShow(engine: Engine): Show {
       G.orb(m4.point(body, [0, -0.02, -0.22]), 0.11, Math.floor(time * 2) % 2 ? [1, 0.12, 0.08] : [0.1, 0.8, 1], 1.6); heard.drones.push({ id, x: o.p[0], y: o.p[1], z: o.p[2], vx: o.v[0], vy: o.v[1], vz: o.v[2] });
       if (engine.night && d < 60) lights.add(o.p, [0.5, 0.8, 1], 9, 12, [fx * 0.5, -0.8, fz * 0.5], 40);
     },
+    hum(lights, id, p, st, eye) { const d = far(p, eye); if (d > 420) return; heard.drones.push({ id, x: p[0], y: p[1], z: p[2], vx: st.vx, vy: st.vy, vz: st.vz }); if (engine.night && d < 60) lights.add(p, [0.5, 0.8, 1], 9, 12, [Math.sin(st.yaw) * 0.5, -0.8, Math.cos(st.yaw) * 0.5], 40); },
     blast(kind, p, size) {
       const big = kind === 'rocket' || kind === 'board', rgb = kind === 'plasma' ? PLASMA : kind === 'zap' ? ZAP : kind === 'quake' ? [1, 0.8, 0.55] : FIRE; blasts.push({ p, age: 0, life: big ? 0.55 : 0.3, size, rgb, ring: big || kind === 'quake', light: big ? 46 : 12 });
       if (kind === 'quake' || kind === 'ground') { engine.effects.emit('dust', v3.add(p, [0, 0.2, 0]), [0, 1.2, 0], 26, 5 * size, 1.4); return; }

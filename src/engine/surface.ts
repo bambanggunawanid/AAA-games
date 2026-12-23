@@ -95,6 +95,12 @@ fn put(c: vec4f, frag: vec4f, prev: vec4f) -> Out { return Out(over(c)); }
 export function patch(code: string): string {
   let c = code.replace(/fn vnoise\(p: vec2f\) -> f32 \{[\s\S]*?\n\}\n/, 'fn vnoise(p: vec2f) -> f32 { return textureSampleLevel(blueNoise, sAniso, p / 64.0, 0.0).r; }\n')
     .replace(/fn fbm2\(p: vec2f\)[^\n]*\n/, 'fn fbm2(p: vec2f) -> f32 { return textureSampleLevel(blueNoise, sAniso, p / 64.0, 0.0).g; }\n')
+    // where a pixel covers a hand's width of ground or more, its colour is enough; and thin traces of a second kind of ground are left out
+    .replace(/fn tile\(layer: i32[\s\S]*?\n\}\n/, `fn tile(layer: i32, uv: vec2f, gx: vec2f, gy: vec2f) -> Tile {
+  let k = 1.0 / TILE[layer]; let a = textureSampleGrad(tilesA, sAniso, uv * k, layer, gx * k, gy * k);
+  if (min(dot(gx, gx), dot(gy, gy)) > 0.012) { return Tile(a, vec3f(0.5, 0.5, 0.88)); }
+  return Tile(a, textureSampleGrad(tilesN, sAniso, uv * k, layer, gx * k, gy * k).xyz);
+}\n`).replaceAll('w[k] < 0.03', 'w[k] < 0.11')
     .replace(/fn tileFree\([\s\S]*?\n\}\n/, 'fn tileFree(layer: i32, uv: vec2f, gx: vec2f, gy: vec2f, mixer: f32) -> Tile { return tile(layer, uv, gx, gy); }\n');
   const surface = c.includes(GBUFFER); if (surface) c = c.replace(GBUFFER, code.includes(GROUND) ? LIT_GROUND : LIT_OBJECT);
   if (c.includes(BLENDED)) c = c.replace(BLENDED, (surface ? '' : ENCODE) + LITE_BLENDED);

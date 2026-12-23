@@ -73,7 +73,7 @@ export function createStage(engine: Engine): Stage {
   }
 
   /* ---- riders shine: head lamps, jets, the glow below a hoverboard ---- */
-  const extra = () => riders as unknown as Partial<Record<'jets', (id: string) => { p: V3; d: V3 }[] | null> & Record<'lamp', (id: string) => { p: V3; d: V3 } | null> & Record<'hover', (id: string) => V3[] | null>> | null;
+  type More = Partial<{ jets(id: string): { p: V3; d: V3 }[] | null; lamp(id: string): { p: V3; d: V3 } | null; hover(id: string): V3[] | null; drone(id: string): V3 | null }>; const extra = () => riders as unknown as More | null;
   function shine(v: RiderView, eye: V3): void {
     const st = v.state as RiderNetState & Partial<RiderState>, d = Math.hypot(st.x - eye[0], st.y - eye[1], st.z - eye[2]), more = extra(); if (d > 700) return;
     if (st.flags & RiderFlags.Lamp && !(st.flags & RiderFlags.Crashed && Math.random() < 0.3)) {
@@ -110,7 +110,7 @@ export function createStage(engine: Engine): Stage {
       }
     },
     draw({ riders: list, cars, dt, time, eye, ahead, arena }) {
-      tick++; scene.begin(); G.begin(); lights.begin(eye, ahead, time); riders?.draw(list, dt, time, eye, ground); for (const c of cars) drive(c, eye); birds(time, eye); tumble(dt, eye); show.draw(put, lights, eye, time, dt, arena ?? null); for (const v of list) { shine(v, eye); if (v.state.flags & RiderFlags.Drone) show.drone(put, lights, v.id, v.state, eye, time, dt); } lights.end();
+      tick++; scene.begin(); G.begin(); lights.begin(eye, ahead, time); riders?.draw(list, dt, time, eye, ground); for (const c of cars) drive(c, eye); birds(time, eye); tumble(dt, eye); show.draw(put, lights, eye, time, dt, arena ?? null); for (const v of list) { shine(v, eye); const more = extra(), own = more?.drone?.(v.id); if (own) show.hum(lights, v.id, own, v.state, eye); else if (v.state.flags & RiderFlags.Drone && !more?.drone) show.drone(put, lights, v.id, v.state, eye, time, dt); } lights.end();
       if (dt > 0) { for (const v of list) trail(v, dt, eye); engine.effects.update(dt, (x, z) => land.height(x, z)); }
       if (tick % 600 === 0) for (const [k, p] of parts) if (p.tick < tick - 600) parts.delete(k);
     },

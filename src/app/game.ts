@@ -29,7 +29,7 @@ import type { Stage } from './stage.ts';
 import type { Saved } from './store.ts';
 import { createTimes } from './times.ts';
 
-export interface World { engine: Engine; stage: Stage; track: Track; obstacles: Obstacle[] }
+export interface World { engine: Engine; stage: Stage; track: Track; /** Longer once the later part of the land is in the picture. */ readonly obstacles: Obstacle[] }
 export interface Parts { canvas: HTMLCanvasElement; ui: GameUi; audio: GameAudio & { stream?(): MediaStream | null }; input: Input; model: UiModel; store: { data: Saved; save(): void }; mobile: boolean }
 export interface Game {
   actions: UiActions;
@@ -61,7 +61,7 @@ export function createGame(p: Parts): Game {
   const music = (s: 'off' | 'title' | 'ride' | 'results') => { if (s !== mood) { mood = s; audio.music(s); } };
   const open = (s: UiModel['screen']) => { m.screen = s; m.paused = false; input.active = s === 'ride'; if (s !== 'ride') input.release(); };
   /** A camera behind a rider that knows what stands beside the road. */
-  let solid: Hazards | null = null; const follow = () => createChaseCamera(w.track, w.engine.shared.land, solid ??= createHazards(w.obstacles));
+  let solid: Hazards | null = null, solidOf: Obstacle[] | null = null; const follow = () => { const o = w.obstacles; if (o !== solidOf) { solidOf = o; solid = createHazards(o); } return createChaseCamera(w.track, w.engine.shared.land, solid!); };
   /** What the rivals of this ride wear: chosen once, so that nobody changes clothes when a player comes or goes. */
   const dressed = new Map<string, Appearance>();
   const lookOf = (id: string): Appearance => {

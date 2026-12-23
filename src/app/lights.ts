@@ -25,7 +25,7 @@ export interface Lights {
 }
 
 export function createLights(engine: Engine): Lights {
-  const standing: Lamp[] = [], make = (p: V3, d: V3, cone: number, reach: number, power: number, rgb: number[], kind: number): Lamp => ({ p, d, inner: cone >= 179 ? -1.5 : Math.cos(cone * 0.55 * RAD), outer: cone >= 179 ? -2 : Math.cos(cone * RAD), reach, power, rgb, kind, phase: (p[0] * 7.3 + p[2] * 3.1) % 6.28 });
+  const standing: Lamp[] = [], make = (p: V3, d: V3, cone: number, reach: number, power: number, rgb: number[], kind: number): Lamp => ({ p, d, inner: cone >= 179 ? -1.5 : Math.cos(cone * 0.25 * RAD), outer: cone >= 179 ? -2 : Math.cos(Math.min(88, cone * 1.25) * RAD), reach, power, rgb, kind, phase: (p[0] * 7.3 + p[2] * 3.1) % 6.28 });
   for (const f of engine.late) for (const l of f.lamps ?? []) standing.push(make([l[0], l[1], l[2]], v3.norm([l[3], l[4], l[5]]), l[6], l[7], l[8], linear(l[9]), l[10]));
   const f = engine.shared.scene.instances.file; for (let i = 0; i < f.count; i++) for (const [re, list] of FITTED) if (re.test(f.types[f.type[i]])) {
     const q = quat.norm(f.quat.slice(i * 4, i * 4 + 4)); for (const [at, c, power, reach, cone, kind] of list) { const o = quat.rot(q, at); standing.push(make([f.pos[i * 3] / 100 + o[0], f.pos[i * 3 + 1] / 100 + o[1], f.pos[i * 3 + 2] / 100 + o[2]], DOWN, cone, reach, power, linear(c), kind)); }

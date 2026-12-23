@@ -117,11 +117,11 @@ export function createGrass(s: Shared): Layer {
     fragment: sh ? { module: draw, entryPoint: 'fs_s', targets: [] } : { module: draw, entryPoint: 'fs', targets: s.surface.opaque }, primitive: { topology: 'triangle-list', cullMode: 'none' },
     depthStencil: sh ? { format: 'depth32float', depthCompare: 'less', depthWriteEnabled: true, depthBias: 1, depthBiasSlopeScale: 1.2 } : { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: true },
   }), pipe = make(false), pipeS = make(true);
-  let done = false;
+  let was: readonly number[] = [1e9, 0, 0];
   const paint = (p: GPURenderPassEncoder, items: Item[]) => { p.setVertexBuffer(0, lib.vertices()); p.setIndexBuffer(lib.indices(), 'uint32'); let last: Material | null = null; for (const it of items) { if (it.mat !== last) { p.setBindGroup(2, it.mat.group); last = it.mat; } p.setVertexBuffer(1, plants, start[it.list] * 32, room[it.list] * 32); p.drawIndexedIndirect(args, it.index * 20); } };
   return {
     compute(enc, c: FrameContext) {
-      const n = c.quality; of.set(c.planes.subarray(0, 24)); of.set([0.33 / Math.sqrt(Math.max(0.25, n.grass)), n.grassFar, 7.5 * n.lod, 24 * n.lod, Math.min(24, c.quality.splits[1]), 0, lite ? 1.6 : 0], 24); if (lite && done && c.frame % 2) return; done = true; write(g, ob, 0, of); write(g, counts, 0, zero);
+      const n = c.quality; of.set(c.planes.subarray(0, 24)); of.set([0.33 / Math.sqrt(Math.max(0.25, n.grass)), n.grassFar, 7.5 * n.lod, 24 * n.lod, Math.min(24, c.quality.splits[1]), 0, lite ? 1.6 : 0], 24); if (lite && c.frame % 2 && Math.hypot(c.eye[0] - was[0], c.eye[1] - was[1], c.eye[2] - was[2]) < 3) return; was = c.eye; write(g, ob, 0, of); write(g, counts, 0, zero);
       const p = enc.beginComputePass({ label: 'grass' }); p.setPipeline(planting); p.setBindGroup(0, c.frameGroup); p.setBindGroup(1, pg); p.setBindGroup(2, s.terrain.ground); p.dispatchWorkgroups(SIDE / 8, SIDE / 8, RINGS); p.setPipeline(tally.pipeline); p.setBindGroup(0, tg); p.dispatchWorkgroups(Math.ceil(draws.length / 256)); p.end();
     },
     opaque(p) { p.setPipeline(pipe); paint(p, seen); },
