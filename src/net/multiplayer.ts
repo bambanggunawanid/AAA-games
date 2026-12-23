@@ -8,18 +8,22 @@
  *          so the role never flaps.
  *  Race    Lives in the host's presence.  Everybody else copies it and maps its start to the own clock.  A new host
  *          goes on with the copy it has.  Countdown turns into racing by the clock, not by a message.
- *  Riders  Finish times, ready flags and states are only ever said by the rider they belong to. */
+ *  Riders  Finish times, ready flags and states are only ever said by the rider they belong to.
+ *  Actions The latest ones stay in the presence with a running number, so whoever missed some updates finds them there.
+ *  Hits    What struck the rivals is one list, which only grows, in the host's presence.  Whoever knows of a hit that is
+ *          not in it says so until it is.  That covers own reports as well as what an earlier host had already taken in. */
 import { approach, createPeerClock, type PeerClock } from './clock.ts';
 import { cleanRoomCode } from './codes.ts';
 import { browserEnv, type NetEnv } from './env.ts';
-import { randomId, type NetLink, type PeerChange } from './link.ts';
+import { randomId, type NetLink, type NetTransport, type PeerChange } from './link.ts';
 import { createPlayback, type Playback } from './playback.ts';
 import {
-  EMOTE_RING, MAX_PLAYERS, MAX_TERM, NAMELESS, PROTOCOL, cleanName, cleanSettings, decodeLook, decodePresence, encodeLook,
-  encodeRace, encodeRider, foreignVersion, int, isId, packRider, round1, type PeerPresence, type RaceWire, USUAL,
+  ACTION_BYTES, ACTION_RING, EMOTE_RING, MAX_KNOCKS, MAX_PLAYERS, MAX_TERM, NAMELESS, PROTOCOL, cleanAction, cleanKnock, cleanName, cleanOpenRooms, cleanSettings,
+  decodeLook, decodePresence, encodeLook, encodeRace, encodeRider, foreignVersion, hasKnock, int, isId, mergeKnocks, packAction, packKnocks, packRider, round1,
+  unpackAction, unpackKnocks, type PeerPresence, type RaceWire, USUAL,
 } from './protocol.ts';
 import type {
-  Appearance, Multiplayer, MultiplayerEvents, PlayerStatus, PlayerView, Profile, RaceSettings, RaceView, RiderNetState, Transport,
+  Appearance, Knock, Multiplayer, MultiplayerEvents, PlayerStatus, PlayerView, Profile, RaceSettings, RaceView, RiderNetState, Transport,
 } from './types.ts';
 
 export interface MultiplayerOptions {
@@ -44,6 +48,10 @@ const RACE_LIMIT = 20 * 60000;
 const RACE_GAP = 800;                                    // no host can throw the others into another race more often than this
 const PEER_CAP = MAX_PLAYERS + 8;
 const ECHOES = 5, ECHO_GAP = 240;
+const ACTS = 20, ACTS_RATE = 6;                          // actions one player gets out: at once, and a second
+const HEARD = ACTS + 4, HEARD_RATE = ACTS_RATE + 2;      // the others listen to a little more, because updates bunch up on the way and clocks differ
+const KNOCKS = 12, KNOCKS_RATE = 3, REPORTS = 24;        // the same for what one player reports about rivals, and how many reports one update carries
+const OFFER_GAP = 1000;
 
 interface Peer {
   id: string;
@@ -54,7 +62,16 @@ interface Peer {
   finishMs: number | null;                               // first time it gave for the current race
   emotes: number;                                        // its emote counter, -1 before the first presence
   tokens: number; tokensAt: number;                      // how many emotes it may still show
+  acted: number;                                         // number of its last action I dealt with, -1 before the first presence
+  acts: Bucket; knocks: Bucket;
+  reported: string;                                      // its list of hits as far as all of it is taken in
   clock: PeerClock; ride: Playback;
+}
+interface Bucket { left: number; at: number }
+/** Takes one from a bucket that holds `most` and gets `rate` a second. False when it is empty. */
+function take(b: Bucket, now: number, most: number, rate: number): boolean {
+  b.left = Math.min(most, b.left + (now - b.at) * rate / 1000); b.at = now;
+  return b.left >= 1 && b.left-- > 0;
 }
 type Race = Omit<RaceWire, 'at'>;
 
@@ -62,6 +79,8 @@ const sameLook = (a: Appearance, b: Appearance) => (Object.keys(a) as (keyof App
 const sameRace = (a: Race, b: Race) => a.phase === b.phase && a.id === b.id && a.seed === b.seed
   && (Object.keys(a.settings) as (keyof RaceSettings)[]).every((k) => a.settings[k] === b.settings[k])
   && a.entrants.length === b.entrants.length && a.entrants.every((id, i) => id === b.entrants[i]);
+
+const sameKnocks = (a: readonly Knock[], b: readonly Knock[]) => a === b || (a.length === b.length && a.every((k, i) => k.bot === b[i].bot && k.t === b[i].t && k.hits === b[i].hits));
 
 export function createMultiplayer(opts: MultiplayerOptions, find: () => Promise<Transport>): Multiplayer {
   const env = opts.env ?? browserEnv;
@@ -110,6 +129,11 @@ export function createMultiplayer(opts: MultiplayerOptions, find: () => Promise<
   let rodeAt = -Infinity, lostAt = -Infinity, sentRider: number[] | null = null, packed: number[] | null = null, saidStatus = '';
   let emoteCount = 0, emoteRing: number[] = [], emoteTokens = 4, emoteAt = 0;
   let echoes: unknown[] = [], echoesAt = -Infinity;
+  let actions = 0, ring: unknown[][] = [];               // how many I did, and the latest of them for the others, newest first
+  let acts: Bucket = { left: ACTS, at: -Infinity };
+  let knocks: readonly Knock[] = [], seen: readonly Knock[] = [];        // hits a host has taken in, and those I reported
+  let lack: readonly Knock[] = [], lackFrom: unknown[] = [];             // what the host's list lacks, and what that was worked out from
+  let offeredAt = -Infinity;
 
   const setStatus = (s: Multiplayer['status']) => { if (s !== status) { status = s; tell('status', s); } };
   const isHost = () => term > 0 && hostId === selfId;
@@ -132,6 +156,7 @@ export function createMultiplayer(opts: MultiplayerOptions, find: () => Promise<
       if (peers.size >= PEER_CAP || !isId(id) || id === selfId) return;
       peer = {
         id, said: null, heard: now, gone: 0, echoed: -Infinity, finishMs: null, emotes: -1, tokens: 5, tokensAt: now,
+        acted: -1, acts: { left: HEARD, at: now }, knocks: { left: KNOCKS, at: now }, reported: '',
         clock: createPeerClock(), ride: createPlayback(),
       };
       peers.set(id, peer);
@@ -155,6 +180,19 @@ export function createMultiplayer(opts: MultiplayerOptions, find: () => Promise<
     peer.tokens = Math.min(5, peer.tokens + (now - peer.tokensAt) / 300); peer.tokensAt = now;
     const view = players.get(id);
     for (let i = Math.min(fresh, ids.length) - 1; i >= 0 && view && peer.tokens >= 1; i--, peer.tokens--) tell('emote', view, ids[i]);
+    if (peer.acted < 0) peer.acted = said.actions?.count ?? 0;           // what happened before we met is over
+    hearActions(peer, now);
+  }
+
+  /** Tells what this peer did since the last time. Those of a race I have not heard of yet wait until I have. */
+  function hearActions(peer: Peer, now: number): void {
+    const a = peer.said?.actions, view = players.get(peer.id);
+    if (!a || a.count <= peer.acted || a.race !== race.id || !view) return;
+    for (let i = Math.min(a.count - peer.acted, a.ring.length) - 1; i >= 0; i--) {
+      const act = unpackAction(a.ring[i], a.count - i);
+      if (act && take(peer.acts, now, HEARD, HEARD_RATE)) tell('action', view, act);
+    }
+    peer.acted = a.count;
   }
 
   function onPeers(change: PeerChange): void {
@@ -203,8 +241,8 @@ export function createMultiplayer(opts: MultiplayerOptions, find: () => Promise<
 
   function setRace(next: Race): void {
     if (next.id !== race.id) {
-      ready = started = false; finishMs = null; firstFinish = allDone = idleSince = 0; rodeAt = lostAt = -Infinity;
-      for (const p of peers.values()) p.finishMs = null;
+      ready = started = false; finishMs = null; firstFinish = allDone = idleSince = 0; rodeAt = lostAt = -Infinity; ring = []; knocks = seen = [];
+      for (const p of peers.values()) { p.finishMs = null; p.reported = ''; }
       raceSince = env.now();
       if (next.id) syncUntil = raceSince + SYNC_TIME;
     }
@@ -223,6 +261,40 @@ export function createMultiplayer(opts: MultiplayerOptions, find: () => Promise<
     if (other || !timed || Math.abs(off) > 1000 || (Math.abs(off) > 30 && myStatus(now) !== 'riding')) startAt = at;
     else startAt = approach(startAt, at, dt * (now < startAt - 300 ? 0.25 : 0.01));
     timed ||= host.clock.roundTrip(now) >= 0;
+    // Its list first: where there is no more room, the host decides what is in. What only I know is reported in publish().
+    const list = host.said!.knocks;
+    if (list?.race === race.id && list.list !== host.reported) { host.reported = list.list; knocks = Object.freeze(mergeKnocks(unpackKnocks(list.list, race.settings.bots), knocks)); }
+  }
+
+  /** The host takes in what the others and it itself have seen. */
+  function collectKnocks(now: number): void {
+    let list = mergeKnocks(knocks, seen);
+    for (const p of peers.values()) {
+      const said = p.said?.knocks;
+      if (!said || said.race !== race.id || said.list === p.reported) continue;
+      let all = true;
+      for (const k of unpackKnocks(said.list, race.settings.bots)) {
+        if (hasKnock(list, k)) continue;
+        // Too many at once or not yet happened: looked at again on the next tick, the report stays until it is in the list.
+        if (k.t > now - startAt + 1000 || !take(p.knocks, now, KNOCKS, KNOCKS_RATE)) { all = false; continue; }
+        list = mergeKnocks(list, [k]);
+      }
+      if (all) p.reported = said.list;
+    }
+    if (list !== knocks) { knocks = Object.freeze(list); dirty = true; }
+  }
+
+  /** Hits the host does not list yet, as far as it has room for them. */
+  function missing(): readonly Knock[] {
+    const said = peers.get(hostId)?.said?.knocks, from = [said?.race === race.id ? said.list : '', knocks, seen];
+    if (from.some((v, i) => v !== lackFrom[i])) { lackFrom = from; lack = compare(said); }
+    return lack;
+  }
+  function compare(said: PeerPresence['knocks'] | undefined): readonly Knock[] {
+    const known = mergeKnocks(knocks, seen);
+    if (!known.length) return known;
+    const told = said?.race === race.id ? unpackKnocks(said.list, race.settings.bots) : [];
+    return mergeKnocks(told, known).filter((k) => !hasKnock(told, k)).slice(0, REPORTS);
   }
 
   function runRace(now: number): void {
@@ -235,6 +307,7 @@ export function createMultiplayer(opts: MultiplayerOptions, find: () => Promise<
       if (p.finishMs === null && f && f.race === race.id && started && f.ms <= now - startAt + 3000) { p.finishMs = f.ms; touched = true; firstFinish ||= now; }
     }
     if (!isHost()) return;
+    if (started && race.phase !== 'lobby') collectKnocks(now);
     if (race.phase === 'countdown' && started) setRace({ ...race, phase: 'racing' });
     if (race.phase !== 'racing') return;
     const riding = myStatus(now) === 'riding' || [...peers.values()].some((p) => !p.gone && p.said?.status === 'riding' && p.finishMs === null && now - p.heard < GONE_RIDING);
@@ -248,9 +321,10 @@ export function createMultiplayer(opts: MultiplayerOptions, find: () => Promise<
   function showRace(): void {
     const phase = race.phase === 'countdown' || race.phase === 'racing' ? (started ? 'racing' : 'countdown') : race.phase;
     const same = sameRace({ ...race, phase }, raceView);
-    if (same && Math.abs(startAt - raceView.startAt) < 0.05) return;
-    raceView = { ...race, phase, startAt, settings: { ...race.settings }, entrants: [...race.entrants], knocks: [] };
-    if (!same) tell('race', raceView);
+    const grown = !sameKnocks(knocks, raceView.knocks);
+    if (same && !grown && Math.abs(startAt - raceView.startAt) < 0.05) return;
+    raceView = { ...race, phase, startAt, settings: { ...race.settings }, entrants: [...race.entrants], knocks: grown ? knocks : raceView.knocks };
+    if (!same || grown) tell('race', raceView);
   }
 
   /* ---------- players ---------- */
@@ -321,11 +395,22 @@ export function createMultiplayer(opts: MultiplayerOptions, find: () => Promise<
     const out: Record<string, unknown> = { v: PROTOCOL, t: round1(now), j: join, n: me.name, l: encodeLook(me.look), s: saidStatus };
     if (isHost()) { out.h = term; out.r = encodeRace({ ...race, at: startAt }); }
     if (finishMs !== null) out.f = [race.id, finishMs];
+    if (ring.length) out.a = [race.id, actions, ...ring];
+    const hits = race.phase === 'lobby' ? [] : isHost() ? knocks : missing();
+    if (hits.length) out.k = [race.id, packKnocks(hits)];
     if (emoteCount) out.m = [emoteCount, ...emoteRing];
     const e = nextEchoes(now);
     if (e.length) out.e = e;
     if (packed && now - rodeAt < 2500) out.p = packed;
     link.set(out);
+  }
+
+  /** Keeps an open room on the list for as long as I am its host. */
+  function offer(now: number): void {
+    const open = isHost() && race.settings.open && link!.connected();
+    if (open ? now - offeredAt < OFFER_GAP : offeredAt === -Infinity) return;
+    offeredAt = open ? now : -Infinity;
+    link!.announce?.(open ? { v: PROTOCOL, code: room, host: me.name, riders: players.size, mode: race.settings.mode, time: race.settings.time, phase: raceView.phase } : null);
   }
 
   function tick(): void {
@@ -340,9 +425,10 @@ export function createMultiplayer(opts: MultiplayerOptions, find: () => Promise<
     findHost(now);
     followRace(now, Math.min(slept, 250));
     runRace(now);
+    for (const p of peers.values()) hearActions(p, now);
     if (myStatus(now) !== saidStatus) touched = dirty = true;
     if (touched || now - viewsAt > 1000) showPlayers(now);
-    showRace();
+    showRace(); offer(now);
     if (dirty ? now - published >= MIN_GAP : now - published >= (now < syncUntil ? SYNC_BEAT : BEAT)) publish(now);
     flush();
   }
@@ -387,7 +473,7 @@ export function createMultiplayer(opts: MultiplayerOptions, find: () => Promise<
     greeted = warned = started = timed = false; touched = dirty = true;
     published = echoesAt = reunionUntil = -Infinity; echoes = [];
     cancelGo?.(); cancelGo = null;
-    sentRider = packed = null; emoteCount = 0; emoteRing = [];
+    sentRider = packed = null; emoteCount = 0; emoteRing = []; actions = 0; offeredAt = -Infinity;
     setRace(idle(race.settings)); startAt = 0; raceSince = syncUntil = -Infinity; raceView = { ...race, startAt: 0, knocks: [] };
     setStatus('offline');
     flush();
@@ -409,7 +495,6 @@ export function createMultiplayer(opts: MultiplayerOptions, find: () => Promise<
     get isHost() { return isHost(); },
     get players() { return players; },
     get race() { return raceView; },
-    act() {}, knock() {}, openRooms: async () => [],
 
     async join(code, profile) {
       const clean = cleanRoomCode(code);
@@ -483,6 +568,22 @@ export function createMultiplayer(opts: MultiplayerOptions, find: () => Promise<
       emoteRing = [int(id, 0, 63), ...emoteRing].slice(0, EMOTE_RING);
       tell('emote', view, emoteRing[0]);
       tick();
+    },
+    act(a) {
+      const now = env.now(), clean = link && cleanAction(actions + 1, a?.kind, a?.t, a?.target, a?.a, a?.b);
+      // The others would not listen to more than this, so it is not said either.
+      if (!clean || !take(acts, now, ACTS, ACTS_RATE)) return;
+      actions++; dirty = true;
+      ring = [packAction(clean), ...ring].slice(0, ACTION_RING);
+      while (ring.length > 1 && JSON.stringify(ring).length > ACTION_BYTES) ring.pop();
+    },
+    knock(k) {
+      const clean = link && race.phase !== 'lobby' && cleanKnock(k, race.settings.bots);
+      if (!clean || seen.length >= MAX_KNOCKS || hasKnock(seen, clean)) return;
+      seen = [...seen, clean]; dirty = true;
+    },
+    async openRooms() {
+      try { return cleanOpenRooms(await ((opts.transport ?? await find()) as NetTransport).rooms?.()); } catch { return []; }
     },
     sample(id, now, out: RiderNetState) {
       return peers.get(id)?.ride.sample(now, out, opts.lead && started ? startAt : undefined) ?? null;

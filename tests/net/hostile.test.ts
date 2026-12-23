@@ -41,7 +41,7 @@ describe('a hostile client', () => {
     frames(world, people[0].env, (now) => { const s = people[0].mp.sample(evil.selfId, now, out); if (s) expect(Object.values(s).every(Number.isFinite)).toBe(true); });
     for (let i = 0; i < 300; i++) {
       const p: Record<string, unknown> = { v: PROTOCOL, t: random() < 0.8 ? world.time : odd[Math.floor(random() * odd.length)] };
-      for (const k of 'jnlshrfmep') if (random() < 0.7) p[k] = odd[Math.floor(random() * odd.length)];
+      for (const k of 'jnlshrfmepak') if (random() < 0.7) p[k] = odd[Math.floor(random() * odd.length)];
       evil.set(p);
       await world.run(34);
     }

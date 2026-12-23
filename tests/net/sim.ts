@@ -98,8 +98,8 @@ export function createParty(world: World, o: Omit<HubOptions, 'env'> = {}) {
       const env = world.machine(clock.offset ?? 1000 + world.random() * 5e6, clock.drift ?? (world.random() - 0.5) * 100);
       const line = hub.transport(env), mp = createMultiplayer({ transport: line, env, ...opts });
       const log: Person['log'] = [];
-      for (const ev of ['status', 'players', 'joined', 'left', 'race', 'finish', 'emote', 'notice'] as const)
-        mp.on(ev, ((...args: unknown[]) => { log.push({ ev, arg: ev === 'emote' ? args : args[0] }); }) as never);
+      for (const ev of ['status', 'players', 'joined', 'left', 'race', 'finish', 'emote', 'action', 'notice'] as const)
+        mp.on(ev, ((...args: unknown[]) => { log.push({ ev, arg: ev === 'emote' || ev === 'action' ? args : args[0] }); }) as never);
       return { name, mp, env, line, log, heard: (ev) => log.filter((l) => l.ev === ev).map((l) => l.arg) };
     },
     async join(world: World, people: Person[], room = 'test', gap = 300) {

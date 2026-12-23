@@ -1,21 +1,23 @@
 /** Rooms of a hosted page: the site around it offers a `room` capability with exactly the presence this layer needs.
- *  Only named rooms and presence are used, no topics, so nothing has to be opened up when the page is published. */
+ *  Only named rooms and presence are used, no topics, so nothing has to be opened up when the page is published.
+ *  Everybody who has the page open also shares its base room. There the hosts of open rooms announce them. */
 import { browserEnv, type NetEnv } from './env.ts';
-import { signal, type NetLink, type PeerChange, type Presence } from './link.ts';
-import type { Transport } from './types.ts';
+import { signal, type Announcement, type NetLink, type NetTransport, type PeerChange, type Presence } from './link.ts';
 
 /* The part of the capability used here. */
 interface RoomPeer { readonly peer: string; readonly sameTab: boolean; readonly kind: string; readonly presence: Readonly<Presence> }
 type OnError = (e: { code: string }) => void;
-interface NamedRoom {
+interface BaseRoom {
   presence(patch: Presence): Promise<void>;
   peers(): readonly RoomPeer[];
   onPeers(handler: () => void, onError?: OnError): () => void;
+}
+interface NamedRoom extends BaseRoom {
   connected(): boolean;
   onConnection(handler: (on: boolean) => void, onError?: OnError): () => void;
   leave(): Promise<void>;
 }
-export interface RoomCapability { join(name: string): Promise<NamedRoom> }
+export interface RoomCapability extends BaseRoom { join(name: string): Promise<NamedRoom> }
 type Host = { use(name: string): Promise<unknown> };
 
 const FLICKER = 2000;                                    // the platform refreshes its connection now and then, shorter gaps mean nothing
@@ -42,10 +44,45 @@ export function roomCapability(patience = 8000): Promise<RoomCapability | null> 
  * it, or somebody who presses "leave" and "join" in a hurry would be thrown out by the first attempt's clean-up. */
 const users = new WeakMap<RoomCapability, Map<string, symbol>>();
 
-export function createArtifactTransport(o: { env?: NetEnv; room?: RoomCapability } = {}): Transport {
+const OPEN = 'dk_open';                                  // the field of an announcement in the base room
+const BEAT = 3000, STALE = 8000, ANSWERS = 1800;         // ms between signs of life, without one, and until everybody in the base room has answered
+interface Lobby { by: symbol | null; said: string; at: number; beat: number; since: number; seen: Map<string, { beat: unknown; at: number }> }
+const lobbies = new WeakMap<RoomCapability, Lobby>();
+function lobbyOf(cap: RoomCapability): Lobby {
+  let l = lobbies.get(cap);
+  if (!l) lobbies.set(cap, l = { by: null, said: '', at: 0, beat: 0, since: NaN, seen: new Map() });
+  return l;
+}
+/** The page has one presence in the base room, so only whoever announced last may take an announcement back. */
+function announce(cap: RoomCapability, env: NetEnv, by: symbol, room: Announcement | null): void {
+  const l = lobbyOf(cap), now = env.now(), said = JSON.stringify(room);
+  if (room ? l.by === by && l.said === said && now - l.at < BEAT : l.by !== by) return;
+  Object.assign(l, { by: room && by, said, at: now });
+  cap.presence({ [OPEN]: room && { ...room, beat: ++l.beat } }).catch(() => {});
+}
+async function announced(cap: RoomCapability, env: NetEnv): Promise<unknown[]> {
+  const l = lobbyOf(cap);
+  if (Number.isNaN(l.since)) { l.since = env.now(); cap.onPeers(() => {}, () => { l.since = NaN; }); }
+  for (let left; (left = l.since + ANSWERS - env.now()) > 0;) await new Promise<void>((done) => { env.after(left, done); });
+  const now = env.now(), out: unknown[] = [], here = new Set<string>();
+  for (const p of cap.peers()) {
+    const room = p.presence[OPEN] as { beat?: unknown } | null | undefined;
+    if (p.kind === 'agent' || typeof room !== 'object' || room === null) continue;
+    here.add(p.peer);
+    const seen = l.seen.get(p.peer);
+    if (seen?.beat !== room.beat || !seen) l.seen.set(p.peer, { beat: room.beat, at: now });
+    else if (now - seen.at > STALE) continue;              // a page that froze while it was hosting
+    out.push(room);
+  }
+  for (const id of l.seen.keys()) if (!here.has(id)) l.seen.delete(id);
+  return out;
+}
+
+export function createArtifactTransport(o: { env?: NetEnv; room?: RoomCapability } = {}): NetTransport {
   const env = o.env ?? browserEnv, pause = (ms: number) => new Promise<void>((done) => { env.after(ms, done); });
   return {
     kind: 'artifact',
+    async rooms() { const cap = o.room ?? await roomCapability(); return cap ? announced(cap, env) : []; },
     async open(code) {
       const cap = o.room ?? await roomCapability();
       if (!cap) throw new Error(NO_ROOMS);
@@ -137,7 +174,9 @@ export function createArtifactTransport(o: { env?: NetEnv; room?: RoomCapability
         connected: () => open && up,
         onConnection: connection.on,
         onEnd: ended.on,
+        announce(offer) { if (open || !offer) announce(cap, env, ticket, offer); },
         async close() {
+          announce(cap, env, ticket, null);
           if (!open) return;
           open = false; cancelDoubt();
           for (const stop of stops.splice(0)) stop();

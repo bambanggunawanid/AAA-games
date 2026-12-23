@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { cleanName, cleanRoomCode, makeRoomCode } from '../../src/net/index.ts';
+import { cleanName, cleanRoomCode, createMultiplayer, makeRoomCode } from '../../src/net/index.ts';
 import {
-  MAX_PRESENCE, PROTOCOL, RIDER_NUMBERS, cleanSettings, decodeLook, decodePresence, encodeLook, encodeRace, encodeRider, packRider, unpackRider, wrapAngle, USUAL } from '../../src/net/protocol.ts';
-import type { RiderNetState } from '../../src/net/types.ts';
-import { LOOK, blank, prng } from './sim.ts';
+  MAX_KNOCKS, MAX_PRESENCE, PROTOCOL, RIDER_NUMBERS, cleanAction, cleanOpenRooms, cleanSettings, mergeKnocks, packKnocks, unpackAction, unpackKnocks, decodeLook, decodePresence, encodeLook, encodeRace, encodeRider, packRider, unpackRider, wrapAngle, USUAL } from '../../src/net/protocol.ts';
+import type { Knock, Link, RiderNetState, Transport } from '../../src/net/types.ts';
+import { LOOK, blank, createWorld, prng } from './sim.ts';
 
 const QUICK = 5000;
 
@@ -16,7 +16,7 @@ function junk(random: () => number, depth = 0): unknown {
   if (kind === 2) return pick(['', 'lobby', 'racing', '__proto__', '\u202eevil', '<img src=x onerror=alert(1)>', '\u0000', 'x'.repeat(5000), '\ud800', '1e9']);
   if (kind <= 4) return Math.round(random() * 1000);
   if (kind <= 6) return Array.from({ length: Math.floor(random() * (depth > 1 ? 5 : 40)) }, () => junk(random, depth + 1));
-  const keys = ['v', 't', 'j', 'n', 'l', 's', 'h', 'r', 'f', 'm', 'e', 'p', 'i', 'a', 'b', 'c', '__proto__', 'constructor', 'length'];
+  const keys = ['v', 't', 'j', 'n', 'l', 's', 'h', 'r', 'f', 'm', 'e', 'p', 'i', 'a', 'b', 'c', 'k', '__proto__', 'constructor', 'length'];
   return Object.fromEntries(Array.from({ length: Math.floor(random() * 14) }, () => [pick(keys), junk(random, depth + 1)]));
 }
 
@@ -76,6 +76,8 @@ describe('presence', () => {
         && p.states.length <= 2 && p.states.every((s) => Object.values(s).every(Number.isFinite))
         && (!p.race || (Number.isFinite(p.race.at) && whole(p.race.seed, 0, 0xffffffff) && p.race.entrants.length <= 16
           && whole(p.race.settings.bots, 0, 15) && whole(p.race.settings.traffic, 0, 2)))
+        && (!p.knocks || unpackKnocks(p.knocks.list, 11).every((k) => whole(k.bot, 0, 10) && whole(k.t, 0, 36 ** 4) && whole(k.hits, 0, 9)))
+        && (!p.actions || (whole(p.actions.count, 1, 1e9) && p.actions.ring.length <= 16 && p.actions.ring.every((a) => { const c = unpackAction(a, 1); return !c || [c.t, c.a, c.b].every(Number.isFinite); })))
         && (!p.finish || p.finish.ms > 0) && p.emotes.ids.length <= 4 && p.emotes.ids.every((v) => whole(v, 0, 63));
       if (!fine) expect.fail(`let through: ${JSON.stringify(raw)}`);
     }
@@ -106,12 +108,85 @@ describe('presence', () => {
     check(p);
   });
 
+  /** Host of a full room after a wild fight, seen from the pipe: what is the largest thing he ever says? */
+  async function fullest(length: number) {
+    const world = createWorld(1), env = world.machine(259200000), id = (i: number) => `${i.toString(36)}${'k3v6q2rt7wacd4f'.repeat(5)}`.slice(0, length);
+    const peers = new Map(Array.from({ length: 15 }, (_, i) => [id(i), { v: PROTOCOL, t: 1e9, j: 1e8 + i, n: '\u{1F6F9}'.repeat(16), l: encodeLook(LOOK), s: 'riding' } as Record<string, unknown>]));
+    let hear: Parameters<Link['onPeers']>[0] = () => {}, most = 0, last: Record<string, unknown> = {};
+    const link: Link = {
+      selfId: id(15), peers: () => peers, connected: () => true, onConnection: () => () => {}, close: async () => {}, onPeers: (fn) => { hear = fn; return () => {}; },
+      set(p) { const bytes = new TextEncoder().encode(JSON.stringify(p)).length; if (bytes > most) { most = bytes; last = structuredClone(p); } },
+    };
+    const mp = createMultiplayer({ env, transport: { kind: 'local', open: async () => link } satisfies Transport }), white = Object.fromEntries(Object.keys(LOOK).map((k) => [k, k === 'who' ? 7 : k === 'gear' ? 3 : k === 'board' ? 63 : 0xffffff])) as never;
+    void mp.join('amber-gull-42', { name: '\u{1F6F9}'.repeat(16), look: white });
+    const run = async (ms: number, each?: () => void) => { for (const end = world.time + ms; world.time < end;) { for (const p of peers.values()) p.t = 1e9 + world.time; hear({ joined: [], left: [], updated: [...peers.keys()] }); each?.(); await world.run(50); } };
+    await run(13000);                                    // everybody else was here before him and does not want to be the host
+    mp.setSettings({ mode: 1, bots: 11, traffic: 2, time: 1, open: true }); mp.startRace();
+    await run(6000);
+    let i = 0;
+    const clock = () => env.now() - mp.race.startAt;
+    const play = () => {
+      i++;
+      const s = i % 2 ? 1 : -1, wild = { t: clock(), x: 2047.999 * s, y: 412.222, z: -2047.999 * s, vx: -33.33 * s, vy: -11.11, vz: 33.33 * s, yaw: 3.111 * s, board: -1.555 * s, lean: -0.999 * s, crouch: i % 2 * 0.999, slide: 0.99, steer: -0.99 * s, s: 4289.99, flags: 32767, score: 1e7 };
+      mp.sendState(wild); mp.emote(63); mp.knock({ bot: i % 11, t: clock(), hits: 1 });
+      mp.act({ kind: 2, t: clock(), target: id(i % 15), a: 29999, b: 1 });
+    };
+    await run(60000, play);
+    mp.finish(clock());
+    await run(3000, play);
+    return { most, last, mp };
+  }
+  it('stays within the limit at the end of a wild fight in a full room', { timeout: 15000 }, async () => {
+    for (const [length, limit] of [[8, 2300], [16, 2600], [64, MAX_PRESENCE]]) {
+      const { most, last, mp } = await fullest(length);
+      expect(mp.race.knocks).toHaveLength(MAX_KNOCKS);
+      expect(Object.keys(last).sort().join('')).toBe('aefhjklmnprstv');                // really everything at once
+      expect((last.a as unknown[]).length - 2).toBeGreaterThanOrEqual(length > 16 ? 6 : 14);
+
+      expect(most).toBeLessThanOrEqual(limit);
+      const check = (v: unknown): void => { if (Array.isArray(v)) { expect(v.length).toBeLessThanOrEqual(64); v.forEach(check); } else if (v && typeof v === 'object') Object.values(v).forEach(check); };
+      check(last);
+    }
+  });
+
   it('ignores other versions and keeps settings in range', { timeout: QUICK }, () => {
     expect(decodePresence({ v: PROTOCOL + 1, t: 1 }, 'me')).toBeNull();
     expect(decodePresence({ v: PROTOCOL }, 'me')).toBeNull();
     expect(cleanSettings({ bots: 999, traffic: 7 as never, mode: 9 as never }, { ...USUAL, bots: 1 })).toEqual({ ...USUAL, mode: 1, bots: 15, traffic: 2 });
     expect(cleanSettings({ bots: '4' as never, open: 1 as never }, { ...USUAL, bots: 1, traffic: 0 })).toEqual({ ...USUAL, bots: 1, traffic: 0 });
     expect(decodeLook(encodeLook(LOOK))).toEqual(LOOK);
+  });
+});
+
+describe('actions and hits on the wire', () => {
+  it('keep their meaning and lose their excesses', { timeout: QUICK }, () => {
+    expect(cleanAction(4, 1, 5000.4, 'k3v6', -0.2, 0.756)).toEqual({ n: 4, kind: 1, t: 5000, target: 'k3v6', a: -1, b: 0.76 });
+    expect(cleanAction(4, 1, 5000, '', 77, 5)).toMatchObject({ a: 1, b: 1 });
+    expect(cleanAction(4, 3, 5000, '', 7, 4000)).toMatchObject({ a: 7, b: 4000 });
+    expect(cleanAction(4, 5, 5000, 'bot1', 123456, 0)).toMatchObject({ a: 123456 });
+    for (const [kind, t, target, a] of [[6, 1, '', 1], [1.5, 1, '', 1], ['1', 1, '', 1], [1, '1', '', 1], [1, 1, 'a b', 1], [1, 1, null, 1], [1, 1, '', null], [3, 1, '', 8], [3, 1, '', -1]]) expect(cleanAction(1, kind, t, target, a, 0)).toBeNull();
+  });
+
+  it('pack and merge without losing or doubling a hit', { timeout: QUICK }, () => {
+    const list: Knock[] = [{ bot: 10, t: 0, hits: 0 }, { bot: 3, t: 1234, hits: 1 }, { bot: 0, t: 1199999, hits: 9 }];
+    expect(unpackKnocks(packKnocks(list), 11)).toEqual(list);
+    expect(unpackKnocks(packKnocks(list), 4)).toEqual(list.slice(1));                    // no such rival
+    expect(mergeKnocks(list, list)).toBe(list);
+    expect(mergeKnocks(list, [{ bot: 3, t: 1230, hits: 1 }])).toBe(list);
+    expect(mergeKnocks(list, [{ bot: 3, t: 1200, hits: 1 }, { bot: 4, t: 1234, hits: 1 }]).map((k) => `${k.bot}@${k.t}`)).toEqual(['10@0', '3@1200', '3@1234', '4@1234', '0@1199999']);
+  });
+});
+
+describe('the list of open rooms', () => {
+  it('is cleaned, sorted and short, whoever wrote it', { timeout: QUICK }, () => {
+    const room = { v: PROTOCOL, code: 'amber-gull-42', host: '<b>Mira</b>', riders: 3, mode: 1, time: 0, phase: 'racing' };
+    expect(cleanOpenRooms([room])).toEqual([{ code: 'amber-gull-42', host: 'bMira/b', riders: 3, mode: 1, time: 0, phase: 'racing' }]);
+    expect(cleanOpenRooms([{ ...room, v: 1 }, { ...room, code: 'A B' }, { ...room, code: '' }, { ...room, code: 7 }, { ...room, phase: 'x' }, null, 5, [], 'x'])).toEqual([]);
+    for (const raw of [null, undefined, 5, 'x', {}, { length: 3 }]) expect(cleanOpenRooms(raw)).toEqual([]);
+    expect(cleanOpenRooms([{ ...room, code: 'a', riders: 2 }, { ...room, code: 'b', riders: 99 }, { ...room, code: 'c', riders: 2, phase: 'lobby' }, { ...room, code: 'a', riders: 1 }]).map((r) => `${r.code}${r.riders}`)).toEqual(['b16', 'c2', 'a2']);
+    expect(cleanOpenRooms(Array.from({ length: 400 }, (_, i) => ({ ...room, code: `r${i}` })))).toHaveLength(50);
+    const random = prng(6);
+    for (let i = 0; i < 3000; i++) for (const r of cleanOpenRooms([junk(random), { ...Object(junk(random)), v: PROTOCOL, code: 'ab', phase: 'lobby' }])) if (!(r.riders >= 1 && r.riders <= 16 && [...r.host].length <= 16)) expect.fail(JSON.stringify(r));
   });
 });
 

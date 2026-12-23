@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-/** Duskline's server: the built game from dist/ and the rooms on /ws.  Needs Node 22.12 or newer and the ws package.
+/** Duskline's server: the built game from dist/ and the rooms on /ws, those open to everybody listed
+ *  on /rooms.  Needs Node 22.12 or newer and the ws package.
  *  PORT (8787), HOST (all interfaces), TRUST_PROXY (number of proxies in front, 0) and DATA (folder for the fastest times,
  *  server/data) come from the environment. */
 import { realpathSync } from 'node:fs';
@@ -15,6 +16,11 @@ export async function startServer({ port = 8787, host, dist = fileURLToPath(new 
   const http = createServer((req, res) => {
     if (req.url?.split('?')[0] === '/health') {
       return files.reply(res, 200, JSON.stringify({ ok: true, seconds: Math.round((Date.now() - begun) / 1000), ...rooms.stats() }), { 'Content-Type': 'application/json' });
+    }
+    if (req.url?.split('?')[0] === '/rooms') {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return files.reply(res, 405, 'Only GET here.\n', { Allow: 'GET, HEAD' });
+      // A game served from somewhere else may use the rooms here, so it may read the list as well.
+      return files.reply(res, 200, rooms.list(), { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
     }
     const wrong = (e) => {
       console.error(e);

@@ -1,6 +1,7 @@
 /** Stand-in for the `room` capability of a hosted page, with the habits its documentation describes: patches merge field
  *  by field and null takes a field away, lists and unchanged peers keep their identity, handlers run on frames and never
- *  in a hidden tab, the others show up one by one after joining, and a room that ends tells each listener once. */
+ *  in a hidden tab, the others show up one by one after joining, and a room that ends tells each listener once.
+ *  All pages also share the base room, whose peers show up one by one after a page starts to listen or to speak. */
 import type { RoomCapability } from '../../src/net/transport-artifact.ts';
 import type { World } from './sim.ts';
 
@@ -20,6 +21,9 @@ export interface SiteTab {
   end(code: string): void;                               // the site gives up on the room
   refuse: string;                                        // next joins are rejected with this code, '' for none
   joins: number;
+  froze: boolean;                                        // the page no longer gets a word out, but the site has not noticed
+  close(): void;                                         // the page is closed
+  base(): Presence;                                      // what it says in the room that everybody on the page shares
 }
 
 const fail = (code: string) => Promise.reject({ code, message: code });
@@ -29,6 +33,8 @@ export function createSite(world: World, o: { answer?: [number, number]; travel?
   const [a0, a1] = o.answer ?? [100, 1200], [t0, t1] = o.travel ?? [20, 80];
   const some = (lo: number, hi: number) => lo + world.random() * (hi - lo);
   const later = (ms: number) => new Promise<void>((done) => { clock.after(ms, done); });
+  interface Base { said: Presence; seen: Set<string>; patches: number }
+  const lobby = new Map<string, Base>();
   let count = 0;
 
   function touch(s: Seat): void {
@@ -68,6 +74,9 @@ export function createSite(world: World, o: { answer?: [number, number]; travel?
     },
     tab(): SiteTab {
       const id = `tab-${++count}`;
+      const mine: Base = { said: {}, seen: new Set(), patches: 0 };
+      lobby.set(id, mine);
+      const meet = () => { for (const [k, b] of lobby) { clock.after(some(a0, a1), () => mine.seen.add(k)); clock.after(some(t0, t1), () => b.seen.add(id)); } };
       let seat: Seat | null = null, pending: ReturnType<RoomCapability['join']> | null = null;
       const tab: SiteTab = {
         refuse: '', joins: 0,
@@ -85,7 +94,17 @@ export function createSite(world: World, o: { answer?: [number, number]; travel?
           s.seen = new Map([...s.seen].filter(([k]) => k === s.id)); s.list = null; s.onPeers.clear(); s.onConnection.clear();
           for (const l of all) l.error?.({ code, message: code });
         },
+        froze: false,
+        close() { if (seat) remove(seat); lobby.delete(id); for (const b of lobby.values()) b.seen.delete(id); },
+        base: () => mine.said,
         room: {
+          async presence(patch: Presence) {
+            if (tab.froze) return;
+            const next = Object.fromEntries(Object.entries({ ...mine.said, ...patch }).filter(([, v]) => v !== null));
+            mine.said = JSON.parse(JSON.stringify(next)); mine.patches++; meet();
+          },
+          peers: () => [...mine.seen].filter((k) => lobby.has(k)).map((k) => ({ peer: k, by: null, isMe: k === id, sameTab: k === id, kind: 'viewer' as const, guest: false, presence: lobby.get(k)!.said, updatedAt: 0 })),
+          onPeers() { meet(); return () => {}; },
           async join(name) {
             tab.joins++;
             if (!/^[a-z0-9][a-z0-9_.-]{0,47}$/.test(name)) return fail('invalid_argument');

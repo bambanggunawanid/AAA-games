@@ -238,6 +238,45 @@ describe('the room server', () => {
     expect([await status('/ws'), await status('/ws?x=1'), await status('/ws'), await status('/ws')]).toEqual([101, 101, 101, 429]);
   });
 
+  it('lists open rooms, and only while somebody hosts them', { timeout: LIMIT }, async () => {
+    const { port } = await serve({ limits: { listFor: 100, silent: 600, listed: 3 } }), get = async (o?: RequestInit) => fetch(`http://127.0.0.1:${port}/rooms`, o);
+    const rooms = async () => { await wait(110); return (await (await get()).json()).rooms; };
+    const host = (o: object = {}) => ({ v: 2, n: 'Ann', h: 1, r: { p: 'lobby', o: true, m: 1, n: 1 }, ...o });
+    expect(await rooms()).toEqual([]);
+    const a = raw(port), b = raw(port), c = raw(port);
+    await a.join('amber', { p: host() }); await b.join('amber', { p: { v: 2, n: 'Bo' } }); await c.join('closed', { p: host({ r: { p: 'lobby', o: false } }) });
+    expect(await rooms()).toEqual([{ v: 2, code: 'amber', host: 'Ann', riders: 2, mode: 1, time: 1, phase: 'lobby' }]);
+    b.say({ t: 'set', p: { h: 2, r: { p: 'racing', o: true } } });             // Bo has taken over
+    await until(() => a.of('peers').length);
+    expect(await rooms()).toMatchObject([{ host: 'Bo', mode: 0, phase: 'racing' }]);
+    b.ws.terminate();
+    a.say({ t: 'set', p: {}, x: ['h', 'r'] });
+    await wait(50);
+    expect(await rooms()).toEqual([]);                                         // Ann is there, but hosts nothing any more
+    a.say({ t: 'set', p: host({ h: 3 }) });
+    await wait(50);
+    expect(await rooms()).toMatchObject([{ host: 'Ann', riders: 1 }]);
+    await wait(700);
+    expect(await rooms()).toEqual([]);                                         // and not a word for a while
+    // Whatever a host says stays small and harmless, the list short, and it is only for reading.
+    for (const [i, r] of [5, null, [], { o: true, p: { x: 1 }, m: 'x' }, { o: true }, { o: true }, { o: true }].entries()) await raw(port).join(`x${i}`, { p: host({ r, n: i === 3 ? 'x'.repeat(2000) : { a: 1 }, v: 'x' }) });
+    const list = await rooms();
+    expect(list).toHaveLength(3);
+    expect(list[0]).toEqual({ v: 0, code: 'x3', host: 'x'.repeat(64), riders: 1, mode: 0, time: 0, phase: 'lobby' });
+    expect((await get({ method: 'POST' })).status).toBe(405);
+    const r = await get();
+    expect([r.headers.get('content-type'), r.headers.get('access-control-allow-origin'), r.headers.get('cache-control')]).toEqual(['application/json', '*', 'no-store']);
+  });
+
+  it('makes the list once a second, however many ask', { timeout: LIMIT }, async () => {
+    const { port } = await serve(), get = async () => (await (await fetch(`http://127.0.0.1:${port}/rooms`)).json()).rooms.length;
+    expect(await get()).toBe(0);
+    await raw(port).join('amber', { p: { v: 2, h: 1, r: { p: 'lobby', o: true } } });
+    expect(await get()).toBe(0);
+    await wait(1050);
+    expect(await get()).toBe(1);
+  });
+
   it('tells how it is, and closes in good order', { timeout: LIMIT }, async () => {
     const s = await serve(), a = raw(s.port), undecided = raw(s.port), deaf = raw(s.port);
     await a.join('x');
@@ -383,6 +422,28 @@ describe('a game over real connections', () => {
     await until(() => people.every((p) => p.mp.race.phase === 'results'));
     for (const p of people) expect([...p.mp.players.values()].map((v) => v.finishMs)).toEqual([3000, 3001, 3002]);
     expect([ann, cy].flatMap((p) => p.notices)).toEqual([]);
+  });
+
+  it('is found by strangers when it is open, and brings hits and actions to everybody', { timeout: LIMIT }, async () => {
+    const { port } = await serve(), make = () => { const mp = createMultiplayer({ transport: createServerTransport({ url: url(port) }), countdownMs: 1000 }); cleanup.push(() => mp.leave()); return mp; };
+    const ann = make(), bo = make(), eve = make();
+    expect(await eve.openRooms()).toEqual([]);
+    await ann.join('amber-gull-42', { name: 'Ann', look: LOOK }); await bo.join('amber-gull-42', { name: 'Bo', look: LOOK });
+    await until(() => ann.isHost && bo.players.size === 2);
+    ann.setSettings({ open: true, mode: 1, bots: 4 });
+    await wait(1200);
+    expect(await eve.openRooms()).toEqual([{ code: 'amber-gull-42', host: 'Ann', riders: 2, mode: 1, time: 0, phase: 'lobby' }]);
+    const seen: number[] = [];
+    ann.on('action', (p, a) => { expect(p.name).toBe('Bo'); seen.push(a.n); });
+    ann.startRace();
+    await until(() => bo.race.phase === 'racing');
+    for (let i = 0; i < 6; i++) { bo.act({ kind: 2, t: 100 + i, target: 'bot1', a: 500, b: 1 }); await wait(40); }
+    bo.knock({ bot: 1, t: 50, hits: 1 });
+    await until(() => seen.length === 6 && ann.race.knocks.length === 1 && bo.race.knocks.length === 1);
+    expect(seen).toEqual([1, 2, 3, 4, 5, 6]);
+    await ann.leave(); await bo.leave();
+    await wait(1050);
+    expect(await eve.openRooms()).toEqual([]);
   });
 
   it('goes on when the server is restarted', { timeout: LIMIT }, async () => {

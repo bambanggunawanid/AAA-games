@@ -3,8 +3,7 @@
  *  Only fields that changed travel, both ways.  The connection comes back by itself, under the same id: the server
  *  keeps a cut off client in its room for 20 s, and after that, or after a server restart, takes it in again. */
 import { browserEnv, type NetEnv } from './env.ts';
-import { SEND_GAP, signal, throttle, type NetLink, type PeerChange, type Presence } from './link.ts';
-import type { Transport } from './types.ts';
+import { SEND_GAP, signal, throttle, type NetLink, type NetTransport, type PeerChange, type Presence } from './link.ts';
 
 export interface ServerOptions {
   url?: string;                                          // default: /ws on the page's own server
@@ -47,8 +46,18 @@ export function probeServer(o: ServerOptions = {}, patience = 6000): Promise<boo
   });
 }
 
-export function createServerTransport(o: ServerOptions = {}): Transport {
-  return { kind: 'server', open: (room) => openLink(room, o) };
+export function createServerTransport(o: ServerOptions = {}): NetTransport {
+  return {
+    kind: 'server',
+    open: (room) => openLink(room, o),
+    /** The list lies beside the socket: wss://ride.example.com/ws and https://ride.example.com/rooms. */
+    async rooms() {
+      const ws = o.url ?? serverAddress();
+      if (!ws) return [];
+      const answer = await fetch(new URL('rooms', ws).href.replace(/^ws/, 'http'), { signal: AbortSignal.timeout(4000) });
+      return answer.ok ? (await answer.json())?.rooms : [];
+    },
+  };
 }
 
 function openLink(room: string, o: ServerOptions): Promise<NetLink> {

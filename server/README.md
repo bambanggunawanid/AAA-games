@@ -21,7 +21,9 @@ speaks plain http, so for everybody except yourself something in front of it has
 | `TRUST_PROXY` | `0` | how many proxies stand in front. Then `X-Forwarded-For` tells visitors apart, and limits count per visitor |
 
 `GET /health` answers `{"ok":true,"seconds":…,"rooms":…,"players":…}`. Rooms are on `/ws`, which a proxy must pass on as
-a WebSocket. Limits, such as 16 riders in a room, stand at the top of `rooms.mjs`.
+a WebSocket. `GET /rooms` lists the rooms whose host lets everybody in, at most 50, fullest first and never older than a second:
+`{"rooms":[{"v":2,"code":"amber-gull-42","host":"Mira","riders":5,"mode":0,"time":1,"phase":"lobby"}]}`. Any page may read it. Rooms
+that are not open never show up there. A room disappears as soon as nobody hosts it any more. Limits, such as 16 riders in a room, stand at the top of `rooms.mjs`.
 
 It needs little: ten races of twelve riders at once took a sixth of one processor core, 80 MB of memory and 45 Mbit/s.
 
@@ -115,5 +117,5 @@ cloudflared tunnel --url http://127.0.0.1:8787
 
 ## While developing
 
-`npm run dev` serves the sources on port 5173 and passes `/ws` on to port 8787, so keep `npm start` running next to it. Without
+`npm run dev` serves the sources on port 5173 and passes `/ws`, `/times` and `/rooms` on to port 8787, so keep `npm start` running next to it. Without
 the server the game still opens rooms, but only between tabs of the same browser.

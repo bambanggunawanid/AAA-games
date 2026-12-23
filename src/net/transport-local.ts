@@ -1,18 +1,29 @@
 /** Rooms without a server: between tabs of one browser over BroadcastChannel, and inside one page for tests. */
 import { browserEnv, type NetEnv } from './env.ts';
-import { SEND_GAP, randomId, signal, throttle, type NetLink, type PeerChange, type Presence } from './link.ts';
+import { SEND_GAP, randomId, signal, throttle, type Announcement, type NetLink, type NetTransport, type PeerChange, type Presence } from './link.ts';
 import type { Transport } from './types.ts';
 
 /* ---------- tabs ---------- */
 
+const LOBBY = 'duskline~open', PATIENCE = 150;           // no room code has a ~ in it
 const ASK = 3000;                                        // ms of silence before asking a tab whether it is still there
 
 type TabMessage = { t: 'hi' | 'set' | 'ask' | 'bye'; id: string; p?: Presence };
 
-export function createTabTransport(o: { env?: NetEnv } = {}): Transport {
+export function createTabTransport(o: { env?: NetEnv } = {}): NetTransport {
   const env = o.env ?? browserEnv;
   return {
     kind: 'local',
+    /** Asks all tabs: whoever hosts an open room answers, and a tab that is gone does not. */
+    async rooms() {
+      if (typeof BroadcastChannel !== 'function') return [];
+      const channel = new BroadcastChannel(LOBBY), found: unknown[] = [];
+      channel.onmessage = ({ data }: MessageEvent) => { if (data?.t === 'here' && found.length < 200) found.push(data.o); };
+      channel.postMessage({ t: 'who' });
+      await new Promise<void>((done) => env.after(PATIENCE, done));
+      channel.close();
+      return found;
+    },
     async open(room) {
       if (typeof BroadcastChannel !== 'function') throw new Error('This browser cannot connect its tabs. Play on your own or start the game server.');
       const channel = new BroadcastChannel(`duskline-${room}`), selfId = randomId(env);
@@ -23,6 +34,14 @@ export function createTabTransport(o: { env?: NetEnv } = {}): Transport {
       const send = throttle(env, SEND_GAP, () => post('set', mine));
       const drop = (id: string) => { heard.delete(id); if (peers.delete(id)) changed.emit({ joined: [], left: [id], updated: [] }); };
       const bye = () => post('bye');
+      let offer: Announcement | null = null, lobby: BroadcastChannel | null = null;
+      function announce(next: Announcement | null): void {
+        offer = open ? next : null;
+        if (!offer) { lobby?.close(); lobby = null; return; }
+        if (lobby) return;
+        const l = lobby = new BroadcastChannel(LOBBY);
+        l.onmessage = ({ data }: MessageEvent) => { if (data?.t === 'who' && offer) l.postMessage({ t: 'here', o: offer }); };
+      }
 
       channel.onmessage = ({ data }: MessageEvent<TabMessage>) => {
         const id = data?.id;
@@ -40,7 +59,7 @@ export function createTabTransport(o: { env?: NetEnv } = {}): Transport {
       post('hi', mine);
       await new Promise<void>((done) => env.after(200, done));        // the others answer within a few ms
 
-      return {
+      const link: NetLink = {
         selfId,
         set(presence) {
           mine = presence; send.call();
@@ -56,14 +75,16 @@ export function createTabTransport(o: { env?: NetEnv } = {}): Transport {
         onPeers: changed.on,
         connected: () => open,
         onConnection: connection.on,
+        announce,
         async close() {
           if (!open) return;
-          send.stop(); bye();
+          announce(null); send.stop(); bye();
           open = false; peers.clear();
           if (typeof removeEventListener === 'function') removeEventListener('pagehide', bye);
           channel.close();
         },
       };
+      return link;
     },
   };
 }

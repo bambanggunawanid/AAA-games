@@ -7,8 +7,12 @@
  *    r  the race, only from the host: p phase, i id, s seed, a start on the host's clock, b bots, c traffic, e entrants
  *    f  [race id, finish ms]       m  [emote counter, latest ids, newest first]
  *    e  [peer id, transit ms, ...] how long that peer's messages travel at best, see clock.ts
+ *    a  [race id, number of the newest action, then the newest actions, newest first: [kind, race clock, target, a, b]]
+ *    k  [race id, hits on rivals, six letters each]: from the host the list that counts, from others what it still lacks
  *    p  rider: 16 whole numbers for the newest state, then 16 differences to the one sent before it */
-import type { Appearance, PlayerStatus, RacePhase, RaceSettings, RiderNetState } from './types.ts';
+import { SKILL_IDS } from '../game/roster.ts';
+import { cleanRoomCode } from './codes.ts';
+import type { Appearance, Knock, OpenRoom, PlayerStatus, RacePhase, RaceSettings, RiderAction, RiderNetState } from './types.ts';
 
 export const PROTOCOL = 2;
 export const MAX_PLAYERS = 16;
@@ -27,6 +31,8 @@ export interface PeerPresence {
   race: RaceWire | null;
   finish: { race: string; ms: number } | null;
   emotes: { count: number; ids: number[] };
+  actions: { race: string; count: number; ring: readonly unknown[] } | null;       // still raw, see unpackAction
+  knocks: { race: string; list: string } | null;       // still packed, see unpackKnocks
   echo: number;                                        // the transit this peer measured for my messages, NaN if absent
   states: RiderNetState[];                             // newest first, 0 to 2
 }
@@ -102,6 +108,80 @@ export function unpackRider(raw: unknown): RiderNetState[] {
   return out;
 }
 
+/* ---------- actions ---------- */
+
+export const ACTION_RING = 16, ACTION_BYTES = 640;     // the latest ones stay in the presence, fewer where the ids are very long
+const LONG = 30000;                                    // ms, no flight and no skill lasts longer
+/** Smallest and largest a and b of every kind, by ActionKind, and whether they are whole numbers. */
+const ACTIONS: readonly (readonly [number, number, boolean, number, number, boolean] | null)[] = [
+  null, [-1, 1, true, 0, 1, false], [0, LONG, true, 0, 9, true], [0, SKILL_IDS.length - 1, true, 0, LONG, true], [0, LONG, true, 0, 9, true], [0, 1e9, true, 0, 9, true],
+];
+
+/** One action with everything in range, or null when it makes no sense: an unknown kind or skill, a target that is no id. */
+export function cleanAction(n: number, kind: unknown, t: unknown, target: unknown, a: unknown, b: unknown): RiderAction | null {
+  const rule = Number.isInteger(kind) ? ACTIONS[kind as number] : null;
+  if (!rule || typeof t !== 'number' || Number.isNaN(t) || (target !== '' && !isId(target))) return null;
+  if (typeof a !== 'number' || (kind === 3 && !(Number.isInteger(a) && a >= 0 && a < SKILL_IDS.length))) return null;
+  const fit = (v: unknown, lo: number, hi: number, whole: boolean) => (whole ? int(v, lo, hi) : Math.round(num(v, lo, hi) * 100) / 100);
+  const side = kind === 1 ? (a < 0 ? -1 : 1) : fit(a, rule[0], rule[1], rule[2]);
+  return { n, kind: kind as RiderAction['kind'], t: int(t, -LONG, 864e5), target, a: side, b: fit(b, rule[3], rule[4], rule[5]) };
+}
+export const packAction = (a: RiderAction): unknown[] => [a.kind, a.t, a.target, a.a, a.b];
+export const unpackAction = (raw: unknown, n: number): RiderAction | null => (Array.isArray(raw) ? cleanAction(n, raw[0], raw[1], raw[2], raw[3], raw[4]) : null);
+
+function decodeActions(raw: unknown): PeerPresence['actions'] {
+  if (!Array.isArray(raw) || raw.length < 3 || !(raw[0] === '' || isRaceId(raw[0])) || !Number.isInteger(raw[1]) || raw[1] < 1 || raw[1] > 1e9) return null;
+  return { race: raw[0], count: raw[1], ring: raw.slice(2, 2 + ACTION_RING) };
+}
+
+/* ---------- hits on rivals ---------- */
+
+const KNOCK = 6, LAST = 36 ** 4 - 1;                   // letters for one: rival, hits, four for the race clock in ms (28 minutes)
+export const KNOCKS_EACH = 10, SHOVES_EACH = 5, MAX_KNOCKS = 110;                    // per rival, of those without a lost hit, and in all
+const SAME = 5;                                        // ms: two who saw the same hit may differ in the rounding
+
+export const cleanKnock = (k: Knock, bots: number): Knock | null =>
+  Number.isInteger(k?.bot) && k.bot >= 0 && k.bot < bots && k.t >= 0 && k.t <= LAST && k.hits >= 0 ? { bot: k.bot, t: Math.round(k.t), hits: int(k.hits, 0, 9) } : null;
+export const hasKnock = (list: readonly Knock[], k: Knock): boolean => list.some((o) => o.bot === k.bot && Math.abs(o.t - k.t) <= SAME);
+/** `list` with those of `more` that are new and still have room, oldest first. The very same list if there are none.
+ *  Room for hits that count is kept free from shoves, or a few of those would make a rival invincible. */
+export function mergeKnocks(list: readonly Knock[], more: readonly Knock[]): readonly Knock[] {
+  let out: Knock[] | null = null;
+  for (const k of more) {
+    const now = out ?? list, same = now.filter((o) => o.bot === k.bot);
+    if (now.length >= MAX_KNOCKS || same.length >= KNOCKS_EACH || hasKnock(same, k) || (!k.hits && same.filter((o) => !o.hits).length >= SHOVES_EACH)) continue;
+    (out ??= [...list]).push(k);
+  }
+  return out ? out.sort((a, b) => a.t - b.t || a.bot - b.bot) : list;
+}
+export const packKnocks = (list: readonly Knock[]): string => list.map((k) => k.bot.toString(36) + k.hits + k.t.toString(36).padStart(4, '0')).join('');
+export function unpackKnocks(raw: string, bots: number): Knock[] {
+  const out: Knock[] = [];
+  for (let i = 0; i + KNOCK <= raw.length && out.length < MAX_KNOCKS; i += KNOCK) {
+    const k = cleanKnock({ bot: parseInt(raw[i], 36), hits: parseInt(raw[i + 1], 10), t: parseInt(raw.slice(i + 2, i + KNOCK), 36) }, bots);
+    if (k) out.push(k);
+  }
+  return out;
+}
+const decodeKnocks = (raw: unknown): PeerPresence['knocks'] =>
+  Array.isArray(raw) && isRaceId(raw[0]) && typeof raw[1] === 'string' && raw[1].length <= KNOCK * MAX_KNOCKS && /^[a-z0-9]*$/.test(raw[1]) ? { race: raw[0], list: raw[1] } : null;
+
+/* ---------- open rooms ---------- */
+
+export const MAX_ROOMS = 50;
+/** What a list of open rooms says, wherever it comes from: known fields only, one entry per room, fullest first, then those that still wait. */
+export function cleanOpenRooms(raw: unknown): OpenRoom[] {
+  const rooms = new Map<string, OpenRoom>();
+  for (const e of Array.isArray(raw) ? raw.slice(0, 500) : []) {
+    const r = Object(e) as Record<string, unknown>, code = r.code, phase = r.phase as RacePhase;
+    if (r.v !== PROTOCOL || typeof code !== 'string' || !code || cleanRoomCode(code) !== code || !PHASES.includes(phase)) continue;
+    const room: OpenRoom = { code, host: cleanName(r.host), riders: int(r.riders, 1, MAX_PLAYERS), mode: r.mode === 1 ? 1 : 0, time: r.time === 1 ? 1 : 0, phase };
+    if (room.riders > (rooms.get(code)?.riders ?? 0)) rooms.set(code, room);
+  }
+  const late = (r: OpenRoom) => Number(r.phase !== 'lobby');
+  return [...rooms.values()].sort((a, b) => b.riders - a.riders || late(a) - late(b) || (a.code < b.code ? -1 : 1)).slice(0, MAX_ROOMS);
+}
+
 /* ---------- race ---------- */
 
 export const cleanSettings = (s: Partial<RaceSettings> | undefined, base: RaceSettings): RaceSettings => ({
@@ -143,7 +223,7 @@ export function decodePresence(raw: unknown, selfId: string): PeerPresence | nul
     term: int(r.h, 0, MAX_TERM), race: decodeRace(r.r),
     finish: Array.isArray(f) && isRaceId(f[0]) && Number.isFinite(f[1]) && f[1] > 0 && f[1] < 864e5 ? { race: f[0], ms: Math.round(f[1]) } : null,
     emotes: { count: int(m[0], 0, 1e9), ids: m.slice(1, 1 + EMOTE_RING).map((v) => int(v, 0, 63)) },
-    echo, states: unpackRider(r.p),
+    actions: decodeActions(r.a), knocks: decodeKnocks(r.k), echo, states: unpackRider(r.p),
   };
 }
 

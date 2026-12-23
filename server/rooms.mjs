@@ -1,5 +1,6 @@
-/** Rooms over WebSocket.  The server knows nothing about the game: it keeps the latest presence of every client, one
- *  flat JSON object, and tells the others in the room which fields changed, at most 30 times a second.
+/** Rooms over WebSocket.  The server knows next to nothing about the game: it keeps the latest presence of every client,
+ *  one flat JSON object, and tells the others in the room which fields changed, at most 30 times a second.
+ *  Only for the list of open rooms it reads what a host says, see `list` below and src/net/protocol.ts.
  *
  *  Client to server                                       Server to client
  *    join  room, p, and id + key to come back               hello  v
@@ -19,6 +20,7 @@ export const LIMITS = {
   joinRate: 0.5, joinBurst: 40,                          // new connections a second per address, and at once
   flush: 33, hold: 20000, joinWait: 8000, beat: 5000,    // ms
   lag: 2500, stuck: 25000, buffer: 262144,               // ms behind, ms until dropped, bytes
+  listed: 50, listFor: 1000, silent: 5000,               // open rooms shown, ms the list is kept, ms without a word until a host does not count
 };
 
 const ROOM = /^[a-z0-9](?:[a-z0-9-]{0,14}[a-z0-9])?$/, ID = /^[a-z0-9]{8}$/, KEY = /^[a-z0-9]{24}$/, FIELD = /^[A-Za-z][A-Za-z0-9_]{0,15}$/;
@@ -174,6 +176,38 @@ export function createRooms({ trustProxy = 0, limits: given = {} } = {}) {
     c.waiting = setTimeout(() => ws.close(BAD, 'join first'), limits.joinWait);
   }
 
+  /* ---------- open rooms ---------- */
+
+  const PHASES = ['lobby', 'countdown', 'racing', 'results'];
+  const read = (c, field) => (c.fields.has(field) ? JSON.parse(c.fields.get(field)) : undefined);
+  /** What the host of this room says about it, or null when it is not open or nobody hosts it any more. */
+  function describe(room, now) {
+    let host = null, term = 0, riders = 0;
+    for (const c of room.clients.values()) {
+      if (!c.ws) continue;
+      riders++;
+      const h = c.fields.has('h') && now - c.tokensAt < limits.silent ? Number(read(c, 'h')) : 0;       // a host says something every second
+      if (h > term) { term = h; host = c; }
+    }
+    const race = host && Object(read(host, 'r'));
+    if (race?.o !== true) return null;
+    const v = read(host, 'v'), name = read(host, 'n');
+    return {
+      v: Number.isInteger(v) ? v : 0, code: room.name, host: typeof name === 'string' ? name.slice(0, 64) : '', riders,
+      mode: race.m === 1 ? 1 : 0, time: race.n === 1 ? 1 : 0, phase: PHASES.includes(race.p) ? race.p : 'lobby',
+    };
+  }
+  let listed = '', listedAt = -Infinity;
+  /** The open rooms as JSON, fullest first. Made at most once a second, however many ask. */
+  function list() {
+    const now = clock();
+    if (now - listedAt >= limits.listFor) {
+      listedAt = now;
+      listed = JSON.stringify({ rooms: [...rooms.values()].map((room) => describe(room, now)).filter(Boolean).sort((a, b) => b.riders - a.riders).slice(0, limits.listed) });
+    }
+    return listed;
+  }
+
   let beats = 0;
   const pulse = setInterval(() => {
     const now = clock(), ping = ++beats % Math.max(1, Math.round(limits.beat / 1000)) === 0;
@@ -195,7 +229,7 @@ export function createRooms({ trustProxy = 0, limits: given = {} } = {}) {
   }
 
   return {
-    addressOf,
+    addressOf, list,
     upgrade(req, socket, head) {
       const name = addressOf(req), now = clock();
       let a = addresses.get(name);
