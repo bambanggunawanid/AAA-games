@@ -14,7 +14,7 @@ import { SKILL_IDS } from '../game/roster.ts';
 import { cleanRoomCode } from './codes.ts';
 import type { Appearance, Knock, OpenRoom, PlayerStatus, RacePhase, RaceSettings, RiderAction, RiderNetState } from './types.ts';
 
-export const PROTOCOL = 2;
+export const PROTOCOL = 3;
 export const MAX_PLAYERS = 16;
 export const MAX_PRESENCE = 3500;                      // bytes of JSON, fits the tightest transport
 export const MAX_BOTS = 15, MAX_TERM = 1e6, EMOTE_RING = 4;

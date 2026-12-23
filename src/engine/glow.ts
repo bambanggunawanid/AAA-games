@@ -44,7 +44,7 @@ export interface Glows extends Layer {
   flame(at: V3, dir: V3, length: number, width: number, rgb: readonly number[], strength?: number): void;
   ring(at: V3, size: number, rgb: readonly number[], strength?: number): void;
 }
-const MAX = 640;
+const MAX = 1100;
 export function createGlows(s: Shared): Glows {
   const { g } = s, D = g.device, lite = s.surface.lite, l = layout(g, 'glows', ['read', ...(lite ? [] : ['depth'] as const)], 1 | 2), module = shader(g, 'glows', CODE(lite)), data = new Float32Array(MAX * 12), buf = buffer(g, 'glows', data.byteLength, U.storage);
   const add: GPUBlendState = { color: { srcFactor: 'one', dstFactor: 'one' }, alpha: { srcFactor: 'zero', dstFactor: 'one' } };
