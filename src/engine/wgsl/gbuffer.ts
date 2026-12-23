@@ -9,11 +9,14 @@ export const GBUFFER = /* wgsl */`
 const M_STANDARD = 0.0; const M_FOLIAGE = 1.0; const M_CLOTH = 2.0; const M_SKIN = 3.0; const M_PAINT = 4.0; const M_FIELD = 5.0; const M_GRASS = 6.0;
 struct GOut { @location(0) albedo: vec4f, @location(1) nr: vec4f, @location(2) mat: vec4f, @location(3) vel: vec2f }
 fn velocity(frag: vec4f, prev: vec4f) -> vec2f { return frag.xy * frame.res.zw - frame.jitter.xy - (prev.xy / prev.w * vec2f(0.5, -0.5) + 0.5); }
-// mat: metallic, translucency (or sheen), shading model, emission
+// mat: metallic, translucency (or sheen), shading model, light given off in units of paper in the sun
 fn gOut(albedo: vec3f, ao: f32, n: vec3f, rough: f32, mat: vec4f, frag: vec4f, prev: vec4f) -> GOut {
   let d = (textureLoad(blueNoise, vec2i(frag.xy) & vec2i(127), 0).rg - 0.5) / 1023.0;
-  return GOut(vec4f(albedo, ao), vec4f(octEncode(n) * 0.5 + 0.5 + d, rough, 0.0), vec4f(mat.x, mat.y, (mat.z + 0.5) / 8.0, mat.w), velocity(frag, prev));
+  return GOut(vec4f(albedo, ao), vec4f(octEncode(n) * 0.5 + 0.5 + d, rough, 0.0), vec4f(mat.x, mat.y, (mat.z + 0.5) / 8.0, sat(mat.w / 16.0)), velocity(frag, prev));
 }
+// leaves and grass: 0 = nothing here; the history of the picture averages the dither into soft edges
+fn cutAlpha(a: f32, mip: f32, frag: vec2f, keen: f32) -> f32 { return select(1.0, 0.0, a * (1.0 + mip * keen) < mix(0.5, 0.18 + 0.5 * ign(frag, frame.lens.z), sat(mip * 0.4))); }
+fn covered(o: GOut, a: f32) -> GOut { return o; }
 fn tangentNormal(xy: vec2f) -> vec3f { return vec3f(xy, sqrt(max(0.0, 1.0 - dot(xy, xy)))); }
 `;
 
@@ -108,4 +111,11 @@ fn cover(wp: vec3f, base: vec3f, dist: f32, edge: f32, gx: vec3f, gy: vec3f) -> 
   col *= mix(1.0, 0.42, wet); o.rough = mix(o.rough, 0.22, wet * 0.8); o.trans *= 1.0 - wet;
   o.albedo = col; return o;
 }
+`;
+
+/** What glass, water, wires and particles write over the finished surfaces: premultiplied colour, and their motion where something records it. */
+export const BLENDED = /* wgsl */`
+struct Out { @location(0) c: vec4f, @location(1) v: vec4f }
+fn over(c: vec4f) -> vec4f { return c; }
+fn put(c: vec4f, frag: vec4f, prev: vec4f) -> Out { return Out(c, vec4f(frag.xy * frame.res.zw - frame.jitter.xy - (prev.xy / prev.w * vec2f(0.5, -0.5) + 0.5), 0.0, 1.0)); }
 `;

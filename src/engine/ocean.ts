@@ -2,14 +2,14 @@
 import { T, U, bind, buffer, generateMips, layout, mipCount, shader, write } from './gpu.ts';
 import type { FrameContext, Layer, Shared } from './engine.ts';
 import { FRAME, MATHS, SKY } from './wgsl/common.ts';
-import { DEPTH } from './wgsl/gbuffer.ts';
+import { BLENDED, DEPTH } from './wgsl/gbuffer.ts';
 import { HEIGHT } from './terrain.ts';
 import { halves } from './atmosphere.ts';
 import { rng } from './math.ts';
 
-const RINGS = 230, SPOKES = 200, REACH = 90000, FIRST = 0.6, N = 256;
+const REACH = 90000, FIRST = 0.6, N = 256;
 
-const CODE = /* wgsl */`${FRAME}${MATHS}
+const CODE = (RINGS: number, SPOKES: number, lite: boolean) => /* wgsl */`${FRAME}${MATHS}
 struct View { viewProj: mat4x4f, opts: vec4f }
 @group(1) @binding(0) var<uniform> view: View;
 @group(2) @binding(0) var<uniform> fan: array<vec4f, 18>;           // 0: middle angle, half angle; 1: count of stacks; 2..: stack x, z, radius
@@ -36,7 +36,7 @@ fn swell(x: vec2f, t: f32, step: f32, calm: f32) -> vec3f {
 }
 @vertex fn vs(@builtin(vertex_index) v: u32) -> VO {
   let ring = v / ${SPOKES + 1}u; let spoke = v % ${SPOKES + 1}u; let u = f32(ring) / ${RINGS}.0; let r = ${FIRST} * (pow(${(REACH / FIRST).toFixed(1)}, u) - 1.0) * step(0.5, f32(ring));
-  let a = fan[0].x + (f32(spoke) / ${SPOKES}.0 * 2.0 - 1.0) * fan[0].y; let x = frame.cam.xz + vec2f(sin(a), -cos(a)) * r; let step_ = max(r * 0.053, r * fan[0].y * 2.0 / ${SPOKES}.0);
+  let a = fan[0].x + (f32(spoke) / ${SPOKES}.0 * 2.0 - 1.0) * fan[0].y; let x = frame.cam.xz + vec2f(sin(a), -cos(a)) * r; let step_ = max(r * ${(Math.pow(REACH / FIRST, 1 / RINGS) - 1).toFixed(3)}, r * fan[0].y * 2.0 / ${SPOKES}.0);
   let bed = seaFloor(x); let calm = 0.12 + 0.88 * smoothstep(0.3, 7.0, -bed); let run = 0.16 * sin(frame.sun.w * 0.55 + vnoise(x / 30.0) * 5.0) * smoothstep(-2.5, 0.0, bed);
   let p = vec3f(x.x, run, x.y) + swell(x, frame.sun.w, step_, calm); let q = vec3f(x.x, run, x.y) + swell(x, frame.sunE.w, step_, calm);
   return VO(view.viewProj * vec4f(p, 1.0), p, x, frame.prevViewProj * vec4f(q, 1.0), bed);
@@ -46,20 +46,20 @@ fn lambda(c: f32, s2: f32) -> f32 { let v = c / sqrt(max((1.0 - c * c) * 2.0 * s
 fn lace(x: vec2f, t: f32) -> f32 { // threads of foam
   let w = vec2f(vnoise(x * 0.7 + t * 0.12), vnoise(x * 0.7 + 9.0 - t * 0.1)) * 1.3; let a = abs(vnoise(x * 1.35 + w) - 0.5) * 2.0; let b = abs(vnoise(x * 3.1 + w * 2.0 + 4.0) - 0.5) * 2.0; return sat(1.0 - min(a * 1.35, b * 1.7 + 0.12));
 }
-struct Out { @location(0) c: vec4f, @location(1) v: vec4f }
+${BLENDED}
 @fragment fn fs(i: VO) -> Out {
   let t = frame.sun.w; let x = i.at; let toEye = frame.cam.xyz - i.wp; let dist = length(toEye); let V = toEye / dist; let S = frame.sun.xyz; let E = frame.sunE.rgb;
   let gx = dpdx(x); let gy = dpdy(x); let depth = max(0.0, i.wp.y - i.floor_); let calm = 0.12 + 0.88 * smoothstep(0.3, 7.0, depth);
   // slope of the surface, and how much of it is finer than a pixel
   var m = vec2f(0.0); var s2 = vec2f(0.0035);
-  for (var k = 0; k < 7; k++) {
+  for (var k = 0; k < ${lite ? 5 : 7}; k++) {
     let w = wave(k); let ph = w.k * dot(w.d, x) - w.w * t; let f = w.k * max(abs(dot(w.d, gx)), abs(dot(w.d, gy))); let keep = exp(-f * f * 0.35); let g = w.a * w.k * calm * 1.15;
     m += w.d * cos(ph) * g * keep; s2 += w.d * w.d * g * g * 0.5 * (1.0 - keep * keep);
   }
   let W = frame.wind.xy; let gustiness = 0.72 + 0.6 * vnoise(x / 260.0 - W * t * 0.012) * (0.6 + 0.8 * vnoise(x / 71.0 + 3.0));
   let L = array<vec4f, 4>(vec4f(41.0, 0.10, 2.1, 0.95), vec4f(15.3, -0.35, 1.5, 0.95), vec4f(5.9, 0.42, 0.95, 0.85), vec4f(173.0, 0.0, 3.0, 0.55));  // tile, turn, drift, weight
-  for (var k = 0; k < 4; k++) {
-    let l = L[k]; let c = cos(l.y); let s = sin(l.y); let r = mat2x2f(c, s, -s, c); let uv = r * (x - W * t * l.z) / l.x + f32(k) * 0.37;
+  for (var k = 0; k < ${lite ? 2 : 4}; k++) {
+    let l = L[${lite ? 'k * 2 + 1 - k' : 'k'}]; let c = cos(l.y); let s = sin(l.y); let r = mat2x2f(c, s, -s, c); let uv = r * (x - W * t * l.z) / l.x + f32(k) * 0.37;
     let q = textureSampleGrad(slopes, sAniso, uv, r * gx / l.x, r * gy / l.x); let g = l.w * gustiness * (0.35 + 0.65 * calm); let slope = transpose(r) * q.xy; m += slope * g; s2 += max(q.zw - q.xy * q.xy, vec2f(0.0)) * g * g;
   }
   let n = normalize(vec3f(-m.x, 1.0, -m.y)); let nv = clamp(dot(n, V), 0.012, 1.0); let var_ = (s2.x + s2.y) * 0.5; let sig = sqrt(var_);
@@ -87,19 +87,19 @@ struct Out { @location(0) c: vec4f, @location(1) v: vec4f }
 
   var c = mix(body * (1.0 - F) + mirror * F + glitter, froth, foam); let see = max(max(1.0 - exp(-depth * 1.05 / max(0.25, V.y + 0.35)), F * smoothstep(0.0, 0.08, depth)), foam);
   c = applyAir(c, i.wp); let vol = textureSampleLevel(volTex, sLinear, i.pos.xy * frame.res.zw, 0.0); c = c * vol.a + vol.rgb * see;
-  let vel = i.pos.xy * frame.res.zw - frame.jitter.xy - (i.prev.xy / i.prev.w * vec2f(0.5, -0.5) + 0.5); let shown = see * smoothstep(0.0, 0.05, depth + foam * 0.05); return Out(vec4f(c * shown, shown), vec4f(vel, 0.0, 1.0));
+  let shown = see * smoothstep(0.0, 0.05, depth + foam * 0.05); return put(vec4f(c * shown, shown), i.pos, i.prev);
 }`;
 
 export function createOcean(s: Shared): Layer {
-  const { g } = s, l = layout(g, 'ocean', ['uniform', 'tex', 'tex', 'tex', 'tex', 'tex-uf', 'tex-uf', 'tex'], 1 | 2), module = shader(g, 'ocean', CODE);
+  const { g } = s, lite = s.surface.lite, RINGS = lite ? 120 : 230, SPOKES = lite ? 96 : 200, l = layout(g, 'ocean', ['uniform', 'tex', 'tex', 'tex', 'tex', 'tex-uf', 'tex-uf', 'tex'], 1 | 2), module = shader(g, 'ocean', CODE(RINGS, SPOKES, lite));
   const pipe = g.device.createRenderPipeline({
-    label: 'ocean', layout: g.device.createPipelineLayout({ bindGroupLayouts: [s.frameLayout, s.viewLayout, l] }), vertex: { module, entryPoint: 'vs' }, primitive: { topology: 'triangle-list' },
-    fragment: { module, entryPoint: 'fs', targets: [{ format: s.targets.hdrFormat, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }, { format: 'rg16float' }] },
+    label: 'ocean', layout: g.device.createPipelineLayout({ bindGroupLayouts: [s.surface.layout, s.viewLayout, l] }), ...s.surface.samples(), vertex: { module, entryPoint: 'vs' }, primitive: { topology: 'triangle-list' },
+    fragment: { module, entryPoint: 'fs', targets: s.surface.blended({ color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } }) },
     depthStencil: { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: true },
   });
   const R = SPOKES + 1, idx = new Uint32Array(RINGS * SPOKES * 6); let k = 0; for (let r = 0; r < RINGS; r++) for (let a = 0; a < SPOKES; a++) { const p = r * R + a, q = p + R; idx.set([p, q, p + 1, p + 1, q, q + 1], k); k += 6; }
   const ib = buffer(g, 'sea index', idx, U.index), fan = new Float32Array(72), fb = buffer(g, 'sea fan', fan.byteLength, U.uniform), slopes = slopeMap(s);
-  const f = s.scene.instances.file, stacks: number[][] = []; for (let i = 0; i < f.count && stacks.length < 16; i++) { const n = f.types[f.type[i]]; if (/^seastack/.test(n)) stacks.push([f.pos[i * 3] / 100, f.pos[i * 3 + 2] / 100, (s.lib.models.get(n)?.radius ?? 12) * 0.42 * f.scale[i] / 1000, 0]); }
+  const f = s.scene.instances.file, stacks: number[][] = []; for (let i = 0; i < f.count && stacks.length < (lite ? 6 : 16); i++) { const n = f.types[f.type[i]]; if (/^seastack/.test(n)) stacks.push([f.pos[i * 3] / 100, f.pos[i * 3 + 2] / 100, (s.lib.models.get(n)?.radius ?? 12) * 0.42 * f.scale[i] / 1000, 0]); }
   fan[4] = stacks.length; stacks.forEach((q, i) => fan.set(q, 8 + i * 4));
   let group: GPUBindGroup;
   return {

@@ -1,7 +1,8 @@
 /** Terrain: a quadtree of grid patches that morph between levels, heights read in the vertex shader. */
 import { type Gpu, type Slot, U, T, buffer, dataTexture, generateMips, layout, mipCount, shader, write } from './gpu.ts';
 import { FRAME, MATHS } from './wgsl/common.ts';
-import { DEPTH, GBUFFER, GROUND, G_FORMATS } from './wgsl/gbuffer.ts';
+import { DEPTH, GBUFFER, GROUND } from './wgsl/gbuffer.ts';
+import type { Surface } from './surface.ts';
 import { FAR, FAR_N, NEAR, NEAR_N, type Land } from './land.ts';
 import { halves } from './atmosphere.ts';
 import type { V3 } from './math.ts';
@@ -72,7 +73,7 @@ export interface Terrain {
 
 export interface GroundTextures { control: GPUTexture; light: GPUTexture; tilesA: GPUTexture; tilesN: GPUTexture }
 
-export function createTerrain(g: Gpu, land: Land, tex: GroundTextures, frameLayout: GPUBindGroupLayout, viewLayout: GPUBindGroupLayout, split = 2.1): Terrain {
+export function createTerrain(g: Gpu, land: Land, tex: GroundTextures, viewLayout: GPUBindGroupLayout, look: Surface, split = 2.1): Terrain {
   const heightTex = heightPyramid(g, 'height', land.near, NEAR_N), farTex = heightPyramid(g, 'far height', land.far, FAR_N);
   const normalTex = normalMap(g, 'terrain normal', land.near, NEAR_N, NEAR / NEAR_N), farNormal = normalMap(g, 'far normal', land.far, FAR_N, FAR / FAR_N);
   const roadTex = dataTexture(g, 'road corridor', NEAR_N, NEAR_N, 'rg16float', halves(land.road), 4);
@@ -81,9 +82,9 @@ export function createTerrain(g: Gpu, land: Land, tex: GroundTextures, frameLayo
 
   const module = shader(g, 'terrain', CODE.replaceAll('SPLIT', split.toFixed(3)));
   const pipeline = g.device.createRenderPipeline({
-    label: 'terrain', layout: g.device.createPipelineLayout({ bindGroupLayouts: [frameLayout, viewLayout, groundLayout] }),
+    label: 'terrain', layout: g.device.createPipelineLayout({ bindGroupLayouts: [look.ground, viewLayout, groundLayout] }), ...look.samples(),
     vertex: { module, entryPoint: 'vs', buffers: [{ arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }] }] },
-    fragment: { module, entryPoint: 'fs', targets: G_FORMATS.map(format => ({ format })) },
+    fragment: { module, entryPoint: 'fs', targets: look.opaque },
     primitive: { topology: 'triangle-list', cullMode: 'back', frontFace: 'ccw' }, depthStencil: { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: true },
   });
   const idx = new Uint16Array(QUADS * QUADS * 6), R = QUADS + 1; let k = 0;

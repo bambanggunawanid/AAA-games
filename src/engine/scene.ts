@@ -3,7 +3,8 @@ import { type Gpu, type Slot, U, bind, buffer, computePass, layout, shader, writ
 import type { Files } from './files.ts';
 import { type Library, type Material, type Model, SKIN_LAYOUT, VERTEX_LAYOUT } from './models.ts';
 import { ARGS, CULL, OBJECTS } from './wgsl/objects.ts';
-import { DEPTH, G_FORMATS } from './wgsl/gbuffer.ts';
+import { DEPTH } from './wgsl/gbuffer.ts';
+import type { Surface } from './surface.ts';
 import { type Mat4, type V3, quat, rng } from './math.ts';
 
 export const VIEW_SLOTS: Slot[] = ['uniform', 'read', 'read', 'read'];
@@ -27,15 +28,15 @@ export interface Scene {
   instances: { file: InstanceFile; buffer: GPUBuffer; names: string[] };
   /** Objects that move or change this frame. Call before `prepare`. */
   begin(): void; add(d: DynDraw): void; addSkinned(d: SkinDraw): void;
-  prepare(enc: GPUCommandEncoder, planes: Float32Array, cascades: Mat4[], active: boolean[], eye: V3, lodScale: number): void;
+  prepare(enc: GPUCommandEncoder, planes: Float32Array, cascades: Mat4[], active: boolean[], eye: V3, lodScale: number, density?: number): void;
   setView(slot: number, m: Mat4, opts?: number[]): void;
   viewGroup(slot: number): GPUBindGroup;
   draw(p: GPURenderPassEncoder): void;
   drawShadow(p: GPURenderPassEncoder, cascade: number): void;
   /** Transparent parts (glass), for the forward pass, with a pipeline the caller made from `glassVertex`. */
   drawGlass(p: GPURenderPassEncoder, pipes: { inst: GPURenderPipeline; dyn: GPURenderPipeline; skin: GPURenderPipeline }): void;
-  /** Group 0 for the recorded draws; call when the frame group is made anew. */
-  setFrame(group: GPUBindGroup): void;
+  /** Group 0 for the recorded draws, shadows and pictures; call when one of them is made anew. */
+  setFrame(group: GPUBindGroup, lit?: GPUBindGroup): void;
   readonly count: number;
   /** Triangles the last frame drew for the camera and the four shadow maps, by model. For tuning only. */
   tally(): Promise<{ view: number; model: string; lod: number; n: number; tris: number }[]>;
@@ -54,7 +55,7 @@ function onWheels(f: InstanceFile, lib: Library): InstanceFile {
   return out;
 }
 
-export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayout: GPUBindGroupLayout, shadowFormat: GPUTextureFormat): Scene {
+export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayout: GPUBindGroupLayout, shadowFormat: GPUTextureFormat, look_: Surface): Scene {
   file = onWheels(file, lib);
   const used = [...new Set(file.type)].map(t => file.types[t]).filter(n => lib.models.has(n)), index = new Map(used.map((n, i) => [n, i])), models = used.map(n => lib.models.get(n)!);
   const keep: number[] = []; for (let i = 0; i < file.count; i++) if (index.has(file.types[file.type[i]])) keep.push(i);
@@ -73,7 +74,7 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
   used.forEach((name, k) => {
     const m = models[k], [, r, sh] = RANGES.find(([re]) => re.test(name))!, L = Math.min(4, m.lods.length), lod = [1e9, 1e9, 1e9, r[r.length - 1]]; for (let i = 0; i < L - 1; i++) lod[i] = r[Math.min(i, r.length - 2)];
     const small = m.radius < 1 && /^(rock|pebbles)/.test(name);
-    kf.set([...m.center, m.radius, ...lod], k * 12); ku[k * 12 + 8] = L; ku[k * 12 + 9] = small && name === 'pebbles_a' ? 0 : 1; kf[k * 12 + 10] = sh;
+    kf.set([...m.center, m.radius, ...lod], k * 12); ku[k * 12 + 8] = L; ku[k * 12 + 9] = (small && name === 'pebbles_a' ? 0 : 1) | (/^(shrub|pebbles|rock_[a-f]$|agave|pampas|iceplant|ceanothus|manzanita|fern|reeds|weed|branch|leaf|driftwood|fan_)/.test(name) ? 2 : 0); kf[k * 12 + 10] = sh;
     for (let v = 0; v < 5; v++) for (let l = 0; l < 4; l++) {
       const s = k * 20 + v * 4 + l; base[s] = total; if (l >= L) continue; total += per[k];
       for (const prim of m.lods[l].prims) { const it = { slot: s, prim, at: base[s] * 4, index: draws.length / 4 }; if (prim.mat.glass) { if (v === 0) glass.push(it); else continue; } else items[v].push(it); draws.push(prim.count, prim.first, prim.base, s); }
@@ -81,7 +82,7 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
   });
   const list = buffer(g, 'visible', Math.max(4, total * 4), U.storage | U.vertex), counts = buffer(g, 'counts', slots * 4, U.storage), args = buffer(g, 'args', Math.max(20, draws.length / 4 * 20), U.storage | U.indirect | U.copySrc), zero = new Uint32Array(slots);
   const cullPass = computePass(g, 'cull', CULL, ['uniform', 'read', 'read', 'read', 'write', 'write']), argPass = computePass(g, 'args', ARGS, ['read', 'read', 'write']);
-  const cu = new Float32Array(24 + 64 + 8), cub = buffer(g, 'cull', cu.byteLength, U.uniform);
+  const cu = new Float32Array(24 + 64 + 12), cub = buffer(g, 'cull', cu.byteLength, U.uniform);
   const cg = cullPass.bind([cub, instBuf, buffer(g, 'kinds', new Uint8Array(kinds), U.storage), buffer(g, 'bases', base, U.storage), counts, list]), ag = argPass.bind([buffer(g, 'draws', new Uint32Array(draws.length ? draws : [0, 0, 0, 0]), U.storage), counts, args]);
 
   // moving things
@@ -89,13 +90,13 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
   let nd = 0, nj = 0; const dynItems: { prim: Item['prim']; at: number; shadow: boolean; skin: boolean; c: V3; r: number }[] = [], look = new Float32Array(24);
   const viewLayout = layout(g, 'view', VIEW_SLOTS, 1 | 2), views = Array.from({ length: CASCADES + 1 }, (_, i) => { const b = buffer(g, `view ${i}`, 80, U.uniform); return { b, d: new Float32Array(20), group: bind(g, viewLayout, [b, instBuf, dynBuf, jointBuf], `view ${i}`) }; });
 
-  const module = shader(g, 'objects', OBJECTS), pl = g.device.createPipelineLayout({ bindGroupLayouts: [frameLayout, viewLayout, lib.layout] }), cache = new Map<string, GPURenderPipeline>();
+  const module = shader(g, 'objects', OBJECTS), [pl, plLit] = [frameLayout, look_.layout].map(l => g.device.createPipelineLayout({ bindGroupLayouts: [l, viewLayout, lib.layout] })), cache = new Map<string, GPURenderPipeline>();
   const idLayout: GPUVertexBufferLayout = { arrayStride: 4, stepMode: 'instance', attributes: [{ shaderLocation: 5, offset: 0, format: 'uint32' }] };
   const pipe = (kind: 'inst' | 'dyn' | 'skin', m: Material, shadow: boolean) => {
     const key = `${kind}${shadow ? 's' : 'g'}${m.cutout ? 'c' : ''}${m.twoSided ? '2' : ''}${m.rock ? 'r' : ''}`; let p = cache.get(key);
     if (!p) cache.set(key, p = g.device.createRenderPipeline({
-      label: `objects ${key}`, layout: pl, vertex: { module, entryPoint: `vs_${kind}${shadow ? '_s' : ''}`, buffers: [VERTEX_LAYOUT, ...(kind === 'inst' ? [idLayout] : kind === 'skin' ? [SKIN_LAYOUT] : [])] },
-      fragment: shadow ? (m.cutout ? { module, entryPoint: 'fs_s', targets: [] } : undefined) : { module, entryPoint: 'fs', targets: G_FORMATS.map(format => ({ format })), constants: { CUT: m.cutout ? 1 : 0, ROCK: m.rock ? 1 : 0 } },
+      label: `objects ${key}`, layout: shadow ? pl : plLit, ...(shadow ? {} : look_.samples(m.cutout)), vertex: { module, entryPoint: `vs_${kind}${shadow ? '_s' : ''}`, buffers: [VERTEX_LAYOUT, ...(kind === 'inst' ? [idLayout] : kind === 'skin' ? [SKIN_LAYOUT] : [])] },
+      fragment: shadow ? (m.cutout ? { module, entryPoint: 'fs_s', targets: [] } : undefined) : { module, entryPoint: 'fs', targets: look_.opaque, constants: { CUT: m.cutout ? 1 : 0, ROCK: m.rock ? 1 : 0 } },
       primitive: { topology: 'triangle-list', cullMode: m.twoSided || shadow ? 'none' : 'back' },
       depthStencil: shadow ? { format: shadowFormat, depthCompare: 'less', depthWriteEnabled: true, depthBias: 1, depthBiasSlopeScale: 1.5 } : { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: true },
     }));
@@ -104,8 +105,8 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
   /** Everything about placed objects is decided on the GPU, so their draw calls are recorded once. */
   let recorded: GPURenderBundle[] | null = null;
   const record = (frameGroup: GPUBindGroup) => items.map((its, v) => {
-    const b = g.device.createRenderBundleEncoder(v ? { colorFormats: [], depthStencilFormat: shadowFormat } : { colorFormats: G_FORMATS, depthStencilFormat: DEPTH });
-    b.setBindGroup(0, frameGroup); b.setBindGroup(1, views[v].group); b.setVertexBuffer(0, lib.vertices()); b.setIndexBuffer(lib.indices(), 'uint32'); let lastP: GPURenderPipeline | null = null, lastM: Material | null = null;
+    const b = g.device.createRenderBundleEncoder(v ? { colorFormats: [], depthStencilFormat: shadowFormat } : { colorFormats: look_.formats, depthStencilFormat: DEPTH, sampleCount: look_.samples().multisample?.count });
+    b.setBindGroup(0, v ? frameGroup : litGroup!); b.setBindGroup(1, views[v].group); b.setVertexBuffer(0, lib.vertices()); b.setIndexBuffer(lib.indices(), 'uint32'); let lastP: GPURenderPipeline | null = null, lastM: Material | null = null;
     // solid before cut-out, near levels before far ones
     for (const it of [...its].sort((a, z) => a.prim.mat.order - z.prim.mat.order || (a.slot % 4) - (z.slot % 4))) {
       const p = pipe('inst', it.prim.mat, v > 0); if (p !== lastP) { b.setPipeline(p); lastP = p; } if (it.prim.mat !== lastM) { b.setBindGroup(2, it.prim.mat.group); lastM = it.prim.mat; }
@@ -127,7 +128,7 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
     }
   };
   const putMatrix = (o: number, m: ArrayLike<number>) => { for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) dyn[o + r * 4 + c] = m[c * 4 + r]; };
-  let frameGroup: GPUBindGroup | null = null;
+  let frameGroup: GPUBindGroup | null = null, litGroup: GPUBindGroup | null = null;
 
   return {
     viewLayout, instances: { file, buffer: instBuf, names: used }, get count() { return n; },
@@ -145,10 +146,10 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
     },
     setView(slot, m, opts) { const v = views[slot]; v.d.set(m); if (opts) v.d.set(opts, 16); write(g, v.b, 0, v.d); },
     viewGroup: slot => views[slot].group,
-    prepare(enc, planes, cascades, active, eye, lodScale) {
+    prepare(enc, planes, cascades, active, eye, lodScale, density = 1) {
       look.set(planes.subarray(0, 24));
       if (nd) write(g, dynBuf, 0, dyn, nd * 128); if (nj) write(g, jointBuf, 0, jt, nj * 16);
-      cu.set(planes.subarray(0, 24)); cascades.forEach((c, i) => cu.set(c, 24 + i * 16)); cu.set([...eye, lodScale], 88); cu.set(active.map(a => (a ? 1 : 0)), 92); write(g, cub, 0, cu); write(g, counts, 0, zero);
+      cu.set(planes.subarray(0, 24)); cascades.forEach((c, i) => cu.set(c, 24 + i * 16)); cu.set([...eye, lodScale], 88); cu.set(active.map(a => (a ? 1 : 0)), 92); cu[96] = density; write(g, cub, 0, cu); write(g, counts, 0, zero);
       if (!n) return; const p = enc.beginComputePass({ label: 'cull' }); p.setPipeline(cullPass.pipeline); p.setBindGroup(0, cg); p.dispatchWorkgroups(Math.ceil(n / 64)); p.setPipeline(argPass.pipeline); p.setBindGroup(0, ag); p.dispatchWorkgroups(Math.ceil(draws.length / 256)); p.end();
     },
     draw(p) { drawDyn(p, false); recorded ??= record(frameGroup!); p.executeBundles([recorded[0]]); },
@@ -158,7 +159,7 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
       for (const it of dynItems) if (it.prim.mat.glass) { p.setPipeline(it.skin ? pipes.skin : pipes.dyn); if (it.skin) p.setVertexBuffer(1, lib.skins()); p.setBindGroup(2, it.prim.mat.group); p.drawIndexed(it.prim.count, 1, it.prim.first, it.prim.base, it.at); }
       if (glass.length) p.setPipeline(pipes.inst); for (const it of glass) { p.setBindGroup(2, it.prim.mat.group); p.setVertexBuffer(1, list, it.at); p.drawIndexedIndirect(args, it.index * 20); }
     },
-    setFrame(fg) { frameGroup = fg; recorded = null; },
+    setFrame(fg, lit = fg) { frameGroup = fg; litGroup = lit; recorded = null; },
     async tally() {
       const b = g.device.createBuffer({ size: args.size, usage: U.copyDst | U.mapRead }), e = g.device.createCommandEncoder(); e.copyBufferToBuffer(args, 0, b, 0, args.size); g.queue.submit([e.finish()]); await b.mapAsync(1); const a = new Uint32Array(b.getMappedRange()).slice(); b.destroy(); const out: { view: number; model: string; lod: number; n: number; tris: number }[] = [];
       items.forEach((its, v) => { const by = new Map<number, { n: number; tris: number }>(); for (const it of its) { const c = a[it.index * 5], n = a[it.index * 5 + 1], o = by.get(it.slot) ?? { n: 0, tris: 0 }; o.n = Math.max(o.n, n); o.tris += c / 3 * n; by.set(it.slot, o); } for (const [slot, o] of by) if (o.n) out.push({ view: v, model: used[Math.floor(slot / 20)], lod: slot % 4, n: o.n, tris: o.tris }); });

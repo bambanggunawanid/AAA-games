@@ -1,10 +1,11 @@
 /** WGSL shared by all passes: the frame uniform (group 0) and small maths. `FRAME_FLOATS` and `F` must match the struct. */
 
-export const FRAME_FLOATS = 256;
+export const MAX_LAMPS = 24;
+export const FRAME_FLOATS = 256 + MAX_LAMPS * 12;
 /** Float offsets into the frame uniform. */
 export const F = {
   viewProj: 0, invViewProj: 16, cleanViewProj: 32, prevViewProj: 48, view: 64, shadow: 80, cam: 144, prevCam: 148, sun: 152, sunE: 156,
-  res: 160, out: 164, jitter: 168, splits: 172, texel: 176, wind: 180, lens: 184, haze: 188, misc: 192, sh: 196, ground: 232, fogBeta: 236, hero: 240,
+  res: 160, out: 164, jitter: 168, splits: 172, texel: 176, wind: 180, lens: 184, haze: 188, misc: 192, sh: 196, ground: 232, fogBeta: 236, hero: 240, night: 244, lamps: 256,
 } as const;
 
 export const FRAME = /* wgsl */`
@@ -28,7 +29,9 @@ struct Frame {
   ground: vec4f,     // light bounced off sunlit ground
   fogBeta: vec4f,    // extinction of clear air per metre
   hero: vec4f,       // rider position, least share of the newest frame while the history is short
-  spare: array<vec4f, 3>,
+  night: vec4f,      // 0 day .. 1 night, how many lamps burn, brightness of paper in the sun, -
+  spare: array<vec4f, 2>,
+  lamps: array<vec4f, ${MAX_LAMPS * 3}>,   // place + reach, colour + cosine of the outer cone, direction + cosine of the inner cone
 }
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var sAniso: sampler;      // repeat, trilinear, anisotropic

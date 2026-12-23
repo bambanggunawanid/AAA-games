@@ -6,7 +6,7 @@
 import { U, bind, buffer, computePass, layout, shader, write } from './gpu.ts';
 import type { FrameContext, Layer, Shared } from './engine.ts';
 import { FRAME, MATHS } from './wgsl/common.ts';
-import { DEPTH, GBUFFER, GROUND, G_FORMATS } from './wgsl/gbuffer.ts';
+import { DEPTH, GBUFFER, GROUND } from './wgsl/gbuffer.ts';
 import { HEIGHT } from './terrain.ts';
 import { WIND } from './wgsl/objects.ts';
 import { type Material, VERTEX_LAYOUT } from './models.ts';
@@ -14,11 +14,11 @@ import { BLEND, SHOULDER } from './land.ts';
 
 /** Name, share of the plants, room in the list relative to the others. Order matters to the shader. */
 const SPECIES = ['grass_tall_a', 'grass_tall_b', 'grass_oat_a', 'grass_short_a', 'flower_poppy', 'flower_mustard', 'flower_lupine', 'thistle_dry'], ROOM = [1, 0.8, 0.8, 0.9, 0.35, 0.35, 0.3, 0.3];
-const LODS = 3, LISTS = SPECIES.length * (LODS + 1), RINGS = 5, SIDE = 160;           // the fourth list of a species throws shadows
+const LODS = 3, LISTS = SPECIES.length * (LODS + 1);           // the fourth list of a species throws shadows
 
-const PLANT = /* wgsl */`${FRAME}${MATHS}
+const PLANT = (SIDE: number) => /* wgsl */`${FRAME}${MATHS}
 struct Plant { pos: vec3f, scale: f32, rot: vec2f, tint: u32, lean: u32 }
-struct Opt { planes: array<vec4f, 6>, a: vec4f, b: vec4f, start: array<vec4u, ${LISTS / 4}>, room: array<vec4u, ${LISTS / 4}> }   // a: spacing, reach, lod end 0, lod end 1; b: shadow reach, ring, -, -
+struct Opt { planes: array<vec4f, 6>, a: vec4f, b: vec4f, start: array<vec4u, ${LISTS / 4}>, room: array<vec4u, ${LISTS / 4}> }   // a: spacing, reach, lod end 0, lod end 1; b: shadow reach, -, room at the edge of the picture, -
 @group(1) @binding(0) var<uniform> opt: Opt;
 @group(1) @binding(1) var<storage, read_write> plants: array<Plant>;
 @group(1) @binding(2) var<storage, read_write> counts: array<atomic<u32>>;
@@ -49,7 +49,7 @@ fn put(list: u32, p: Plant) { let n = atomicAdd(&counts[list], 1u); if (n < opt.
   let tint = sat3(straw * warm * green * 0.5); let turn = h.x * 6.2832; let o = octEncode(n);
   let out = Plant(p, size, vec2f(cos(turn), sin(turn)), pack4x8unorm(vec4f(tint, keep)), pack2x16snorm(o));
   if (dist < opt.b.x && kind != 3u) { put(kind * 4u + 3u, out); }
-  for (var k = 0; k < 6; k++) { if (dot(opt.planes[k].xyz, p + vec3f(0.0, 0.4, 0.0)) + opt.planes[k].w < -r) { return; } }
+  for (var k = 0; k < 6; k++) { if (dot(opt.planes[k].xyz, p + vec3f(0.0, 0.4, 0.0)) + opt.planes[k].w < -r - opt.b.z) { return; } }
   let j = dist * mix(0.9, 1.1, h2.x); put(kind * 4u + select(select(2u, 1u, j < opt.a.w), 0u, j < opt.a.z), out);
 }`;
 const COUNT = /* wgsl */`
@@ -90,16 +90,18 @@ fn blade(i: VI, t: f32) -> vec3f {
 @vertex fn vs_s(i: VI) -> SO { let p = blade(i, frame.sun.w); var c = view.viewProj * vec4f(p, 1.0); c.z = max(c.z, 0.0); return SO(c, i.uv); }
 @fragment fn fs(i: VO, @builtin(front_facing) front: bool) -> GOut {
   let base = textureSample(tBase, sAniso, i.uv); let size = vec2f(textureDimensions(tBase)); let dx = dpdx(i.uv * size); let dy = dpdy(i.uv * size); let mip = max(0.0, 0.5 * log2(max(dot(dx, dx), dot(dy, dy)) + 1e-8));
-  let noise = ign(i.pos.xy, frame.lens.z); if (base.a * (1.0 + mip * 0.25) < mix(0.42, 0.12 + 0.55 * noise, sat(mip * 0.5)) || i.tint.a < noise * 0.98) { discard; }
+  let here = cutAlpha(base.a, mip, i.pos.xy, 0.25); if (here <= 0.0 || i.tint.a < ign(i.pos.xy, frame.lens.z) * 0.98) { discard; }
   let orm = textureSample(tOrm, sAniso, i.uv).rgb; let dist = distance(i.wp, frame.cam.xyz); var n = normalize(i.n) * select(-1.0, 1.0, front); n = normalize(mix(n, i.up, 0.55));
   let col = base.rgb * mat.color.rgb * i.tint.rgb * 2.0;
-  return gOut(mix(vec3f(luma(col)), col, 0.86), orm.r * mix(1.0, i.c.b, 0.85), n, clamp(orm.g * mat.rough, 0.35, 1.0), vec4f(0.0, max(orm.b, 0.25), M_GRASS, 0.0), i.pos, i.prev);
+  return covered(gOut(mix(vec3f(luma(col)), col, 0.86), orm.r * mix(1.0, i.c.b, 0.85), n, clamp(orm.g * mat.rough, 0.35, 1.0), vec4f(0.0, max(orm.b, 0.25), M_GRASS, 0.0), i.pos, i.prev), here);
 }
 @fragment fn fs_s(i: SO) { if (textureSample(tBase, sAniso, i.uv).a < 0.38) { discard; } }`;
 
 export function createGrass(s: Shared): Layer {
   const { g, lib } = s, D = g.device, kinds = SPECIES.map(n => lib.models.get(n) ?? lib.models.get('grass_tall_a')); if (!kinds[0]) return {};
-  const q = s.quality, total = 90000, roomSum = ROOM.reduce((a, b) => a + b), start = new Uint32Array(LISTS), room = new Uint32Array(LISTS); let at = 0;
+  // the light way plants a smaller field, and only every other frame
+  const lite = s.surface.lite, SIDE = lite ? 96 : 160, RINGS = lite ? 4 : 5;
+  const total = lite ? 36000 : 90000, roomSum = ROOM.reduce((a, b) => a + b), start = new Uint32Array(LISTS), room = new Uint32Array(LISTS); let at = 0;
   SPECIES.forEach((_, k) => [0.10, 0.28, 0.44, 0.50].forEach((share, l) => { const n = Math.floor(total * ROOM[k] / roomSum * share); start[k * 4 + l] = at; room[k * 4 + l] = n; at += n; }));
   const plants = buffer(g, 'plants', at * 32, U.storage | U.vertex), counts = buffer(g, 'plant counts', LISTS * 4, U.storage), draws: number[] = [], opt = new ArrayBuffer((24 + 8 + LISTS * 2) * 4), of = new Float32Array(opt), ou = new Uint32Array(opt), ob = buffer(g, 'grass options', opt.byteLength, U.uniform), zero = new Uint32Array(LISTS);
   ou.set(start, 32); ou.set(room, 32 + LISTS); interface Item { mat: Material; list: number; index: number }
@@ -107,18 +109,19 @@ export function createGrass(s: Shared): Layer {
   kinds.forEach((m, k) => { for (let l = 0; l <= LODS; l++) for (const p of m!.lods[Math.min(l === LODS ? 2 : l, m!.lods.length - 1)].prims) { (l === LODS ? cast : seen).push({ mat: p.mat, list: k * 4 + l, index: draws.length / 4 }); draws.push(p.count, p.first, p.base, k * 4 + l); } });
   const args = buffer(g, 'grass args', draws.length / 4 * 20, U.storage | U.indirect), plantLayout = layout(g, 'plant', ['uniform', 'write', 'write'], 4), tally = computePass(g, 'grass count', COUNT, ['uniform', 'read', 'read', 'write']);
   // the planting shader also reads the ground maps, as group 2
-  const module = shader(g, 'plant', PLANT), planting = D.createComputePipeline({ label: 'plant', layout: D.createPipelineLayout({ bindGroupLayouts: [s.frameLayout, plantLayout, s.terrain.groundLayout] }), compute: { module, entryPoint: 'main' } });
+  const module = shader(g, 'plant', PLANT(SIDE)), planting = D.createComputePipeline({ label: 'plant', layout: D.createPipelineLayout({ bindGroupLayouts: [s.frameLayout, plantLayout, s.terrain.groundLayout] }), compute: { module, entryPoint: 'main' } });
   const pg = bind(g, plantLayout, [ob, plants, counts], 'plant'), tg = tally.bind([ob, buffer(g, 'grass draws', new Uint32Array(draws), U.storage), counts, args]);
   const draw = shader(g, 'grass', DRAW), inst: GPUVertexBufferLayout = { arrayStride: 32, stepMode: 'instance', attributes: [{ shaderLocation: 5, offset: 0, format: 'float32x4' }, { shaderLocation: 6, offset: 16, format: 'float32x2' }, { shaderLocation: 7, offset: 24, format: 'unorm8x4' }, { shaderLocation: 8, offset: 28, format: 'snorm16x2' }] };
   const make = (sh: boolean) => D.createRenderPipeline({
-    label: sh ? 'grass shadow' : 'grass', layout: D.createPipelineLayout({ bindGroupLayouts: [s.frameLayout, s.viewLayout, lib.layout] }), vertex: { module: draw, entryPoint: sh ? 'vs_s' : 'vs', buffers: [VERTEX_LAYOUT, inst] },
-    fragment: sh ? { module: draw, entryPoint: 'fs_s', targets: [] } : { module: draw, entryPoint: 'fs', targets: G_FORMATS.map(format => ({ format })) }, primitive: { topology: 'triangle-list', cullMode: 'none' },
+    label: sh ? 'grass shadow' : 'grass', layout: D.createPipelineLayout({ bindGroupLayouts: [sh ? s.frameLayout : s.surface.layout, s.viewLayout, lib.layout] }), ...(sh ? {} : s.surface.samples(true)), vertex: { module: draw, entryPoint: sh ? 'vs_s' : 'vs', buffers: [VERTEX_LAYOUT, inst] },
+    fragment: sh ? { module: draw, entryPoint: 'fs_s', targets: [] } : { module: draw, entryPoint: 'fs', targets: s.surface.opaque }, primitive: { topology: 'triangle-list', cullMode: 'none' },
     depthStencil: sh ? { format: 'depth32float', depthCompare: 'less', depthWriteEnabled: true, depthBias: 1, depthBiasSlopeScale: 1.2 } : { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: true },
   }), pipe = make(false), pipeS = make(true);
+  let done = false;
   const paint = (p: GPURenderPassEncoder, items: Item[]) => { p.setVertexBuffer(0, lib.vertices()); p.setIndexBuffer(lib.indices(), 'uint32'); let last: Material | null = null; for (const it of items) { if (it.mat !== last) { p.setBindGroup(2, it.mat.group); last = it.mat; } p.setVertexBuffer(1, plants, start[it.list] * 32, room[it.list] * 32); p.drawIndexedIndirect(args, it.index * 20); } };
   return {
     compute(enc, c: FrameContext) {
-      const n = c.quality; of.set(c.planes.subarray(0, 24)); of.set([0.33 / Math.sqrt(Math.max(0.25, n.grass)), n.grassFar, 7.5 * n.lod, 24 * n.lod, Math.min(24, c.quality.splits[1])], 24); write(g, ob, 0, of); write(g, counts, 0, zero);
+      const n = c.quality; of.set(c.planes.subarray(0, 24)); of.set([0.33 / Math.sqrt(Math.max(0.25, n.grass)), n.grassFar, 7.5 * n.lod, 24 * n.lod, Math.min(24, c.quality.splits[1]), 0, lite ? 1.6 : 0], 24); if (lite && done && c.frame % 2) return; done = true; write(g, ob, 0, of); write(g, counts, 0, zero);
       const p = enc.beginComputePass({ label: 'grass' }); p.setPipeline(planting); p.setBindGroup(0, c.frameGroup); p.setBindGroup(1, pg); p.setBindGroup(2, s.terrain.ground); p.dispatchWorkgroups(SIDE / 8, SIDE / 8, RINGS); p.setPipeline(tally.pipeline); p.setBindGroup(0, tg); p.dispatchWorkgroups(Math.ceil(draws.length / 256)); p.end();
     },
     opaque(p) { p.setPipeline(pipe); paint(p, seen); },

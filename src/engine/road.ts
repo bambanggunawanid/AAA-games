@@ -1,7 +1,8 @@
 /** The road: one strip mesh from the track (asphalt, shoulder, and the first metres of land), with its surface shader and tyre marks. */
 import { type Gpu, type Slot, U, buffer, layout, shader, write } from './gpu.ts';
 import { FRAME, MATHS } from './wgsl/common.ts';
-import { DEPTH, GBUFFER, GROUND, G_FORMATS } from './wgsl/gbuffer.ts';
+import { DEPTH, GBUFFER, GROUND } from './wgsl/gbuffer.ts';
+import type { Surface } from './surface.ts';
 import type { Land } from './land.ts';
 import type { Track } from '../game/types.ts';
 import { type V3, clamp, octahedral, v3 } from './math.ts';
@@ -88,7 +89,7 @@ export interface Road {
   clearMarks(): void;
 }
 
-export function createRoad(g: Gpu, track: Track, land: Land, tex: { asphaltA: GPUTexture; asphaltN: GPUTexture; cracks: GPUTexture }, frameLayout: GPUBindGroupLayout, viewLayout: GPUBindGroupLayout, groundLayout: GPUBindGroupLayout): Road {
+export function createRoad(g: Gpu, track: Track, land: Land, tex: { asphaltA: GPUTexture; asphaltN: GPUTexture; cracks: GPUTexture }, look: Surface, viewLayout: GPUBindGroupLayout, groundLayout: GPUBindGroupLayout): Road {
   const n = track.data.count, c = track.data.cols, pos = new Float32Array(n * ACROSS * 3), meta = new Float32Array(n * ACROSS * 4), yaw = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1), dx = c.x[b] - c.x[a], dz = c.z[b] - c.z[a], l = Math.hypot(dx, dz) || 1, tx = dx / l, tz = dz / l, bridge = (c.flags[i] & 4) !== 0; yaw[i] = Math.atan2(tx, tz);
@@ -122,18 +123,18 @@ export function createRoad(g: Gpu, track: Track, land: Land, tex: { asphaltA: GP
   const vbuf = buffer(g, 'road', new Uint8Array(out), U.vertex), ibuf = buffer(g, 'road index', new Uint32Array(idx), U.index);
   const own = layout(g, 'road', ['tex', 'tex', 'tex'] as Slot[]), group = g.device.createBindGroup({ label: 'road', layout: own, entries: [tex.asphaltA, tex.asphaltN, tex.cracks].map((t, i) => ({ binding: i, resource: t.createView() })) });
   const module = shader(g, 'road', CODE), pipeline = g.device.createRenderPipeline({
-    label: 'road', layout: g.device.createPipelineLayout({ bindGroupLayouts: [frameLayout, viewLayout, groundLayout, own] }),
+    label: 'road', layout: g.device.createPipelineLayout({ bindGroupLayouts: [look.ground, viewLayout, groundLayout, own] }), ...look.samples(),
     vertex: { module, entryPoint: 'vs', buffers: [{ arrayStride: VS, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'snorm16x4' }, { shaderLocation: 2, offset: 20, format: 'float32x2' }, { shaderLocation: 3, offset: 28, format: 'float32x2' }] }] },
-    fragment: { module, entryPoint: 'fs', targets: G_FORMATS.map(format => ({ format })) }, primitive: { topology: 'triangle-list', cullMode: 'none' },
+    fragment: { module, entryPoint: 'fs', targets: look.opaque }, primitive: { topology: 'triangle-list', cullMode: 'none' },
     depthStencil: { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: true },
   });
 
   // tyre marks: a ring of quads that darken the albedo
   const MAX = 6000, STRIDE = 24, mdata = new Float32Array(MAX * 6 * 6), mbuf = buffer(g, 'marks', mdata.byteLength, U.vertex), last = new Map<string, { l: V3; r: V3; s: number; at: V3; k: number }>(); let head = 0, full = false, lo = Infinity, hi = -1;
-  const mm = shader(g, 'marks', MARKS), mp = g.device.createRenderPipeline({
-    label: 'marks', layout: g.device.createPipelineLayout({ bindGroupLayouts: [frameLayout, viewLayout] }),
+  const mm = shader(g, 'marks', look.lite ? MARKS.replace('vec4f(0.012, 0.0115, 0.011,', 'vec4f(0.16, 0.155, 0.15,') : MARKS), mp = g.device.createRenderPipeline({
+    label: 'marks', layout: g.device.createPipelineLayout({ bindGroupLayouts: [look.ground, viewLayout] }), ...look.samples(),
     vertex: { module: mm, entryPoint: 'vs', buffers: [{ arrayStride: STRIDE, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }] }] },
-    fragment: { module: mm, entryPoint: 'fs', targets: G_FORMATS.map((format, i) => (i ? { format, writeMask: 0 } : { format, writeMask: 7, blend: { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'zero', dstFactor: 'one' } } })) },
+    fragment: { module: mm, entryPoint: 'fs', targets: look.opaque.map(({ format }, i) => (i ? { format, writeMask: 0 } : { format, writeMask: 7, blend: { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'zero', dstFactor: 'one' } } })) },
     primitive: { topology: 'triangle-list' }, depthStencil: { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: false },
   });
   const inside = (ch: { c: V3; r: number }, pl: Float32Array) => { for (let p = 0; p < 24; p += 4) if (pl[p] * ch.c[0] + pl[p + 1] * ch.c[1] + pl[p + 2] * ch.c[2] + pl[p + 3] < -ch.r) return false; return true; };

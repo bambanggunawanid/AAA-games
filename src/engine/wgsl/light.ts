@@ -24,6 +24,91 @@ fn envBrdf(f0: vec3f, rough: f32, nv: f32) -> vec3f {
 fn orenNayar(nl: f32, nv: f32, lv: f32, sigma: f32) -> f32 { let s = lv - nl * nv; let t = select(1.0, max(nl, nv), s > 0.0); let a = 1.0 / (1.0 + 0.2877934 * sigma); return nl * (a + a * sigma * s / max(t, 1e-3)); }
 `;
 
+/** Light that a surface sends to the eye: the sun (or the moon), sky and ground around it, reflections. Needs `reflected(dir, rough)`. */
+export const SHADE = /* wgsl */`
+struct Lit { n: vec3f, v: vec3f, albedo: vec3f, rough: f32, metal: f32, trans: f32, model: f32, vis: f32, ao: f32, aoSun: f32, around: vec3f, open: f32 }   // around: sky and bounced light, open: share of the sky in view
+fn shade(q: Lit) -> vec3f {
+  let n = q.n; let v = q.v; let albedo = q.albedo; let rough = q.rough; let metal = q.metal; let trans = q.trans; let model = q.model; let vis = q.vis; let ao = q.ao; let aoSun = q.aoSun;
+  let S = frame.sun.xyz; let E = frame.sunE.rgb; let nl0 = dot(n, S); let nl = sat(nl0); let nv = clamp(dot(n, v), 0.03, 1.0); let h = normalize(S + v); let nh = sat(dot(n, h)); let vh = sat(dot(v, h));
+  let f0 = mix(vec3f(0.04), albedo, metal); let diffCol = albedo * (1.0 - metal);
+  var diffuse = vec3f(0.0); var spec = vec3f(0.0); var ambN = n; let a = rough * rough;
+  if (model == M_FOLIAGE || model == M_GRASS) {
+    // thin leaves: part of the light goes through and comes out yellower
+    let wrap = select(0.35, 0.55, model == M_GRASS); let front = sat((nl0 + wrap) / (1.0 + wrap)) ; let back = sat((-nl0 + 0.45) / 1.45); let through = pow(sat(dot(-v, S)), 5.0);
+    let glow = pow(albedo, vec3f(0.74, 0.78, 0.94)) * select(vec3f(1.12, 1.05, 0.62), vec3f(1.06, 0.98, 0.76), model == M_GRASS);
+    diffuse = E * vis * aoSun * (albedo * front * (1.0 - 0.35 * trans) + glow * trans * (0.34 * back + 0.95 * through)) / PI * 1.15;
+    spec = E * vis * nl * ggx(nh, a) * smith(nl, nv, a) * schlick(vec3f(0.035), vh) * 0.5;
+  } else if (model == M_FIELD) {
+    // straw land: countless upright stems catch a low sun that flat ground would only graze
+    let stems = 0.52 * sqrt(max(0.0, 1.0 - sq(dot(vec3f(0.0, 1.0, 0.0), S)))); let lv = dot(S, v); let k = trans; let flat_ = orenNayar(nl, nv, lv, 0.7);
+    let through = pow(sat(-lv), 4.0) * 0.55 * k; diffuse = E * vis * aoSun * (albedo * mix(flat_, max(flat_, stems * (0.72 + 0.28 * lv) * smoothstep(-0.35, 0.12, nl0)), k) + pow(albedo, vec3f(0.8, 0.85, 1.0)) * through) / PI;
+    spec = E * vis * nl * ggx(nh, a) * smith(nl, nv, a) * schlick(vec3f(0.03), vh) * (1.0 - 0.8 * k);
+  } else if (model == M_SKIN) {
+    let w = vec3f(0.34, 0.14, 0.07); let sc = sat3((vec3f(nl0) + w) / (1.0 + w)); diffuse = E * mix(vec3f(vis), pow(vec3f(vis), vec3f(0.65, 1.0, 1.1)), 0.7) * diffCol * sc * sc / PI * 1.05;
+    spec = E * vis * nl * (ggx(nh, a) * smith(nl, nv, a) * 0.75 + ggx(nh, a * 0.5) * smith(nl, nv, a * 0.5) * 0.25) * schlick(vec3f(0.028), vh);
+  } else if (model == M_CLOTH) {
+    let w = 0.18; let sheen = pow(1.0 - nv, 3.0) * 0.10; let thru = sat(-nl0) * 0.10 + pow(sat(dot(-v, S)), 6.0) * 0.12;
+    diffuse = E * vis * (diffCol * (sat((nl0 + w) / (1.0 + w)) * (1.0 - 0.3 * sheen) + thru) + sheen * nl) / PI;
+    spec = E * vis * nl * ggx(nh, max(a, 0.4)) * smith(nl, nv, max(a, 0.4)) * schlick(vec3f(0.03), vh) * 0.6;
+  } else {
+    diffuse = E * vis * diffCol * orenNayar(nl, nv, dot(S, v), 0.75 * sat(rough * 1.4 - 0.3)) / PI;
+    // a sun half a degree wide softens the sharpest highlights
+    let as_ = max(a, 0.012); spec = E * vis * nl * ggx(nh, as_) * smith(nl, nv, as_) * schlick(f0, vh);
+    if (model == M_PAINT) { spec += E * vis * nl * ggx(nh, 0.008) * smith(nl, nv, 0.05) * schlick(vec3f(0.04), vh); }
+  }
+  let aoC = max(vec3f(ao), ((ao * (2.0404 * albedo - 0.3324) + (-4.7951 * albedo + 0.6417)) * ao + (2.7552 * albedo + 0.6903)) * ao);
+  var amb = diffCol * q.around * aoC; if (model == M_FOLIAGE || model == M_GRASS) { amb += albedo * shIrradiance(-n) * trans * 0.45 * ao; }
+  if (model == M_SKIN) { amb *= vec3f(1.06, 0.98, 0.95); }
+  let r = reflect(-v, n); let so = sat(pow(nv + ao, exp2(-16.0 * a - 1.0)) - 1.0 + ao) * mix(0.3, 1.0, q.open); let horizon = sat(1.0 + 1.2 * dot(r, n)) ;
+  var env = reflected(r, rough) * envBrdf(select(f0, vec3f(0.035), model == M_FOLIAGE || model == M_GRASS || model == M_FIELD), rough, nv) * so * horizon * select(1.0, 0.45, model == M_FOLIAGE || model == M_GRASS || model == M_FIELD || model == M_CLOTH);
+  if (model == M_PAINT) { let fc = schlick(vec3f(0.04), nv); env += reflected(r, 0.03) * fc * so; amb *= 1.0 - fc.x; }
+  return diffuse + spec + amb + env;
+}
+`;
+
+/** Lamps, headlights, fires and explosions: the nearest ones, without shadows of their own. */
+export const LAMPS = /* wgsl */`
+fn lampLight(p: vec3f, n: vec3f, v: vec3f, albedo: vec3f, rough: f32, metal: f32, trans: f32) -> vec3f {
+  var o = vec3f(0.0); let count = i32(frame.night.y);
+  for (var i = 0; i < count; i++) {
+    let a = frame.lamps[i * 3]; let to = a.xyz - p; let d2 = dot(to, to); let r2 = a.w * a.w; if (d2 >= r2) { continue; }
+    let c = frame.lamps[i * 3 + 1]; let b = frame.lamps[i * 3 + 2]; let l = to / sqrt(d2 + 1e-6); let k = sq(1.0 - sq(d2 / r2)) / (d2 + 0.35) * smoothstep(c.w, b.w, dot(-l, b.xyz)); if (k < 2e-5) { continue; }
+    let nl = dot(n, l); let through = trans * 0.45 * sat(0.5 - nl); let h = normalize(l + v); let r = max(rough, 0.12); let e = r * r; let nh = sat(dot(n, h)); let g = nh * nh * (e * e - 1.0) + 1.0;
+    o += c.rgb * k * (albedo * (1.0 - metal) * (sat((nl + 0.12) / 1.12) + through) + mix(vec3f(0.04), albedo, metal) * sat(nl) * e * e / (g * g * (0.3 + 0.7 * r) * 1.3 + 1e-4)) / PI;
+  }
+  return o;
+}
+`;
+
+/** What stands in the sky: the sun, or at night the moon in the same place and the stars, and how clouds are lit. */
+export const HEAVEN = /* wgsl */`
+fn sunDisc(dir: vec3f) -> vec3f {
+  let S = frame.sun.xyz; let c = dot(dir, S);
+  if (frame.night.x < 0.5) { return frame.sunE.rgb * (smoothstep(0.999955, 0.999975, c) * 900.0 + pow(sat(c), 2600.0) * 3.2 + pow(sat(c), 180.0) * 0.22); }
+  // the moon a little larger than life, with its dark seas
+  let r = normalize(cross(vec3f(0.0, 1.0, 0.0), S)); let u = cross(S, r); let q = vec2f(dot(dir, r), dot(dir, u)) / 0.0125; let l = length(q); let edge = max(fwidth(l), 0.02);
+  let seas = smoothstep(0.42, 0.68, vnoise(q * 1.7 + 4.2) * 0.6 + vnoise(q * 4.1 + 9.0) * 0.4); let face = (1.0 - smoothstep(1.0 - edge, 1.0 + edge, l)) * step(0.0, c) * (0.80 - 0.34 * seas) * (0.75 + 0.25 * sqrt(max(0.0, 1.0 - l * l)));
+  return vec3f(1.0, 0.97, 0.88) * face * 3.2 + vec3f(0.55, 0.68, 0.95) * (pow(sat(c), 1400.0) * 0.16 + pow(sat(c), 90.0) * 0.045 + pow(sat(c), 9.0) * 0.010);
+}
+fn stars(dir: vec3f) -> vec3f {
+  if (frame.night.x < 0.5 || dir.y < 0.0) { return vec3f(0.0); }
+  // one star or none in each cell of a cube around the eye
+  let a = abs(dir); var uv = dir.yz / a.x; var side = 1.0 + step(0.0, dir.x); if (a.y > a.x && a.y > a.z) { uv = dir.xz / a.y; side = 3.0; } else if (a.z > a.x) { uv = dir.xy / a.z; side = 4.0 + step(0.0, dir.z); }
+  let px = frame.lens.y * 2.0 * frame.res.w; var o = vec3f(0.0);
+  for (var k = 0; k < 2; k++) {
+    let n = select(46.0, 120.0, k == 1); let g = uv * n + side * 71.0; let i = floor(g); let h = hash22(i + 0.5); let m = hash21(i * 1.7 + 3.1); let at = (h * 0.7 + 0.15 - fract(g)) / n; let d = length(at) / max(px * 1.1, 0.0011);
+    let bright = pow(m, select(9.0, 14.0, k == 1)) * select(1.5, 0.7, k == 1); let blink = 0.78 + 0.22 * sin(frame.sun.w * (2.0 + 5.0 * h.x) + h.y * 40.0); o += mix(vec3f(1.0, 0.86, 0.70), vec3f(0.72, 0.84, 1.0), h.x) * bright * blink * exp(-d * d * 1.6);
+  }
+  let band = normalize(vec3f(0.42, 0.55, -0.72)); let w = dot(dir, band); let milk = exp(-w * w * 26.0) * (0.35 + 0.9 * vnoise(dir.xz * 9.0 + dir.y * 5.0) * vnoise(dir.xy * 21.0 + 7.0));
+  return (o * 0.55 + vec3f(0.040, 0.046, 0.066) * milk) * smoothstep(0.0, 0.22, dir.y);
+}
+fn clouds(dir: vec3f, sky: vec3f, k: vec3f) -> vec3f {
+  let cs = dot(dir, frame.sun.xyz); let halo = 0.55 + 2.4 * pow(sat(cs), 9.0) + 0.35 * sat(-cs);
+  let lit = mix(frame.sunE.rgb, vec3f(luma(frame.sunE.rgb)), 0.28) * k.r * halo * 0.46 + frame.sh[0].rgb * k.g * 1.55; let far = exp(-max(0.0, 0.10 - dir.y) * 16.0);
+  return mix(sky, mix(airLight(dir), lit, 0.35 + 0.65 * far), k.b);
+}
+`;
+
 export const LIGHT = /* wgsl */`${FRAME}${MATHS}
 @group(1) @binding(0) var gAlbedo: texture_2d<f32>;
 @group(1) @binding(1) var gNormal: texture_2d<f32>;
@@ -47,10 +132,8 @@ ${POSITION}${SKY}${SHADOW}${BRDF}${HEIGHT}
 
 fn panoUv(d: vec3f) -> vec2f { return vec2f(atan2(d.x, -d.z) / (2.0 * PI) + 0.5, acos(clamp(d.y, -1.0, 1.0)) / PI); }
 fn reflected(d: vec3f, rough: f32) -> vec3f { return textureSampleLevel(skyPano, sAniso, panoUv(d), sqrt(rough) * 6.5).rgb; }
-
-// sun disc and its glow, seen directly
-fn sunDisc(dir: vec3f) -> vec3f { let c = dot(dir, frame.sun.xyz); return frame.sunE.rgb * (smoothstep(0.999955, 0.999975, c) * 900.0 + pow(sat(c), 2600.0) * 3.2 + pow(sat(c), 180.0) * 0.22); }
-
+${SHADE}${LAMPS}
+${HEAVEN}
 const DISC = array<vec2f, 12>(vec2f(0.0, 0.2041), vec2f(-0.3536, 0.0), vec2f(0.0, -0.4564), vec2f(0.5401, 0.0), vec2f(0.4330, 0.4330), vec2f(-0.4787, 0.4787), vec2f(-0.5204, -0.5204), vec2f(0.5590, -0.5590),
   vec2f(0.3221, 0.7776), vec2f(-0.8162, 0.3381), vec2f(-0.3536, -0.8536), vec2f(0.8847, -0.3665));
 fn sunShadow(p: vec3f, n: vec3f, d: f32, noise: vec2f) -> f32 {
@@ -104,7 +187,7 @@ fn cloudShade(p: vec2f, d: f32) -> f32 {
   let p = worldAt(i.uv, depth); let d = viewDist(depth); let v = normalize(frame.cam.xyz - p); let noise = blue(vec2u(px));
   let g0 = textureLoad(gAlbedo, px, 0); let g1 = textureLoad(gNormal, px, 0); let g2 = textureLoad(gMat, px, 0);
   let albedo = g0.rgb; let n = octDecode(g1.xy * 2.0 - 1.0); let rough = max(g1.z, 0.05); let model = floor(g2.b * 8.0 + 0.001); let trans = g2.g; let metal = g2.r;
-  let S = frame.sun.xyz; let E = frame.sunE.rgb; let nl0 = dot(n, S); let nl = sat(nl0); let nv = clamp(dot(n, v), 0.03, 1.0); let h = normalize(S + v); let nh = sat(dot(n, h)); let vh = sat(dot(v, h));
+  let S = frame.sun.xyz; let nl0 = dot(n, S);
 
   // big shadows of the hills come baked, for the ground below; a point in the air looks along the sun ray down to it
   let near = isNear(p.xz); var above = 0.0; if (near) { above = max(p.y - hNear(p.xz, 0), 0.0); }
@@ -119,42 +202,10 @@ fn cloudShade(p: vec2f, d: f32) -> f32 {
   vis *= cloudShade(p.xz, d);
   let ssao = aoAt(i.uv, depth); let ao = min(g0.a, 1.0) * ssao; let aoSun = mix(1.0, g0.a, 0.35);
 
-  let f0 = mix(vec3f(0.04), albedo, metal); let diffCol = albedo * (1.0 - metal);
-  var diffuse = vec3f(0.0); var spec = vec3f(0.0); var ambN = n; let a = rough * rough;
-  if (model == M_FOLIAGE || model == M_GRASS) {
-    // thin leaves: part of the light goes through and comes out yellower
-    let wrap = select(0.35, 0.55, model == M_GRASS); let front = sat((nl0 + wrap) / (1.0 + wrap)) ; let back = sat((-nl0 + 0.45) / 1.45); let through = pow(sat(dot(-v, S)), 5.0);
-    let glow = pow(albedo, vec3f(0.74, 0.78, 0.94)) * select(vec3f(1.12, 1.05, 0.62), vec3f(1.06, 0.98, 0.76), model == M_GRASS);
-    diffuse = E * vis * aoSun * (albedo * front * (1.0 - 0.35 * trans) + glow * trans * (0.34 * back + 0.95 * through)) / PI * 1.15;
-    spec = E * vis * nl * ggx(nh, a) * smith(nl, nv, a) * schlick(vec3f(0.035), vh) * 0.5;
-  } else if (model == M_FIELD) {
-    // straw land: countless upright stems catch a low sun that flat ground would only graze
-    let stems = 0.52 * sqrt(max(0.0, 1.0 - sq(dot(vec3f(0.0, 1.0, 0.0), S)))); let lv = dot(S, v); let k = trans; let flat_ = orenNayar(nl, nv, lv, 0.7);
-    let through = pow(sat(-lv), 4.0) * 0.55 * k; diffuse = E * vis * aoSun * (albedo * mix(flat_, max(flat_, stems * (0.72 + 0.28 * lv) * smoothstep(-0.35, 0.12, nl0)), k) + pow(albedo, vec3f(0.8, 0.85, 1.0)) * through) / PI;
-    spec = E * vis * nl * ggx(nh, a) * smith(nl, nv, a) * schlick(vec3f(0.03), vh) * (1.0 - 0.8 * k);
-  } else if (model == M_SKIN) {
-    let w = vec3f(0.34, 0.14, 0.07); let sc = sat3((vec3f(nl0) + w) / (1.0 + w)); diffuse = E * mix(vec3f(vis), pow(vec3f(vis), vec3f(0.65, 1.0, 1.1)), 0.7) * diffCol * sc * sc / PI * 1.05;
-    spec = E * vis * nl * (ggx(nh, a) * smith(nl, nv, a) * 0.75 + ggx(nh, a * 0.5) * smith(nl, nv, a * 0.5) * 0.25) * schlick(vec3f(0.028), vh);
-  } else if (model == M_CLOTH) {
-    let w = 0.18; let sheen = pow(1.0 - nv, 3.0) * 0.10; let thru = sat(-nl0) * 0.10 + pow(sat(dot(-v, S)), 6.0) * 0.12;
-    diffuse = E * vis * (diffCol * (sat((nl0 + w) / (1.0 + w)) * (1.0 - 0.3 * sheen) + thru) + sheen * nl) / PI;
-    spec = E * vis * nl * ggx(nh, max(a, 0.4)) * smith(nl, nv, max(a, 0.4)) * schlick(vec3f(0.03), vh) * 0.6;
-  } else {
-    diffuse = E * vis * diffCol * orenNayar(nl, nv, dot(S, v), 0.75 * sat(rough * 1.4 - 0.3)) / PI;
-    // a sun half a degree wide softens the sharpest highlights
-    let as_ = max(a, 0.012); spec = E * vis * nl * ggx(nh, as_) * smith(nl, nv, as_) * schlick(f0, vh);
-    if (model == M_PAINT) { spec += E * vis * nl * ggx(nh, 0.008) * smith(nl, nv, 0.05) * schlick(vec3f(0.04), vh); }
-  }
   // sky, and warm light from the sunlit land below
-  let bounceVis = mix(0.35, 1.0, textureSampleLevel(sunvisTex, sLinear, uvN, 4.0).r) * (1.0 - 0.45 * land.g * f32(near)); let sky = shIrradiance(ambN) * mix(0.25, 1.0, open) * mix(1.0, 0.62, land.g * f32(near) * sat(1.0 - above / 9.0));
+  let bounceVis = mix(0.35, 1.0, textureSampleLevel(sunvisTex, sLinear, uvN, 4.0).r) * (1.0 - 0.45 * land.g * f32(near)); let sky = shIrradiance(n) * mix(0.25, 1.0, open) * mix(1.0, 0.62, land.g * f32(near) * sat(1.0 - above / 9.0));
   let bounce = frame.ground.rgb * bounceVis * (0.5 - 0.5 * n.y * 0.9);
-  let aoC = max(vec3f(ao), ((ao * (2.0404 * albedo - 0.3324) + (-4.7951 * albedo + 0.6417)) * ao + (2.7552 * albedo + 0.6903)) * ao);
-  var amb = diffCol * (sky + bounce) * aoC; if (model == M_FOLIAGE || model == M_GRASS) { amb += albedo * shIrradiance(-n) * trans * 0.45 * ao; }
-  if (model == M_SKIN) { amb *= vec3f(1.06, 0.98, 0.95); }
-  let r = reflect(-v, n); let so = sat(pow(nv + ao, exp2(-16.0 * a - 1.0)) - 1.0 + ao) * mix(0.3, 1.0, open); let horizon = sat(1.0 + 1.2 * dot(r, n)) ;
-  var env = reflected(r, rough) * envBrdf(select(f0, vec3f(0.035), model == M_FOLIAGE || model == M_GRASS || model == M_FIELD), rough, nv) * so * horizon * select(1.0, 0.45, model == M_FOLIAGE || model == M_GRASS || model == M_FIELD || model == M_CLOTH);
-  if (model == M_PAINT) { let fc = schlick(vec3f(0.04), nv); env += reflected(r, 0.03) * fc * so; amb *= 1.0 - fc.x; }
-  var c = diffuse + spec + amb + env + albedo * g2.a * 8.0;
+  var c = shade(Lit(n, v, albedo, rough, metal, trans, model, vis, ao, aoSun, sky + bounce, open)) + lampLight(p, n, v, albedo, rough, metal, trans) * max(ao, 0.35) + albedo * g2.a * 16.0 * frame.night.z;
 
   // air between here and the eye
   let t = airExtinction(frame.cam.y, p.y, d); c = c * t + airLight(dir) * (1.0 - t);
@@ -177,12 +228,7 @@ fn cloudAt(dir: vec3f) -> vec3f {
   let cut = n * 0.58; let a = smoothstep(0.0, 1.0, (k.b - cut) / (1.0 - cut) * 1.15); let relief = 1.0 + clamp((n - ring(p * 5.2 + 23.0, 1482.0) * 0.20 - o) * 1.7, -0.32, 0.42);
   return vec3f(k.r * relief, k.g * (0.75 + 0.25 * relief), 0.0) / max(k.b, 0.35) + vec3f(0.0, 0.0, a);
 }
-fn clouds(dir: vec3f, sky: vec3f, k: vec3f) -> vec3f {
-  let cs = dot(dir, frame.sun.xyz); let halo = 0.55 + 2.4 * pow(sat(cs), 9.0) + 0.35 * sat(-cs);
-  let lit = mix(frame.sunE.rgb, vec3f(luma(frame.sunE.rgb)), 0.28) * k.r * halo * 0.46 + frame.sh[0].rgb * k.g * 1.55; let far = exp(-max(0.0, 0.10 - dir.y) * 16.0);
-  return mix(sky, mix(airLight(dir), lit, 0.35 + 0.65 * far), k.b);
-}
-fn skyBehind(dir: vec3f) -> vec3f { let k = cloudAt(dir); return clouds(dir, skyRadiance(dir) + sunDisc(dir) * (1.0 - 0.9 * k.b), k); }
+fn skyBehind(dir: vec3f) -> vec3f { let k = cloudAt(dir); return clouds(dir, skyRadiance(dir) + (sunDisc(dir) + stars(dir)) * (1.0 - 0.9 * k.b), k); }
 `;
 
 /** Sky, clouds and a plain ground half as a latitude-longitude panorama for reflections. */
@@ -192,7 +238,7 @@ export const PANORAMA = /* wgsl */`${FRAME}${MATHS}
 ${SKY}
 @fragment fn fs(i: FS) -> @location(0) vec4f {
   let a = (i.uv.x - 0.5) * 2.0 * PI; let e = i.uv.y * PI; let dir = vec3f(sin(e) * sin(a), cos(e), -sin(e) * cos(a)); let up = vec3f(dir.x, max(dir.y, 0.004), dir.z);
-  let s = skyRadiance(normalize(up)); let k = textureSampleLevel(cloudTex, sLinear, cloudUv(normalize(up)), 0.0); let cs = dot(dir, frame.sun.xyz); let halo = 0.55 + 2.4 * pow(sat(cs), 9.0) + 0.35 * sat(-cs);
+  let s = skyRadiance(normalize(up)) + frame.night.x * vec3f(0.55, 0.68, 0.95) * pow(sat(dot(dir, frame.sun.xyz)), 400.0) * 1.2; let k = textureSampleLevel(cloudTex, sLinear, cloudUv(normalize(up)), 0.0); let cs = dot(dir, frame.sun.xyz); let halo = 0.55 + 2.4 * pow(sat(cs), 9.0) + 0.35 * sat(-cs);
   let sky = mix(s, frame.sunE.rgb * k.r * halo * 0.30 + frame.sh[0].rgb * k.g * 1.9, k.b);
   let g = frame.ground.rgb * 1.1; return vec4f(mix(g, sky, smoothstep(-0.03, 0.02, dir.y)), 1.0);
 }`;

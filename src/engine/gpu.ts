@@ -2,6 +2,8 @@
 
 export interface Gpu {
   device: GPUDevice; queue: GPUQueue; format: GPUTextureFormat; hdr: GPUTextureFormat;
+  /** Rewrites every shader before it is compiled; set by the light way of drawing. */
+  patch?: (code: string) => string;
   bc: boolean; timestamps: boolean; adapter: string; software: boolean; lost: Promise<GPUDeviceLostInfo>;
 }
 
@@ -67,6 +69,7 @@ export const bind = (g: Gpu, l: GPUBindGroupLayout, res: Res[], label?: string) 
 
 const pending: Promise<void>[] = [];
 export function shader(g: Gpu, label: string, code: string): GPUShaderModule {
+  if (g.patch) code = g.patch(code);
   const m = g.device.createShaderModule({ label, code });
   pending.push(m.getCompilationInfo().then(i => {
     const bad = i.messages.filter(x => x.type === 'error');
@@ -98,7 +101,7 @@ function screenParts(g: Gpu, [label, code, formats, slots, before = [], o = {}]:
   const l = layout(g, label, slots, o.vertexEntry ? V | F : F), module = shader(g, label, FULLSCREEN + code), desc: GPURenderPipelineDescriptor = {
     label, layout: g.device.createPipelineLayout({ bindGroupLayouts: [...before, l] }), vertex: { module, entryPoint: o.vertexEntry ?? 'vs' },
     fragment: { module, entryPoint: o.entry ?? 'fs', targets: formats.map(f => (typeof f === 'string' ? { format: f } : f)), constants: o.constants },
-    primitive: { topology: 'triangle-list' }, depthStencil: o.depthStencil,
+    primitive: { topology: 'triangle-list' }, depthStencil: o.depthStencil, multisample: o.multisample,
   };
   return { desc, wrap: (pipeline: GPURenderPipeline): ScreenPass => ({ layout: l, pipeline, bind: res => bind(g, l, res, label), draw(p, ...groups) { p.setPipeline(pipeline); groups.forEach((b, i) => p.setBindGroup(i, b)); p.draw(3); } }) };
 }

@@ -2,7 +2,7 @@
 import { U, bind, buffer, layout, shader, write } from './gpu.ts';
 import type { FrameContext, Layer, Shared } from './engine.ts';
 import { FRAME, MATHS, POSITION, SKY } from './wgsl/common.ts';
-import { DEPTH } from './wgsl/gbuffer.ts';
+import { BLENDED, DEPTH } from './wgsl/gbuffer.ts';
 import { BRDF, SHADOW } from './wgsl/light.ts';
 import { OBJECTS } from './wgsl/objects.ts';
 import { SKIN_LAYOUT, VERTEX_LAYOUT } from './models.ts';
@@ -15,21 +15,20 @@ const GLASS = /* wgsl */`${OBJECTS}
 @group(3) @binding(0) var skyPano: texture_2d<f32>;
 @group(3) @binding(1) var skyLut: texture_2d<f32>;
 @group(3) @binding(2) var volTex: texture_2d<f32>;
-${SKY_ONLY}${BRDF}
-struct Out { @location(0) c: vec4f, @location(1) v: vec4f }
+${SKY_ONLY}${BRDF}${BLENDED}
 @fragment fn fs_glass(i: VO, @builtin(front_facing) front: bool) -> Out {
   let base = textureSample(tBase, sAniso, i.uv) * mat.color; let v = normalize(frame.cam.xyz - i.wp); var n = normalize(i.n) * select(-1.0, 1.0, front); if (dot(n, v) < 0.0) { n = -n; }
   let nv = clamp(dot(n, v), 0.02, 1.0); let F = 0.04 + 0.96 * pow(1.0 - nv, 5.0); let r = reflect(-v, n); let puv = vec2f(atan2(r.x, -r.z) / (2.0 * PI) + 0.5, acos(clamp(r.y, -1.0, 1.0)) / PI);
   let S = frame.sun.xyz; let h = normalize(S + v); let nl = sat(dot(n, S)); let spec = frame.sunE.rgb * nl * ggx(sat(dot(n, h)), 0.02) * smith(nl, nv, 0.05) * (0.04 + 0.96 * pow(1.0 - sat(dot(v, h)), 5.0));
   let body = base.rgb * (shIrradiance(n) + frame.sunE.rgb * 0.04) * 0.35; let a = clamp(base.a, 0.12, 0.92); let see = mix(a, 1.0, F);
   var c = body * a * (1.0 - F) + textureSampleLevel(skyPano, sLinear, puv, 1.0).rgb * F + min(spec, vec3f(60.0)); let d = distance(i.wp, frame.cam.xyz); let t = airExtinction(frame.cam.y, i.wp.y, d); c = c * t + airLight(-v) * (1.0 - t) * see;
-  let vol = textureSampleLevel(volTex, sLinear, i.pos.xy * frame.res.zw, 0.0); c = c * vol.a + vol.rgb * see; return Out(vec4f(c, see), vec4f(velocity(i.pos, i.prev), 0.0, 1.0));
+  let vol = textureSampleLevel(volTex, sLinear, i.pos.xy * frame.res.zw, 0.0); c = c * vol.a + vol.rgb * see; return put(vec4f(c, see), i.pos, i.prev);
 }`;
 export function createGlass(s: Shared): Layer {
   const { g, lib } = s, D = g.device, l = layout(g, 'glass', ['tex', 'tex', 'tex'], 2), module = shader(g, 'glass', GLASS), id: GPUVertexBufferLayout = { arrayStride: 4, stepMode: 'instance', attributes: [{ shaderLocation: 5, offset: 0, format: 'uint32' }] };
   const make = (entryPoint: string, buffers: GPUVertexBufferLayout[]) => D.createRenderPipeline({
-    label: `glass ${entryPoint}`, layout: D.createPipelineLayout({ bindGroupLayouts: [s.frameLayout, s.viewLayout, lib.layout, l] }), vertex: { module, entryPoint, buffers }, primitive: { topology: 'triangle-list', cullMode: 'back' },
-    fragment: { module, entryPoint: 'fs_glass', targets: [{ format: s.targets.hdrFormat, blend: OVER }, { format: 'rg16float' }] }, depthStencil: { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: false },
+    label: `glass ${entryPoint}`, layout: D.createPipelineLayout({ bindGroupLayouts: [s.surface.layout, s.viewLayout, lib.layout, l] }), ...s.surface.samples(), vertex: { module, entryPoint, buffers }, primitive: { topology: 'triangle-list', cullMode: 'back' },
+    fragment: { module, entryPoint: 'fs_glass', targets: s.surface.blended(OVER) }, depthStencil: { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: false },
   });
   const pipes = { inst: make('vs_inst', [VERTEX_LAYOUT, id]), dyn: make('vs_dyn', [VERTEX_LAYOUT]), skin: make('vs_skin', [VERTEX_LAYOUT, SKIN_LAYOUT]) }; let group: GPUBindGroup;
   return { resize(c) { group = bind(g, l, [c.tex.pano, c.tex.skyLut, c.targets.vol], 'glass'); }, forward(p) { p.setBindGroup(3, group); s.scene.drawGlass(p, pipes); } };
@@ -42,7 +41,7 @@ struct View { viewProj: mat4x4f, opts: vec4f }
 @group(1) @binding(0) var<uniform> view: View;
 @group(2) @binding(0) var skyLut: texture_2d<f32>;
 @group(2) @binding(1) var volTex: texture_2d<f32>;
-${SKY_ONLY}
+${SKY_ONLY}${BLENDED}
 const RADIUS = 0.011;
 struct VO { @builtin(position) pos: vec4f, @location(0) prev: vec4f, @location(1) wp: vec3f, @location(2) x: f32, @location(3) @interpolate(flat) along: vec3f }
 @vertex fn vs(@builtin(vertex_index) v: u32, @location(0) a: vec4f, @location(1) b: vec4f) -> VO {
@@ -50,13 +49,12 @@ struct VO { @builtin(position) pos: vec4f, @location(0) prev: vec4f, @location(1
   let p = m.xyz + vec3f(frame.wind.x, 0.0, frame.wind.y) * sin(frame.sun.w * 0.9 + m.x * 0.05 + m.z * 0.03) * 0.06 * m.w; let to = frame.cam.xyz - p; let d = length(to); let along = normalize(b.xyz - a.xyz); let across = normalize(cross(along, to / d));
   let w = RADIUS + 1.2 * d * frame.lens.y * 2.0 * frame.res.w; let q = p + across * side * w; return VO(view.viewProj * vec4f(q, 1.0), frame.prevViewProj * vec4f(q, 1.0), q, side * w, along);
 }
-struct Out { @location(0) c: vec4f, @location(1) v: vec2f }
 @fragment fn fs(i: VO) -> Out {
   let to = frame.cam.xyz - i.wp; let d = length(to); let px = d * frame.lens.y * 2.0 * frame.res.w; let cover = sat((max(RADIUS, 0.5 * px) - abs(i.x)) / px + 0.5) * min(1.0, 2.0 * RADIUS / px);
   let S = frame.sun.xyz; let v = to / d; let h = normalize(S + v); let gleam = pow(sqrt(max(0.0, 1.0 - sq(dot(h, i.along)))), 60.0); let round = sqrt(max(0.0, 1.0 - sq(dot(S, i.along))));
   var c = 0.035 * (frame.sunE.rgb * round * 0.22 * (0.5 + 0.5 * dot(S, v)) + shIrradiance(vec3f(0.0, 0.3, 0.0))) + frame.sunE.rgb * gleam * 0.012; let t = airExtinction(frame.cam.y, i.wp.y, d); c = c * t + airLight(-v) * (1.0 - t);
   let vol = textureSampleLevel(volTex, sLinear, i.pos.xy * frame.res.zw, 0.0); c = c * vol.a + vol.rgb;
-  return Out(vec4f(c * cover, cover), i.pos.xy * frame.res.zw - frame.jitter.xy - (i.prev.xy / i.prev.w * vec2f(0.5, -0.5) + 0.5));
+  return put(vec4f(c * cover, cover), i.pos, i.prev);
 }`;
 export function createWires(s: Shared): Layer {
   const { g } = s, D = g.device, f = s.scene.instances.file, seg: number[] = [], ends: V3[] = [[-0.95, 9.1, 0], [0, 9.55, 0], [0.95, 9.1, 0]], N = 14;
@@ -67,21 +65,23 @@ export function createWires(s: Shared): Layer {
   }
   if (!seg.length) return {}; const vb = buffer(g, 'wires', new Float32Array(seg), U.vertex), module = shader(g, 'wires', WIRES), n = seg.length / 8;
   const l = layout(g, 'wires', ['tex', 'tex'], 2), pipe = D.createRenderPipeline({
-    label: 'wires', layout: D.createPipelineLayout({ bindGroupLayouts: [s.frameLayout, s.viewLayout, l] }), vertex: { module, entryPoint: 'vs', buffers: [{ arrayStride: 32, stepMode: 'instance', attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }, { shaderLocation: 1, offset: 16, format: 'float32x4' }] }] },
-    fragment: { module, entryPoint: 'fs', targets: [{ format: s.targets.hdrFormat, blend: OVER }, { format: 'rg16float' }] }, primitive: { topology: 'triangle-strip' }, depthStencil: { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: false },
+    label: 'wires', layout: D.createPipelineLayout({ bindGroupLayouts: [s.surface.layout, s.viewLayout, l] }), ...s.surface.samples(), vertex: { module, entryPoint: 'vs', buffers: [{ arrayStride: 32, stepMode: 'instance', attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }, { shaderLocation: 1, offset: 16, format: 'float32x4' }] }] },
+    fragment: { module, entryPoint: 'fs', targets: s.surface.blended(OVER) }, primitive: { topology: 'triangle-strip' }, depthStencil: { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: false },
   }); let group: GPUBindGroup;
   return { resize(c) { group = bind(g, l, [c.tex.skyLut, c.targets.vol], 'wires'); }, forward(p) { p.setBindGroup(2, group); p.setPipeline(pipe); p.setVertexBuffer(0, vb); p.draw(4, n); } };
 }
 
 /* ---------- smoke, dust, grit, pollen ---------- */
-const PUFFS = /* wgsl */`${FRAME}${MATHS}
+const PUFFS = (lite: boolean) => /* wgsl */`${FRAME}${MATHS}
 @group(1) @binding(0) var shadowMap: texture_depth_2d_array;
 @group(1) @binding(1) var sShadow: sampler_comparison;
 @group(1) @binding(2) var skyLut: texture_2d<f32>;
-@group(1) @binding(3) var gDepth: texture_depth_2d;
-@group(1) @binding(4) var<storage, read> puffs: array<Puff>;
+@group(1) @binding(3) var<storage, read> puffs: array<Puff>;
+${lite ? '' : '@group(1) @binding(4) var gDepth: texture_depth_2d;'}
 struct Puff { at: vec4f, vel: vec4f, color: vec4f, look: vec4f }        // position size | velocity turn | colour alpha | kind seed age stretch
-${POSITION}${SKY_ONLY}${SHADOW}
+${POSITION}${SKY_ONLY}${SHADOW}${BLENDED}
+// how far away the surface behind this pixel is; the light way has it tested by the hardware
+fn sceneZ(frag: vec4f) -> f32 { ${lite ? 'return 1e6;' : 'return viewDist(textureLoad(gDepth, vec2i(frag.xy), 0));'} }
 struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) @interpolate(flat) light: vec3f, @location(2) @interpolate(flat) amb: vec3f, @location(3) @interpolate(flat) color: vec4f, @location(4) @interpolate(flat) look: vec4f, @location(5) @interpolate(flat) dist: f32 }
 fn sunAt(p: vec3f, d: f32) -> f32 { let c = cascadeOf(d); if (c > 3) { return 1.0; } return shadowTap(c, p); }
 @vertex fn vs_puff(@builtin(vertex_index) v: u32, @builtin(instance_index) id: u32) -> VO {
@@ -91,13 +91,13 @@ fn sunAt(p: vec3f, d: f32) -> f32 { let c = cascadeOf(d); if (c > 3) { return 1.
   let light = frame.sunE.rgb * sunAt(o.at.xyz, d) * (0.10 + 0.55 * hg(cs, 0.62) * 4.0); return VO(frame.viewProj * vec4f(p, 1.0), q, light, shIrradiance(vec3f(0.0, 0.7, 0.0)) * 0.9 + frame.ground.rgb * 0.35, o.color, o.look, d);
 }
 @fragment fn fs_puff(i: VO) -> @location(0) vec4f {
-  let r = length(i.uv); let z = viewDist(textureLoad(gDepth, vec2i(i.pos.xy), 0)); let mine = viewDist(i.pos.z); var a = i.color.a; var c = i.color.rgb;
+  let r = length(i.uv); let z = sceneZ(i.pos); let mine = viewDist(i.pos.z); var a = i.color.a; var c = i.color.rgb;
   if (i.look.x < 1.5) { // smoke and dust: a soft ball eaten away by noise as it ages
     let q = i.uv * 1.6 + i.look.y * 37.0; let n = vnoise(q + i.look.z * 0.8) * 0.55 + vnoise(q * 2.3 - i.look.z) * 0.3 + vnoise(q * 5.1) * 0.15; a *= smoothstep(1.0, 0.15, r) * smoothstep(i.look.z * 0.62, i.look.z * 0.62 + 0.34, n + 0.12); a *= sat((z - mine) / 0.35) * smoothstep(0.25, 0.9, i.dist);
-    return vec4f(c * (i.light + i.amb) * a, a * 0.92);
+    return over(vec4f(c * (i.light + i.amb) * a, a * 0.92));
   }
-  if (i.look.x < 2.5) { let k = 1.0 - smoothstep(0.55, 1.0, r); a *= k * step(mine, z + 0.05); return vec4f(c * (i.light * 0.8 + i.amb) * a, a); }                       // grit and straw
-  a *= 1.0 - smoothstep(0.2, 1.0, r); return vec4f(c * a * step(mine, z + 0.05), 0.0);                                                                             // sparks shine by themselves
+  if (i.look.x < 2.5) { let k = 1.0 - smoothstep(0.55, 1.0, r); a *= k * step(mine, z + 0.05); return over(vec4f(c * (i.light * 0.8 + i.amb) * a, a)); }                       // grit and straw
+  a *= 1.0 - smoothstep(0.2, 1.0, r); return over(vec4f(c * a * step(mine, z + 0.05), 0.0));                                                                             // sparks shine by themselves
 }
 // pollen and midges: fixed points in a box that repeats around the camera
 @vertex fn vs_mote(@builtin(vertex_index) v: u32, @builtin(instance_index) id: u32) -> VO {
@@ -107,7 +107,7 @@ fn sunAt(p: vec3f, d: f32) -> f32 { let c = cascadeOf(d); if (c > 3) { return 1.
   let edge = smoothstep(13.0, 8.0, max(abs(w.x), abs(w.z))) * smoothstep(0.6, 1.8, d); let cs = dot(-f, frame.sun.xyz); let shine = frame.sunE.rgb * sunAt(p, d) * (0.05 + 1.6 * hg(cs, 0.72)) * (0.6 + 0.4 * sin(t * 5.0 * h.x + k));
   return VO(frame.viewProj * vec4f(p + (rt * q.x + u * q.y) * s, 1.0), q, shine * edge, vec3f(0.0), vec4f(1.0, 0.93, 0.78, min(1.0, r * r / (s * s) * 3.0)), vec4f(3.0, 0.0, 0.0, 0.0), d);
 }
-@fragment fn fs_mote(i: VO) -> @location(0) vec4f { let z = viewDist(textureLoad(gDepth, vec2i(i.pos.xy), 0)); return vec4f(i.color.rgb * i.light * i.color.a * (1.0 - smoothstep(0.3, 1.0, length(i.uv))) * step(viewDist(i.pos.z), z), 0.0); }`;
+@fragment fn fs_mote(i: VO) -> @location(0) vec4f { let z = sceneZ(i.pos); return over(vec4f(i.color.rgb * i.light * i.color.a * (1.0 - smoothstep(0.3, 1.0, length(i.uv))) * step(viewDist(i.pos.z), z), 0.0)); }`;
 
 export type PuffKind = 'smoke' | 'dust' | 'grit' | 'straw' | 'spark';
 export interface Effects extends Layer {
@@ -122,9 +122,10 @@ const MAX = 900, KIND: Record<PuffKind, { look: number; color: number[]; alpha: 
   spark: { look: 3, color: [9, 4.6, 1.5], alpha: 1, size: [0.006, 0.004], life: 0.45, drag: 0.8, fall: 9.8, stretch: 0.02 },
 };
 export function createEffects(s: Shared, motes = 700): Effects {
-  const { g } = s, D = g.device, l = layout(g, 'puffs', ['depth-array', 'samp-cmp', 'tex', 'depth', 'read'], 1 | 2), module = shader(g, 'puffs', PUFFS), data = new Float32Array(MAX * 16), buf = buffer(g, 'puffs', data.byteLength, U.storage);
+  const { g } = s, D = g.device, lite = s.surface.lite, l = layout(g, 'puffs', ['depth-array', 'samp-cmp', 'tex', 'read', ...(lite ? [] : ['depth'] as const)], 1 | 2), module = shader(g, 'puffs', PUFFS(lite)), data = new Float32Array(MAX * 16), buf = buffer(g, 'puffs', data.byteLength, U.storage);
   const make = (vs: string, fs: string) => D.createRenderPipeline({
-    label: vs, layout: D.createPipelineLayout({ bindGroupLayouts: [s.frameLayout, l] }), vertex: { module, entryPoint: vs }, fragment: { module, entryPoint: fs, targets: [{ format: s.targets.hdrFormat, blend: OVER }] }, primitive: { topology: 'triangle-strip' },
+    label: vs, layout: D.createPipelineLayout({ bindGroupLayouts: [s.surface.layout, l] }), ...s.surface.samples(), vertex: { module, entryPoint: vs }, fragment: { module, entryPoint: fs, targets: s.surface.last(OVER) }, primitive: { topology: 'triangle-strip' },
+    ...(lite ? { depthStencil: { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: false } as const } : {}),
   }), puff = make('vs_puff', 'fs_puff'), mote = make('vs_mote', 'fs_mote'); let group: GPUBindGroup, n = 0;
   interface Bit { k: typeof KIND[PuffKind]; x: number; y: number; z: number; vx: number; vy: number; vz: number; age: number; life: number; size: number; turn: number; spin: number; seed: number }
   const bits: Bit[] = []; let seed = 1; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
@@ -140,7 +141,7 @@ export function createEffects(s: Shared, motes = 700): Effects {
       for (const b of bits) { const t = b.age / b.life, k = b.k, o = n++ * 16, a = k.look < 2 ? Math.min(1, b.age * 14) * (1 - t) ** 1.3 : Math.min(1, (1 - t) * 5); data.set([b.x, b.y, b.z, (k.size[0] + (k.size[1] - k.size[0]) * Math.sqrt(t)) * b.size, b.vx, b.vy, b.vz, b.turn, k.color[0], k.color[1], k.color[2], k.alpha * a, k.look, b.seed, t, k.stretch], o); }
     },
     clear() { bits.length = 0; n = 0; },
-    resize(c) { group = bind(g, l, [c.tex.shadow, c.tex.shadowSampler, c.tex.skyLut, c.targets.depth, buf], 'puffs'); },
-    over(p: GPURenderPassEncoder, c: FrameContext) { if (n) write(g, buf, 0, data, n * 64); p.setBindGroup(0, c.frameGroup); p.setBindGroup(1, group); p.setPipeline(mote); p.draw(4, motes); if (n) { p.setPipeline(puff); p.draw(4, n); } },
+    resize(c) { group = bind(g, l, [c.tex.shadow, c.tex.shadowSampler, c.tex.skyLut, buf, ...(lite ? [] : [c.targets.depth])], 'puffs'); },
+    over(p: GPURenderPassEncoder, c: FrameContext) { if (n) write(g, buf, 0, data, n * 64); p.setBindGroup(0, c.litGroup); p.setBindGroup(1, group); p.setPipeline(mote); p.draw(4, motes); if (n) { p.setPipeline(puff); p.draw(4, n); } },
   };
 }

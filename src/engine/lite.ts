@@ -1,0 +1,74 @@
+/** The light way of drawing a frame, for tablets and weak graphics chips: one picture in which every surface arrives already lit,
+ *  smoothed by the hardware, a little glow from three tiny pictures, and one last pass to the screen. No history, no blur, no shafts. */
+import { type Gpu, T, screenPass, target } from './gpu.ts';
+import { FRAME, MATHS, POSITION, SKY } from './wgsl/common.ts';
+import { DEPTH } from './wgsl/gbuffer.ts';
+import { HEAVEN } from './wgsl/light.ts';
+import { FINAL } from './wgsl/post.ts';
+import { LITE_FORMAT, SAMPLES } from './surface.ts';
+
+const DECODE = `fn dec(e: vec3f) -> vec3f { let y = min(e * e, vec3f(0.985)); return y / (1.0 - y) / frame.lens.w; }`;
+const SKY_BEHIND = /* wgsl */`${FRAME}${MATHS}
+@group(1) @binding(0) var skyLut: texture_2d<f32>;
+@group(1) @binding(1) var cloudTex: texture_2d<f32>;
+${POSITION}${SKY}${HEAVEN}
+@fragment fn fs(i: FS) -> @location(0) vec4f {
+  let dir = viewRay(i.uv); var k = vec3f(0.0); if (dir.y > -0.01) { let c = textureSampleLevel(cloudTex, sLinear, cloudUv(dir), 0.0); let n = vnoise(vec2f(atan2(dir.x, -dir.z), asin(dir.y) * 2.3) * 46.0) * 0.5; k = vec3f(c.rg / max(c.b, 0.35), smoothstep(0.0, 1.0, (c.b - n) / (1.0 - n) * 1.15)); }
+  let c = clouds(dir, skyRadiance(dir) + (sunDisc(dir) + stars(dir)) * (1.0 - 0.9 * k.b), k) * frame.lens.w; return vec4f(sqrt(c / (1.0 + c)) + (ign(i.pos.xy, 0.0) - 0.5) / 255.0, 1.0);
+}`;
+const SHRINK = (first: boolean) => /* wgsl */`${FRAME}
+@group(1) @binding(0) var src: texture_2d<f32>;
+${DECODE}
+fn tap(uv: vec2f) -> vec3f { let c = textureSampleLevel(src, sLinear, uv, 0.0).rgb; ${first ? 'return dec(c);' : 'return c;'} }
+@fragment fn fs(i: FS) -> @location(0) vec4f {
+  let d = 1.0 / vec2f(textureDimensions(src)); let e = d * ${first ? '1.0' : '1.4'}; return vec4f((tap(i.uv + vec2f(-e.x, -e.y)) + tap(i.uv + vec2f(e.x, -e.y)) + tap(i.uv + vec2f(-e.x, e.y)) + tap(i.uv + e)) * 0.25, 1.0);
+}`;
+
+/** The last pass of the full way with another beginning: colour comes encoded, glow in three pieces, and at speed the edges of the picture rush past. */
+function finalCode(): string {
+  let c = FINAL.replace('@group(1) @binding(1) var bloomTex: texture_2d<f32>;\n@group(1) @binding(2) var gDepth: texture_depth_2d;\n@group(1) @binding(3) var<uniform> o: vec4f;',
+    '@group(1) @binding(1) var glowA: texture_2d<f32>;\n@group(1) @binding(2) var glowB: texture_2d<f32>;\n@group(1) @binding(3) var glowC: texture_2d<f32>;\n@group(1) @binding(4) var<uniform> o: vec4f;');
+  c = c.replace('struct V {', `${DECODE}\nstruct V {`).replace('select(0.0, 1.0 / 24.0, textureLoad(gDepth, vec2i(q * frame.res.xy), 0) == 0.0)', 'smoothstep(0.93, 0.98, textureLoad(src, vec2i(q * frame.res.xy), 0).g) / 24.0');
+  const a = c.indexOf('  var c = textureSampleLevel(src, sLinear, uv, 0.0).rgb;'), b = c.indexOf('  let bl = textureSampleLevel(bloomTex'), e = c.indexOf('\n', b);
+  if (a < 0 || b < 0) throw new Error('the last pass has changed, see lite.ts');
+  return `${c.slice(0, a)}  var c = dec(textureSampleLevel(src, sLinear, uv, 0.0).rgb); let rush = smoothstep(0.10, 0.60, length(q * vec2f(1.0, 1.35))) * o.z;
+  if (rush > 0.002) { let j = ign(i.pos.xy, 0.0); for (var k = 1; k < 6; k++) { c += dec(textureSampleLevel(src, sLinear, uv - q * rush * (f32(k) - j) * 0.016, 0.0).rgb); } c /= 6.0; }
+  let far = 0.7 / vec2f(textureDimensions(glowC)); var wide = textureSampleLevel(glowC, sLinear, uv + far, 0.0).rgb + textureSampleLevel(glowC, sLinear, uv - far, 0.0).rgb + textureSampleLevel(glowC, sLinear, uv + vec2f(far.x, -far.y), 0.0).rgb + textureSampleLevel(glowC, sLinear, uv + vec2f(-far.x, far.y), 0.0).rgb;
+  let bl = textureSampleLevel(glowA, sLinear, uv, 0.0).rgb * 1.1 + textureSampleLevel(glowB, sLinear, uv, 0.0).rgb * 1.6 + wide * 0.35; c = mix(c, bl * vec3f(1.04, 0.99, 0.95), 0.042) + bl * vec3f(0.009, 0.005, 0.0025) + flare(uv, i.sun);${c.slice(e)}`;
+}
+
+export interface Lite {
+  allocate(W: number, H: number, w: number, h: number): void;
+  /** The picture and its glow. `draw` puts surfaces and what is blended over them into the open pass. */
+  encode(enc: GPUCommandEncoder, frameGroup: GPUBindGroup, draw: { solid(p: GPURenderPassEncoder): void; over(p: GPURenderPassEncoder): void }): void;
+  /** The last pass; `file` for pictures that are read back. */
+  show(enc: GPUCommandEncoder, out: GPUTextureView, frameGroup: GPUBindGroup, file: boolean, end?: GPURenderPassTimestampWrites): void;
+  /** Smallest glow picture: what the eye adapts to. */
+  readonly meter: GPUTexture;
+}
+
+export function createLite(g: Gpu, frameLayout: GPUBindGroupLayout, tex: { skyLut(): GPUTexture; clouds: GPUTexture }, options: GPUBuffer): Lite {
+  const sky = screenPass(g, 'sky', SKY_BEHIND, [LITE_FORMAT], ['tex', 'tex'], [frameLayout], { multisample: { count: SAMPLES }, depthStencil: { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: false } });
+  const first = screenPass(g, 'glow first', SHRINK(true), [g.hdr], ['tex'], [frameLayout]), next = screenPass(g, 'glow next', SHRINK(false), [g.hdr], ['tex'], [frameLayout]), slots = ['tex', 'tex', 'tex', 'tex', 'uniform'] as const, code = finalCode();
+  const last = screenPass(g, 'to the screen', code, [g.format], [...slots], [frameLayout], { vertexEntry: 'vsFinal' }), stillPass = screenPass(g, 'to a file', code, ['rgba8unorm'], [...slots], [frameLayout], { vertexEntry: 'vsFinal' });
+  let many: GPUTexture | null = null, deep: GPUTexture | null = null, one: GPUTexture | null = null, glow: GPUTexture[] = [], gs: Record<'sky' | 'first' | 'b' | 'c' | 'last' | 'still', GPUBindGroup>, size = '';
+  const small = (enc: GPUCommandEncoder, label: string, view: GPUTextureView, pass: typeof first, frameGroup: GPUBindGroup, b: GPUBindGroup, timestampWrites?: GPURenderPassTimestampWrites) => { const q = enc.beginRenderPass({ label, colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }], timestampWrites }); pass.draw(q, frameGroup, b); q.end(); };
+  return {
+    get meter() { return glow[2]; },
+    allocate(_W, _H, w, h) {
+      if (size !== `${w}x${h}`) {
+        size = `${w}x${h}`; for (const t of [many, deep, one, ...glow]) t?.destroy(); const S = T.sampled | T.target, multi = (label: string, format: GPUTextureFormat) => g.device.createTexture({ label, size: [w, h], format, sampleCount: SAMPLES, usage: T.target });
+        many = multi('samples', LITE_FORMAT); deep = multi('depth', DEPTH); one = target(g, 'picture', w, h, LITE_FORMAT, S);
+        glow = [2, 4, 6].map((k, i) => target(g, `glow ${i}`, Math.max(1, w >> k), Math.max(1, h >> k), g.hdr, S | T.copySrc));
+      }
+      const end = [one!, ...glow, options]; gs = { sky: sky.bind([tex.skyLut(), tex.clouds]), first: first.bind([one!]), b: next.bind([glow[0]]), c: next.bind([glow[1]]), last: last.bind(end), still: stillPass.bind(end) };
+    },
+    encode(enc, frameGroup, draw) {
+      const p = enc.beginRenderPass({ label: 'picture', colorAttachments: [{ view: many!.createView(), resolveTarget: one!.createView(), loadOp: 'clear', storeOp: 'discard', clearValue: [0, 0, 0, 1] }], depthStencilAttachment: { view: deep!.createView(), depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'discard' } });
+      draw.solid(p); sky.draw(p, frameGroup, gs.sky); draw.over(p); p.end();
+      small(enc, 'glow first', glow[0].createView(), first, frameGroup, gs.first); small(enc, 'glow next', glow[1].createView(), next, frameGroup, gs.b); small(enc, 'glow last', glow[2].createView(), next, frameGroup, gs.c);
+    },
+    show(enc, out, frameGroup, file, end) { small(enc, 'to the screen', out, file ? stillPass : last, frameGroup, file ? gs.still : gs.last, end);
+    },
+  };
+}

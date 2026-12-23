@@ -92,7 +92,7 @@ fn fadeOut(f: f32, frag: vec4f) -> bool { let n = ign(frag.xy, frame.lens.z); re
   let base = textureSample(tBase, sAniso, i.uv); let orm = textureSample(tOrm, sAniso, i.uv).rgb; let nt = textureSample(tNormal, sAniso, i.uv).xy;
   let size = vec2f(textureDimensions(tBase)); let dx = dpdx(i.uv * size); let dy = dpdy(i.uv * size); let mip = max(0.0, 0.5 * log2(max(dot(dx, dx), dot(dy, dy)) + 1e-8));
   let lpx = dpdx(i.lp); let lpy = dpdy(i.lp);
-  if (CUT) { if (base.a * (1.0 + mip * 0.22) < mix(0.5, 0.18 + 0.5 * ign(i.pos.xy, frame.lens.z), sat(mip * 0.4))) { discard; } }
+  var here = 1.0; if (CUT) { here = cutAlpha(base.a, mip, i.pos.xy, 0.22); if (here <= 0.0) { discard; } }
   if (i.tint.a != 0.0 && fadeOut(i.tint.a, i.pos)) { discard; }
   var col = base.rgb * mat.color.rgb; col *= mix(vec3f(1.0), i.tint.rgb, mat.tint * select(base.a, 1.0, CUT));
   if (mat.tint == 0.0 && (CUT || ROCK)) { col *= i.tint.rgb; }
@@ -109,14 +109,14 @@ fn fadeOut(f: f32, frag: vec4f) -> bool { let n = ign(frag.xy, frame.lens.z); re
     n = normalize(n * abs(det) - sign(det) * (dpdx(h) * r1 + dpdy(h) * r2) * k);
   }
   let trans = select(0.0, orm.b, foliage); let metal = select(orm.b * mat.metal, 0.0, foliage);
-  let glow = luma(mat.emit); return gOut(col, ao, n, rough, vec4f(metal, trans, mat.model, sat(glow / 8.0)), i.pos, i.prev);
+  let glow = mat.emit.x * mix(1.0, frame.night.x, mat.emit.y); return covered(gOut(col, ao, n, rough, vec4f(metal, trans, mat.model, glow), i.pos, i.prev), here);
 }
 @fragment fn fs_s(i: SO) { if (textureSample(tBase, sAniso, i.uv).a < 0.42) { discard; } }
 `;
 
 export const CULL = /* wgsl */`${INSTANCES}
 struct Kind { sphere: vec4f, lod: vec4f, n: u32, flags: u32, shadow: f32, pad: f32 }   // lod: distances where levels 0, 1, 2 end, and where the object vanishes
-struct Cull { planes: array<vec4f, 6>, cascades: array<mat4x4f, 4>, eye: vec4f, reach: vec4f }   // eye.w = distance scale; reach = 1 where a cascade is drawn this frame
+struct Cull { planes: array<vec4f, 6>, cascades: array<mat4x4f, 4>, eye: vec4f, reach: vec4f, opts: vec4f }   // eye.w = distance scale; reach = 1 where a cascade is drawn this frame; opts.x = share of small things
 @group(0) @binding(0) var<uniform> cull: Cull;
 @group(0) @binding(1) var<storage, read> insts: array<Inst>;
 @group(0) @binding(2) var<storage, read> kinds: array<Kind>;
@@ -127,7 +127,7 @@ fn qrot(q: vec4f, v: vec3f) -> vec3f { let t = 2.0 * cross(q.xyz, v); return v +
 fn push(slot: u32, v: u32) { let n = atomicAdd(&counts[slot], 1u); list[base[slot] + n] = v; }
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x; if (i >= arrayLength(&insts)) { return; }
-  let o = insts[i]; let k = kinds[o.kind]; let c = o.pos + qrot(o.q, k.sphere.xyz * o.scale); let r = k.sphere.w * o.scale; let slot = o.kind * 20u;
+  let o = insts[i]; let k = kinds[o.kind]; if ((k.flags & 2u) != 0u && o.seed > cull.opts.x) { return; } let c = o.pos + qrot(o.q, k.sphere.xyz * o.scale); let r = k.sphere.w * o.scale; let slot = o.kind * 20u;
   let d = max(distance(c, cull.eye.xyz) - r * 0.5, 0.0) / (cull.eye.w * o.scale); if (d > k.lod.w) { return; }
   var l = 0u; if (d > k.lod.x) { l = 1u; } if (d > k.lod.y) { l = 2u; } if (d > k.lod.z) { l = 3u; } l = min(l, k.n - 1u);
   var seen = true; for (var p = 0u; p < 6u; p++) { if (dot(cull.planes[p].xyz, c) + cull.planes[p].w < -r) { seen = false; } }
