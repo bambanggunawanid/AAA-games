@@ -38,16 +38,16 @@ export function createFight() {
 
   const hurt = h('div', { class: 'hurt' }), pain = watch((v: string) => { hurt.style.opacity = v; });
   const warn = h('p', { class: 'warn' }, h('strong', null, 'The mothership takes aim'), h('span', null, 'Stay off the glowing spots')), warned = flag(warn, 'on');
-  const lamp = h('div', { class: 'lampsign' }, svg(lampSign), h('span', null, h('kbd', null, 'T'), ' lamp')), hasLamp = shown(lamp), lit = flag(lamp, 'lit');
-  const any = [skill, arms].map(shown);
+  const lampKey = h('kbd', null, 'T'), setLampKey = text(lampKey), lamp = h('div', { class: 'lampsign' }, svg(lampSign), h('span', null, lampKey, ' lamp')), hasLamp = shown(lamp), lit = flag(lamp, 'lit');
+  const hasSkill = shown(skill), hasArms = shown(arms);
   const none: FightHud['foes'] = [];
 
   return {
     skill, arms, fuel, lock, foes, hurt, warn, lamp,
     update(m: UiModel, by: Input): void {
       const f = m.hud.fight, on = !!f, lying = !!m.crash;
-      for (const s of any) s(on);
-      hasLamp(!!m.hud.lamp); lit(!!m.hud.lamp?.on);
+      hasSkill(on && f.canSkill); hasArms(on);
+      hasLamp(!!m.hud.lamp); lit(!!m.hud.lamp?.on); setLampKey(by === 'pad' ? 'R3' : 'T');
       hasJets(on && f.fuel >= 0); hasFoes(on && f.foes.length > 0); row(f?.foes ?? none, eachFoe);
       warned(on && f.warn && !lying); pain(size(on ? unit(f.hurt) : 0)); aiming(on && !!f.lock && !lying);
       if (!f) return;

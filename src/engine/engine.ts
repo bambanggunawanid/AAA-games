@@ -80,6 +80,11 @@ export interface Engine {
   stats(): string; destroy(): void;
 }
 
+/** Which model files are fetched when: before the title, while it is up, and after that whatever else a ride can need. Every file is in one of the lists. */
+export const FIRST: readonly string[] = ['rider_a', 'rider_b', 'rider_anim', 'board', 'wagon', 'van', 'pickup', 'oak_a', 'oak_b', 'oak_c', 'cypress_a', 'cypress_b', 'shrubs', 'grass', 'rocks', 'seastacks', 'props', 'bridge', 'arch', 'village', 'gull'];
+export const LATER: readonly string[] = ['crowd', 'street', 'places', 'trees2', 'nature', 'event', 'animals'];
+export const ANYTIME: readonly string[] = ['gear', 'hover', 'alien_a', 'alien_b', 'ufo', 'rider_c', 'rider_d', 'rider_e', 'rider_f'];
+
 export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: string, track: Track | ((f: Files) => Promise<Track>), quality: Quality, progress: (p: number, label: string) => void, offscreen = false, start = 1): Promise<Engine> {
   const files = await openFiles(base), bank = textureBank(g), lib = createLibrary(g, files, bank), dev = g.device; let q = quality;
   const lite = q.lite; if (lite) g.patch = patch;
@@ -100,7 +105,6 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const flat = (r: number, gg: number, b: number, a = 255) => () => bank.solid(r, gg, b, a);
   /** Smaller pictures where the chip cannot compress them. `keep`: skeletons and motion are asked for by name later. */
   const how = (m: string) => { const person = /^(rider|alien)/.test(m); return { maxTexture: g.pack ? q.maxTexture : Math.min(q.maxTexture, person ? 1024 : 512), keep: person || m === 'gear' || m === 'hover' || m === 'event' || m === 'street', fine: lite && person ? /shirt|skin/ : undefined, gentle: lite }; };
-  const MODELS = ['rider_a', 'rider_b', 'rider_anim', 'board', 'wagon', 'van', 'pickup', 'oak_a', 'oak_b', 'oak_c', 'cypress_a', 'cypress_b', 'shrubs', 'grass', 'rocks', 'seastacks', 'props', 'bridge', 'arch', 'village', 'gull'];
   const sky = computeSky(SUN, { haze: 2 });
   const more = Promise.all(['dress', 'crowd'].map(async n => (files.has(`world/${n}.json`) ? files.json<LateFile>(`world/${n}.json`).catch(() => null) : null)));
   const [land, instances, control, light, sunvis, tA, tN, aA, aN, cr, bn, cl] = await Promise.all([
@@ -111,7 +115,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
     optional(picture('tex/cracks.webp').then(i => bank.plain(i, 'rgba8unorm', 'cracks')), flat(0, 0, 0, 0)),
     optional(files.bytes('tex/bluenoise.png').then(decodePng).then(d => dataTexture(g, 'blue noise', d.w, d.h, 'rg8unorm', pair(d.data as Uint8Array, d.ch), 2)), () => dataTexture(g, 'white noise', 128, 128, 'rg8unorm', Uint8Array.from({ length: 128 * 128 * 2 }, () => Math.random() * 256), 2)),
     optional(picture('world/clouds.jpg', 2048).then(i => bank.plain(i, 'rgba8unorm', 'clouds')), flat(0, 0, 0, 0)),
-    ...MODELS.map(m => optional(lib.add(m, how(m)), () => null)),
+    ...FIRST.map(m => optional(lib.add(m, how(m)), () => null)),
   ] as const) as any as [Land, Awaited<ReturnType<typeof loadInstances>>, GPUTexture, GPUTexture, GPUTexture, GPUTexture, GPUTexture, GPUTexture, GPUTexture, GPUTexture, GPUTexture, GPUTexture];
   clearInterval(tick); progress(0.93, 'Laying the road'); lib.flush();
 
@@ -144,13 +148,22 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   regroup(); daylight(false);
 
   /* ---- what comes later: characters and gear when somebody wears them, the rest of the land once the title is up ---- */
-  const LATER = ['crowd', 'street', 'places', 'trees2', 'nature', 'event', 'animals'], there = new Set(MODELS), asked = new Set<string>(), late = (await more).filter(f => f !== null);
-  const fetchModel = async (f: string) => { try { const x = await lib.add(f, { ...how(f), calm: true }); if (x) { lib.flush(); there.add(f); } } catch (e) { console.warn(`${f} stays away:`, String(e)); } };
+  const there = new Set(FIRST), asked = new Set<string>(), late = (await more).filter(f => f !== null), pause = (ms: number) => new Promise(ok => setTimeout(ok, ms));
+  /** True once it is there. What did not arrive may be asked for again after a while; what this build does not have never comes. */
+  const fetchModel = async (f: string): Promise<boolean> => {
+    if (there.has(f)) return true; asked.add(f); let x = null; try { x = await lib.add(f, { ...how(f), calm: true }); } catch (e) { console.warn(`${f} stays away:`, String(e)); }
+    if (x) { lib.flush(); there.add(f); return true; } if (files.has(`models/${f}.glb`)) setTimeout(() => asked.delete(f), 15000); return false;
+  };
   const need = (f: string) => { if (there.has(f)) return true; if (!asked.has(f)) { asked.add(f); void fetchModel(f); } return false; };
   let enriching: Promise<void> | null = null; const enrich = () => (enriching ??= enrichOnce());
-  async function enrichOnce(): Promise<void> { for (const f of LATER) if (!there.has(f)) { await fetchModel(f); await new Promise(ok => setTimeout(ok, 60)); } if (late.length) scene.fill(joinInstances(placed)); enriched = true;
+  async function enrichOnce(): Promise<void> {
+    let miss = LATER.filter(f => files.has(`models/${f}.glb`)); const fetch1 = async () => { const left: string[] = []; for (const f of miss) { if (!await fetchModel(f)) left.push(f); await pause(60); } const news = left.length < miss.length; miss = left; return news; };
+    await fetch1(); if (late.length) await scene.fill(joinInstances(placed)); enriched = true;
     // everybody who can be met on the road, so that no race has to wait for a face
-    for (const f of ['gear', 'hover', 'alien_a', 'alien_b', 'rider_c', 'rider_d', 'rider_e', 'rider_f']) if (!there.has(f) && !asked.has(f)) { asked.add(f); await fetchModel(f); await new Promise(ok => setTimeout(ok, 60)); } }
+    for (const f of ANYTIME) if (!there.has(f) && !asked.has(f)) { await fetchModel(f); await pause(60); }
+    // what a bad connection kept away is tried again now and then
+    for (let wait = 15000; miss.length && wait < 400000; wait *= 2) { await pause(wait); if (await fetch1()) await scene.fill(joinInstances(placed)); }
+  }
   let enriched = false; const placed: InstanceFile[] = [instances, ...late];
 
   /* ---- passes ---- */
@@ -292,10 +305,10 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
       const load = ts ? gpuMs : lite && work ? (gap > 21 && work > 9 ? 20 : work * 1.1) : gap > 21 ? (work && work < 12 ? 12 : 20) : gap > 0 && gap < 17.8 && t0 > patience ? 5 : 12;
       if (q.name !== 'fixed' && load) {
         if (load > 15.5) { slow++; fast = 0; } else if (load < 10.5) { fast++; slow = Math.max(0, slow - 2); } else { fast = 0; slow = Math.max(0, slow - 2); }
-        const n = slow > 45 && scale > q.minScale + 0.01 ? Math.max(q.minScale, scale * 0.9) : fast > 360 && scale < q.scale - 0.01 ? Math.min(q.scale, scale * 1.08) : scale;
+        let n = slow > 45 && scale > q.minScale + 0.01 ? Math.max(q.minScale, scale * 0.9) : fast > 360 && scale < q.scale - 0.01 ? Math.min(q.scale, scale * 1.08) : scale;
         if (lite) {
           const to = slow > 60 && scale <= q.minScale + 0.01 ? step1 - 1 : fast > 420 && scale >= q.scale - 0.01 && step1 < most ? step1 + 1 : step1;
-          if (to !== step1 && to >= 0) { if (to < step1) most = Math.max(1, to); step1 = to; q = { ...q, ...STEPS[to] }; shared.quality = q; if (slow) scale = Math.min(q.scale, scale + 0.15); slow = fast = 0; }
+          if (to !== step1 && to >= 0) { if (to < step1) most = Math.max(1, to); step1 = to; q = { ...q, ...STEPS[to] }; shared.quality = q; if (slow) { n = scale = Math.min(q.scale, scale + 0.15); allocate(true); } slow = fast = 0; }
         }
         if (n < scale && t0 - raised < 20000) patience = t0 + 90000; if (n > scale) raised = t0; if (n !== scale && (n < scale || ts || t0 > patience)) { scale = n; slow = fast = 0; allocate(true); }
       }

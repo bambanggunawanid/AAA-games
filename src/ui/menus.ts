@@ -1,5 +1,5 @@
 /** Loading, title, the choice of a ride, settings and the pause: everything that needs no other people. */
-import { characterOf } from '../game/roster.ts';
+import { characterOf, isAlien } from '../game/roster.ts';
 import { choice, FIGHT_KEYS, help, item, MORE_KEYS, ONLINE_KEYS, PAD_KEYS, PAUSE_TOUCH_HELP, percent, RIDE_KEYS, row, slider, TOUCH_HELP, view, type View } from './controls.ts';
 import { watch } from './diff.ts';
 import { h, shown, svg, text } from './dom.ts';
@@ -65,7 +65,7 @@ export function choose(act: UiActions, back: () => void): View {
   return {
     el: view('choose', h('h1', null, 'Ride'), light.el, h('nav', { class: 'menu' }, race.el, fight.el), item('Back', back, { back: true }).el),
     back, first: () => mode ? fight.el : race.el,
-    update(m) { mode = m.mode; last(m.time); light.update(time); fight.note(m.unlocks.aliens ? 'Keep the beach for Earth' : 'Win to unlock new riders'); },
+    update(m) { mode = m.mode; last(m.time); light.update(time); fight.note(isAlien(m.look.who) ? 'Needs a human rider' : m.unlocks.aliens ? 'Keep the beach for Earth' : 'Win to unlock new riders'); },
   };
 }
 

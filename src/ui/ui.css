@@ -252,7 +252,7 @@ html { font-size: clamp(13px, 7px + 1vh, 40px); }
   .link { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: all; -webkit-user-select: all; pointer-events: auto; opacity: .86; &::selection { background: var(--line); color: #1c1208; text-shadow: none; } }
   .who { grid-area: 1 / 2 / 3 / 3; min-height: 0; display: flex; flex-direction: column; .say { margin-top: 1rem; } .greet { margin: .7rem 0 0 .3rem; } }
   .menu { grid-area: 2 / 1; align-self: end; min-height: 0; max-height: 100%; .label { width: 6rem; } .plan { margin-bottom: .6rem; max-width: 24rem; text-wrap: pretty; } }
-  .rules { padding-block: .7rem .9rem; margin-bottom: .1rem; .field { min-height: 2.2rem; } .choice .set span { padding: .3rem 0; } }
+  .rules { padding-block: .7rem .9rem; margin-bottom: .1rem; transition: opacity .2s; &.off { opacity: .4; } .field { min-height: 2.2rem; } .choice .set span { padding: .3rem 0; } }
   .menu .item { font-size: 1.8rem; } .menu .lead .item { font-size: 2.9rem; }
 }
 .dk .riders {

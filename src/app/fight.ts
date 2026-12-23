@@ -54,8 +54,8 @@ export function createEar(cue: GameAudio['cue']) {
 }
 
 /** What the display shows of it; null in a plain race. */
-export function fightHud(a: ArenaView, bots: readonly BotView[], who: number, along: number, color: (id: string) => number, locate: (id: string) => { x: number; y: number } | null, name: (id: string) => string): FightHud {
+export function fightHud(a: ArenaView, bots: readonly BotView[], who: number, may: { skill: boolean; shove: boolean }, along: number, color: (id: string) => number, locate: (id: string) => { x: number; y: number } | null, name: (id: string) => string): FightHud {
   const lock = a.lock, at = lock && locate(lock.id), foes: FightHud['foes'] = [];
   for (const b of bots) if (b.maxHp > 0) foes.push({ id: b.id, name: b.name, hp: b.hp, max: b.maxHp, color: color(b.id), ahead: b.state.s > along });
-  return { energy: a.energy, skill: SKILLS[characterOf(who).skill].name, active: a.skill?.left ?? 0, ammo: a.ammo, drone: a.drone, fuel: a.fuel, hurt: a.hurt, lock: lock && at ? { x: at.x, y: at.y, hold: lock.hold, name: name(lock.id) } : null, foes, warn: a.strikes.length > 0 };
+  return { canSkill: may.skill, canShove: may.shove, energy: a.energy, skill: SKILLS[characterOf(who).skill].name, active: a.skill?.left ?? 0, ammo: a.ammo, drone: a.drone, fuel: a.fuel, hurt: a.hurt, lock: lock && at ? { x: at.x, y: at.y, hold: lock.hold, name: name(lock.id) } : null, foes, warn: a.strikes.length > 0 };
 }

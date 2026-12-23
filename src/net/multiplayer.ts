@@ -470,7 +470,7 @@ export function createMultiplayer(opts: MultiplayerOptions, find: () => Promise<
     for (const stop of stops) stop();
     stops = []; peers.clear(); players = new Map(); news.length = 0;
     room = selfId = hostId = saidStatus = ''; join = 1; term = topTerm = vacant = 0;
-    greeted = warned = started = timed = false; touched = dirty = true;
+    greeted = warned = started = timed = ready = false; touched = dirty = true;
     published = echoesAt = reunionUntil = -Infinity; echoes = [];
     cancelGo?.(); cancelGo = null;
     sentRider = packed = null; emoteCount = 0; emoteRing = []; actions = 0; offeredAt = -Infinity;

@@ -20,7 +20,7 @@ export const FIGHT = {
   volley_MS: 13_000, volleyJitter_MS: 6500, volleyFrom_MS: 9000, boltNear: 10, boltFar: 75, boltHit: 0.9,
   again: 3, spared: 0.5,                                       // a second hit within `again` throws him, one within `spared` belongs to the first
   quake: 10, wellNear: 2, wellFar: 70, well: 3.5,
-  sure_MS: 500,                                                // how long a result waits for news from the others
+  sure_MS: 500, word_MS: 3000,                                 // how long a result waits for news from the others, and for a finish time that is missing
 } as const;
 /** What a room keeps of hits per rival, and of those that take nothing (src/net/protocol.ts). Above that a hit of ours never happened for the others. */
 const ROOM = 10, ROOM_LIGHT = 5, SAME_MS = 5;
@@ -28,6 +28,8 @@ const ROOM = 10, ROOM_LIGHT = 5, SAME_MS = 5;
 export interface Presses { skill: boolean; shove: boolean; fire: boolean }
 interface Mine extends Knock { sent: boolean; how: 'rocket' | 'zap' | 'shove' | 'quake' | 'well'; by: string; own: boolean }
 interface Shot { id: string; kind: 'rocket' | 'plasma' | 'zap'; from: string; to: string; t0: number; ms: number; n: number; hits: number; x: number; y: number; z: number; ex: number; ey: number; ez: number; done: number; blocked: boolean }
+/** What is known about a player's way over the line: last sample, race clock of the crossing, and until when a guess waits for the player's own word. */
+interface Crossing { s: number; t: number; at: number; guess: number; until: number }
 interface Pose { x: number; y: number; z: number; vx: number; vy: number; vz: number; s: number; flags: number; yaw: number }
 
 export interface ArenaHelp {
@@ -57,25 +59,36 @@ export function createArena({ track, ground, opt, rider, bots, near, lineOf, lea
   let energy = 0, run: { id: typeof ability; t0: number; ms: number } | null = null, ammo = aliens ? FIGHT.rockets : 0, drone = 0, zapIn = 0, hurt = 0, aim = '', hold = 0, streak = 0, elbowT = 0, fireT = 0, hitT = 99, ghosted = 0, over = false;
   const inbox: [string, RiderAction][] = [];
   let actions: Omit<RiderAction, 'n'>[] = [], people: readonly OtherRider[] = [], ago = 0, now = 0, tick = 0, beamed = false;
-  const taken = new Set<number>(), emptied = new Set<number>(), shots: Shot[] = [], pulls: { from: string; until: number; felt: boolean }[] = [], told = new Set<string>(), crossed = new Map<string, { s: number; t: number; at: number }>();
+  const taken = new Set<number>(), emptied = new Set<number>(), shots: Shot[] = [], pulls: { from: string; until: number; felt: boolean }[] = [], told = new Set<string>(), crossed = new Map<string, Crossing>();
   const trail = new Float64Array(Math.round(FIGHT.asideTime / DT)).fill(NaN), pos = { s: 0, d: 0 };
 
   /* ---------- hits on rivals ---------- */
 
   let room: readonly Knock[] = [], given: readonly Knock[] | null = null; const mine: Mine[] = [];
-  const fates: Fate[] = bots.map((b, i) => fateOf([], i, lineOf(i), b.maxHp)), slip = new Float64Array(bots.length), reel = newReel();
+  /** Alone a rival's clock leans toward the player, so its line is not known in advance: there `strike` decides whether it still rides. */
+  const lineFor = (i: number) => (opt.solo ? Infinity : lineOf(i));
+  const fates: Fate[] = bots.map((b, i) => fateOf([], i, lineFor(i), b.maxHp)), slip = new Float64Array(bots.length), reel = newReel();
   /** After a change of the list. What a late report changes about the past is made good over a quarter of a second, on the rival's own way down. */
   function judge(): void {
     for (let i = 0; i < bots.length; i++) {
-      const old = fates[i], next = fateOf([...room, ...mine], i, lineOf(i), bots[i].maxHp), was = old.own(now);
+      const old = fates[i], next = fateOf([...room, ...mine], i, lineFor(i), bots[i].maxHp), was = old.own(now);
       if (old.hits.length === next.hits.length && old.hits.every((h, k) => h.t === next.hits[k].t && h.hits === next.hits[k].hits)) continue;
       fates[i] = next; slip[i] += was - fates[i].own(now); if (Math.abs(slip[i]) > 6000) slip[i] = 0; bots[i].finishMs = null;
     }
   }
-  function strike(bot: number, t: number, hits: number, how: Mine['how'], by: string, own: boolean): void {
-    if (!mine.some(k => k.bot === bot && k.t === t)) { mine.push({ bot, t, hits, how, by, own, sent: false }); judge(); }
-  }
   const same = (a: Knock, b: Knock) => a.bot === b.bot && Math.abs(a.t - b.t) <= SAME_MS;
+  function strike(bot: number, t: number, hits: number, how: Mine['how'], by: string, own: boolean): void {
+    if (mine.some(k => k.bot === bot && k.t === t)) return;
+    if (opt.solo) { if (near[bot].flags & (RiderFlags.Finished | RiderFlags.Gone) || fates[bot].own(t) + lean(bot) >= lineOf(bot)) return; }
+    else {
+      // what the room has no place for, or what would not count so soon after another, never happens: else the others would see it undone
+      let all = 0, light = 0; const k = { bot, t, hits };
+      for (const o of room) if (o.bot === bot) { if (same(o, k)) { all = light = 0; break; } all++; if (!o.hits) light++; }
+      for (const o of mine) if (o.bot === bot && !room.some(r => same(r, o))) { all++; if (!o.hits) light++; }
+      if (all >= ROOM || (!hits && (light >= ROOM_LIGHT || fates[bot].hits.some(h => h.t <= t && t - h.t < SPARED)))) return;
+    }
+    mine.push({ bot, t, hits, how, by, own, sent: false }); judge();
+  }
   /** Says once what every hit did. Hits nobody told us about are shown, but not put into words. */
   function news(): void {
     for (let i = 0; i < bots.length; i++) for (const h of fates[i].hits) {
@@ -282,15 +295,22 @@ export function createArena({ track, ground, opt, rider, bots, near, lineOf, lea
 
   /* ---------- the result ---------- */
 
-  /** When this player crossed the line by his own clock, from the samples on both sides of it, however late they came. */
+  /** When this player crossed the line: what he says himself, or else the samples on both sides of it. Those can lie a minute apart (hidden tab, lost
+   *  connection); then his word is waited for, but not for ever. */
   function watch(p: OtherRider): void {
-    const o = p.state, t = o.t > 0 && Math.abs(o.t - now) < 5000 ? o.t : now, c = crossed.get(p.id);
-    if (!c) { crossed.set(p.id, { s: o.s, t, at: o.flags & RiderFlags.Finished ? t : Infinity }); return; }
+    const o = p.state, t = o.t > 0 && Math.abs(o.t - now) < 5000 ? o.t : now, old = crossed.get(p.id), c = old ?? { s: o.s, t, at: Infinity, guess: Infinity, until: 0 }; if (!old) crossed.set(p.id, c);
+    if (p.finishMs != null) { c.at = p.finishMs; return; }
     if (c.at < Infinity) return;
-    if (o.s >= track.finish && c.s < track.finish) c.at = c.t + (t - c.t) * clamp01((track.finish - c.s) / Math.max(1e-6, o.s - c.s)); else if (o.flags & RiderFlags.Finished) c.at = t;
+    if (c.guess < Infinity) { if (now >= c.until) c.at = c.guess; return; }
+    if (o.s >= track.finish || o.flags & RiderFlags.Finished) {
+      const between = old && c.s < track.finish && o.s >= track.finish; c.guess = between ? c.t + (t - c.t) * clamp01((track.finish - c.s) / Math.max(1e-6, o.s - c.s)) : t;
+      if (between && t - c.t < 1000) c.at = c.guess; else c.until = now + FIGHT.word_MS;
+    }
     c.s = o.s; c.t = t;
   }
   function decide(finished: number | null): void {
+    if (!humans().length && ![...crossed.keys()].some(id => !isAlien(whoOf(id)))) return;              // aliens among themselves: a race like any other
+    for (const c of crossed.values()) if (c.at === Infinity && c.guess < Infinity) return;
     let h = Infinity, a = Infinity, wiped = bots.length ? 0 : Infinity;
     if (finished !== null) if (alien) a = finished; else h = finished;
     if (alien) wiped = Infinity;
@@ -334,9 +354,11 @@ export function createArena({ track, ground, opt, rider, bots, near, lineOf, lea
   function flags(): void {
     q.extra = (run && ability !== 'quake' && ability !== 'blink' ? RiderFlags.Skill : 0) | (q.leapT >= 0 ? RiderFlags.Skill : 0) | (drone > 0 ? RiderFlags.Drone : 0) | (ammo > 0 ? RiderFlags.Armed : 0);
   }
+  /** Fallen or put back on the road: whatever he was doing is over. */
+  function put(): void { streak = 0; run = null; trail.fill(NaN); }
   /** Before the rider moves. */
   function before(press: Presses, steer: number, others: readonly OtherRider[], late: number, ms: number, finished: number | null): void {
-    people = others; ago = late; now = ms; over = finished !== null; tick++;
+    people = others; ago = late; now = ms; over = finished !== null; tick++; if (q.fresh) put();
     elbowT -= DT; fireT -= DT; hitT += DT; hurt = Math.max(0, hurt - DT / 1.2);
     for (const [from, a] of inbox) hear(from, a); inbox.length = 0;
     if (press.skill) useSkill(steer); if (press.shove) elbow(steer); if (press.fire) fire();
@@ -353,7 +375,7 @@ export function createArena({ track, ground, opt, rider, bots, near, lineOf, lea
   /** After he moved from `was` metres along the road. */
   function after(was: number, finished: number | null): void {
     over = finished !== null; trail[tick % trail.length] = live.d;
-    if (live.crash) { streak = 0; run = null; q.pull = 0; if (hitT < 99) hitT = 99; trail.fill(NaN); }
+    if (live.crash) { put(); q.pull = 0; if (hitT < 99) hitT = 99; } else if (q.fresh) put();
     if (run && now >= run.t0 + run.ms) run = null;
     // nothing touches him until he is clear of a car he went through or lands in front of
     ghosted = q.ghost > 0 ? ghosted + DT : 0; if (q.ghost > 0 && q.ghost < 0.1 && ghosted < 2.5 && !clear(live.s, live.d, live.speed, now, 0.6)) q.ghost = 0.1;
@@ -382,7 +404,7 @@ export function createArena({ track, ground, opt, rider, bots, near, lineOf, lea
   function show(ms: number, s: number, at: (id: string) => Pose | null): void {
     view.energy = energy; view.ammo = ammo; view.drone = drone / FIGHT.drone; view.fuel = q.fuel; view.hurt = hurt; view.lock = aim ? { id: aim, hold } : null;
     view.skill = q.leapT >= 0 ? { id: 'leap', left: 1 - q.leapT / q.leapN } : run ? { id: run.id, left: clamp01(1 - (ms - run.t0) / run.ms) } : null;
-    let n = 0; for (const c of crateViews) if (c.s > s - 15 && c.s < s + 220 && !taken.has(c.id)) view.crates[n++] = c; view.crates.length = n;
+    let n = 0; for (let i = 0; i < crates.length; i++) { const c = crateViews[i]; if (c.s > s - 15 && c.s < s + 220 && !emptied.has(crates[i].place)) view.crates[n++] = c; } view.crates.length = n;      // one crate taken, and all at that place are gone
     view.shots.length = 0;
     for (const o of shots) {
       const u = (ms - o.t0) / o.ms; if (o.done >= 0 || u < 0 || u > 1) continue;

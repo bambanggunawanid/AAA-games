@@ -1,6 +1,6 @@
 /** Contract between the app and the interface layer (DOM and CSS on top of the canvas).
  *  The app calls `render(model)` every frame; the interface updates only what changed and reports clicks through `actions`. */
-import type { Appearance, OpenRoom, PlayerView, RaceSettings } from '../net/types.ts';
+import type { Appearance, OpenRoom, PlayerView, RacePhase, RaceSettings } from '../net/types.ts';
 
 export type Screen = 'loading' | 'unsupported' | 'title' | 'rider' | 'settings' | 'friends' | 'lobby' | 'ride' | 'results';
 export type QualityName = 'auto' | 'low' | 'medium' | 'high' | 'ultra';
@@ -37,6 +37,7 @@ export interface HudModel {
 
 /** Skill, weapons and foes; `HudModel.fight` is null in a plain race without skills. */
 export interface FightHud {
+  canSkill: boolean; canShove: boolean;        // false where the ride has skills switched off: no ring, no button
   energy: number;                // 0..1, ready at 1
   skill: string; active: number; // name of the character's skill; share of its time left while it runs, else 0
   ammo: number;                  // rockets on the shoulder, 0 hides the launcher
@@ -56,7 +57,7 @@ export interface LobbyModel {
   code: string; link: string;    // what to send to a friend
   status: 'offline' | 'connecting' | 'online' | 'reconnecting';
   kind: 'artifact' | 'server' | 'local';
-  players: PlayerView[]; isHost: boolean; selfReady: boolean; settings: RaceSettings; canStart: boolean;
+  players: PlayerView[]; isHost: boolean; selfReady: boolean; settings: RaceSettings; phase: RacePhase; canStart: boolean;
   notice: string;                // e.g. why playing together is not available here
 }
 
@@ -81,7 +82,7 @@ export interface UiModel {
   paused: boolean;
   mode: 0 | 1; time: 0 | 1;      // what 'Again' and the last ride were
   unlocks: { rockets: boolean; aliens: boolean };    // rocket crates in normal races; the two aliens as riders
-  rooms: { list: OpenRoom[]; busy: boolean };        // open rooms for the friends screen
+  rooms: { list: OpenRoom[]; busy: boolean; matching?: boolean };       // open rooms for the friends screen; matching: a quick match waits for the list
   touch: boolean;                // draw touch controls
   stats: string;                 // small text when settings.showStats
 }

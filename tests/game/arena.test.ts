@@ -49,6 +49,11 @@ describe('crates and the mothership', () => {
     const p = has(got, 'pickup'); expect(p.length).toBeGreaterThan(1); expect(p[0].kind).toBe('rocket'); expect(s.arena.ammo).toBeLessThanOrEqual(6); expect(s.arena.ammo).toBe(Math.min(6, 3 * p.filter(q => q.kind === 'rocket').length));
     expect(new Set(p.map(q => q.z)).size).toBe(p.length);
   });
+  it('nothing is left at a place where one was taken, also for whoever is put back behind it', () => {
+    const seed = 3, s = open({ mode: 1, bots: 0, skills: true, seed }), c = placeCrates(plain, seed, ['rocket', 'drone', 'energy']); let got: GameEvent[] = [], ms = 0;
+    while (!has(got, 'pickup').length && ms < 60_000) { got = ride(s, ms, ms + 100, () => { const q = c.find(x => x.s > s.rider.s + 1 && x.kind === 'rocket'); return act({ steer: q ? Math.max(-0.3, Math.min(0.3, (q.d - s.rider.d) * 0.3 - Math.sin(-s.rider.yaw) * 3)) : 0, tuck: s.rider.speed < 5 }); }); ms += 100; }
+    const at = s.rider.s; expect(c.filter(q => Math.abs(q.s - at) < 6).length).toBeGreaterThan(1); s.respawn(); ride(s, ms, ms + 200); expect(s.rider.s).toBeLessThan(at - 5); expect(s.arena.crates.filter(q => q.s < at + 100)).toEqual([]);
+  });
   it('warns of every spot for 1.1 s, and only over its two stretches', () => {
     const ship = createShip(made, 5), first = new Map<string, number>(); let burnt = 0;
     for (let t = 20_000; t < 40_000; t += 20) ship.spots(t, 0, made.length, (o, j) => {
@@ -61,6 +66,15 @@ describe('crates and the mothership', () => {
 
 describe('skills', () => {
   const press = (o: Partial<Controls> = {}) => act({ skill: true, ...o });
+  it('end when he is put back on the road, for himself and for everybody who sees him', () => {
+    const s = ready(4); ride(s, 9000, 9100, press()); ride(s, 9100, 10_000); expect(s.arena.skill?.id).toBe('bullet'); expect(s.rider.flags & RiderFlags.Skill).toBeTruthy(); s.respawn(); ride(s, 10_000, 10_050); expect(s.arena.skill).toBeNull(); expect(s.rider.flags & RiderFlags.Skill).toBe(0);
+    s.charge(1000); ride(s, 10_050, 10_100); ride(s, 10_100, 10_200, press()); expect(s.arena.skill?.id).toBe('bullet');
+  });
+  it('and rockets pressed while waiting for the start are forgotten', () => {
+    const s = open({ mode: 1, bots: 0, skills: true }); ride(s, -3000, -2000); const e = [...ride(s, -2000, -1900, act({ fire: true, skill: true, shove: true })), ...ride(s, -1900, 500)]; expect(e.filter(x => x.type === 'fire' || x.type === 'denied' || x.type === 'shove')).toEqual([]); expect(s.arena.ammo).toBe(3);
+    // held over the start it does not fire by itself either
+    const h = open({ mode: 1, bots: 0 }), f = ride(h, -3000, 400, act({ fire: true })); expect(has(f, 'fire')).toEqual([]);
+  });
   it('need a full charge, say so when there is none, and empty it', () => {
     const s = open({ who: 0 }); ride(s, 0, 5000); expect(has(ride(s, 5000, 5100, press()), 'denied').map(e => e.why)).toEqual(['energy']); expect(s.takeActions()).toEqual([]);
     charge(s); expect(has(ride(s, 5100, 5200), 'skill')).toEqual([]); const e = ride(s, 5200, 5300, press()); expect(has(e, 'skill')[0]).toMatchObject({ id: 'me', skill: 'wind' }); expect(s.arena.energy).toBe(0); expect(s.rider.flags & RiderFlags.Skill).toBeTruthy();

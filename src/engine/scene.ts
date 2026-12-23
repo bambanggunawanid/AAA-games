@@ -24,9 +24,9 @@ const RANGES: [RegExp, number[], number][] = [
 
 /** One list out of several. */
 export function joinInstances(list: readonly InstanceFile[]): InstanceFile {
-  const out: InstanceFile = { types: [], count: 0, pos: [], quat: [], scale: [], type: [], tint: [] };
-  for (const f of list) { const at = f.types.map(t => { const k = out.types.indexOf(t); return k >= 0 ? k : out.types.push(t) - 1; }); out.count += f.count; for (const k of ['pos', 'quat', 'scale', 'tint'] as const) for (const v of f[k]) out[k].push(v); for (const t of f.type) out.type.push(at[t]); }
-  return out;
+  const types: string[] = [], all = (k: 'pos' | 'quat' | 'scale' | 'tint') => ([] as number[]).concat(...list.map(f => f[k]));
+  const type = list.map(f => { const at = f.types.map(t => { const k = types.indexOf(t); return k >= 0 ? k : types.push(t) - 1; }); return f.type.map(t => at[t]); });
+  return { types, count: list.reduce((n, f) => n + f.count, 0), pos: all('pos'), quat: all('quat'), scale: all('scale'), type: ([] as number[]).concat(...type), tint: all('tint') };
 }
 
 export interface DynDraw { model: string; m: Mat4; prev: Mat4; tint?: number[]; extra?: number[]; lod?: number; shadow?: boolean }
@@ -51,8 +51,8 @@ export interface Scene {
   /** Group 0 for the recorded draws, shadows and pictures; call when one of them is made anew. */
   setFrame(group: GPUBindGroup, lit?: GPUBindGroup): void;
   readonly count: number;
-  /** Replaces everything that stands still. */
-  fill(file: InstanceFile): void;
+  /** Replaces everything that stands still, a little at a time while the game goes on; the picture changes at the very end. What is hidden stays hidden. */
+  fill(file: InstanceFile): Promise<void>;
   /** Takes one standing thing out of the picture or puts it back; `index` counts through the whole list. */
   hide(index: number, away: boolean): void;
   /** Triangles the last frame drew for the camera and the four shadow maps, by model. For tuning only. */
@@ -63,10 +63,10 @@ export async function loadInstances(files: Files): Promise<InstanceFile> { retur
 
 /** Parked cars stand on wheels too: four more objects for each of them, at its hubs. */
 function onWheels(f: InstanceFile, lib: Library): InstanceFile {
-  const out = { types: [...f.types], count: f.count, pos: [...f.pos], quat: [...f.quat], scale: [...f.scale], type: [...f.type], tint: [...f.tint] };
-  for (let i = 0; i < f.count; i++) for (const w of ['wheel_fl', 'wheel_fr', 'wheel_rl', 'wheel_rr']) {
-    const name = `${f.types[f.type[i]]}/${w}`, m = lib.models.get(name); if (!m) continue;
-    let t = out.types.indexOf(name); if (t < 0) t = out.types.push(name) - 1;
+  const out = { types: f.types.slice(), count: f.count, pos: f.pos.slice(), quat: f.quat.slice(), scale: f.scale.slice(), type: f.type.slice(), tint: f.tint.slice() };
+  const hubs = f.types.map(n => ['wheel_fl', 'wheel_fr', 'wheel_rl', 'wheel_rr'].map(w => `${n}/${w}`).filter(w => lib.models.has(w)));
+  for (let i = 0; i < f.count; i++) for (const name of hubs[f.type[i]]) {
+    const m = lib.models.get(name)!; let t = out.types.indexOf(name); if (t < 0) t = out.types.push(name) - 1;
     const q = f.quat.slice(i * 4, i * 4 + 4), at = quat.rot(quat.norm(q), m.pivot); out.count++; out.type.push(t); out.quat.push(...q); out.scale.push(f.scale[i]); out.tint.push(0xffffff); for (let a = 0; a < 3; a++) out.pos.push(f.pos[i * 3 + a] + at[a] * f.scale[i] / 10);
   }
   return out;
@@ -88,24 +88,24 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
   interface Item { slot: number; prim: Model['lods'][0]['prims'][0]; at: number; index: number }
   /** What the survey needs to know about a kind of thing: who they are, how far they are seen, and which draws belong to each view and level. */
   interface Fact { members: Uint32Array; /** Squares of 80 m that hold some of them: middle, radius, smallest and largest scale, first and last member. */ cells: Float32Array; reach: number; off: number; lod: number[]; levels: number; casts: boolean; stretch: number; groups: Map<number, Item[]>; bits: number; all: number }
-  /** Lays out everything that stands still. Called again when more of the land has been loaded. */
-  function place(file: InstanceFile) {
+  /** Lays out everything that stands still. Done once more when the rest of the land has been loaded, while the game goes on: `yield` marks where it can pause. */
+  function* place(file: InstanceFile) {
   file = onWheels(file, lib);
-  const used = [...new Set(file.type)].map(t => file.types[t]).filter(n => lib.models.has(n)), index = new Map(used.map((n, i) => [n, i])), models = used.map(n => lib.models.get(n)!);
-  const keep: number[] = []; for (let i = 0; i < file.count; i++) if (index.has(file.types[file.type[i]])) keep.push(i);
-  const n = keep.length, data = new ArrayBuffer(Math.max(1, n) * 48), f = new Float32Array(data), u = new Uint32Array(data), per = new Uint32Array(Math.max(1, used.length)), rnd = rng(11);
-  keep.forEach((i, k) => {
-    const o = k * 12, t = index.get(file.types[file.type[i]])!; per[t]++;
+  yield; const used = [...new Set(file.type)].map(t => file.types[t]).filter(n => lib.models.has(n)), index = new Map(used.map((n, i) => [n, i])), models = used.map(n => lib.models.get(n)!), kindOf = file.types.map(n => index.get(n) ?? -1);
+  const keep: number[] = []; for (let i = 0; i < file.count; i++) if (kindOf[file.type[i]] >= 0) keep.push(i);
+  const n = keep.length, data = new ArrayBuffer(Math.max(1, n) * 48), f = new Float32Array(data), u = new Uint32Array(data), per = new Uint32Array(Math.max(1, used.length)), rnd = rng(11), sways = used.map(n => (/^(oak|cypress|shrub|agave|pine|euca|palm|pampas|ceanothus|manzanita|fern|reeds|weed|bunting|flag)/.test(n) ? 1 : 0)), own: number[][] = used.map(() => []);
+  for (let k = 0; k < n; k++) {
+    if (k % 2000 === 1999) yield; const i = keep[k], o = k * 12, t = kindOf[file.type[i]]; per[t]++; own[t].push(k);
     f[o] = file.pos[i * 3] / 100; f[o + 1] = file.pos[i * 3 + 1] / 100; f[o + 2] = file.pos[i * 3 + 2] / 100; f[o + 3] = file.scale[i] / 1000;
-    const q = quat.norm([file.quat[i * 4], file.quat[i * 4 + 1], file.quat[i * 4 + 2], file.quat[i * 4 + 3]]); f.set(q, o + 4); u[o + 8] = file.tint[i] ?? 0xffffff; u[o + 9] = t; f[o + 10] = rnd(); f[o + 11] = /^(oak|cypress|shrub|agave|pine|euca|palm|pampas|ceanothus|manzanita|fern|reeds|weed|bunting|flag)/.test(used[t]) ? 1 : 0;
-  });
-  const instBuf = buffer(g, 'instances', new Uint8Array(data), U.storage), own: number[][] = used.map(() => []); keep.forEach((i, k) => own[index.get(file.types[file.type[i]])!].push(k));
+    const q = quat.norm([file.quat[i * 4], file.quat[i * 4 + 1], file.quat[i * 4 + 2], file.quat[i * 4 + 3]]); f.set(q, o + 4); u[o + 8] = file.tint[i] ?? 0xffffff; u[o + 9] = t; f[o + 10] = rnd(); f[o + 11] = sways[t];
+  }
+  yield; const instBuf = buffer(g, 'instances', new Uint8Array(data), U.storage);
 
   // lists: kind x (camera + cascades) x lod
   const kinds = new ArrayBuffer(Math.max(1, used.length) * 48), kf = new Float32Array(kinds), ku = new Uint32Array(kinds), slots = Math.max(1, used.length) * 20, base = new Uint32Array(slots); let total = 0;
   const items: Item[][] = [[], [], [], [], []], draws: number[] = [], glass: Item[] = [], facts: Fact[] = [];
-  used.forEach((name, k) => {
-    const m = models[k], [, r, sh] = RANGES.find(([re]) => re.test(name))!, L = Math.min(4, m.lods.length), lod = [1e9, 1e9, 1e9, r[r.length - 1]]; for (let i = 0; i < L - 1; i++) lod[i] = r[Math.min(i, r.length - 2)];
+  for (let k = 0; k < used.length; k++) {
+    yield; const name = used[k], m = models[k], [, r, sh] = RANGES.find(([re]) => re.test(name))!, L = Math.min(4, m.lods.length), lod = [1e9, 1e9, 1e9, r[r.length - 1]]; for (let i = 0; i < L - 1; i++) lod[i] = r[Math.min(i, r.length - 2)];
     const small = m.radius < 1 && /^(rock|pebbles)/.test(name), groups = new Map<number, Item[]>(); let all = 0;
     kf.set([...m.center, m.radius, ...lod], k * 12); ku[k * 12 + 8] = L; ku[k * 12 + 9] = (small && name === 'pebbles_a' ? 0 : 1) | (/^(shrub|pebbles|rock_[a-f]$|agave|pampas|iceplant|ceanothus|manzanita|fern|reeds|weed|branch|leaf|driftwood|fan_)/.test(name) ? 2 : 0); kf[k * 12 + 10] = sh;
     for (let v = 0; v < 5; v++) for (let l = 0; l < 4; l++) {
@@ -114,12 +114,14 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
       if (!v || !(small && name === 'pebbles_a')) all |= 1 << (v * 4 + l);
     }
     facts.push({ ...squares(own[k], f, m.radius + Math.hypot(m.center[0], m.center[1], m.center[2])), reach: m.radius, off: Math.hypot(m.center[0], m.center[1], m.center[2]), lod, levels: L, casts: !(small && name === 'pebbles_a'), stretch: sh, groups, bits: 0, all });
-  });
+  }
   const list = buffer(g, 'visible', Math.max(4, total * 4), U.storage | U.vertex), counts = buffer(g, 'counts', slots * 4, U.storage), args = buffer(g, 'args', Math.max(20, draws.length / 4 * 20), U.storage | U.indirect | U.copySrc), zero = new Uint32Array(slots);
   const cg = cullPass.bind([cub, instBuf, buffer(g, 'kinds', new Uint8Array(kinds), U.storage), buffer(g, 'bases', base, U.storage), counts, list]), ag = argPass.bind([buffer(g, 'draws', new Uint32Array(draws.length ? draws : [0, 0, 0, 0]), U.storage), counts, args]);
   return { file, used, n, instBuf, items, facts, glass, list, counts, args, zero, cg, ag, fresh: true, slot: new Map(keep.map((i, k) => [i, k])), sizes: f, draws: draws.length / 4, gone: [instBuf, list, counts, args] };
   }
-  let S = place(file);
+  type Placed = ReturnType<typeof place> extends Generator<unknown, infer R> ? R : never;
+  const atOnce = (it: ReturnType<typeof place>): Placed => { for (;;) { const r = it.next(); if (r.done) return r.value; } };
+  let S = atOnce(place(file)); const hidden = new Set<number>();
 
   // moving things
   const dyn = new Float32Array(MAX_DYN * 32), dynBuf = buffer(g, 'moving', dyn.byteLength, U.storage), jt = new Float32Array(MAX_JOINTS * 4), jointBuf = buffer(g, 'joints', jt.byteLength, U.storage);
@@ -200,9 +202,11 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
 
   return {
     viewLayout, get instances() { return { file: S.file, buffer: S.instBuf, names: S.used }; }, get count() { return S.n; },
-    hide(i, away) { const k = S.slot.get(i); if (k !== undefined) g.queue.writeBuffer(S.instBuf, k * 48 + 12, new Float32Array([away ? 0 : S.sizes[k * 12 + 3]])); },
-    fill(f) {
-      const old = S; S = place(f); views.forEach((v, i) => { v.group = bind(g, viewLayout, [v.b, S.instBuf, dynBuf, jointBuf], `view ${i}`); }); forget(); S.fresh = true;
+    hide(i, away) { if (away) hidden.add(i); else hidden.delete(i); const k = S.slot.get(i); if (k !== undefined) g.queue.writeBuffer(S.instBuf, k * 48 + 12, new Float32Array([away ? 0 : S.sizes[k * 12 + 3]])); },
+    async fill(f) {
+      const it = place(f); let next: Placed | null = null;
+      while (!next) { const from = performance.now(); do { const r = it.next(); if (r.done) next = r.value; } while (!next && performance.now() - from < 3); if (!next) await new Promise(ok => setTimeout(ok)); }
+      const old = S; S = next; for (const i of hidden) this.hide(i, true); views.forEach((v, i) => { v.group = bind(g, viewLayout, [v.b, S.instBuf, dynBuf, jointBuf], `view ${i}`); }); forget(); S.fresh = true;
       void g.queue.onSubmittedWorkDone().then(() => { for (const b of old.gone) b.destroy(); });
     },
     begin() { nd = 0; nj = 0; dynItems.length = 0; },

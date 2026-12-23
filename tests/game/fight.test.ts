@@ -5,7 +5,7 @@ import type { Controls, GameEvent, OtherRider } from '../../src/game/types.ts';
 import { random } from '../../src/game/math.ts';
 import { createShip } from '../../src/game/pattern.ts';
 import type { SessionPlus } from '../../src/game/session.ts';
-import { createDriver, createFighter, DECENT, EXPERT } from './drivers.ts';
+import { createDriver, createFighter, DECENT, EXPERT, NOVICE } from './drivers.ts';
 import { deed, FRAME, has, open, person, plain, ride } from './fights.ts';
 import { act, still } from './plain.ts';
 import { made, madeGround } from './world.ts';
@@ -18,7 +18,7 @@ const against = (o = {}) => open({ mode: 1, bots: 5, ...o }, made, madeGround);
 describe('rockets', () => {
   /** Rolling down the plain with three rockets from the first crate. */
   const armed = (o = {}) => { const s = open({ mode: 0, rockets: true, skills: false, ...o }); let ms = 0; while (!s.arena.ammo && ms < 60_000) { const c = s.arena.crates[0]; ride(s, ms, ms + 200, act({ steer: c ? Math.max(-0.2, Math.min(0.2, (plain.project(c.x, c.z, c.s).d - s.rider.d) * 0.2 + s.rider.yaw * 2)) : 0 })); ms += 200; } return { s, ms }; };
-  it('need a crate, and say so', () => { const s = open({ mode: 1, bots: 0 }); ride(s, 0, 3000); expect(has(ride(s, 3000, 3100, act({ fire: true })), 'denied').map(e => e.why)).toEqual(['ammo']); expect(s.takeActions()).toEqual([]); expect(armed().s.arena.ammo).toBe(3); });
+  it('need a crate, and say so', () => { const s = open({ mode: 0, rockets: true, bots: 0 }); ride(s, 0, 3000); expect(has(ride(s, 3000, 3100, act({ fire: true })), 'denied').map(e => e.why)).toEqual(['ammo']); const f = open({ mode: 1, bots: 0 }); ride(f, 0, 3000); expect(f.arena.ammo).toBe(3); expect(s.takeActions()).toEqual([]); expect(armed().s.arena.ammo).toBe(3); });
   it('lock on somebody ahead after 0.45 s and tell the others target and flight time', () => {
     const { s, ms } = armed(), p = person('p'); let at = 0; expect(s.rider.flags & RiderFlags.Armed).toBeTruthy(); s.takeActions();
     const e = ride(s, ms, ms + 1500, still, [p], t => { p.put(s.rider.s + 60, s.rider.d, s.rider.speed); if (!at && (s.arena.lock?.hold ?? 0) >= 1) at = t - ms; });
@@ -101,9 +101,26 @@ describe('against the aliens', () => {
   });
 });
 
+describe('hits that count', () => {
+  it('alone an alien that waits for a slow rider can be hit as long as it rides, not only until its planned time', () => {
+    const s = against({ solo: true, bots: 4, seed: 12 }), planned = s.bots.map((_, i) => s.expectedFinish(i)), drive = createFighter(made, NOVICE, 2, { shoot: false }); let ms = 0, late = 0, struck = 0; const hp = () => s.bots.reduce((n, b) => n + b.hp, 0);
+    while (s.finished === null && ms < 500_000 && struck < 1) {
+      ms += FRAME; const c = drive(s, ms), lock = s.arena.lock, i = lock ? Number(lock.id.slice(3)) : -1; c.fire = i >= 0 && lock!.hold >= 1 && ms > planned[i] + 2000 && Math.floor(ms / 100) % 2 === 0; const before = hp();
+      for (const e of s.update(ms, c, [])) { if (e.type === 'fire') late++; if (e.type === 'struck' && e.by === 'me' && e.how === 'rocket') { struck++; expect(hp()).toBeLessThan(before + 1); } }
+    }
+    console.log(`  ${late} late rockets, first hit at ${(ms / 1000).toFixed(0)} s, planned finishes ${planned.map(p => (p / 1000).toFixed(0))}`); expect(struck).toBe(1);
+  });
+  it('in a room only as many as the room keeps, so that nothing has to be undone later', () => {
+    const list = [0, 1, 2, 3, 4].map(i => ({ bot: 0, t: 9000 + i * 2500, hits: 0 })), a = against(), b = against(), pace = (s: SessionPlus) => Math.hypot(s.bots[0].state.vx, s.bots[0].state.vz); for (const s of [a, b]) { s.setKnocks(list); ride(s, 0, 24_000); }
+    a.receive('ann', deed(ActionKind.Shove, 24_000, 'bot0', 1, 0.55)); let most = 0; for (let ms = 24_000; ms < 31_000; ms += 50) { if (ms === 27_000) a.setKnocks([...list, { bot: 1, t: 26_900, hits: 1 }]); a.update(ms, still, []); b.update(ms, still, []); most = Math.max(most, Math.abs(pace(a) - pace(b))); } expect(most).toBeLessThan(0.5);
+    // a shove right after another does not use up a place either, a rocket always counts while there is room
+    a.receive('ann', deed(ActionKind.Rocket, 31_000, 'bot0', 400)); const e = ride(a, 31_000, 32_500); expect(has(e, 'struck')).toMatchObject([{ id: 'bot0', how: 'rocket' }]); expect(a.bots[0].hp).toBe(2);
+  });
+});
+
 describe('who wins', () => {
   it('alone the aliens wait for somebody who fell behind, online they never do', () => {
-    const at = (solo: boolean) => { const s = against({ solo }); ride(s, 0, 60_000, act({ brake: true })); return Math.max(...s.bots.map(b => b.state.s)); }, a = at(true), b = at(false); expect(a).toBeLessThan(b * 0.95); expect(a).toBeGreaterThan(b * 0.86);
+    const at = (solo: boolean) => { const s = against({ solo }); ride(s, 0, 60_000, act({ brake: true })); return Math.max(...s.bots.map(b => b.state.s)); }, a = at(true), b = at(false); expect(a).toBeLessThan(b * 0.9); expect(a).toBeGreaterThan(b * 0.78);
   });
   const fight = (o: object, step: (s: SessionPlus, ms: number) => void, people: OtherRider[] = [], until = 420_000) => { const s = against(o); let ms = 0, won: GameEvent | undefined; while (!won && ms < until) { ms += 50; step(s, ms); won = s.update(ms, still, people).map(e => ({ ...e })).find(e => e.type === 'won'); } return { won, ms, s }; };
   it('humans, once every alien is off the road', () => { const { won, ms, s } = fight({ bots: 2 }, () => {}, [], 1); expect(won).toBeUndefined(); s.setKnocks([0, 1].flatMap(bot => [0, 1, 2].map(i => ({ bot, t: 5000 + 3000 * i, hits: 1 })))); const e = ride(s, ms, 13_000); expect(has(e, 'won')).toMatchObject([{ team: 'humans', why: 'wiped' }]); expect(s.arena.won).toBe('humans'); expect(has(ride(s, 13_000, 16_000), 'won')).toEqual([]); });
@@ -114,6 +131,16 @@ describe('who wins', () => {
     }
   });
   it('a player who rides as an alien wins with the aliens and is left alone by them', () => {
-    const p = person('p', made), r = fight({ bots: 1, who: 6, gear: 3, order: ['me', 'p'], whoOf: () => 6 }, (_, ms) => { p.put(Math.min(made.finish + 40, ms / 1000 * 60), 1, 60); p.state.t = ms; }, [p]); expect(r.won).toMatchObject({ team: 'aliens', why: 'beach' });
+    const p = person('p', made), r = fight({ bots: 1, who: 6, gear: 3, order: ['me', 'p', 'q'], whoOf: (id: string) => (id === 'q' ? 0 : 6) }, (_, ms) => { p.put(Math.min(made.finish + 40, ms / 1000 * 60), 1, 60); p.state.t = ms; }, [p]); expect(r.won).toMatchObject({ team: 'aliens', why: 'beach' });
+  });
+  it('nobody, where aliens are among themselves', () => { for (const o of [{ solo: true, order: ['me'] }, { order: ['me', 'p'], whoOf: () => 7 }]) { const r = fight({ bots: 2, who: 6, gear: 3, ...o }, () => {}); expect(r.won).toBeUndefined(); expect(r.s.bots.every(b => b.finishMs !== null)).toBe(true); } });
+  it('the same team for somebody who looked away while a friend finished: the friend says when that was, and is waited for a moment', () => {
+    const first = Math.min(...fight({ bots: 2 }, () => {}).s.bots.map(b => b.finishMs ?? Infinity)), at = first - 8000;
+    for (const [word, team] of [[0, 'humans'], [2000, 'humans'], [Infinity, 'aliens']] as const) {
+      const p = person('p', made), s = against({ bots: 2, order: ['me', 'p'], whoOf: () => 0 }), back = first + 15_000; let won: GameEvent | undefined, ms = 0;
+      const look = () => { p.put(Math.min(made.finish + 40, made.finish + (ms - at) / 1000 * 20), 1, 20, ms > at ? RiderFlags.Finished : 0); p.state.t = ms; p.finishMs = ms > at && ms > back + word ? at : null; won ??= s.update(ms, still, [p]).map(e => ({ ...e })).find(e => e.type === 'won'); };
+      for (; ms < first - 50_000; ms += 50) look(); for (ms = back; ms < back + 6000 && !won; ms += 50) look();                    // a minute without a picture
+      expect([word, won]).toMatchObject([word, { team, why: 'beach' }]); expect(ms - back).toBeLessThan(word === 0 ? 200 : word === Infinity ? 3300 : 2200); if (word === Infinity) expect(ms - back).toBeGreaterThan(2900);
+    }
   });
 });

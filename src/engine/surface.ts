@@ -87,10 +87,13 @@ ${NORMAL}
 const LIT_OBJECT = lit(false), LIT_GROUND = lit(true);
 export const LITE_BLENDED = `
 struct Out { @location(0) c: vec4f }
-fn over(c: vec4f) -> vec4f { if (c.a < 0.004) { return vec4f(lenc(c.rgb), 0.0); } return vec4f(lenc(c.rgb / c.a) * c.a, c.a); }
+// light has no cover at all; matter keeps its own colour however thin it gets
+fn over(c: vec4f) -> vec4f { if (c.a <= 0.0) { return vec4f(lenc(c.rgb), 0.0); } let a = max(c.a, 1e-5); return vec4f(lenc(c.rgb / a) * c.a, c.a); }
 fn put(c: vec4f, frag: vec4f, prev: vec4f) -> Out { return Out(over(c)); }
 `;
 
+/** After this line of `groundAt` the shares of all kinds of ground are known. */
+const SHARES = '  if (w[3] > 0.5) { w[0] *= 0.6; w[1] *= 0.6; }\n';
 /** Rewrites a shader for the light way. Noise comes from a small repeating picture instead of being computed. */
 export function patch(code: string): string {
   let c = code.replace(/fn vnoise\(p: vec2f\) -> f32 \{[\s\S]*?\n\}\n/, 'fn vnoise(p: vec2f) -> f32 { return textureSampleLevel(blueNoise, sAniso, p / 64.0, 0.0).r; }\n')
@@ -100,8 +103,13 @@ export function patch(code: string): string {
   let k = 1.0 / TILE[layer]; let a = textureSampleGrad(tilesA, sAniso, uv * k, layer, gx * k, gy * k);
   if (min(dot(gx, gx), dot(gy, gy)) > 0.012) { return Tile(a, vec3f(0.5, 0.5, 0.88)); }
   return Tile(a, textureSampleGrad(tilesN, sAniso, uv * k, layer, gx * k, gy * k).xyz);
-}\n`).replaceAll('w[k] < 0.03', 'w[k] < 0.11')
+}\n`)
     .replace(/fn tileFree\([\s\S]*?\n\}\n/, 'fn tileFree(layer: i32, uv: vec2f, gx: vec2f, gy: vec2f, mixer: f32) -> Tile { return tile(layer, uv, gx, gy); }\n');
+  if (c.includes('w[k] < 0.03')) {
+    if (!c.includes(SHARES)) throw new Error('the shares of the ground are not where they were');
+    // one kind always remains, or the ground would be black where all are thin
+    c = c.replace(SHARES, `${SHARES}  if (max(max(w[0], w[1]), max(w[2], max(w[3], w[4]))) < 0.11) { w[0] = 0.11; }\n`).replaceAll('w[k] < 0.03', 'w[k] < 0.11');
+  }
   const surface = c.includes(GBUFFER); if (surface) c = c.replace(GBUFFER, code.includes(GROUND) ? LIT_GROUND : LIT_OBJECT);
   if (c.includes(BLENDED)) c = c.replace(BLENDED, (surface ? '' : ENCODE) + LITE_BLENDED);
   return c;

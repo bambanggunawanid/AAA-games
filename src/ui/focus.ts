@@ -32,7 +32,7 @@ export function createFocus(layer: HTMLElement, act: Pick<UiActions, 'move' | 'c
   const off = new AbortController(), on = { signal: off.signal }, first = { signal: off.signal, capture: true };
 
   const used = (now: Input) => { if (now !== by) onInput(by = now); };
-  const rows = () => view ? [...view.querySelectorAll<HTMLElement>('[data-row]')].filter(r => r.getClientRects().length && usable(r)) : [];
+  const rows = () => view ? [...view.querySelectorAll<HTMLElement>('[data-row]')].filter(r => r.getClientRects().length && !r.closest('[inert]') && usable(r)) : [];
   const focusRow = (r: HTMLElement | undefined) => {
     const el = r && usable(r);
     if (!el) return;

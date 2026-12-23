@@ -35,7 +35,7 @@ export function friends(act: UiActions): View {
     update(m) {
       busy = m.lobby?.status === 'connecting'; able = m.canPlayOnline; mode = m.mode; time = m.time;
       can(able); wait(busy);
-      say(busy ? 'Connecting.' : mine || m.onlineNote || m.lobby?.notice || (able ? 'Send friends the link to your room, or ride with anybody.' : ''));
+      say(busy ? 'Connecting.' : m.rooms.matching ? 'Looking for an open room.' : mine || m.onlineNote || m.lobby?.notice || (able ? 'Send friends the link to your room, or ride with anybody.' : ''));
       if (!able) return;
       if (!busy && performance.now() - asked > LOOK_AGAIN) look();
       rooms(m.rooms.list, each); empty(!m.rooms.list.length);
@@ -56,7 +56,7 @@ const GREETINGS = [[0, 'Wave'], [1, 'Cheer'], [2, 'Point'], [3, 'Laugh']] as con
 
 export function lobby(act: UiActions): View {
   const code = h('span', { class: 'code' }), setCode = text(code), link = h('span', { class: 'link' }), setLink = text(link);
-  let url = '', later = 0, on = false, host = false, leaving = false, foes = 0;
+  let url = '', later = 0, on = false, host = false, waits = false, leaving = false, foes = 0;
   const copy = item('Copy link', async () => {
     const ok = await copyText(url);
     if (!ok) { getSelection()?.selectAllChildren(link); }
@@ -92,7 +92,7 @@ export function lobby(act: UiActions): View {
   const each = (r: ReturnType<typeof riderLine>, p: PlayerView) => r.update(p);
   const pressed = watch((v: boolean) => { ready.btn.setAttribute('aria-pressed', String(v)); ready.mark(v); });
   return {
-    el, first: () => host ? start.btn.disabled ? copy.el : start.el : ready.el,
+    el, first: () => host && !start.btn.disabled ? start.el : host || waits ? copy.el : ready.el,
     // leaving a room by accident costs the others their race: the first press only goes to the word
     back() { if (document.activeElement === leave.btn && leaving) act.leaveRoom(); else { leave.btn.focus(); leaving = true; } },
     update(m) {
@@ -102,16 +102,16 @@ export function lobby(act: UiActions): View {
       url = l.link; on = l.selfReady; host = l.isHost;
       if (setCode(l.code)) code.style.setProperty('--n', String(Math.max(8, l.code.length))); setLink(l.link.replace(/^https?:\/\/(www\.)?/, '')); copy.show(!!l.link);
       people(l.players, each); company(l.players.length > 1 && l.status === 'online');
-      const r = l.settings; foes = r.bots;
-      setShown(host); planShown(!host);
+      const r = l.settings, riding = l.phase === 'racing' || l.phase === 'countdown'; foes = r.bots; waits = l.phase !== 'lobby';
+      setShown(host); planShown(!host); set.toggleAttribute('inert', riding); set.classList.toggle('off', riding);
       if (host) {
         bots.show(!r.mode); aliens.show(!!r.mode); rockets.show(m.unlocks.rockets && !r.mode);        // against the aliens there are always rockets
         mode.update(r.mode); bots.update(r.bots); aliens.update(r.bots); traffic.update(r.traffic); time.update(r.time); skills.update(r.skills); rockets.update(r.rockets); open.update(r.open);
       } else setPlan(planWords(r));
-      start.show(host); start.off(!l.canStart); start.note(l.canStart ? '' : 'Waiting for everyone');
-      pressed(on); ready.label(on ? 'Ready' : 'I am ready'); ready.note(on && !host ? 'Waiting for the host' : '');
+      start.show(host); start.off(!l.canStart); start.note(l.canStart ? '' : riding ? 'After the race that is going on' : 'Waiting for everyone');
+      ready.show(!waits); pressed(on); ready.label(on ? 'Ready' : 'I am ready'); ready.note(on && !host ? 'Waiting for the host' : '');
       say(l.status === 'connecting' ? 'Connecting.' : l.status === 'reconnecting' ? 'Connection lost. Trying again.' : l.status === 'offline' ? l.notice || 'Not connected.'
-        : l.notice || (l.players.length < 2 ? r.open ? 'Nobody else is here yet. Your room is on the list for everybody.' : 'Nobody else is here yet. Send the link.' : ''));
+        : l.notice || (riding ? 'They are on the road. You ride in the next race.' : l.phase === 'results' ? host ? 'The race is over. Start the next one when you like.' : 'The race is over. The host starts the next one.' : l.players.length < 2 ? r.open ? 'Nobody else is here yet. Your room is on the list for everybody.' : 'Nobody else is here yet. Send the link.' : ''));
     },
   };
 }
@@ -147,9 +147,10 @@ export function results(act: UiActions): View {
   time.append(clock, best);
   const facts = h('p', { class: 'facts' }), setFacts = text(facts), side = h('p', { class: 'side' }), setSide = text(side), sideShown = shown(side), gained = h('ul', { class: 'gained' }), gains = shown(gained), body = h('tbody');
   const again = item('Again', () => act.again(), { kind: 'lead' }), wait = h('p', { class: 'say' }, 'Waiting for the host.'), waiting = shown(wait), room = item('Back to the room', () => act.room());
+  const leave = item('Leave', () => act.quit(), { back: true }); let online = false, sure = false;
   const best5 = h('tbody'), record = h('section', { class: 'record' }, h('h2', null, 'Fastest on this coast'), h('table', { class: 'order' }, best5)), known = shown(record);
   const el = view('results', h('header', null, heading, side, time, facts, gained), h('div', { class: 'board' }, h('table', { class: 'order' }, h('caption', { class: 'hidden' }, 'Finishing order'), body), record),
-    h('nav', { class: 'menu' }, again.el, room.el, wait, item('Leave', () => act.quit(), { back: true }).el));
+    h('nav', { class: 'menu' }, again.el, room.el, wait, leave.el));
   const won = watch((what: string) => { gained.replaceChildren(...what.split('\n').filter(Boolean).map(t => h('li', null, t))); }), fought = flag(el, 'fought');
   let first: number | null = null;
   const lines = keyed<ResultRow, ReturnType<typeof orderLine>>(r => r.id, () => orderLine(), l => l.el.remove());
@@ -157,12 +158,14 @@ export function results(act: UiActions): View {
   const fast: UiModel['fastest'][number][] = [], records = keyed<UiModel['fastest'][number], ReturnType<typeof recordLine>>(r => r.id, () => { const l = recordLine(); best5.append(l.el); return l; }, l => l.el.remove());
   const eachRecord = (l: ReturnType<typeof recordLine>, r: UiModel['fastest'][number], i: number) => { if (best5.children[i] !== l.el) best5.insertBefore(l.el, best5.children[i] ?? null); l.update(r); };
   return {
-    el, back: () => act.quit(),
+    el, entered() { sure = false; },
+    // online the first press only goes to the word: the results come up by themselves, maybe under a thumb that wanted something else
+    back() { if (!online || (sure && document.activeElement === leave.btn)) act.quit(); else { leave.btn.focus(); sure = true; } },
     // where the list is longer than its place, your own line is in sight
     first() { body.querySelector('.self')?.scrollIntoView({ block: 'nearest' }); return again.el; },
     update(m) {
       const r = m.results;
-      if (!r) return;
+      if (!r) return; online = r.online; if (document.activeElement !== leave.btn) sure = false;
       first = null; let place = 0;
       for (const x of r.rows) { if (x.timeMs != null && (first == null || x.timeMs < first)) first = x.timeMs; if (x.self) place = x.place; }
       const own = r.timeMs == null ? 'Not finished' : place && r.rows.length > 1 ? placeWords(place) : 'At the beach', fight = r.mode === 1;

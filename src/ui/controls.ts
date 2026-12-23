@@ -100,6 +100,6 @@ export const RIDE_KEYS: Help = [['left right', 'steer'], ['up', 'tuck'], ['down'
 export const FIGHT_KEYS: Help = [['E', 'skill'], ['Q', 'shove'], ['X', 'rocket'], ['T', 'lamp at night']];
 export const MORE_KEYS: Help = [['R', 'start over'], ['C', 'film a clip'], ['H', 'hide the numbers'], ['M', 'sound'], ['F', 'full screen'], ['Esc', 'pause']];
 export const ONLINE_KEYS: Help = [['R', 'reset position'], ['1\u00a0to\u00a04', 'greet the others'], ...MORE_KEYS.slice(1)];
-export const PAD_KEYS: Help = [['Stick', 'steer'], ['RT', 'tuck'], ['LT', 'brake'], ['A', 'slide'], ['B', 'skill'], ['X', 'shove'], ['LB', 'rocket'], ['Y', 'film a clip'], ['Start', 'pause']];
+export const PAD_KEYS: Help = [['Stick', 'steer'], ['RT', 'tuck'], ['LT', 'brake'], ['A', 'slide'], ['B', 'skill'], ['X', 'shove'], ['LB', 'rocket'], ['R3', 'lamp at night'], ['Y', 'film a clip'], ['Start', 'pause']];
 export const TOUCH_HELP = 'Left thumb steers. Right thumb tucks, slides and brakes.';
 export const PAUSE_TOUCH_HELP = `${TOUCH_HELP} Beside them lie skill, shove and rocket, whenever there are any.`;

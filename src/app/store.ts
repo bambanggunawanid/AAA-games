@@ -44,7 +44,10 @@ export function openStore(): { data: Saved; save(): void } {
   let raw: unknown = null; try { raw = JSON.parse(localStorage.getItem(KEY) ?? 'null'); } catch { /* start fresh */ }
   const data = merge(defaults(), raw); let due = 0;
   return { data, save() { if (due) return; due = window.setTimeout(() => { due = 0;
-    // another open tab may have ridden a better time meanwhile
-    try { const kept = merge(defaults(), JSON.parse(localStorage.getItem(KEY) ?? 'null')).best; if (kept.timeMs !== null) data.best.timeMs = Math.min(kept.timeMs, data.best.timeMs ?? Infinity); data.best.score = Math.max(kept.score, data.best.score); } catch { /* nothing readable there */ }
+    // another open tab may have ridden a better time or beaten the aliens meanwhile: what can only grow is never taken back
+    try {
+      const old = merge(defaults(), JSON.parse(localStorage.getItem(KEY) ?? 'null')), b = data.best; if (old.best.timeMs !== null) b.timeMs = Math.min(old.best.timeMs, b.timeMs ?? Infinity); b.score = Math.max(old.best.score, b.score);
+      data.unlocks.rockets ||= old.unlocks.rockets; data.unlocks.aliens ||= old.unlocks.aliens; data.rides = Math.max(data.rides, old.rides); for (const [k, v] of Object.entries(old.learned)) data.learned[k] = Math.max(v, data.learned[k] ?? 0);
+    } catch { /* nothing readable there */ }
     try { localStorage.setItem(KEY, JSON.stringify(data)); } catch { /* lasts for this visit */ } }, 250); } };
 }

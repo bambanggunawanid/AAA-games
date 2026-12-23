@@ -78,7 +78,7 @@ export function createTouch(act: UiActions) {
       const riding = m.screen === 'ride' && !m.paused, state = riding ? m.crash ? 'crash' : m.touch ? 'touch' : 'keys' : '';
       if (state === 'touch') {
         const f = m.hud.fight;
-        there[0](!!f); there[1](!!f); there[2](!!f && f.ammo > 0); hasLamp(!!m.hud.lamp); lamp.classList.toggle('lit', !!m.hud.lamp?.on);
+        there[0](!!f && f.canSkill); there[1](!!f && f.canShove); there[2](!!f && f.ammo > 0); hasLamp(!!m.hud.lamp); lamp.classList.toggle('lit', !!m.hud.lamp?.on);
         if (f) { energy.update(f.energy, f.active); rounds(String(f.ammo)); }
       }
       if (state === live) return;

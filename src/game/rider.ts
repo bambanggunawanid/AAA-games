@@ -322,8 +322,9 @@ export function createRider(track: Road, ground: Ground, hazards: Hazards, assis
     if (q.drag > 0) { const lose = Math.min(q.drag, 30 * DT); q.drag -= lose; q.v = Math.max(Math.min(q.v, 2), q.v - lose); }
     if (q.scrapeT > 0) scrape();
 
-    if (q.off > T.offroadTime) return crash(q.tooFast ? 'bend' : 'offroad');
-    if (q.wildT > 0.6) return crash('highside');
+    // behind the line nobody falls any more, he only rolls out and stops at what stands there
+    if (!q.auto && q.off > T.offroadTime) return crash(q.tooFast ? 'bend' : 'offroad');
+    if (!q.auto && q.wildT > 0.6) return crash('highside');
     // standing beside the road, lost far from it, or going nowhere
     if (over > (q.v < 1.5 ? 0 : 5)) q.idle += q.v < 1.5 ? DT : DT * 0.6; else q.idle = 0;
     if (over <= 0 || Math.hypot(q.x - q.markX, q.z - q.markZ) > 3) { q.markX = q.x; q.markZ = q.z; q.markT = 0; } else q.markT += DT;
@@ -380,7 +381,7 @@ export function createRider(track: Road, ground: Ground, hazards: Hazards, assis
   function contact(nx: number, nz: number, depth: number, cause: CrashCause, soft: boolean, stuff: Stuff, px: number, pz: number, height: number): void {
     const into = -(Math.sin(q.yaw) * nx + Math.cos(q.yaw) * nz), move = Math.min(depth, PUSH_BACK);
     q.tx = nx; q.tz = nz; q.px = px - q.x; q.py = height; q.pz = pz - q.z; q.stuff = stuff; q.wx = nx; q.wz = nz;
-    if (!touch(Math.max(0, into), cause, soft)) { q.x += nx * depth; q.z += nz * depth; st.crash!.x = st.x = q.x; st.crash!.z = st.z = q.z; return; }
+    if (!touch(Math.max(0, into), cause, soft)) { q.x += nx * depth; q.z += nz * depth; if (st.crash) { st.crash.x = st.x = q.x; st.crash.z = st.z = q.z; } return; }
     q.x += nx * move; q.z += nz * move;
     if (into > 0) deflect(into, heading(nx, nz, soft ? 0.05 : 0));
   }
@@ -392,7 +393,7 @@ export function createRider(track: Road, ground: Ground, hazards: Hazards, assis
   /** Contact with something solid at an angle whose sine is `into`. True: a scrape, go on along it. */
   function touch(into: number, cause: CrashCause, soft = false): boolean {
     const hard = into * q.v, pace = clamp01(q.v / 6), first = q.touchT > AGAIN;
-    if ((soft ? hard > T.softSpeed : into > T.glance || hard > T.glanceSpeed) && q.v > 5) { crash(cause); return false; }
+    if (!q.auto && (soft ? hard > T.softSpeed : into > T.glance || hard > T.glanceSpeed) && q.v > 5) { crash(cause); return false; }
     q.v = Math.max(0, q.v - (soft ? 0.7 : 1) * hard - (first ? (soft ? 0.9 : 1.4) : q.scrapeT > 0 ? 0 : (soft ? 3 : T.scrape) * DT) * pace);
     q.touchT = 0;
     if (first && pace > 0.3) { q.wob = Math.max(q.wob, Math.min(0.55, q.wob + (soft ? 0 : 0.14) + 0.05 * hard)); q.bumpV += 5 * pace; }

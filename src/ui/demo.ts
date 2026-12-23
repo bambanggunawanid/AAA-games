@@ -55,14 +55,14 @@ const m: UiModel = {
     section: 'Gull bends', slide: 0, tuck: 0, draft: has('draft') ? 1 : 0, hint: has('hint') ? q.get('hint') || 'Hold space before the bend to slide off speed' : '', recording: has('rec'),
     tags: has('notags') ? [] : [{ id: '0', name: 'Mira', x: 0, y: 0, dist: 14, color: color(0) }, { id: '2', name: 'Sun-bleached Sam', x: 0, y: 0, dist: 46, color: color(2) }],
     fight: has('fight') || fighting ? {
-      energy: q.get('fight') ? num('fight', 1) : .62, skill: SKILLS[characterOf(who).skill].name, active: num('run', 0), ammo: num('ammo', 0), drone: num('drone', 0), fuel: has('fuel') ? num('fuel', .7) : -1, hurt: num('hurt', 0),
+      canSkill: !has('noskill'), canShove: !has('noskill'), energy: q.get('fight') ? num('fight', 1) : .62, skill: SKILLS[characterOf(who).skill].name, active: num('run', 0), ammo: num('ammo', 0), drone: num('drone', 0), fuel: has('fuel') ? num('fuel', .7) : -1, hurt: num('hurt', 0),
       lock: has('lock') ? { x: 0, y: 0, hold: num('lock', 1), name: 'Zix 2' } : null, warn: has('warn'),
       foes: NAMES.slice(0, num('foes', fighting ? 7 : 0)).map((name, i) => ({ id: `a${i}`, name, hp: [3, 2, 0, 1, 3, 3, 2][i % 7], max: 3, color: [0x7c5cff, 0xff8a3c][i % 2], ahead: i < 3 })),
     } : null, lamp: night ? { on: !has('dark') } : null,
   },
   lobby: solo ? null : {
     code: 'amber-gull-42', link: 'https://duskline.example/ride/?room=amber-gull-42', status: (q.get('status') ?? 'online') as 'online', kind: 'server', players, isHost: !has('guest'), selfReady: false,
-    settings: { mode: fighting ? 1 : 0, bots: 3, traffic: 1, time: night, skills: true, rockets: false, open: has('everybody') }, canStart: !has('wait'), notice: '',
+    settings: { mode: fighting ? 1 : 0, bots: 3, traffic: 1, time: night, skills: true, rockets: false, open: has('everybody') }, phase: has('riding') ? 'racing' : 'lobby', canStart: !has('wait') && !has('riding'), notice: '',
   },
   results: { rows, timeMs: has('dnf') ? null : 165513, best: has('best'), topSpeed: 27.3, score: 11587, online: !solo, isHost: !has('guest'), mode: fighting ? 1 : 0, won: fighting ? has('lost') ? 'aliens' : 'humans' : null, team: 'humans',
     unlocked: has('gained') ? ['Rocket crates in every race', 'Zix and Brugg as riders'] : [] },

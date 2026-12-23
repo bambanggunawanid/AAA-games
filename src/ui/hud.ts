@@ -49,7 +49,7 @@ export function createHud() {
   const enterSection = watch((name: string) => { if (name) { sectionText(name); sectionUntil = performance.now() + 4200; } });
   let said = '', saidBy: Input = 'keys';
   const showHint = (t: string, by: Input) => {
-    if (t && (t !== said || by !== saidBy)) hint.replaceChildren(...drawn(forInput(said = t, saidBy = by)) as string[]);    // the old line stays readable while it fades
+    if (t && (t !== said || by !== saidBy)) { said = t; saidBy = by; hint.replaceChildren(...drawn(t) as string[]); }       // the coach has worded it for the keys, the pad or the glass    // the old line stays readable while it fades
     hintOn(t !== '');
   };
 

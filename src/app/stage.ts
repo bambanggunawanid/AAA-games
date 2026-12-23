@@ -138,7 +138,7 @@ export function createStage(engine: Engine): Stage {
       if (dt > 0) { for (const v of list) trail(v, dt, eye); engine.effects.update(dt, (x, z) => land.height(x, z)); }
       if (tick % 600 === 0) for (const [k, p] of parts) if (p.tick < tick - 600) parts.delete(k);
     },
-    cut() { parts.clear(); for (const id of owed.keys()) riders?.jump(id); },
-    clear() { for (const o of loose) back(o.id); loose.length = 0; show.clear(); parts.clear(); owed.clear(); engine.effects.clear(); engine.road.clearMarks(); },
+    cut() { parts.clear(); riders?.settle(); },
+    clear() { riders?.rest(); for (const o of loose) back(o.id); loose.length = 0; show.clear(); parts.clear(); owed.clear(); engine.effects.clear(); engine.road.clearMarks(); },
   };
 }

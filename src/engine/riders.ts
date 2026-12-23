@@ -26,6 +26,8 @@ export interface Riders {
   jump(id: string): void;
   /** Everybody takes the pose of the moment at once. For pictures after a leap in time. */
   settle(): void;
+  /** Ends whatever gesture is going on. */
+  rest(): void;
 }
 const lin = (c: number): number[] => [c >> 16 & 255, c >> 8 & 255, c & 255].map(x => { x /= 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; });
 const ONCE = new Set(['bail', 'stomp', 'fire', 'shove_l', 'shove_r', 'cast', 'signal']), WHITE = [1, 1, 1], ONE: Quat = [0, 0, 0, 1], X: V3 = [1, 0, 0], Y: V3 = [0, 1, 0], Z: V3 = [0, 0, 1];
@@ -121,7 +123,7 @@ export function createRiders(s: Shared): Riders | null {
     /** Where the ankles belong now, blended in the frame of the deck so that they never drift. */
     feet = new Float32Array(14); drop: number; limbs; armed: number[]; held = new Float32Array(24); acts: { name: string; t: number }[] = []; grip: Quat = ONE; busy = 0;
     parts = new Map<string, Part>(); drawn: Part[] = []; head: V3 = [0, 0, 0]; glove: V3 | null = null; rear: V3[] = []; jets: Beam[] | null = null; muzzle: V3 | null = null; lamp: Beam | null = null; hover: V3[] | null = null;
-    loose: { p: V3; v: V3; q: Quat; w: V3 } | null = null; fly: { p: V3; at: V3; yaw: number; kick: number } | null = null; bone: Record<string, number>;
+    loose: { p: V3; v: V3; q: Quat; w: V3 } | null = null; at: V3 | null = null; pace = 0; fly: { p: V3; at: V3; yaw: number; kick: number } | null = null; bone: Record<string, number>;
     constructor(readonly kit: Kit, readonly gear: GearId, readonly who: number) {
       const r = this.rig = kit.rig; this.pose = makePose(r); this.tmp = makePose(r); this.w = makeWorld(r); this.over = makeWorld(r); this.rows = new Float32Array(r.n * 12); this.was = this.rows.slice(); this.limbs = makeLimbs(r, kit.body); this.bone = kit.bone;
       this.drop = r.restP[this.bone.foot_l * 3 + 1] - own.restP[(own.at.get('foot_l') ?? 0) * 3 + 1]; this.armed = BONES.slice(12).map(n => this.bone[n]);
@@ -160,7 +162,8 @@ export function createRiders(s: Shared): Riders | null {
       const leaping = (flags & (F.Airborne | F.Skill)) === (F.Airborne | F.Skill) && characterOf(this.who).skill === 'leap'; e.leap = go(e.leap, leaping ? 1 : 0, 10); e.struck = go(e.struck, flags & F.Struck ? 1 : 0, 12);
       if (pushing) { const was = this.stride; this.stride = st.push !== undefined && st.push >= 0 ? st.push : (was + dt / (shoes ? 0.62 : 0.9)) % 1; if (this.stride < was - 0.4) this.leg = 1 - this.leg; }
       for (const o of this.acts) o.t += dt; const lasts = (n: string) => this.kit.clip(real(n))?.duration ?? 0; this.acts = this.acts.filter(o => o.t < lasts(o.name)); const act = (n: string) => this.acts.find(o => o.name === n), shot = act('fire'), stomp = act('stomp'), during = (o: { name: string; t: number }) => smooth(0, 0.08, o.t) * smooth(0, 0.13, lasts(o.name) - o.t);
-      const armed = (flags & F.Armed) !== 0; e.gun = go(e.gun, armed && names.has('aim') && !crashed && (aiming.has(v.id) || shot) && has('gear', 'launcher') ? 1 : 0, shot ? 17 : 13);
+      // the launcher stays until the last rocket has left it and the arms are down again
+      const armed = (flags & F.Armed) !== 0 || (!crashed && (!!shot || e.gun > 0.02)); e.gun = go(e.gun, armed && names.has('aim') && !crashed && (aiming.has(v.id) || shot) && has('gear', 'launcher') ? 1 : 0, shot ? 17 : 13);
 
       /* the frame the board stands in: up from the road, forward from the heading. Shoes go across by their clip, and what was recorded sideways on a board looks ahead on them */
       const stop = shoes ? smooth(0, 0.25, e.slide) * sat(Math.abs(st.board) / ACROSS) : 0, slam = stomp && !crashed ? during(stomp) : 0, askew = shoes && !crashed ? (names.has('sk_glide') ? Math.max(e.leap, e.struck, slam) : 1) * SIDEWAYS : 0, skew = st.board * (1 - (WALKS && stop && !crashed ? stop * ACROSS / Math.max(0.01, Math.abs(st.board)) : 0)) + askew;
@@ -240,7 +243,7 @@ export function createRiders(s: Shared): Riders | null {
         reach(this.rig, this.pose, this.w, B.upperarm_l, B.lowerarm_l, B.hand_l, l, quat.nlerp(rotOf(this.w, B.hand_l), quat.mul(q, hold.turn), f)); forward(this.rig, this.pose, this.w, this.kit.arm[0]);
       }
       if (armed && has('gear', 'launcher')) {
-        const m = this.on(m4.make(), B.spine_03, this.kit.pack()); if (hold) m4.trs(m, v3.mix([m[12], m[13], m[14]], at, k), quat.nlerp(quat.fromMat(m), q, k), 1);
+        const m = this.on(m4.make(), B.spine_03, this.kit.pack()); if (hold) m4.trs(m, v3.mix([m[12], m[13], m[14]], at, k), quat.nlerp(quat.fromMat(m), q, k), st.flags & F.Armed ? 1 : Math.max(0.01, smooth(0.02, 0.4, k)));
         const g = m4.mul(m4.make(), body, m); this.muzzle = m4.point(g, spot('gear', 'muzzle', [0, 0.085, 0.45])); if (away < 160) this.put('launcher', 'launcher', g, away < 12 ? 0 : 1);
       }
       if (st.flags & F.Lamp) { const m = this.on(body, B.head, this.kit.lamp()), d: V3 = v3.norm([m[8], m[9], m[10]]); this.lamp = { p: m4.point(m, [0, 0.002, 0.045]), d }; if (has('gear', 'headlamp') && away < 40) this.put('headlamp', 'headlamp', m, away < 9 ? 0 : 1, WHITE, undefined, false); }
@@ -259,11 +262,22 @@ export function createRiders(s: Shared): Riders | null {
       ['l', 'r'].forEach((k, i) => { const m = this.on(body, this.bone[`foot_${k}`], this.kit.sole[i]); if (there && away < 120) this.put(`skate_${k}`, `skate_${k}`, m, away < 9 ? 0 : 1); this.rear.push(m4.point(m, [0, -SHOES, -0.04])); });
     }
 
+    /** A board without its rider: it bounces and turns over, comes to lie flat on its wheels or its back, and rolls or scrapes on until it stands. */
+    slip(o: NonNullable<Actor['loose']>, up: V3, mid: number, dt: number, road: number) {
+      const hover = this.gear === Gear.Hover, m = lib.models.get(hover ? (this.who === 7 ? 'hover_b' : 'hover_a') : this.gear === Gear.Jet ? 'jetboard' : 'deck'), lo = m?.min ?? [-0.12, 0.08, -0.5], hi = m?.max ?? [0.12, 0.13, 0.5], y0 = hover ? lo[1] : 0;
+      o.v[1] -= 9.81 * dt; o.p = v3.mad(o.p, o.v, dt); const l = v3.len(o.w); if (l > 0.02) o.q = quat.norm(quat.mul(quat.axis(v3.mul(o.w, 1 / l), l * dt * smooth(0.06, 0.34, this.crashT)), o.q));
+      // how far its lowest corner is from the point it turns about
+      const deep = () => { const c = quat.rot(o.q, [(hi[0] + lo[0]) / 2, (hi[1] + y0) / 2 - mid, (hi[2] + lo[2]) / 2]), part = (a: V3, h: number) => Math.abs(v3.dot(quat.rot(o.q, a), up)) * h; return part([1, 0, 0], (hi[0] - lo[0]) / 2) + part(Y, (hi[1] - y0) / 2) + part(Z, (hi[2] - lo[2]) / 2) - v3.dot(c, up); };
+      const lift = () => { const h = (o.p[1] - road) * up[1] - deep(); if (h < 0) o.p[1] -= h / up[1]; return h; }; if (lift() >= 0) return;
+      const into = v3.dot(o.v, up), hard = into < -0.8; if (into < 0) o.v = v3.mad(o.v, up, -into * (hard ? 1.32 : 1)); o.w = v3.mul(o.w, hard ? 0.7 : Math.exp(-7 * dt));
+      const top = quat.rot(o.q, Y), on = v3.dot(top, up), k = 1 - Math.exp(-9 * dt), t = quat.between(top, on < 0 ? v3.mul(up, -1) : up); o.q = quat.norm(quat.mul(quat.nlerp(ONE, t, k), o.q)); lift();
+      const along = quat.rot(o.q, Z), f = !hover && on > 0.9 ? v3.dot(o.v, along) : 0, rest = v3.mad(o.v, along, -f), s = v3.len(rest); o.v = v3.add(v3.mul(rest, s > 0 ? Math.max(0, 1 - 6 * dt / s) : 0), v3.mul(along, f * Math.exp(-0.5 * dt)));
+    }
+
     /** What is under the feet, or tumbles down the road after a fall. */
     board(v: RiderView, base: Mat4, tilt: Mat4, mid: number, steer: number, dt: number, speed: number, ground: (x: number, z: number, s: number) => number, away: number) {
       const st = v.state, L = v.look, hover = this.gear === Gear.Hover, o = this.loose; let ride = base; if (o) {
-        o.v[1] -= 9.81 * dt; o.p = v3.mad(o.p, o.v, dt); const y = ground(o.p[0], o.p[2], st.s) + 0.07; if (o.p[1] < y) { o.p[1] = y; if (o.v[1] < 0) o.v[1] *= -0.38; o.v[0] *= 0.86; o.v[2] *= 0.86; o.w = v3.mul(o.w, 0.72); }
-        const l = v3.len(o.w); if (l > 0.02) o.q = quat.norm(quat.mul(quat.axis(v3.mul(o.w, 1 / l), l * dt * smooth(0.06, 0.34, this.crashT)), o.q)); ride = m4.trs(m4.make(), o.p, o.q, 1); m4.mul(ride, ride.slice(), m4.trs(m4.make(), [0, -mid, 0], ONE, 1));
+        this.slip(o, v3.norm(v.up), mid, dt, ground(o.p[0], o.p[2], st.s)); ride = m4.trs(m4.make(), o.p, o.q, 1); m4.mul(ride, ride.slice(), m4.trs(m4.make(), [0, -mid, 0], ONE, 1));
       }
       this.jets = this.hover = null; this.rear = []; const lowered = (h: number) => (o ? ride : m4.mul(m4.make(), tilt, m4.trs(m4.make(), [0, -h, 0], ONE, 1)));
       if (hover) {
@@ -295,7 +309,8 @@ export function createRiders(s: Shared): Riders | null {
         const who = characterOf(v.look.who).id, gear = gearFor(who, v.look.gear), kit = kitOf(who); let o = actors.get(v.id);
         // another body or another gear: a new actor, who goes on where the old one was
         if (!o || o.kit !== kit || o.gear !== gear || o.who !== who) { const n = new Actor(kit, gear, who); if (o) { n.clock = o.clock; n.fly = o.fly; n.stride = o.stride; n.leg = o.leg; n.acts = o.acts; n.seen = o.seen; } actors.set(v.id, o = n); }
-        if (o.seen < tick - 1) o.fresh = true; o.seen = tick; const [d, lod] = level(v, eye); o.update(v, dt, time, ground, v.hero ? Math.min(d, 6) : d, lod < 2); o.submit(v, lod);
+        // nobody rides that far within a frame: put back on the road, or blinked ahead
+        const st = v.state, here: V3 = [st.x, st.y, st.z], pace = v3.len([st.vx, st.vy, st.vz]); if (o.seen < tick - 1 || (o.at && v3.len(v3.sub(here, o.at)) > 3 + 1.5 * dt * Math.max(pace, o.pace))) o.fresh = true; o.at = here; o.pace = pace; o.seen = tick; const [d, lod] = level(v, eye); o.update(v, dt, time, ground, v.hero ? Math.min(d, 6) : d, lod < 2); o.submit(v, lod);
       }
       for (const [id, o] of actors) if (o.seen < tick - 600) { actors.delete(id); aiming.delete(id); }
     },
@@ -303,7 +318,7 @@ export function createRiders(s: Shared): Riders | null {
     jets: id => get(id, o => o.jets), muzzle: id => get(id, o => o.muzzle), drone: id => get(id, o => o.fly && [...o.fly.p] as V3), lamp: id => get(id, o => o.lamp), hover: id => get(id, o => o.hover),
     aim(id, on) { if (on) aiming.add(id); else aiming.delete(id); },
     play(id, clip) { const o = actors.get(id); if (!o) return; if (clip === 'zap') { if (o.fly) o.fly.kick = 1; return; } if (!ONCE.has(clip) || clip === 'bail' || !o.kit.clip(real(clip))) return; o.acts = [...o.acts.filter(a => a.name !== clip), { name: clip, t: 0 }].slice(-3); },
-    jump(id) { const o = actors.get(id); if (o) o.fresh = true; }, settle() { tick += 2; },
+    jump(id) { const o = actors.get(id); if (o) o.fresh = true; }, settle() { tick += 2; }, rest() { for (const o of actors.values()) o.acts = []; },
   };
 }
 function quatOf(m: Mat4): Quat {

@@ -108,6 +108,15 @@ describe('things beside the road', () => {
       const M = lab({}, { v: 18, d: side * 2, obstacles: row }); M.q.yaw = -side * 0.7; M.run(2, {}, () => M.st.crash !== null); expect(M.events.find(e => e.type === 'crash')).toMatchObject({ title });
     }
   });
+  it('whoever has finished only stops at what he rolls into: no fall, no way through, at any speed and angle', () => {
+    for (const name of ['barrier', 'stone_wall', 'bleachers', 'haybale']) for (const side of [-1, 1]) {
+      const step = name === 'bleachers' ? 7.6 : name === 'haybale' ? 1.1 : 2.1, row = collectObstacles(list(Array.from({ length: Math.ceil(110 / step) }, (_, i) => ({ name, s: 100 + i * step, d: side * (name === 'bleachers' ? 8 : 5.6), yaw: side * Math.PI / 2 }))), track);
+      for (const v of [4, 9, 16, 26]) for (const angle of [0.1, 0.4, 0.9, 1.5]) {
+        const L = lab({}, { v, d: side * 2, obstacles: row }); L.rider.parkAt(230, side); L.q.yaw = -side * angle; let near = 9; L.run(3, {}, () => { for (const o of row) near = Math.min(near, gap(o, L.st.x, L.st.z)); return false; });
+        expect(L.st.crash).toBeNull(); expect(L.events.filter(e => e.type === 'crash')).toEqual([]); expect(near, `${name} ${v} ${angle}`).toBeGreaterThan(0.2); expect(Number.isFinite(L.st.speed)).toBe(true);
+      }
+    }
+  });
   it('an arm or the tip of the board that catches a post turns him aside, the body in its way is a crash', () => {
     const post = collectObstacles(list([{ name: 'pole', s: 150, d: 6 }]), track), pass = (d: number, c: Partial<Controls>) => { const L = lab({}, { v: 18, d, obstacles: post }); L.run(4, c, () => L.st.crash !== null || L.st.s > 156); return L; };
     const arm = pass(5.35, { brake: true }); expect(arm.st.crash).toBeNull(); expect(arm.events.some(e => e.type === 'rail')).toBe(true); expect(pass(5.35, {}).events.some(e => e.type === 'rail')).toBe(false); expect(pass(5.95, {}).st.crash?.cause).toBe('pole');

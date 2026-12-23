@@ -4,7 +4,7 @@ import type { BotView, CarView, Controls, GameEvent, Ground, Obstacle, OtherRide
 import { clamp, clamp01, lerp, smooth, wrap } from './math.ts';
 import { createArena, type Presses } from './arena.ts';
 import { createBots, newNetState } from './bots.ts';
-import { createHazards } from './obstacles.ts';
+import { createHazards, type Hazards } from './obstacles.ts';
 import { BODY } from './outline.ts';
 import { blankRider, createRider } from './rider.ts';
 import { characterOf, gearFor } from './roster.ts';
@@ -23,6 +23,8 @@ export interface SessionPlus extends Session {
   expectedFinish(i: number): number;
   /** Rival clock (ms) at which rival i passes s. */
   rivalClockAt(i: number, s: number): number;
+  /** More of the land has become solid. False while the rider stands in the middle of something new: ask again a moment later. */
+  solids(h: Hazards): boolean;
   /** Fills the skill as so many style points would, for tests and tools. */
   charge(points: number): void;
 }
@@ -35,8 +37,8 @@ const BODIES = 0.72, EDGE = 0.24;                              // two riders tou
 const UNTOUCHED = RiderFlags.Crashed | RiderFlags.Struck | RiderFlags.Ghost | RiderFlags.Gone, PRESSES = ['skill', 'shove', 'fire'] as const;
 const IDLE: Controls = { steer: 0, tuck: false, brake: false, slide: false };
 
-export function createSession(given: Track, ground: Ground, obstacles: Obstacle[], opt: SessionOptions): SessionPlus {
-  const track = asRoad(given);
+export function createSession(given: Track, ground: Ground, obstacles: Obstacle[] | Hazards, opt: SessionOptions): SessionPlus {
+  const track = asRoad(given); let solid = 'near' in obstacles ? obstacles : createHazards(obstacles);
   const rivals = createBots(track, opt.seed, opt.bots, opt.mode === 1), traffic = createTraffic(track, opt.seed, opt.traffic), bots = rivals.views;
   // rivals hold the front of the grid, people line up behind them: no client needs to know how many people there are
   const slot = bots.length + Math.max(0, opt.gridIndex), startMs = Math.max(0, opt.lateMs ?? 0);
@@ -54,7 +56,7 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
   const slide = { metres: 0, link: 1 };
   /** Points for riding well. They also charge the skill. */
   const style = (points: number) => { q.score += points; arena.charge(points); };
-  const rider = createRider(track, ground, createHazards(obstacles), clamp01(opt.assist), {
+  const rider = createRider(track, ground, { near: (x, z) => solid.near(x, z), hit: (x, y, z, r) => solid.hit(x, y, z, r) }, clamp01(opt.assist), {
     emit(e) {
       if (e.type === 'crash') { q.clean = false; q.chain = 0; }
       emit(e);
@@ -115,7 +117,7 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
       rivals.at(i, at, near[i]); arena.mark(i, now, near[i]); bots[i].hp = f.hp(now);
       if (bots[i].finishMs === null && at >= line) bots[i].finishMs = hit ? f.when(line - lean[i]) : now - (at - line) / q.rate;
     }
-    if (now <= startMs) return;
+    if (now <= startMs) { press.skill = press.shove = press.fire = false; return; }              // what was pressed while waiting is forgotten
     if (!q.started) { q.started = true; rider.start(); }
 
     arena.before(press, controls.steer, people, ago, now, finished); press.skill = press.shove = press.fire = false;
@@ -315,6 +317,7 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
     },
     expectedFinish: i => bots[i].finishMs ?? arena.fates[i].when(rivals.finishMs(i) - lean[i]),
     rivalClockAt: (i, s) => rivals.clockAt(i, s), charge: arena.charge,
+    solids(h) { const b = rider.q, at = rider.posture(); for (const o of h.near(b.x, b.z)) if ((!o.light || o.soft) && at.meet(o, b.y)) return false; solid = h; return true; },
   };
   return session;
 }
