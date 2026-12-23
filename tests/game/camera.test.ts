@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createChaseCamera, titleShots } from '../../src/game/camera.ts';
 import { createFilm } from '../../src/game/film.ts';
+import { createHazards } from '../../src/game/obstacles.ts';
 import { blankRider } from '../../src/game/rider.ts';
 import { createSession } from '../../src/game/session.ts';
 import type { CameraPose, Ground } from '../../src/game/types.ts';
@@ -30,6 +31,15 @@ describe.each(worlds)('camera on the %s', (_, track, ground) => {
     for (const side of [-1, 1]) for (const turn of [-0.5, 0, 0.5]) {
       const r = blankRider(), p = track.at(600), d = side * 8, l = Math.hypot(p.tx, p.tz), cam = createChaseCamera(track, ground); Object.assign(r, { s: 600, d, x: p.x - p.tz / l * d, y: track.surfaceY(600, d), z: p.z + p.tx / l * d, yaw: Math.atan2(p.tx, p.tz) - side * 0.5 + turn, crash: { cause: 'cliff', time: 0, speed: 10, x: 0, y: 0, z: 0, spin: 0 } });
       let first = 0, far = 0; for (let i = 0; i < 150; i++) { const c = cam.update(1 / 60, r, { fovScale: 1, shake: 0, reduced: true }), q = Math.abs(track.project(c.x, c.z, 600).d); if (!i) first = q; far = Math.max(far, q); } expect(far).toBeLessThan(first + 0.7);
+    }
+  });
+  it('finds a view of a fallen rider past poles and rocks', () => {
+    for (const ring of [[0], [0, 0.4], [0, 0.35, -0.35, 0.7]]) {
+      const r = blankRider(), p = track.at(600), yaw = Math.atan2(p.tx, p.tz); Object.assign(r, { s: 600, d: 0, x: p.x, y: track.surfaceY(600, 0), z: p.z, yaw });
+      const posts = ring.map(a => ({ x: p.x - Math.sin(yaw + a) * 3, y: r.y - 2, z: p.z - Math.cos(yaw + a) * 3, r: 0.16, h: 9, kind: 'pole' as const })), cam = createChaseCamera(track, ground, createHazards(posts)), o = { fovScale: 1, shake: 0, reduced: true };
+      cam.update(1 / 60, r, o); r.crash = { cause: 'pole', time: 0, speed: 10, x: 0, y: 0, z: 0, spin: 0 } as never; let hidden = 0, jump = 0, wasX = cam.pose.x, wasZ = cam.pose.z;
+      for (let i = 0; i < 240; i++) { const c = cam.update(1 / 60, r, o); jump = Math.max(jump, Math.hypot(c.x - wasX, c.z - wasZ)); wasX = c.x; wasZ = c.z; const l = Math.hypot(r.x - c.x, r.z - c.z); if (i > 60 && posts.some(q => { const t = ((q.x - c.x) * (r.x - c.x) + (q.z - c.z) * (r.z - c.z)) / l; return t > -0.4 && t < l && Math.abs((q.x - c.x) * (r.z - c.z) - (q.z - c.z) * (r.x - c.x)) / l < 0.25; })) hidden++; }
+      expect(hidden).toBe(0); expect(jump).toBeLessThan(0.3);
     }
   });
   it('has title shots of 5 to 7 seconds that keep the rider in the picture', () => {

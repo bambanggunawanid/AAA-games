@@ -2,6 +2,7 @@
  *  Roll follows the engine: positive raises the right edge of the picture, so banking with a right turn is negative. */
 import { RiderFlags, type RiderNetState } from '../net/types.ts';
 import type { CameraPose, Ground, RiderState, Track } from './types.ts';
+import type { Hazards } from './obstacles.ts';
 import { TrackFlag } from './types.ts';
 import { clamp, clamp01, ease, lerp, noise, smooth, wrap } from './math.ts';
 import { asRoad, newSample, SHOULDER, type Road } from './track.ts';
@@ -33,11 +34,19 @@ function floorAt(track: Road, ground: Ground, x: number, z: number, at: { s: num
   return bridge && over < 2 ? track.surfaceY(at.s, at.d) : over < SHOULDER ? Math.max(track.surfaceY(at.s, at.d), bridge ? -1e9 : ground.height(x, z)) : ground.height(x, z);
 }
 
-export function createChaseCamera(given: Track, ground: Ground): ChaseCamera {
+/** Turns away from the wanted angle, nearest first, tried when something solid stands in the picture of a fallen rider. */
+const TURNS = [0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9, 1.25, -1.25, 1.6, -1.6, 2, -2, 2.5, -2.5, 3];
+
+/** `solid`: poles, trunks and rocks, so that none of them ends up between the lens and a fallen rider. */
+export function createChaseCamera(given: Track, ground: Ground, solid?: Hazards): ChaseCamera {
   const track = asRoad(given), road = newSample(), at = { s: 0, d: 0 }, pose = newPose();
   const q = {
     ready: false, cut: true, x: 0, y: 0, z: 0, yaw: 0, yawV: 0, look: 0, dist: 3, high: 1.4, tilt: 0, slope: 0, fov: 50, roll: 0, pace: 0, t: 0, floor: -1e9,
-    down: 0, park: 0, orbit: 0, swing: 1, jolt: 0, crashed: false,
+    down: 0, park: 0, orbit: 0, swing: 1, jolt: 0, crashed: false, turn: 0, turnTo: 0,
+  };
+  const open = (yaw: number, dist: number) => {
+    for (let t = 1.4; solid && t < dist + 0.4; t += 0.3) if (solid.hit(q.x - Math.sin(yaw) * t, q.y, q.z - Math.cos(yaw) * t, t > dist - 0.6 ? 0.65 : 0.3)) return false;
+    return true;
   };
 
   function update(dt: number, r: RiderState, o: ChaseOptions): CameraPose {
@@ -55,6 +64,7 @@ export function createChaseCamera(given: Track, ground: Ground): ChaseCamera {
     if (lying && (q.cut || !q.crashed)) {                      // goes round him on the side of the road, not into the cliff beside it
       q.jolt = q.cut || o.reduced ? 0 : o.shake; q.orbit = 0; q.swing = (r.d > 0 ? -1 : 1) * (Math.cos(ahead - q.yaw) < 0 ? -1 : 1);
     }
+    if (lying && !q.crashed) q.turn = q.turnTo = 0;
     q.crashed = lying;
     if (!lying) {
       const w = 11, a = wrap(r.yaw - q.yaw);                   // critically damped, so the picture swings but never overshoots
@@ -65,6 +75,11 @@ export function createChaseCamera(given: Track, ground: Ground): ChaseCamera {
     q.park += ((home && v < 6 ? 1 : 0) - q.park) * k(1.3);
     const still = Math.max(q.down, q.park);
     q.orbit += dt * (0.2 * q.down * q.swing + 0.17 * q.park);
+    if (lying) {
+      const a = q.yaw + q.orbit, view = (turn: number) => open(a + turn, 4.3) && open(a + turn + 0.25 * q.swing, 4.3);
+      if (!view(q.turnTo)) q.turnTo = TURNS.find(view) ?? TURNS.find(t => open(a + t, 4.3)) ?? 0;
+      q.turn += (q.turnTo - q.turn) * k(0.3);
+    } else q.turn -= q.turn * k(0.5);
 
     // body language: lower in a tuck and lower still when the glove is down
     const low = r.crouch * 0.26 + (r.flags & RiderFlags.HandDown ? 0.16 : 0), fast = smooth(5, 28, v);
@@ -82,7 +97,7 @@ export function createChaseCamera(given: Track, ground: Ground): ChaseCamera {
     // the point everything is hung on: the rider, without the chatter of the wheels
     q.y += r.vy * dt; q.y += (r.y - q.y) * k(0.08); q.x = r.x; q.z = r.z;
 
-    const yaw = q.yaw + q.orbit * (still > 0.001 ? 1 : 0), dist = lerp(q.dist, 4.3, still), high = lerp(q.high, lerp(1.35, 1.15, q.park), still);
+    const yaw = q.yaw + q.orbit * (still > 0.001 ? 1 : 0) + q.turn, dist = lerp(q.dist, 4.3, still), high = lerp(q.high, lerp(1.35, 1.15, q.park), still);
     const fx = Math.sin(yaw), fz = Math.cos(yaw), aside = 0.2 * (1 - still) - 0.55 * q.park;              // he rides a little right of the middle
     let ex = q.x - fx * dist + fz * aside, ez = q.z - fz * dist - fx * aside, ey = q.y - q.slope * dist * (1 - still) + high;
     at.s = r.s;

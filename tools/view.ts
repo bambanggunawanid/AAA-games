@@ -16,6 +16,7 @@ export interface View { s?: number; d?: number; back?: number; up?: number; ahea
 async function start() {
   const g = await createGpu(m => { errors.push(m); console.error(m); }), quality = qualityFor((q.get('q') as any) ?? 'high', '', false); quality.name = 'fixed'; if (q.has('scale')) quality.scale = Number(q.get('scale'));
   if (q.has('shadow')) quality.shadow = Number(q.get('shadow'));
+  for (const k of (q.get('off') ?? '').split(',')) if (k) (quality as any)[k] = false;                     // soft, contact
   if (q.has('grass')) quality.grassFar = Number(q.get('grass')); let track!: Track;
   const engine = await createEngine(g, canvas, q.get('base') ?? '../assets/', async f => (track = createTrack(await f.json<TrackData>('world/track.json'))), quality, (p, l) => say(`${Math.round(p * 100)} % ${l}`), !q.has('live'));
   const stage = createStage(engine); engine.resize(Number(q.get('w') ?? 960), Number(q.get('h') ?? 540));

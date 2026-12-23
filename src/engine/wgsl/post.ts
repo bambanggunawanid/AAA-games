@@ -114,8 +114,12 @@ fn coc(z: f32) -> f32 { return clamp(o.z * abs(z - o.y) / max(z, 0.1), 0.0, 1.0)
 @fragment fn fs(i: FS) -> @location(0) vec4f {
   let c = textureSampleLevel(src, sLinear, i.uv, 0.0).rgb; let n = blue(vec2u(i.pos.xy)); let px = vec2i(i.uv * frame.res.xy); let z = viewDist(textureLoad(gDepth, px, 0)); let aspect = frame.outRes.y * frame.outRes.z;
   if (o.z > 0.0) { // lens blur for title and finish shots
-    let r0 = coc(z); var s = c; var w = 1.0; let rot = n.x * 6.2832;
-    for (var k = 0; k < 32; k++) { let f = f32(k) + 0.5; let r = sqrt(f / 32.0); let a = f * 2.399963 + rot; let q = i.uv + vec2f(cos(a) * aspect, sin(a)) * r * 0.012; let zq = viewDist(textureLoad(gDepth, vec2i(clamp(q, vec2f(0.0), vec2f(0.9999)) * frame.res.xy), 0)); let rq = select(coc(zq), min(coc(zq), r0), zq > z); let k2 = smoothstep(0.0, 0.0018, rq - r * 0.012 + 0.0009); s += textureSampleLevel(src, sLinear, q, 0.0).rgb * k2; w += k2; }
+    let r0 = coc(z); var reach = r0; var s = c; var w = 1.0; let rot = n.x * 6.2832;
+    // blurred things in front spill over sharp ones; what is behind never does
+    for (var k = 0; k < 8; k++) { let a = (f32(k) + n.y) * 0.7854; let q = i.uv + vec2f(cos(a) * aspect, sin(a)) * select(0.0105, 0.0045, (k & 1) == 0); let zq = viewDist(textureLoad(gDepth, vec2i(clamp(q, vec2f(0.0), vec2f(0.9999)) * frame.res.xy), 0)); if (zq < z * 0.97) { reach = max(reach, coc(zq)); } }
+    if (reach * frame.outRes.y < 0.45) { return vec4f(c, 1.0); }
+    // the samples fill just the circle that is needed, so that nearly sharp parts stay free of grain
+    for (var k = 0; k < 32; k++) { let f = f32(k) + 0.5; let r = sqrt(f / 32.0) * reach; let a = f * 2.399963 + rot; let q = i.uv + vec2f(cos(a) * aspect, sin(a)) * r; let zq = viewDist(textureLoad(gDepth, vec2i(clamp(q, vec2f(0.0), vec2f(0.9999)) * frame.res.xy), 0)); let rq = select(coc(zq), min(coc(zq), r0), zq > z); let k2 = smoothstep(0.0, 0.0018, rq - r + 0.0009); s += textureSampleLevel(src, sLinear, q, 0.0).rgb * k2; w += k2; }
     return vec4f(s / w, 1.0);
   }
   var vm = textureLoad(tiles, clamp(vec2i(i.uv * frame.res.xy / 16.0 + (n - 0.5) * 0.9), vec2i(0), vec2i(textureDimensions(tiles)) - 1), 0).rg * o.x; let len = length(vm * frame.outRes.xy); if (len < 0.8) { return vec4f(c, 1.0); }

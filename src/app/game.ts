@@ -8,6 +8,7 @@ import { qualityFor } from '../engine/quality.ts';
 import { createRoadView, type RoadView } from '../game/ahead.ts';
 import { gridSpot, newNetState } from '../game/bots.ts';
 import { createChaseCamera, type ChaseCamera } from '../game/camera.ts';
+import { createHazards, type Hazards } from '../game/obstacles.ts';
 import { createFilm, type Film } from '../game/film.ts';
 import type { Command, Input } from '../game/input.ts';
 import { blankRider } from '../game/rider.ts';
@@ -56,6 +57,8 @@ export function createGame(p: Parts): Game {
   const sound = (c: Parameters<GameAudio['cue']>[0], o?: Parameters<GameAudio['cue']>[1]) => audio.cue(c, o);
   const music = (s: 'off' | 'title' | 'ride' | 'results') => { if (s !== mood) { mood = s; audio.music(s); } };
   const open = (s: UiModel['screen']) => { m.screen = s; m.paused = false; input.active = s === 'ride'; if (s !== 'ride') input.release(); };
+  /** A camera behind a rider that knows what stands beside the road. */
+  let solid: Hazards | null = null; const follow = () => createChaseCamera(w.track, w.engine.shared.land, solid ??= createHazards(w.obstacles));
   /** What the rivals of this ride wear: chosen once, so that nobody changes clothes when a player comes or goes. */
   const dressed = new Map<string, Appearance>();
   const lookOf = (id: string): Appearance => {
@@ -70,7 +73,7 @@ export function createGame(p: Parts): Game {
   function begin(o: { id: string; online: boolean; seed: number; bots: number; traffic: 0 | 1 | 2; grid: number; clock: number; intro: number; late?: number }): void {
     if (!o.online) m.lobby = null;                               // what an earlier attempt to join left behind
     dressed.clear(); w.stage.clear(); const session = createSession(w.track, w.engine.shared.land, w.obstacles, { seed: o.seed, bots: o.bots, traffic: o.traffic, gridIndex: o.grid, assist: saved.settings.assist, solo: !o.online, lateMs: o.late });
-    ride = { id: o.id, online: o.online, seed: o.seed, session, camera: createChaseCamera(w.track, w.engine.shared.land), road: createRoadView(w.track), bots: o.bots, clock: o.clock, count: 9, intro: o.intro, over: 0, shown: false, best: false, slow: 1, crash: null, people: new Map(), done: new Map(), list: [], rows: [], rowsAt: 0 };
+    ride = { id: o.id, online: o.online, seed: o.seed, session, camera: follow(), road: createRoadView(w.track), bots: o.bots, clock: o.clock, count: 9, intro: o.intro, over: 0, shown: false, best: false, slow: 1, crash: null, people: new Map(), done: new Map(), list: [], rows: [], rowsAt: 0 };
     spectator = null; coach.reset(); m.results = null; m.crash = null; m.hud.section = ''; cut = true; fade = 0; music('ride'); open('ride');
     if (saved.rides++ === 0 || saved.rides % 10 === 0) store.save();
   }
@@ -226,7 +229,7 @@ export function createGame(p: Parts): Game {
     let lead: string | null = null, far = -1; const states = new Map<string, RiderNetState>();
     for (const id of ids) { const st = net.sample(id, now, newNetState()); if (!st) continue; states.set(id, st); views.push({ id, look: lookOf(id), state: st, up: roadUp(st.s, st.x, st.z) }); if (!(st.flags & RiderFlags.Finished) && st.s > far) { far = st.s; lead = id; } }
     if (!lead) { views.length = 0; return false; } const st = states.get(lead)!;
-    if (spectator?.id !== lead) { spectator = { id: lead, camera: createChaseCamera(w.track, w.engine.shared.land), state: blankRider() }; cut = true; }
+    if (spectator?.id !== lead) { spectator = { id: lead, camera: follow(), state: blankRider() }; cut = true; }
     const o = spectator.state; Object.assign(o, st); o.speed = Math.hypot(st.vx, st.vy, st.vz); o.d = w.track.project(st.x, st.z, st.s).d; o.crash = st.flags & RiderFlags.Crashed ? { cause: 'bend', time: 1, speed: 0, x: st.x, y: st.y, z: st.z, spin: 0 } : null;
     Object.assign(pose, spectator.camera.update(dt, o, { fovScale: 1, shake: 0.3, reduced: false })); cut ||= spectator.camera.cut; place(st.x, st.y, st.z); pace = o.speed; return true;
   }
