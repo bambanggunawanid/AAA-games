@@ -793,9 +793,9 @@ def paint_a():
     S.bare(S.pt(STEEL_), (150, 148, 144), .40, seed=6, dirty=.5, rst=.42); S.bare(S.pt(BOLT_), (128, 126, 122), .38, seed=7, dirty=.6, rst=.3); S.bare(S.pt(BRASS), (186, 146, 74), .34, seed=8, dirty=.5)
     S.soft(S.pt(PLATE), C(58, 57, 58), .85, .00008, 700, 8); S.soft(S.pt(RUB), C(48, 47, 47), .84, .00003, 600, 9, .55); S.soft(S.pt(PLAST), C(46, 46, 49), .52, .00001, 400, 10, .4); S.soft(S.pt(PADS), ORANGE, .46, .00001, 400, 11, .35, .05)
     k = S.pt(FOAM); q = S.pn[k]; F1, F2, _ = nw(q, 420, 3); S.soft(k, C(74, 72, 72), .95, 0, 300, 12, .4); crumb = sst(.20, .42, nz(q, 90, 4, 5)); S.col[k] = mix(S.col[k], C(150, 128, 92), .55 * crumb); S.h[k] = -.00030 * sst(.5, .15, F1) if False else -.00026 * (1 - sst(.12, .5, F1)) - .0005 * crumb
-    # heel cup: petrol enamel, cream lip, a little half sun at the back
+    # heel cup: petrol enamel, cream lip, a little half sun on the outer side
     k = S.m("sk_cup"); q = p[k]; x, z = q[:, 0] - .006, q[:, 2]; b = np.tile(TEAL, (len(q), 1)); s = np.abs(q[:, 0] - .006); top = np.interp(-q[:, 1], [-.0905, -.066, -.030, .012], [.067, .0655, .058, .026]); b = mix(b, CREAM, brushed(S, k, soft_band(top - z, .0055, .0105, .0004), 1))
-    back = sst(-.070, -.078, -q[:, 1]) if False else 1 - sst(-.079, -.072, -q[:, 1]); d = np.hypot(x, z - .0235); sun = (1 - sst(.0138, .0143, d)) * sst(.0232, .0237, z) * (1 - .9 * soft_band(z, .0268, .0278, .0002)) * (1 - .9 * soft_band(z, .0306, .0312, .0002)); rays = soft_band(z, .0195, .0212, .0003) * (np.abs(x) < .0145)
+    back = (x > .025).astype(np.float32); x = -q[:, 1] + .034; d = np.hypot(x, z - .0235); sun = (1 - sst(.0138, .0143, d)) * sst(.0232, .0237, z) * (1 - .9 * soft_band(z, .0268, .0278, .0002)) * (1 - .9 * soft_band(z, .0306, .0312, .0002)); rays = soft_band(z, .0195, .0212, .0003) * (np.abs(x) < .0145)
     b = mix(b, C(232, 104, 34), brushed(S, k, np.maximum(sun, 0) * back, 2, .25)); b = mix(b, CREAM, rays * back); S.enamel(k, b, .34, .62, 13)
     S.web(S.pt(WEB), C(50, 49, 52), seed=14)
     for kk, w in (("sk_strap1", .024), ("sk_strap2", .020)):
@@ -827,7 +827,7 @@ def paint_a():
     S.bare(S.pt(LIPS), (196, 197, 198), .24, seed=38, dirty=.35); k = S.pt(FAN); q = p[k]; c = np.array(pod_at(.023)); a = np.arctan2(q[:, 2] - c[2], q[:, 0] - c[0]); r = np.hypot(q[:, 2] - c[2], q[:, 0] - c[0]); S.bare(k, (120, 120, 122), .4, seed=39); bl = np.mod(a * 9 / (2 * math.pi) + r * 14, 1); S.col[k] *= (.35 + .95 * bl)[:, None]; S.h[k] = .0022 * bl; S.occ[k] *= .75
     S.enamel(S.pt(SPIN), ORANGE, .36, .4, 40); S.soft(S.pt(BORE), C(44, 42, 42), .8, seed=41)
     k = S.pt(HEAT); S.heat(k, (f[k] - POD_M[0]) / .075, 42, .55); k = S.pt(FLARE); S.soft(k, C(58, 48, 44), .85, .00005, 300, 43); q = p[k]; S.col[k] = mix(S.col[k], C(132, 84, 60), .4 * sst(0, .4, nz(q, 90, 4, 44)))
-    k = S.pt(TANKP); q = p[k]; ff = f[k]; b = np.tile(C(186, 48, 28), (len(q), 1)); a = np.arctan2(q[:, 0], q[:, 2] - .1612); u = a * .0298; g = -.388 - ff; b = mix(b, CREAM, brushed(S, k, soft_band(g, .0445, .0785, .0004), 4, .25)); tt = draw(.13, .034, lambda c_: np.maximum(text(c_, "FIZZ" if False else "HOT", -.032, -.0085, .017, track=.2, weight=.21), text(c_, "HOT", .032, -.0085, .017, track=.2, weight=.21)), 5000)
+    k = S.pt(TANKP); q = p[k]; ff = f[k]; b = np.tile(C(186, 48, 28), (len(q), 1)); a = np.arctan2(q[:, 0], q[:, 2] - .1612); u = a * .0298; g = -.388 - ff; b = mix(b, CREAM, brushed(S, k, soft_band(g, .0445, .0785, .0004), 4, .25)); tt = draw(.187, .034, lambda c_: np.maximum.reduce([text(c_, "HOT", x_, -.0085, .017, track=.2, weight=.21) for x_ in (-.0624, 0, .0624)]), 5000)
     b = mix(b, C(40, 38, 38), brushed(S, k, tt(-u, g - .0615), 5, .3)); hz = soft_band(g, .096, .108, .0004); b = mix(b, np.where((np.sin((u + g) * 2 * math.pi / .014) > 0)[:, None], YELLOW[None], INK[None]), hz); S.enamel(k, b, .30, .45, 45); S.dark(k, .8 * sst(.100, .125, g + .015 * nz(q, 60, 4, 46)))
     k = S.pt(HOSE); u = S.uv[k]; w = np.sin((u[:, 0] + u[:, 1]) * 2 * math.pi / .0016) * np.sin((u[:, 0] - u[:, 1]) * 2 * math.pi / .0016); S.soft(k, C(128, 126, 122), .5, 0, 400, 47, .5); S.col[k] *= (1 + .28 * w)[:, None]; S.metal[k] = .5; S.h[k] = .00013 * w
     k = S.pt(SCORCH); q = p[k]; S.heat(k, .15 + 1.0 * np.clip((f[k] + .480) / .085, 0, 1) - .55 * np.exp(-((np.abs(q[:, 0]) - POD_X) / .024) ** 2), 48, .6)
@@ -982,7 +982,7 @@ def stage_look(what, samples=16):
     elif w == "small": b("headlamp", T(0, 0, .08)); shots = [orb((0, -.02, .08), .19, 35, 14), orb((0, -.02, .08), .19, 150, 24)]
     elif w == "final":
         b("launcher", Tr(0, 0, .45)); b("headlamp", Tr(.6, 0, .4)); b("jetboard", T(1.6, 0, 0)); b("skate_r", Tr(-.8, 0, .095))
-        shots = [orb((.02, .04, .53), .85, 100, 14), orb((0, .04, .53), .85, -80, 6), orb((1.6, .45, .15), .42, 178, 50), orb((-.8, -.05, .09), .62, 150, 30), orb((.6, -.02, .4), .19, 40, 14), orb((.6, -.02, .4), .19, 150, 24)]
+        shots = [orb((1.6, .45, .15), .42, 178, 50), orb((-.8, -.03, .09), .50, -118, 16)]
     elif w == "far":
         K = low_kit(G); low = True
         for i, n in enumerate(("skate_l", "jetboard", "launcher", "rocket", "drone")): build(K, n, M, True, T((i - 2) * .55, 0, .3))

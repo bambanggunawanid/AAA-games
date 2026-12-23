@@ -236,7 +236,7 @@ export function createGame(p: Parts): Game {
     h.lamp = r.time ? { on: lamp } : null;
     h.fight = r.mode || r.skills || r.rockets || saved.look.gear === Gear.Jet ? fightHud(a, s.bots, saved.look.who, rider.s, id => lookOf(id).helmet, id => { const q = spotOf(id), at = q && w.engine.project([q.x, q.y, q.z]); return at && at.visible ? at : null; }, nameOf) : null;
     h.hint = coach.update(sdt, { clock: r.clock, speed: rider.speed, controls: act, worst: r.road.worst, bend: Math.abs(t.at(rider.s + 12).kappa), lying: rider.crash !== null, done: s.finished !== null || m.paused, device: input.device,
-      fight: h.fight && { energy: a.energy, ammo: a.ammo, locked: (a.lock?.hold ?? 0) >= 1, crate: a.crates.some(c => c.kind === 'rocket' && c.s > rider.s && c.s < rider.s + 90), beside: others.some(o => Math.abs(o.state.s - rider.s) < 2.2 && Math.hypot(o.state.x - rider.x, o.state.z - rider.z) < 2.4), bolt: a.shots.some(q => q.kind === 'plasma' && q.to === 'me'), spots: a.strikes.length > 0, fuel: a.fuel } });
+      fight: h.fight && { energy: a.energy, ammo: a.ammo, locked: (a.lock?.hold ?? 0) >= 1, crate: a.crates.some(c => c.kind === 'rocket' && c.s > rider.s && c.s < rider.s + 90), beside: others.some(o => Math.abs(o.state.s - rider.s) < 2.2 && Math.hypot(o.state.x - rider.x, o.state.z - rider.z) < 2.4), bolt: a.shots.some(q => q.kind === 'plasma' && q.to === 'me'), fuel: a.fuel } });
 
     if (r.over > 0 && !r.shown && (r.over += dt) > 3.4) showResults();
     if (r.shown && now - r.rowsAt > 250) { r.rowsAt = now; r.rows = rows(r); if (m.results) { m.results.rows = r.rows; m.results.isHost = net.isHost; m.results.score = rider.score; } }

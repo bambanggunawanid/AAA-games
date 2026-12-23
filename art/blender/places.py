@@ -26,7 +26,7 @@ def farmhouse():
         hs = [hole(q) for q in W_[i] if q[2]] + ([hole(back_door)] if i == 2 else []); skin(w, F - 0.05, top if i in (0, 2) else E, K0, hs, "lapwd", lines=lines if i in (0, 2) else ())
         for q in W_[i]:
             if q[2]:
-                window(w, *q[:5], shutters="tg" if i == 0 else None)
+                j = W_[i].index(q); sd = {0: (-1,), 1: (), 2: (1,)}.get(j, (-1, 1)); window(w, *q[:5], shutters="tg" if i == 0 and sd else None, sides=sd)
     door(bk, *back_door, "d_screen"); louvre(fr, hw, E + 1.35, 0.55, 0.75); louvre(bk, hw, E + 1.35, 0.55, 0.75)
     corner_boards(ws, F - 0.05, E - 0.02); belt(ws, F - 0.03); belt(ws, F + 3.0, "tw1", 0.14)
     gable((mx, (z0 + z1) / 2), Z_, hw, z1 - z0, E, P_, "shake", 0.42, 0.40, tails=True, down=(1,))
@@ -429,7 +429,9 @@ def shrink(path):
         for p in m["primitives"]:
             at = {k: read(i) for k, i in p["attributes"].items()}; ix = read(p["indices"]).ravel(); mt = g["materials"][p["material"]]
             if "normalTexture" not in mt:
-                at.pop("TANGENT", None); at.pop("COLOR_0", None)
+                at.pop("TANGENT", None)
+            if mt["extras"]["dk_shader"] in ("glass", "glow"):
+                at.pop("COLOR_0", None)
             if "COLOR_0" in at:
                 c = at["COLOR_0"]; q = {"u": 65535.0 if c.dtype.itemsize == 2 else 255.0, "f": 1.0}[c.dtype.kind]; o = np.zeros((len(c), 4), np.uint8); o[:, 3] = 255; o[:, 2] = np.clip(np.round(c[:, 2] / q * 32) * 8, 0, 255); at["COLOR_0"] = o
             key = np.concatenate([np.round(at["POSITION"] * 5000), np.round(at["NORMAL"] * 40), np.round(at["TEXCOORD_0"] * 16384)] + ([np.round(at["TANGENT"] * 12)] if "TANGENT" in at else []) + ([at["COLOR_0"]] if "COLOR_0" in at else []), 1).astype(np.int64)

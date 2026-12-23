@@ -147,7 +147,8 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const LATER = ['crowd', 'street', 'places', 'trees2', 'nature', 'event', 'animals'], there = new Set(MODELS), asked = new Set<string>(), late = (await more).filter(f => f !== null);
   const fetchModel = async (f: string) => { try { const x = await lib.add(f, how(f)); if (x) { lib.flush(); there.add(f); } } catch (e) { console.warn(`${f} stays away:`, String(e)); } };
   const need = (f: string) => { if (there.has(f)) return true; if (!asked.has(f)) { asked.add(f); void fetchModel(f); } return false; };
-  async function enrich(): Promise<void> { for (const f of LATER) if (!there.has(f)) { await fetchModel(f); await new Promise(ok => setTimeout(ok, 60)); } if (late.length) scene.fill(joinInstances(placed)); enriched = true; }
+  let enriching: Promise<void> | null = null; const enrich = () => (enriching ??= enrichOnce());
+  async function enrichOnce(): Promise<void> { for (const f of LATER) if (!there.has(f)) { await fetchModel(f); await new Promise(ok => setTimeout(ok, 60)); } if (late.length) scene.fill(joinInstances(placed)); enriched = true; }
   let enriched = false; const placed: InstanceFile[] = [instances, ...late];
 
   /* ---- passes ---- */

@@ -59,12 +59,12 @@ def euca(seed, limbs, ends, r0, **kw):
             b = lerp(P[-1], P[-2], rng.uniform(0.10, 1.0)) if k < 4 else lerp(P[-2], P[-3], rng.uniform(0.0, 0.6)); az += TAU * 0.382 + rng.uniform(-0.4, 0.4); o = norm(np.array([math.cos(az), math.sin(az), rng.uniform(-0.1, 0.9)])); l = r * rng.uniform(1.15, 2.1); q = b + o * l; out.append((li, [tuple(b), tuple(b + o * l * 0.5 + (0, 0, -0.06 * l)), tuple(q)])); s = r * rng.uniform(0.44, 0.70); masses.append((*q, s, s, s * rng.uniform(0.8, 1.25)))
     M = np.array(masses); lo, hi = (M[:, :3] - M[:, 3:]).min(0), (M[:, :3] + M[:, 3:]).max(0); c = (lo + hi) / 2
     return dict(dict(kind="euca", seed=seed, trunk_r=r0, tip_r=0.0070, cards=(3, 4), size=(0.78, 1.20), droop=0.22, elbow=0.34, jitter=0.06, writhe=0.05, lumps=0.7, flare=0.55, burls=1, old_r=0.075, old_width=0.80, spacing=0.58, per=7, tropism=(0.03, 0, 0.10), limbs=out, masses=masses, crown=(tuple(c), tuple((hi - lo) / 2)), up_shade=0.10, own=0.34, scale=(1.26, 1.26, 1.0),
-                     mass_edge=1.25, dead=0.12, cells=EUCA_C, far_cell=EUCA_L, hang=True, ribbons=16), **kw)
+                     mass_edge=1.25, dead=0.12, cells=EUCA_C, far_cell=EUCA_L, hang=True, ribbons=16, far_gain=(1.02, 1.06, 1.20)), **kw)
 
 
 R2 = {
-    "pine_a": pine(611, 14, 5.9, 3.9, 0.24, 4, [(0, 0, -0.5), (0, 0, 0), (0.05, 0.05, 1.4), (0.02, 0.22, 3.0), (0.32, 0.16, 5.0), (0.50, -0.14, 6.8), (1.00, -0.05, 8.6), (1.20, 0.22, 10.2), (1.75, 0.15, 11.7)], trunk_r=0.31, clusters=820, clear=(0.8, 5.2), look=(27.0, 6.8), bark=(6400, 2050, 420)),
-    "pine_b": pine(627, 9, 3.4, 2.3, 0.42, 4, [(0, 0, -0.5), (0, 0, 0), (0.16, 0.02, 0.9), (0.55, -0.12, 1.9), (0.72, 0.06, 3.0), (1.15, 0.16, 4.2), (1.45, 0.0, 5.4), (2.15, 0.05, 6.6), (2.55, 0.05, 7.3)], trunk_r=0.25, clusters=720, clear=(0.6, 3.2), look=(18.0, 4.4), bark=(5600, 2100, 410), blow=(0.40, 0, 0.0), tropism=(0.10, 0, 0.08), size=(0.56, 0.86)),
+    "pine_a": pine(611, 14, 5.9, 3.9, 0.24, 4, [(0, 0, -0.5), (0, 0, 0), (0.05, 0.05, 1.4), (0.02, 0.22, 3.0), (0.32, 0.16, 5.0), (0.50, -0.14, 6.8), (1.00, -0.05, 8.6), (1.20, 0.22, 10.2), (1.75, 0.15, 11.7)], trunk_r=0.31, clusters=820, clear=(0.8, 5.2), look=(27.0, 6.8), far_gain=(1.24, 1.32, 1.58), bark=(6400, 2050, 420)),
+    "pine_b": pine(627, 9, 3.4, 2.3, 0.42, 4, [(0, 0, -0.5), (0, 0, 0), (0.16, 0.02, 0.9), (0.55, -0.12, 1.9), (0.72, 0.06, 3.0), (1.15, 0.16, 4.2), (1.45, 0.0, 5.4), (2.15, 0.05, 6.6), (2.55, 0.05, 7.3)], trunk_r=0.25, clusters=720, clear=(0.6, 3.2), look=(18.0, 4.4), far_gain=(1.38, 1.45, 1.75), bark=(5600, 2100, 410), blow=(0.40, 0, 0.0), tropism=(0.10, 0, 0.08), size=(0.56, 0.86)),
     "euca_a": euca(711, [
         (None, [(0, 0, -0.55), (0, 0, 0), (0.05, 0.03, 2.0), (0.22, -0.05, 4.5), (0.18, 0.10, 7.0), (0.55, 0.05, 9.2)]),
         (0, [(0.55, 0.05, 9.2), (0.35, 0.35, 11.4), (0.75, 0.55, 13.8), (0.55, 0.30, 16.2), (1.05, 0.15, 18.4), (1.0, 0.3, 20.3)]),
@@ -89,7 +89,7 @@ R2 = {
         (2, [(-1.3, -0.45, 7.4), (-2.3, 0.3, 8.4), (-3.0, 0.7, 9.4)]),
         (1, [(1.75, 0.1, 9.4), (1.0, -0.6, 10.7), (0.6, -0.8, 12.0)]),
     ], {1: 1.2, 2: 1.2, 3: 1.05, 4: 1.0, 5: 1.0, 6: 1.0, 7: 1.0}, 0.30, clusters=520, clear=(0.8, 4.5), look=(25.0, 7.2), bark=(5600, 2050, 410), size=(0.74, 1.10), ribbons=12),
-    "palm_a": dict(kind="palm", seed=811, look=(17.0, 5.0), far_gain=(1.05, 1.08, 1.25)),
+    "palm_a": dict(kind="palm", seed=811, look=(17.0, 5.0), far_gain=(1.16, 1.17, 1.30)),
 }
 T.RECIPES.update(R2)
 
@@ -304,7 +304,7 @@ def export(names, blend=True):
     for nm in names:
         with open(f"{WORK}/t2_{nm}.pkl", "rb") as fh:
             D[nm] = pickle.load(fh)
-    atlas = atlas2(); tex = tex2(atlas); far = far_views(names, D, tex, atlas); print(f"  far views {time.time() - t0:.1f}s", flush=True); q = f"{WORK}/trees2_leaves"; atlas.finish(q, 80, 76, 68); dk.reset(); bk = f"{WORK}/bark2"
+    atlas = atlas2(); tex = tex2(atlas); far = far_views(names, D, tex, atlas); print(f"  far views {time.time() - t0:.1f}s", flush=True); q = f"{WORK}/trees2_leaves"; atlas.finish(q, 86, 84, 76); dk.reset(); bk = f"{WORK}/bark2"
     mats = [dk.material("bark", bk + "_b.webp", bk + "_n.jpg", bk + "_o.jpg", shader="standard"), dk.material("leaves", q + "_b.webp", q + "_n.jpg", q + "_o.jpg", shader="foliage", cutout=True, two_sided=True)]; obs = []
     for nm in names:
         for i, M in enumerate(D[nm]["M"] + [far[nm]]):
@@ -340,7 +340,7 @@ def lod_strip(names, out):
         for l, px in zip((1, 2, 3), SWITCH):
             H = R2[nm]["look"][1] * 2.2; m = {1: 1, 2: 2, 3: 4}[l]; w, h = 330 // m, 330 // m; d = 540 / (px * math.tan(math.radians(30))); fov = math.degrees(2 * math.atan(H * 1.08 / 2 / d))
             for q in (l - 1, l):
-                sc = V.Scene(); sc.add(f, f"{nm}_LOD{q}"); r = max(1, int(round(H * 1.08 * px / h))) if False else 1; im = sc.render(V.orbit(30, d, 2.0), (0.6, H * 0.47, 0), (w, h), fov, 100, ss=2, selfshadow=q < 3); ims.append(np.asarray(im).repeat(m, 0).repeat(m, 1)[:328, :328]); lab.append(f"{nm} LOD{q} {d:.0f} m")
+                sc = V.Scene(); sc.add(f, f"{nm}_LOD{q}"); im = sc.render(V.orbit(30, d, 2.0), (0.6, H * 0.47, 0), (w, h), fov, 100, ss=2, selfshadow=q < 3); ims.append(np.asarray(im).repeat(m, 0).repeat(m, 1)[:328, :328]); lab.append(f"{nm} LOD{q} {d:.0f} m")
     return V.grid(ims, 6, out, lab)
 
 
@@ -376,6 +376,14 @@ if __name__ == "__main__":
                 os.symlink(os.path.join(real, "trees2.glb"), f"{tmp}/{nm}.glb")
             dk.MODELS = tmp; print(nm); T.match(nm)
     if cmd == "cycles":
-        spots = [("pine_a_LOD0", -9, 6, 0, 1), ("pine_b_LOD0", 1.0, -1, 0, 1), ("euca_a_LOD0", 10, 16, 0, 1), ("euca_b_LOD0", 17, 6, 40, 1), ("palm_a_LOD0", 8.5, -4, 0, 1)]
-        for q, sun in (("side", 75), ("back", 165)):
-            cycles(("trees2.glb",), spots, f"{WORK}/cycles_{q}.png", views=((0, 1.5),), dist=34, aim=6.5, res=(800, 480), lens=30, sun=sun, cols=1)
+        import bpy, dk
+        light = dk.golden_hour
+
+        def golden(**k):                                 # the glTF importer multiplies the wind and occlusion colours into the bark, the engine does not
+            for m in bpy.data.materials:
+                if m.name.startswith("bark"):
+                    n = m.node_tree.nodes; b = next(q for q in n if q.type == "BSDF_PRINCIPLED"); m.node_tree.links.new(next(q for q in n if q.type == "TEX_IMAGE" and q.image.name.startswith("bark2_b")).outputs[0], b.inputs["Base Color"])
+            return light(**k)
+        dk.golden_hour = golden; spots = [("pine_a_LOD0", -14, 4, 0, 1), ("pine_b_LOD0", -3.5, -4, 0, 1), ("euca_a_LOD0", 7, 14, 0, 1), ("euca_b_LOD0", 17, 3, 40, 1), ("palm_a_LOD0", 5.5, -9, 0, 1)]
+        for q, sun in (("side", 60), ("back", 200)):
+            cycles(("trees2.glb",), spots, f"{WORK}/cycles_{q}.png", views=((0, 1.5),), dist=32, aim=8.0, res=(900, 520), lens=28, sun=sun, cols=1)

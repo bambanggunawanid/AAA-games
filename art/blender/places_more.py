@@ -157,6 +157,8 @@ def diner():
             wins.append((w, s, L_, "din0" if i % 2 == 0 else "din1", (0, 0, 1, 1) if L_ > 1.5 else (0.1, 0, 0.75, 1)))
     for w, s, L_, pic, pt in wins:
         q = lambda g: (w.p(s - L_ / 2, yb, g), w.p(s + L_ / 2, yb, g), w.p(s + L_ / 2, yt, g), w.p(s - L_ / 2, yt, g)); quad(*q(g0), pic, NIGHT, part=pt); quad(*q(g1), pic, GLASS, part=pt)
+        if B.LOD:                                                                                                                            # awnings far away: one sheet each
+            quad(w.p(s - L_ / 2 - 0.05, yt - 0.20, 0.50), w.p(s + L_ / 2 + 0.05, yt - 0.20, 0.50), w.p(s + L_ / 2 + 0.05, yt + 0.10, 0.02), w.p(s - L_ / 2 - 0.05, yt + 0.10, 0.02), "stripe"); quad(w.p(s + L_ / 2 + 0.05, yt - 0.20, 0.49), w.p(s - L_ / 2 - 0.05, yt - 0.20, 0.49), w.p(s - L_ / 2 - 0.05, yt + 0.09, 0.01), w.p(s + L_ / 2 + 0.05, yt + 0.09, 0.01), "paper")
         if B.LOD < 2:
             for u in ((-1, 0, 1) if B.LOD == 0 and L_ > 1.5 else (-1, 1)):
                 bar(w.p(s + u * L_ / 2, yb - 0.03, 0.03), w.p(s + u * L_ / 2, yt + 0.03, 0.03), 0.075 if u else 0.04, 0.06, "chrome", w.n, back=False, ends=False)

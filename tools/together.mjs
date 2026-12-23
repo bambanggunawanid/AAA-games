@@ -19,7 +19,7 @@ const vite = await createServer({ root, server: { port: 5400 + Math.floor(Math.r
 const { chromium } = createRequire(import.meta.url)('playwright'), browser = await chromium.launch({ args: ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--ignore-gpu-blocklist', '--enable-features=Vulkan,WebGPU', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'] });
 let failed = 0; const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; }, wait = ms => new Promise(r => setTimeout(r, ms));
 try {
-  const context = await browser.newContext(), pages = [];
+  const context = await browser.newContext(), pages = []; await context.addInitScript(() => localStorage.setItem('duskline.1', JSON.stringify({ settings: { quality: 'low' }, light: true, step: 0 })));          // two copies of the whole coast share one software renderer
   for (let i = 0; i < people; i++) {
     const p = await context.newPage(); p.on('pageerror', e => { failed++; console.log(`[page ${i}] ${(e.stack ?? String(e)).slice(0, 600)}`); });
     await p.goto(`${base}?test&shadow=256${i ? `&room=${await pages[0].evaluate(() => window.duskline.model.lobby.code)}` : ''}`); await p.waitForFunction(() => window.duskline || window.dusklineFailed, null, { timeout: 200000 });
@@ -29,7 +29,7 @@ try {
         const now = performance.now(), s = D.game.state.ride; if (s) { const r = s.rider, p = D.track.at(r.s + 5 + r.speed * 0.5), d = p.line * 0.75 + (i ? 0.7 : -0.5), e = wrap(Math.atan2(p.x + p.rx * d - r.x, p.z + p.rz * d - r.z) - r.yaw), heat = Math.max(...D.model.hud.roadHeat.slice(0, 26)); D.input.touch({ steer: Math.max(-1, Math.min(1, -e * 3.4)), tuck: r.speed < 5 || (heat < 0.05 && Math.abs(e) < 0.12), brake: false, slide: heat > 0.6 }); }
         D.game.step(now, Math.min(0.1, (now - last) / 1000)); last = now; D.ui.render(D.model);
       }, 16);
-      D.see = () => { const st = D.game.state, r = st.ride; return { screen: st.screen, clock: st.clock, phase: st.net.race.phase, host: st.net.isHost, players: [...st.net.players.values()].map(p => p.name), self: st.net.selfId, me: r ? [r.rider.x, r.rider.z, r.rider.s] : null, bots: r ? r.bots.map(b => [b.name, b.state.x, b.state.z]) : [], cars: r ? r.cars.map(c => [c.id, c.x, c.z]) : [], tags: D.model.hud.tags.map(t => t.name), others: D.model.hud.others.map(o => [o.id, o.progress]), at: performance.timeOrigin + performance.now() }; };
+      D.see = () => { const st = D.game.state, r = st.ride; return { screen: st.screen, clock: r && st.net.race.phase !== 'lobby' ? performance.now() - st.net.race.startAt : st.clock, phase: st.net.race.phase, host: st.net.isHost, players: [...st.net.players.values()].map(p => p.name), self: st.net.selfId, me: r ? [r.rider.x, r.rider.z, r.rider.s] : null, bots: r ? r.bots.map(b => [b.name, b.state.x, b.state.z]) : [], cars: r ? r.cars.map(c => [c.id, c.x, c.z]) : [], tags: D.model.hud.tags.map(t => t.name), others: D.model.hud.others.map(o => [o.id, o.progress]), at: performance.timeOrigin + performance.now() }; };
     }, i);
     if (!i) { await p.evaluate(() => { window.duskline.game.actions.open('friends'); window.duskline.game.actions.createRoom(); }); }
     await p.waitForFunction(() => window.duskline.model.screen === 'lobby', null, { timeout: 30000 }); pages.push(p); console.log(`rider ${i + 1} is in the lobby`);

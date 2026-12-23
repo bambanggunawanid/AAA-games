@@ -174,7 +174,7 @@ def hole(q):
     s, y, W, H = q[:4]; return (s - W / 2, s + W / 2, y, y + H)
 
 
-def window(w, s, y, W, H, pane, trim="tw0", mid=True, bars=0, cas=0.11, shutters=None, sill=True, night=True):
+def window(w, s, y, W, H, pane, trim="tw0", mid=True, bars=0, cas=0.11, shutters=None, sill=True, night=True, sides=(-1, 1)):
     """Glass a hand's width inside the wall, a sash, a casing and a sill.  s = middle, y = lower edge."""
     a, b, t = s - W / 2, s + W / 2, y + H; n = w.n
     if B.LOD == 0:
@@ -201,14 +201,18 @@ def window(w, s, y, W, H, pane, trim="tw0", mid=True, bars=0, cas=0.11, shutters
             bar(w.p(a, y + H * 0.5, 0.022), w.p(b, y + H * 0.5, 0.022), 0.045, 0.01, trim, n, back=False, ends=False, sides=False)
         g0, g1 = 0.015, 0.005
     else:
+        if shutters:
+            x = cas + min(W * 0.5, 0.48); bar(w.p(a - x * (-1 in sides), y + H / 2, 0.012), w.p(b + x * (1 in sides), y + H / 2, 0.012), H, 0.01, shutters, n, back=False, ends=False, sides=False)
         m, hs, fv = strip(trim); u = B.R.random(); c = cas; poly([w.p(a - c, y - c, 0.02), w.p(b + c, y - c, 0.02), w.p(b + c, t + c, 0.02), w.p(a - c, t + c, 0.02)], [(u, fv(0)), (u + W / REP, fv(0)), (u + W / REP, fv(hs)), (u, fv(hs))], m); g0, g1 = 0.05, 0.03
-    flip = B.R.random() < 0.5; c = lambda g: (w.p(a, y, g), w.p(b, y, g), w.p(b, t, g), w.p(a, t, g))
+    flip = int(s * 7.3 + y * 3.1) % 2 == 1; c = lambda g: (w.p(a, y, g), w.p(b, y, g), w.p(b, t, g), w.p(a, t, g))
     if night:
         quad(*c(g1), pane, NIGHT, flip)
     quad(*c(g0), pane, GLASS, flip)
     if shutters and B.LOD < 2:
         sw = min(W * 0.5, 0.48)
         for q, sg in ((a, -1), (b, 1)):
+            if sg not in sides:
+                continue
             x = q + sg * (cas + sw / 2 + 0.01); m0, m1 = w.p(x, y - 0.02, 0.028), w.p(x, t + 0.04, 0.028)
             if B.LOD:
                 bar(m0, m1, sw, 0.03, shutters, n, back=False, ends=False); continue
@@ -216,9 +220,9 @@ def window(w, s, y, W, H, pane, trim="tw0", mid=True, bars=0, cas=0.11, shutters
                 bar(w.p(x + k * (sw / 2 - 0.03), y - 0.02, 0.03), w.p(x + k * (sw / 2 - 0.03), t + 0.04, 0.03), 0.06, 0.035, shutters, n, back=False)
             for yy in (y + 0.02, y + H * 0.45, t):
                 bar(w.p(x - sw / 2 + 0.06, yy, 0.03), w.p(x + sw / 2 - 0.06, yy, 0.03), 0.075, 0.03, shutters, n, back=False, ends=False)
-            nn = int(H / 0.13); tl = unit(n + UP * 0.9)
+            bar(w.p(x, y, 0.008), w.p(x, t + 0.02, 0.008), sw - 0.1, 0.01, shutters, n, back=False, ends=False, sides=False); nn = int(H / 0.13); tl = unit(n + UP * 0.9)
             for i in range(nn):
-                yy = y + 0.06 + (H - 0.08) * (i + 0.5) / nn; bar(w.p(x - sw / 2 + 0.06, yy, 0.022), w.p(x + sw / 2 - 0.06, yy, 0.022), (H - 0.08) / nn * 1.12, 0.008, shutters, tl, back=False, ends=False, sides=False)
+                yy = y + 0.06 + (H - 0.08) * (i + 0.5) / nn; bar(w.p(x - sw / 2 + 0.06, yy, 0.022), w.p(x + sw / 2 - 0.06, yy, 0.022), (H - 0.08) / nn * 1.30, 0.008, shutters, tl, back=False, ends=False, sides=False)
 
 
 def door(w, s, y, W, H, pic, trim="tw0", cas=0.12, proud=0.0):
@@ -251,13 +255,13 @@ def slope(o, a, b, la, lb, name, thick=0.06, soffit="bare", first=0.0):
         k = max(1, int(round(la / hs))); wd = la / k; cut = np.linspace(0, lb, lod(int(math.ceil(lb / 3.0)), 1, 1) + 1)
         k = k if B.LOD < 2 else max(1, k // 2); wd = la / k
         for i in range(k):
-            u = R.choice([0.0, 0.5]) + R.normal(0, 0.004); lift = 0.004 * (i % 2) + 0.004 * R.random() if B.LOD == 0 else 0; dn = R.normal(0, 0.012) if B.LOD == 0 else 0; e = o + a * (i * wd) + n * (thick + lift); B.mb.next()
+            u = R.choice([0.0, 0.5]) + R.normal(0, 0.004); lift = 0.004 * (i % 2) + 0.004 * R.random() if B.LOD == 0 else 0; dn = R.normal(0, 0.012) if B.LOD == 0 else 0; e = o + a * (i * wd) + n * (thick + lift); g0, g1 = (0.0, hs) if R.random() < 0.5 else (hs, 0.0); B.mb.next()
             if B.LOD == 0:                                                                                  # the lowest foot of every sheet has real waves
                 w_ = 0.35; nw = 21; t = np.linspace(0, 1, nw); amp = 0.012 * np.where(np.arange(nw) % 2, 1, -1); lo_ = e + a * (wd * 1.0 * t)[:, None] + b * dn + n * (amp + 0.006)[:, None]; hi_ = e + a * (wd * t)[:, None] + b * w_
                 for sg in (1, -1):
-                    V = np.concatenate([lo_, hi_]) if sg > 0 else np.concatenate([lo_ - n * 0.004, hi_ - n * 0.004]); F = [[j, j + 1, nw + j + 1, nw + j][::sg] for j in range(nw - 1)]; f = lambda j: (u + (dn if j < nw else w_) / REP, fv(hs * t[j % nw])); B.mb.add(V, F, [[f(j) for j in q] for q in F], m)
+                    V = np.concatenate([lo_, hi_]) if sg > 0 else np.concatenate([lo_ - n * 0.004, hi_ - n * 0.004]); F = [[j, j + 1, nw + j + 1, nw + j][::sg] for j in range(nw - 1)]; f = lambda j: (u + (dn if j < nw else w_) / REP, fv(g0 + (g1 - g0) * t[j % nw])); B.mb.add(V, F, [[f(j) for j in q] for q in F], m)
             for q0, q1 in zip(cut[:-1], cut[1:]):
-                q0 = 0.35 if B.LOD == 0 and q0 == 0 else q0; r0 = q0; B.mb.add(np.array([e + b * r0, e + a * (wd + 0.01) + b * r0, e + a * (wd + 0.01) + b * q1, e + b * q1]), [[0, 1, 2, 3]], [[(u + r0 / REP, fv(0)), (u + r0 / REP, fv(hs)), (u + q1 / REP, fv(hs)), (u + q1 / REP, fv(0))]], m)
+                q0 = 0.35 if B.LOD == 0 and q0 == 0 else q0; r0 = q0; B.mb.add(np.array([e + b * r0, e + a * (wd + 0.01) + b * r0, e + a * (wd + 0.01) + b * q1, e + b * q1]), [[0, 1, 2, 3]], [[(u + r0 / REP, fv(g0)), (u + r0 / REP, fv(g1)), (u + q1 / REP, fv(g1)), (u + q1 / REP, fv(g0))]], m)
     else:
         k = max(1, int(math.ceil(lb / hs - 0.12))); sc = np.linspace(0, la, lod(int(math.ceil(la / 3.0)), 1, 1) + 1)
         for i in range(k):
@@ -433,11 +437,11 @@ def porch_post(x, z, y0, y1, name="tw0", w=0.12, brackets=()):
 
 
 def chimney(x, z, y0, y1, wx, wz, name="brick", pot=True, cap="conc"):
-    footing(x - wx / 2, x + wx / 2, z - wz / 2, z + wz / 2, y1 - 0.24, name, 0.0, y0)
+    footing(x - wx / 2, x + wx / 2, z - wz / 2, z + wz / 2, y1 - lod(0.24, 0.24, 0.0), name, 0.0, y0)
     if B.LOD < 2:
         for i, e in enumerate((0.03, 0.06)):
             block((x - wx / 2 - e, y1 - 0.24 + 0.08 * i, z - wz / 2 - e), (x + wx / 2 + e, y1 - 0.16 + 0.08 * i, z + wz / 2 + e), name)
-    block((x - wx / 2 - 0.04, y1 - 0.08, z - wz / 2 - 0.04), (x + wx / 2 + 0.04, y1, z + wz / 2 + 0.04), cap, "xXyYzZ" if B.LOD < 2 else "xXYzZ")
+    e = lod(0.04, 0.04, 0.0); block((x - wx / 2 - e, y1 - 0.08, z - wz / 2 - e), (x + wx / 2 + e, y1, z + wz / 2 + e), cap, "xXyYzZ" if B.LOD < 2 else "Y")
     if pot and B.LOD < 2:
         for k in ((-1, 1) if wx > 0.7 else (0,)):
             turn((x + k * wx * 0.22, y1 - 0.01, z), (x + k * wx * 0.22, y1 + 0.34, z), [(0, 0.11), (0.12, 0.12), (0.8, 0.095), (0.82, 0.125), (1, 0.125), (1, 0.085), (0.6, 0.08)], 8, "terra")
@@ -483,7 +487,7 @@ def letters(text, font, h, at, a, name="g_red", depth=0.05, up=UP, mat=NIGHT, si
         return
     key = (text, font, B.LOD, spacing)
     if key not in _font:
-        cu = bpy.data.curves.new("t", "FONT"); cu.body = text; cu.font = bpy.data.fonts.load(font, check_existing=True); cu.size = 1.0; cu.space_character = spacing; cu.resolution_u = lod(2, 1, 1); cu.align_x = "CENTER"; cu.fill_mode = "FRONT"; o = link(bpy.data.objects.new("t", cu)); dg = bpy.context.evaluated_depsgraph_get(); me = bpy.data.meshes.new_from_object(o.evaluated_get(dg)); me.calc_loop_triangles()
+        cu = bpy.data.curves.new("t", "FONT"); cu.body = text; cu.font = bpy.data.fonts.load(font, check_existing=True); cu.size = 1.0; cu.space_character = spacing; cu.resolution_u = 2; cu.align_x = "CENTER"; cu.fill_mode = "FRONT"; o = link(bpy.data.objects.new("t", cu)); dg = bpy.context.evaluated_depsgraph_get(); me = bpy.data.meshes.new_from_object(o.evaluated_get(dg)); me.calc_loop_triangles()
         v = np.array([q.co[:2] for q in me.vertices]).reshape(-1, 2); t = np.array([q.vertices[:] for q in me.loop_triangles]).reshape(-1, 3); y = v[:, 1]; v = np.stack([v[:, 0] - (v[:, 0].min() + v[:, 0].max()) / 2, v[:, 1] - y.min()], 1); v /= y.max() - y.min(); q, inv = np.unique(np.round(v, 5), axis=0, return_inverse=True); t = inv.ravel()[t]; t = t[(t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 2] != t[:, 0])]
         e1, e2 = q[t[:, 1]] - q[t[:, 0]], q[t[:, 2]] - q[t[:, 0]]; fl = e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0] < 0; t[fl] = t[fl][:, ::-1]; ed = np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]); st = {tuple(x) for x in ed.tolist()}; rim = [x for x in ed.tolist() if (x[1], x[0]) not in st]; _font[key] = (q, t, rim); bpy.data.objects.remove(o)
     v, t, rim = _font[key]; k = 1.0 if width is None else min(1.0, width / (np.ptp(v[:, 0]) * h)); at = np.asarray(at, float); P0 = at + np.outer(v[:, 0] * h * k, a) + np.outer((v[:, 1] - 0.5) * h, up); m, (x0, y0, x1, y1) = reg(name, 8); m = m if mat is None else mat; f = lambda q: (x0 + (x1 - x0) * (0.5 + 0.4 * q[0] / max(1e-6, np.abs(v[:, 0]).max())), y0 + (y1 - y0) * (0.1 + 0.8 * q[1]))
@@ -510,11 +514,11 @@ def bush(c, r, n, name="leaf", bloom=0.0, squash=0.8, leaf=0.12):
     R = B.R; c = np.asarray(c, float); lumps = [(c + V3(0.55 * r * math.cos(q), (0.10 if i else 0.30) * r, 0.55 * r * math.sin(q)), r * (0.62 + 0.12 * R.random())) for i, q in enumerate(R.random() * 6.28 + np.arange(3) * 2.1)]
     for p, q in lumps:
         if B.LOD == 2:
-            turn(c - UP * r * 0.8, c + UP * r * 0.75, [(0, r * 0.6), (0.5, r), (1, r * 0.35)], 8, name); return
-        turn(p - UP * q * squash * 1.1, p + UP * q * squash * 0.85, [(0, q * 0.35), (0.35, q * 0.86), (0.72, q * 0.66), (1, q * 0.15)], lod(8, 6, 7), "leafd" if B.LOD == 0 else name)
-    n = lod(n * 3, n // 3); leaf *= lod(1, 1.9)
+            turn(V3(c[0], -0.3, c[2]), c + UP * r * 0.75, [(0, r * 0.8), (0.55, r), (1, r * 0.35)], 8, "leafd"); return
+        turn(V3(p[0], -0.25, p[2]), p + UP * q * squash * 0.85, [(0, q * 0.5), (0.45, q * 0.74), (0.74, q * 0.56), (0.93, q * 0.12)], lod(8, 6, 7), "leafd")
+    n = lod(n * 4, n // 2); leaf *= lod(1.15, 2.0)
     for i in range(n):
-        p0, q = lumps[i % 3]; d = R.normal(size=3); d[1] = abs(d[1]) * 1.1 - 0.35; d = unit(d); p = p0 + d * V3(q, q * squash, q) * (0.84 + 0.42 * R.random()); a = unit(np.cross(d, R.normal(size=3))); b = unit(np.cross(a, d) * (0.6 + 0.4 * R.random()) + d * (0.2 + 0.7 * R.random())); e = leaf * (0.6 + 0.8 * R.random()); nm = "bloom" if R.random() < bloom else (name if R.random() < 0.65 else "leaf2"); v = [p - b * e * 0.2, p + a * e * 0.21, p + b * e * 0.8, p - a * e * 0.21]
+        p0, q = lumps[i % 3]; d = R.normal(size=3); d[1] = abs(d[1]) * 1.1 - 0.35; d = unit(d); p = p0 * V3(1, 0.85, 1) + d * V3(q, q * squash * 1.12, q) * (0.66 + 0.46 * R.random()); a = unit(np.cross(d, R.normal(size=3))); b = unit(np.cross(a, d) * (0.6 + 0.4 * R.random()) + d * (0.2 + 0.7 * R.random())); e = leaf * (0.6 + 0.8 * R.random()); nm = "bloom" if R.random() < bloom else (name if R.random() < 0.65 else "leaf2"); v = [p - b * e * 0.3, p + a * e * 0.26, p + b * e * 0.7, p - a * e * 0.26]
         t = R.random() * 0.7; v = v if newell(np.array(v)) @ d > 0 else v[::-1]; quad(*v, nm, part=(t, 0.1, t + 0.28, 0.6))
 
 
