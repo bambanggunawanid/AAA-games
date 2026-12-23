@@ -96,6 +96,18 @@ export function createStage(engine: Engine): Stage {
     }
   }
 
+  /* ---- wind wheels turn: once they are in the picture the standing ones make room for moving ones ---- */
+  interface Wheel { id: number; model: string; p: V3; q: Quat; k: number; speed: number; reach: number; at: number }
+  let wheels: Wheel[] | null = null;
+  function windy(time: number, eye: V3): void {
+    if (!wheels) {
+      if (!engine.enriched) return; const f = scene.instances.file; wheels = [];
+      for (let i = 0; i < f.count; i++) { const model = f.types[f.type[i]]; if (!model.endsWith('_rotor') || !lib.models.has(model)) continue; const big = model.startsWith('turbine'); wheels.push({ id: i, model, p: [f.pos[i * 3] / 100, f.pos[i * 3 + 1] / 100, f.pos[i * 3 + 2] / 100], q: quat.norm(f.quat.slice(i * 4, i * 4 + 4)), k: f.scale[i] / 1000, speed: big ? 1.15 : 2.6, reach: big ? 9000 : 1500, at: i * 1.7 }); scene.hide(i, true); }
+      for (const i of away) scene.hide(i, true);
+    }
+    for (const o of wheels) { const d = Math.hypot(o.p[0] - eye[0], o.p[1] - eye[1], o.p[2] - eye[2]); if (d < o.reach) put(`wheel${o.id}`, o.model, m4.trs(m4.make(), o.p, quat.mul(o.q, quat.axis([0, 0, 1], o.at + time * o.speed)), o.k), undefined, undefined, d < o.reach * 0.06 ? 0 : 1, d < 260); }
+  }
+
   return {
     riders, heard: show.heard, fireworks: n => show.fireworks(n),
     happened(e) {
@@ -110,7 +122,7 @@ export function createStage(engine: Engine): Stage {
       }
     },
     draw({ riders: list, cars, dt, time, eye, ahead, arena }) {
-      tick++; scene.begin(); G.begin(); lights.begin(eye, ahead, time); riders?.draw(list, dt, time, eye, ground); for (const c of cars) drive(c, eye); birds(time, eye); tumble(dt, eye); show.draw(put, lights, eye, time, dt, arena ?? null); for (const v of list) { shine(v, eye); const more = extra(), own = more?.drone?.(v.id); if (own) show.hum(lights, v.id, own, v.state, eye); else if (v.state.flags & RiderFlags.Drone && !more?.drone) show.drone(put, lights, v.id, v.state, eye, time, dt); } lights.end();
+      tick++; scene.begin(); G.begin(); lights.begin(eye, ahead, time); riders?.draw(list, dt, time, eye, ground); for (const c of cars) drive(c, eye); birds(time, eye); windy(time, eye); tumble(dt, eye); show.draw(put, lights, eye, time, dt, arena ?? null); for (const v of list) { shine(v, eye); const more = extra(), own = more?.drone?.(v.id); if (own) show.hum(lights, v.id, own, v.state, eye); else if (v.state.flags & RiderFlags.Drone && !more?.drone) show.drone(put, lights, v.id, v.state, eye, time, dt); } lights.end();
       if (dt > 0) { for (const v of list) trail(v, dt, eye); engine.effects.update(dt, (x, z) => land.height(x, z)); }
       if (tick % 600 === 0) for (const [k, p] of parts) if (p.tick < tick - 600) parts.delete(k);
     },

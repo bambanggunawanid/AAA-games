@@ -197,7 +197,7 @@ fn cloudShade(p: vec2f, d: f32) -> f32 {
   let foot = p.xz - normalize(S.xz) * above * 4.83; let uvN = foot / NEAR + 0.5; var baked = 1.0; if (max(abs(foot.x), abs(foot.y)) < NEAR * 0.5 - 4.0) { baked = textureSampleLevel(sunvisTex, sLinear, uvN, 0.0).r; }
   let land = textureSampleLevel(lightTex, sLinear, p.xz / NEAR + 0.5, 0.0); let open = select(1.0, mix(land.r, 1.0, sat(above / 14.0)), near);
   var vis = baked;
-  if (vis > 0.01 && (nl0 > -0.6 || trans > 0.0)) {
+  if (vis > 0.01 && (nl0 > -0.6 || trans > 0.0 || model == M_CLOTH)) {            // cloth lets light through, so its far side has to know what stands before the sun
     if (d < frame.splits.w) { vis *= mix(sunShadow(p, select(n, S, model == M_FOLIAGE || model == M_GRASS), d, noise), 1.0 - 0.8 * select(0.0, land.g, near && above < 3.0), smoothstep(frame.splits.w * 0.85, frame.splits.w, d)); }
     else if (near) { vis *= 1.0 - 0.8 * land.g * sat(1.0 - above / 6.0); }
     if (CONTACT && vis > 0.05 && model != M_GRASS && model != M_FOLIAGE) { vis *= contact(p, n, d, noise.x); }

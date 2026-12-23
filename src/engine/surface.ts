@@ -70,7 +70,7 @@ fn radiance(p: vec3f, albedo: vec3f, ao: f32, n: vec3f, rough: f32, mat: vec4f) 
   let to = frame.cam.xyz - p; let d = length(to); let v = to / d; let model = mat.z; let leaf = model == M_FOLIAGE; let nl0 = dot(n, frame.sun.xyz);
   let uv = p.xz / 4096.0 + 0.5; let near = max(abs(p.x), abs(p.z)) < 2046.0; var land = vec4f(1.0, 0.0, 0.0, 0.0); var vis = 1.0; if (near) { land = textureSampleLevel(${ground ? 'lightTex' : 'zLand'}, sLinear, uv, 0.0); vis = textureSampleLevel(zSunvis, sLinear, uv, 0.0).r; }
   let shade_ = 1.0 - 0.8 * select(land.g, 0.0, leaf); let open = select(land.r, 1.0, leaf);
-  if (vis > 0.01 && (nl0 > -0.6 || mat.y > 0.0)) { if (d < frame.splits.y) { vis *= mix(sunAt(p, select(n, frame.sun.xyz, leaf || model == M_GRASS), d), shade_, smoothstep(frame.splits.y * 0.8, frame.splits.y, d)); } else { vis *= shade_; } }
+  if (vis > 0.01 && (nl0 > -0.6 || mat.y > 0.0 || model == M_CLOTH)) { if (d < frame.splits.y) { vis *= mix(sunAt(p, select(n, frame.sun.xyz, leaf || model == M_GRASS), d), shade_, smoothstep(frame.splits.y * 0.8, frame.splits.y, d)); } else { vis *= shade_; } }
   // far away the hollows between leaves and stems are finer than a pixel
   let around = shIrradiance(n) * mix(0.25, 1.0, open) * mix(1.0, 0.62, land.g) + frame.ground.rgb * mix(0.35, 1.0, vis) * (0.5 - 0.45 * n.y);
   let c = shade(Lit(n, v, albedo, max(rough, 0.05), mat.x, mat.y, model, vis, ao, mix(1.0, ao, 0.35), around, open)) + lampLight(p, n, v, albedo, rough, mat.x, mat.y) * max(ao, 0.35) + albedo * mat.w * frame.night.z;

@@ -30,6 +30,8 @@ function merge(o: Saved, raw: any): Saved {
     const v = raw.settings?.[k], r = RANGE[k]; if (typeof v !== typeof o.settings[k]) continue;
     if (r) { if (Number.isFinite(v)) (o.settings as any)[k] = Math.min(r[1], Math.max(r[0], v)); } else if (k === 'quality' ? /^(auto|low|medium|high|ultra)$/.test(v) : k === 'units' ? /^(mph|kmh)$/.test(v) : true) (o.settings as any)[k] = v;
   }
+  // from before there was a light way of drawing: tablets and phones start again with the picture that suits them
+  if (raw.light === undefined && globalThis.matchMedia?.('(pointer: coarse)').matches) o.settings.quality = 'auto';
   if (Number.isFinite(raw.best?.timeMs) && raw.best.timeMs > 20000) o.best.timeMs = raw.best.timeMs;
   if (Number.isFinite(raw.best?.score)) o.best.score = Math.max(0, raw.best.score);
   for (const [k, v] of Object.entries(raw.learned ?? {})) if (Number.isFinite(v)) o.learned[k] = v as number;
