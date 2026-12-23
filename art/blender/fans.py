@@ -146,9 +146,11 @@ def far_body(ps, target, neck):
     rng = np.random.default_rng(1); P = []
     for p in ps:
         m = p["m"]; f = m["f"]; v = m["v"]; a = np.linalg.norm(np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]), axis=1) / 2; n = int(a.sum() / 0.006 ** 2 * 1.2) + 50; t = rng.choice(len(f), n, p=a / a.sum()); b = rng.dirichlet((1, 1, 1), n); P.append(np.einsum("nk,nkj->nj", b, v[f[t]]))
-    P = np.vstack(P); h = 0.014; lo = P.min(0) - 0.06; n = np.ceil((P.max(0) + 0.06 - lo) / h).astype(int) + 1; near = np.ones(n, bool); near[tuple(np.round((P - lo) / h).astype(int).T)] = False; d = ndi.distance_transform_edt(near) * h; shell = d < 0.021; lab, _ = ndi.label(~shell); solid = lab != lab[0, 0, 0]; sd = ndi.distance_transform_edt(solid) - ndi.distance_transform_edt(~solid); D = ndi.gaussian_filter(-(sd * h - 0.015), 0.7); v, f, _, _ = marching_cubes(D, 0.0, spacing=(h,) * 3); v = v + lo
+    P = np.vstack(P); h = 0.014; lo = P.min(0) - 0.13; n = np.ceil((P.max(0) + 0.13 - lo) / h).astype(int) + 1; near = np.ones(n, bool); near[tuple(np.round((P - lo) / h).astype(int).T)] = False; d = ndi.distance_transform_edt(near) * h; shell = d < 0.021; lab, _ = ndi.label(~shell); solid = lab != lab[0, 0, 0]
+    for i in range(n[2]): solid[:, :, i] = ndi.binary_fill_holes(solid[:, :, i])                         # nothing hollow: skirts, sleeves
+    wide = ndi.distance_transform_edt(~solid) * h < 0.030; solid = (ndi.distance_transform_edt(wide) * h > 0.030) | solid; sd = ndi.distance_transform_edt(solid) - ndi.distance_transform_edt(~solid); D = ndi.gaussian_filter(-(sd * h - 0.013), 1.1); v, f, _, _ = marching_cubes(D, 0.0, spacing=(h,) * 3); v = v + lo
     if np.einsum("ij,ij->", v[f[:, 0]], np.cross(v[f[:, 1]], v[f[:, 2]])) < 0: f = f[:, ::-1]
-    m = K.biggest(K.mesh(v, f), 0.3)
+    v[:, 2] = np.maximum(v[:, 2], 0.0); m = K.biggest(K.mesh(v, f), 0.3)
     # the head gets its own little ball drawn over whatever is there (hair, hat), the rest is collapsed without it
     from mathutils.bvhtree import BVHTree
     from mathutils import Vector
@@ -160,7 +162,7 @@ def far_body(ps, target, neck):
         G.append(row)
     G = np.array(G); top = G[-1].mean(0); h = bvh.ray_cast((c + (0, 0, 0.30)).tolist(), (0, 0, -1), 0.28); top[2] = c[2] + 0.30 - h[3] if h[3] is not None else top[2] + 0.03; head = K.grid(G, True); n = len(G[0]); r = 7 * 4; cap = K.mesh(np.vstack([G[-1], top]), [[k, (k + 1) % n, n] for k in range(n)]); head = K.weld(K.merge([head, cap])); fc = np.cross(head["v"][head["f"][:, 1]] - head["v"][head["f"][:, 0]], head["v"][head["f"][:, 2]] - head["v"][head["f"][:, 0]])
     if np.einsum("ij,ij->", fc, head["v"][head["f"]].mean(1) - c) < 0: head["f"] = head["f"][:, ::-1]; head["uv"] = head["uv"][:, ::-1]
-    s = np.where(box(q) & (np.linalg.norm(q - c, axis=1) < 0.32), neck + 0.035 - q[:, 2], 1.0); body = K.biggest(K.clip(m, s), 0.3); return K.merge([decimate(body, target - len(head["f"])), head])
+    s = np.where(box(q) & (np.linalg.norm(q - c, axis=1) < 0.32), neck + 0.035 - q[:, 2], 1.0); body = K.biggest(K.clip(m, s), 0.3); e = R.edges_of(body["f"]); body["v"] = R.smooth(body["v"], e, 6, 0.5, taubin=True); return K.merge([decimate(body, target - len(head["f"])), head])
 
 
 def planar(m, dens):
@@ -184,7 +186,7 @@ def stage_low(c):
                     top = next(q for q in z["pieces"] if q["name"] == "shirt")["m"]; n = R.vertex_normals(m["v"], m["f"]); n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9); hid = ray_hidden(m["v"] - n * 0.004, n, [(top["v"], top["f"])], 0.14); far = spread_rings(~hid, R.edges_of(m["f"]), 0.06, m["v"]); keep = far < 0.045; m = dict(m); m["v"] = m["v"] - n * (0.006 * hid)[:, None]; m = K.take(m, np.where(keep[m["f"]].all(1))[0]); w = 0.35 + 0.65 * (m["ed"] < 0.004)
                 elif p["kind"] in OWN_UV: w = 0.15 + 0.85 * (m["ed"] < 0.004)           # hems keep their line
                 lm = decimate(m, p["tris"], w); k = 0
-                while len(lm["f"]) > 1.25 * p["tris"] and k < 5: k += 1; m = dict(m, v=R.smooth(m["v"], R.edges_of(m["f"]), 8, 0.5)); lm = decimate(m, p["tris"], w)          # rough curls resist collapsing
+                while len(lm["f"]) > 1.06 * p["tris"] and k < 6: k += 1; m = dict(m, v=R.smooth(m["v"], R.edges_of(m["f"]), 8, 0.5)); lm = decimate(m, p["tris"], w)          # rough curls resist collapsing
                 if p["kind"] not in OWN_UV: lm = unwrap(lm)
             d = p["dens"]
             if p["kind"] == "skin": q = R.Surface(m["v"], m["f"]); t, b, _ = q.query(lm["v"][lm["f"]].mean(1)); hd = q.interp(hw, t, b); d = 0.80 + 1.6 * (hd > 0.5)
@@ -281,7 +283,7 @@ def stage_bake(c):
     z = get(f"make_{c}"); L = get(f"low_{c}"); pk = get(f"pack_{c}") + [get("pack_far")[c]]; ps = z["pieces"]; vis = [p for p in ps if not p.get("bake_only")]
     with timer("ao " + c):
         a = vertex_ao(K.merge([p["m"] for p in vis])); i = 0
-        for p in vis: n = len(p["m"]["v"]); p["ao"] = a[i:i + n]; i += n
+        for p in vis: n = len(p["m"]["v"]); p["ao"] = np.maximum(a[i:i + n], np.where((p["m"]["ed"] < 0.002) | (p["n_under"] > 0.5 if p["kind"] == "skin" else False), 0.70, 0.25)); i += n          # turned-in hems are seen at the edge of a light mesh
         put(f"ao_{c}", {p["name"]: p["ao"] for p in vis})
     dk.reset(); H = High(c, z, ps); byname = {p["name"]: i for i, p in enumerate(ps)}; inner = [i for i, p in enumerate(ps) if p.get("bake_only")]; res = dict(y=[], x=[], col=[], tint=[], rough=[], ao=[], nrm=[], h=[], tex=[])
     parts = [(p["m"], pk[i], [byname[p["name"]]] + (inner if p["kind"] == "skin" else []), REACH.get(p["kind"], (.028, .045))) for i, p in enumerate(L["pieces"])]
@@ -372,7 +374,7 @@ def stage_view(letters):
     import dk
     dk.reset(); dk.golden_hour(sun_azimuth=48, sun_elevation=14); shots = []
     for i in range(0, len(letters), 4):
-        q = letters[i:i + 4]; ks = load_file(q, 0, 1.35); shots.append(shot((0, 0, 1.12), 11, 0, 4, 68, (990, 470))); import bpy
+        q = letters[i:i + 4]; ks = load_file(q, 0, 1.35); shots.append(shot((0, 0, 1.30), 11, 0, 4, 72, (990, 500))); import bpy
         for o in ks: bpy.data.objects.remove(o)
     sheet("view", shots, 1)
 

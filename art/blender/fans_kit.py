@@ -134,13 +134,17 @@ def ellipsoid_d(P, c, r): q = (P - np.asarray(c)) / np.asarray(r); k = np.linalg
 
 
 # ------------------------------------------------------------------------------------------------ the body
+def knots(u): return np.max([ss(0.040, 0.022, np.linalg.norm(u - c, axis=1)) for c in ((.324, .698), (.436, .698), (.380, .566))], 0)
+
+
 class Body:
     """Morphed body in the A-pose (v0) and in the cheering pose (v), feet on the ground, shoulders over the origin."""
 
     def __init__(self, spec):
         raw, f, ft, vt = R.load_base(); vb = R.to_blender(R.morph(raw, spec["targets"])); used = np.unique(f); lo, hi = vb[used, 2].min(), vb[used, 2].max(); vb = (vb - (0, 0, lo)) * (spec["height"] / (hi - lo)); self.spec, self.f, self.ft, self.vt = spec, f, ft, vt
         self.rig = r = R.Rig.from_mpfb(vb, R.joint_cubes()); self.W = R.weights_matrix(r.names, len(vb)); self.v0 = vb; self.nb = nb = used.max() + 1
-        self.G = self._pose(spec["pose"]); v = R.skin(vb, self.W, self.G); T = np.zeros(3); sh = 0.5 * (self.at("upperarm_l") + self.at("upperarm_r")); T[:2] = -sh[:2]; T[2] = spec.get("sole", 0.024) - v[:nb, 2].min(); self.G[:, :3, 3] += T; self.v = v + T
+        self.G = self._pose(spec["pose"]); v = R.skin(vb, self.W, self.G); T = np.zeros(3); sh = 0.5 * (self.at("upperarm_l") + self.at("upperarm_r")); T[:2] = -sh[:2]; T[2] = spec.get("sole", 0.024) - v[:nb, 2].min(); self.G[:, :3, 3] += T; self.v = v = v + T
+        u = np.zeros((nb, 2)); u[f.ravel()] = vt[ft.ravel()]; v[:nb] = R.smooth(v[:nb], R.edges_of(f), 80, 0.6, knots(u))                       # everybody is dressed: no nipples or navel to press through the cloth
         self.arm = {s: self._armw(s) for s in "lr"}; self.groups = self._groups(); from rider_head import Head
         self.H = Head(dict(v0=vb[:nb], f=f, ft=ft, vt=vt, W=self.W[:nb], names=np.array(r.names))); self.hs = self.H.sx / 0.0756; self.Gh = self.G[r.idx["head"]]
         import scipy.sparse as sp
@@ -269,7 +273,7 @@ def weld(m, eps=1e-6):
 
 
 def inflate(m, ease, it=6, S=None, gap=0.006, mask=None):
-    e = R.edges_of(m["f"]); v = m["v"]; u = np.zeros((len(v), 2)); u[m["f"].ravel()] = m["uv"].reshape(-1, 2); knot = np.max([ss(0.040, 0.022, np.linalg.norm(u - c, axis=1)) for c in ((.324, .698), (.436, .698), (.380, .566))], 0)
+    e = R.edges_of(m["f"]); v = m["v"]; u = np.zeros((len(v), 2)); u[m["f"].ravel()] = m["uv"].reshape(-1, 2); knot = knots(u)
     if knot.max() > 0: v = R.smooth(v, e, 60, 0.6, knot)              # nipples and navel do not belong into cloth
     v = R.smooth(v, e, it, 0.5, mask); n = R.vertex_normals(v, m["f"]); n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9); n = R.smooth(n, e, 4, 0.5); v = v + n * np.broadcast_to(ease, (len(v),))[:, None]; v = R.smooth(v, e, 3, 0.5)
     return push_out(v, S, gap, 2) if S is not None else v
