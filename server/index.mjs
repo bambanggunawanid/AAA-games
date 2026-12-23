@@ -1,22 +1,29 @@
 #!/usr/bin/env node
 /** Duskline's server: the built game from dist/ and the rooms on /ws.  Needs Node 20 or newer and the ws package.
- *  PORT (8787), HOST (all interfaces), TRUST_PROXY (number of proxies in front, 0) come from the environment. */
+ *  PORT (8787), HOST (all interfaces), TRUST_PROXY (number of proxies in front, 0) and DATA (folder for the fastest times,
+ *  server/data) come from the environment. */
 import { realpathSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRooms } from './rooms.mjs';
 import { createStatic } from './static.mjs';
+import { createTimes } from './times.mjs';
 
-export async function startServer({ port = 8787, host, dist = fileURLToPath(new URL('../dist', import.meta.url)), trustProxy = 0, limits, warm = true } = {}) {
-  const files = createStatic(dist), rooms = createRooms({ trustProxy, limits }), begun = Date.now();
+export async function startServer({ port = 8787, host, dist = fileURLToPath(new URL('../dist', import.meta.url)), trustProxy = 0, limits, warm = true, data = '' } = {}) {
+  const files = createStatic(dist), rooms = createRooms({ trustProxy, limits }), times = createTimes({ file: data && join(data, 'times.json') }), begun = Date.now();
   const http = createServer((req, res) => {
     if (req.url?.split('?')[0] === '/health') {
       return files.reply(res, 200, JSON.stringify({ ok: true, seconds: Math.round((Date.now() - begun) / 1000), ...rooms.stats() }), { 'Content-Type': 'application/json' });
     }
-    files.serve(req, res).catch((e) => {
+    const wrong = (e) => {
       console.error(e);
       if (res.headersSent) res.destroy(); else files.reply(res, 500, 'Something went wrong.\n');
-    });
+    };
+    if (req.url?.split('?')[0] === '/times') {
+      return times.serve(req, new URL(req.url, 'http://host'), rooms.addressOf(req), (status, body) => files.reply(res, status, JSON.stringify(body), { 'Content-Type': 'application/json' })).catch(wrong);
+    }
+    files.serve(req, res).catch(wrong);
   });
   http.on('upgrade', (req, socket, head) => {
     socket.on('error', () => {});
@@ -35,16 +42,16 @@ export async function startServer({ port = 8787, host, dist = fileURLToPath(new 
       await rooms.close();
       http.closeIdleConnections();
       const late = setTimeout(() => http.closeAllConnections(), 2000);
-      await done; clearTimeout(late);
+      await done; clearTimeout(late); await times.close();
     })(),
   };
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { PORT, HOST, TRUST_PROXY } = process.env;
+  const { PORT, HOST, TRUST_PROXY, DATA } = process.env;
   const trustProxy = /^(true|yes|on)$/i.test(TRUST_PROXY ?? '') ? 1 : Math.max(0, parseInt(TRUST_PROXY ?? '', 10) || 0);
   try {
-    const server = await startServer({ port: PORT ? Number(PORT) : 8787, host: HOST || undefined, trustProxy });
+    const server = await startServer({ port: PORT ? Number(PORT) : 8787, host: HOST || undefined, trustProxy, data: DATA ?? fileURLToPath(new URL('./data', import.meta.url)) });
     console.log(`Duskline is on http://localhost:${server.port}`);
     const stop = () => {
       console.log('Closing.');

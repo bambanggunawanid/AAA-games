@@ -4,7 +4,7 @@ import { choice, field, item, row, view, type View } from './controls.ts';
 import { keyed, watch } from './diff.ts';
 import { flag, h, shown, text } from './dom.ts';
 import { codeChars, gap, hex, pingText, placeWords, points, raceTime, roomCode, speedIn, unitName } from './format.ts';
-import type { ResultRow, UiActions } from './types.ts';
+import type { ResultRow, UiActions, UiModel } from './types.ts';
 
 export function friends(act: UiActions): View {
   const lead = h('p', { class: 'say' }, 'Create a room and send the link. Whoever opens it meets you at the start.');
@@ -116,12 +116,15 @@ export function results(act: UiActions): View {
   const heading = h('h1'), say = text(heading), time = h('p', { class: 'time' }), clock = h('span'), setTime = text(clock), best = h('small', null, 'New best'), isBest = shown(best);
   time.append(clock, best);
   const facts = h('p', { class: 'facts' }), setFacts = text(facts), body = h('tbody');
-  const again = item('Again', () => act.again(), { kind: 'lead' }), wait = h('p', { class: 'say' }, 'Waiting for the host.'), waiting = shown(wait);
-  const el = view('results', h('header', null, heading, time, facts), h('div', { class: 'board' }, h('table', { class: 'order' }, h('caption', { class: 'hidden' }, 'Finishing order'), body)),
-    h('nav', { class: 'menu' }, again.el, wait, item('Leave', () => act.quit(), { back: true }).el));
+  const again = item('Again', () => act.again(), { kind: 'lead' }), wait = h('p', { class: 'say' }, 'Waiting for the host.'), waiting = shown(wait), room = item('Back to the room', () => act.room());
+  const best5 = h('tbody'), record = h('section', { class: 'record' }, h('h2', null, 'Fastest on this coast'), h('table', { class: 'order' }, best5)), known = shown(record);
+  const el = view('results', h('header', null, heading, time, facts), h('div', { class: 'board' }, h('table', { class: 'order' }, h('caption', { class: 'hidden' }, 'Finishing order'), body), record),
+    h('nav', { class: 'menu' }, again.el, room.el, wait, item('Leave', () => act.quit(), { back: true }).el));
   let first: number | null = null;
   const lines = keyed<ResultRow, ReturnType<typeof orderLine>>(r => r.id, () => orderLine(), l => l.el.remove());
   const each = (l: ReturnType<typeof orderLine>, r: ResultRow, i: number) => { if (body.children[i] !== l.el) body.insertBefore(l.el, body.children[i] ?? null); l.update(r, first); };
+  const fast: UiModel['fastest'][number][] = [], records = keyed<UiModel['fastest'][number], ReturnType<typeof recordLine>>(r => r.id, () => { const l = recordLine(); best5.append(l.el); return l; }, l => l.el.remove());
+  const eachRecord = (l: ReturnType<typeof recordLine>, r: UiModel['fastest'][number], i: number) => { if (best5.children[i] !== l.el) best5.insertBefore(l.el, best5.children[i] ?? null); l.update(r); };
   return {
     el, back: () => act.quit(),
     // where the list is longer than its place, your own line is in sight
@@ -136,9 +139,17 @@ export function results(act: UiActions): View {
       setFacts(`Top speed ${speedIn(r.topSpeed, m.settings.units)} ${unitName(m.settings.units)}, ${points(r.score)} points`);
       lines(r.rows, each);
       const mayStart = !r.online || r.isHost;
-      again.label(r.online ? 'Rematch' : 'Again'); again.show(mayStart); waiting(!mayStart);
+      again.label(r.online ? 'Rematch' : 'Again'); again.show(mayStart); room.show(r.online && r.isHost); waiting(!mayStart);
+      // the five fastest and your own line, wherever it stands
+      known(m.fastest.length > 1); fast.length = 0; m.fastest.forEach((x, i) => { if (i < 5 || x.self) fast.push(x); }); records(fast, eachRecord);
     },
   };
+}
+
+function recordLine() {
+  const dot = h('i', { class: 'dot' }), name = h('span', { class: 'name' }), time = h('td', { class: 'num at' }), el = h('tr', null, h('td', { class: 'who' }, dot, name), time);
+  const setName = text(name), setTime = text(time), me = flag(el, 'self'), color = watch((c: number) => { dot.style.setProperty('--c', hex(c)); });
+  return { el, update(r: UiModel['fastest'][number]) { setName(r.name); setTime(raceTime(r.ms)); color(r.color); me(r.self); } };
 }
 
 function orderLine() {

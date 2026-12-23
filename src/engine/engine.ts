@@ -69,7 +69,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const TILES = ['drygrass', 'scrub', 'dirt', 'rock', 'sand', 'gravel', 'concrete'];
   const tiles = (s: string) => Promise.all(TILES.map(n => picture(`tex/${n}_${s}`)));
   const flat = (r: number, gg: number, b: number, a = 255) => () => bank.solid(r, gg, b, a);
-  const MODELS = ['rider_a', 'rider_b', 'board', 'wagon', 'van', 'pickup', 'oak_a', 'oak_b', 'oak_c', 'cypress_a', 'cypress_b', 'shrubs', 'grass', 'rocks', 'seastacks', 'props', 'bridge', 'arch', 'village', 'gull'];
+  const MODELS = ['rider_a', 'rider_b', 'rider_anim', 'board', 'wagon', 'van', 'pickup', 'oak_a', 'oak_b', 'oak_c', 'cypress_a', 'cypress_b', 'shrubs', 'grass', 'rocks', 'seastacks', 'props', 'bridge', 'arch', 'village', 'gull'];
   const sky = computeSky(SUN, { haze: 2 });
   const [land, instances, control, light, sunvis, tA, tN, aA, aN, cr, bn, cl] = await Promise.all([
     loadLand(files, tr), loadInstances(files), png('world/control.png', 'rgba8unorm', 4), png('world/light.png', 'rgba8unorm', 4), png('world/sunvis.png', 'r8unorm', 1, true),

@@ -108,17 +108,33 @@
  "rock": {
   "tile": 6.0,
   "size": 1024,
-  "heightRange": 0.42,
+  "heightRange": 0.5,
   "meanColor": [
    176,
    146,
    108
   ],
   "meanRoughness": 0.839,
-  "normalVariance": 0.1721,
+  "normalVariance": 0.1637,
   "mb": [
    0.35,
-   0.71
+   0.64
+  ]
+ },
+ "sand": {
+  "tile": 3.0,
+  "size": 1024,
+  "heightRange": 0.03,
+  "meanColor": [
+   196,
+   172,
+   136
+  ],
+  "meanRoughness": 0.929,
+  "normalVariance": 0.0339,
+  "mb": [
+   0.34,
+   0.29
   ]
  },
  "scrub": {

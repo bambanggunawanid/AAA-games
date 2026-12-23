@@ -1,7 +1,7 @@
 # The Duskline server
 
 One small Node program that hands out the built game and connects the riders. It keeps the newest state of everybody in
-a room in memory and passes changes on 30 times a second. There is no database and nothing to back up.
+a room in memory and passes changes on 30 times a second. There is no database; only the list of fastest times is kept, in one small file.
 
 ```sh
 npm ci
@@ -17,6 +17,7 @@ speaks plain http, so for everybody except yourself something in front of it has
 |---|---|---|
 | `PORT` | `8787` | port to listen on |
 | `HOST` | every address | set `127.0.0.1` when a proxy on the same machine is the only visitor |
+| `DATA` | `server/data` | folder where the fastest times are kept, one small file. Where it cannot be written they last until the next start |
 | `TRUST_PROXY` | `0` | how many proxies stand in front. Then `X-Forwarded-For` tells visitors apart, and limits count per visitor |
 
 `GET /health` answers `{"ok":true,"seconds":…,"rooms":…,"players":…}`. Rooms are on `/ws`, which a proxy must pass on as

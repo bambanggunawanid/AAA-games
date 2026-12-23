@@ -231,6 +231,7 @@ html { font-size: clamp(13px, 7px + 1vh, 40px); }
   .rank { padding: 0; min-width: 2ch; text-align: right; } .who { padding-left: 1rem; min-width: 13rem; max-width: 19rem; overflow: hidden; text-overflow: ellipsis; .dot { margin-right: .75rem; } small { margin-left: .7rem; } }
   .num { text-align: right; } .self { font-weight: 600; .rank { color: var(--line); } }
 }
+.dk .record { margin-top: 1.6rem; h2 { font: 400 1.35rem/1.3 'Young Serif', serif; letter-spacing: -.01em; margin: 0 0 .3rem .3rem; } .who { padding-left: .3rem; } }
 .dk .paused { .say { margin-top: .4rem; } .menu { margin-top: 1.8rem; } .help { margin-top: auto; } }
 
 /* ---------- the ride ---------- */

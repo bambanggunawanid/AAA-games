@@ -23,6 +23,7 @@ import { createCoach } from './coach.ts';
 import { rivalLook } from './looks.ts';
 import type { Stage } from './stage.ts';
 import type { Saved } from './store.ts';
+import { createTimes } from './times.ts';
 
 export interface World { engine: Engine; stage: Stage; track: Track; obstacles: Obstacle[] }
 export interface Parts { canvas: HTMLCanvasElement; ui: GameUi; audio: GameAudio & { stream?(): MediaStream | null }; input: Input; model: UiModel; store: { data: Saved; save(): void }; mobile: boolean }
@@ -43,7 +44,7 @@ const FEET = 3.2808, IDLE: Controls = { steer: 0, tuck: false, brake: false, sli
 const RIVALS = 3, LATE = 60000;
 
 export function createGame(p: Parts): Game {
-  const { ui, audio, input, model: m, store } = p, saved = store.data, net = createMultiplayer(), coach = createCoach(saved.learned, store.save), calm = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
+  const { ui, audio, input, model: m, store } = p, saved = store.data, net = createMultiplayer({ lead: true }), coach = createCoach(saved.learned, store.save), times = createTimes(() => { m.fastest = times.top; }), calm = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
   let w: World, film: Film | null = null, ride: Ride | null = null, spectator: { camera: ChaseCamera; state: RiderState; id: string } | null = null;
   let time = 30, now = performance.now(), last = 0, hudOn = true, stood = 0, skipped = '', notice = '', joining = false, inRoom = false, soundT = 0, fade = 0, cut = true, sea = 0.3, trees = 0, mood = '';
   const pose: CameraPose = { x: 0, y: 0, z: 0, tx: 0, ty: 0, tz: 1, roll: 0, fov: 1, focus: 6, aperture: 0 }, views: RiderView[] = [], hero: V3 = [0, 0, 0]; let cars: readonly CarView[] = [], pace = 0, frameDt = 0;
@@ -122,7 +123,7 @@ export function createGame(p: Parts): Game {
   }
   function showResults(): void {
     const r = ride!; r.shown = true; r.rows = rows(r); m.results = { rows: r.rows, timeMs: r.session.finished, best: r.best, topSpeed: r.session.topSpeed, score: r.session.rider.score, online: r.online, isHost: net.isHost };
-    music('results'); m.crash = null; open('results');
+    music('results'); m.crash = null; open('results'); if (r.session.finished === null) void times.open();
   }
 
   function happened(e: GameEvent, r: Ride): void {
@@ -144,7 +145,7 @@ export function createGame(p: Parts): Game {
       case 'reset': r.crash = null; w.stage.riders?.jump('me'); cut = true; fade = Math.min(fade, 0.25); break;
       case 'finish': {
         const old = saved.best.timeMs; r.best = old === null || e.timeMs < old; if (r.best) saved.best.timeMs = Math.round(e.timeMs); saved.best.score = Math.max(saved.best.score, rider.score); store.save(); m.best = { ...saved.best };
-        if (r.online) net.finish(e.timeMs); r.over = 0.001; const first = rows(r)[0]?.self; sound(first ? 'win' : 'finish'); sound('cheer', { gain: 0.6 }); ui.flash(first ? 'First to the beach' : 'You made it to the beach', '', { tone: 'good', ms: 2600 }); break;
+        void times.submit(saved.name, saved.look.shirt, e.timeMs); if (r.online) net.finish(e.timeMs); r.over = 0.001; const first = rows(r)[0]?.self; sound(first ? 'win' : 'finish'); sound('cheer', { gain: 0.6 }); ui.flash(first ? 'First to the beach' : 'You made it to the beach', '', { tone: 'good', ms: 2600 }); break;
       }
     }
   }
@@ -251,6 +252,7 @@ export function createGame(p: Parts): Game {
     createRoom: () => void enterRoom(makeRoomCode()), joinRoom: code => { const c = cleanRoomCode(code); if (c) void enterRoom(c); else ui.toast('That does not look like a room code'); }, leaveRoom() { leaveRoom(); toTitle(); open('friends'); },
     ready: on => net.setReady(on), start: () => net.startRace(), raceSettings: s => net.setSettings(s),
     again() { if (!ride?.online) solo(true); else if (!net.isHost) return; else if (net.race.phase === 'results') net.startRace(); else ui.toast('Wait until everybody is down'); },
+    room() { if (net.isHost) net.backToLobby(); },
     quit, resume() { m.paused = false; input.active = true; }, restart() { if (ride?.online) { ride.session.respawn(); m.paused = false; input.active = true; } else solo(true); },
     profile: look, settings: settle, emote: i => net.emote(i), clip: film1, mute,
     fullscreen() { try { if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => ui.toast('Full screen is not available here')); } catch { ui.toast('Full screen is not available here'); } },
@@ -260,7 +262,7 @@ export function createGame(p: Parts): Game {
 
   const game: Game = {
     actions, state: { get screen() { return m.screen; }, get ride() { return ride?.session ?? null; }, net, get clock() { return ride?.clock ?? 0; }, get film() { return film; } },
-    enter(world, invited) { w = world; settle({}); void online(); toTitle(); if (invited) void enterRoom(invited); },
+    enter(world, invited) { w = world; settle({}); void online(); void times.open(); toTitle(); if (invited) void enterRoom(invited); },
     hidden() { if (ride && !ride.online && !ride.shown && m.screen === 'ride') { m.paused = true; input.active = false; } input.release(); },
     step(at, dt) {
       now = at; dt = clamp(dt, 0, 0.1); frameDt = dt; const commands = input.update(dt);

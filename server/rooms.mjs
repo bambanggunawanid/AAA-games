@@ -195,6 +195,7 @@ export function createRooms({ trustProxy = 0, limits: given = {} } = {}) {
   }
 
   return {
+    addressOf,
     upgrade(req, socket, head) {
       const name = addressOf(req), now = clock();
       let a = addresses.get(name);

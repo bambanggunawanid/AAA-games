@@ -19,7 +19,8 @@ const LOOP = new Set(['idle', 'cruise', 'tuck', 'push', 'cheer', 'airbrake', 'ca
 
 export function createRiders(s: Shared): Riders | null {
   const { lib, scene } = s, a = lib.gltf.get('rider_a'); if (!a?.skins.length) return null;
-  const rigA = makeRig(a), b = lib.gltf.get('rider_b'), kits = [{ rig: rigA, clips: readClips(a, rigA), model: 'rider_a' }]; if (b?.skins.length) { const r = makeRig(b); kits.push({ rig: r, clips: readClips(a, r, rigA), model: 'rider_b' }); }
+  // the motion comes in a file of its own and is matched to each body by bone names
+  const rigA = makeRig(a), b = lib.gltf.get('rider_b'), motion = lib.gltf.get('rider_anim'), src = motion?.animations.length && motion.skins.length ? motion : a, own = src === a ? rigA : makeRig(src), kits = [{ rig: rigA, clips: readClips(src, rigA, own), model: 'rider_a' }]; if (b?.skins.length) { const r = makeRig(b); kits.push({ rig: r, clips: readClips(src, r, own), model: 'rider_b' }); }
   const piv = (n: string): V3 => lib.models.get(`board/${n}`)?.pivot ?? [0, 0, 0], mountNode = lib.gltf.get('board')?.nodes.find(n => n.name === 'mount'), DECK = mountNode?.t[1] ?? 0.118, WHEEL = 0.036;
 
   class Actor {

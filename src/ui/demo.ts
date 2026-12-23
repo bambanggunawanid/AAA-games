@@ -53,6 +53,7 @@ const m: UiModel = {
     settings: { bots: 3, traffic: 1 }, canStart: !has('wait'), notice: '',
   },
   results: { rows, timeMs: has('dnf') ? null : 165513, best: has('best'), topSpeed: 27.3, score: 11587, online: !solo, isHost: !has('guest') },
+  fastest: has('nofast') ? [] : rows.slice(0, 6).map((r, i) => ({ id: r.id, name: r.name, ms: 158200 + i * 2210, color: r.color, self: i === 5 })),
   crash: has('crash') ? { title: 'Too fast for the bend', hint: 'Hold space sooner' } : null,
   paused: has('paused'), touch: has('touch'), stats: '60 fps, 8.2 ms, 1920 x 1080',
 };
@@ -65,7 +66,7 @@ const ui = createUi(document.querySelector<HTMLElement>('#ui')!, {
   createRoom() { note('createRoom'); go('lobby'); }, joinRoom(code) { note(`joinRoom ${code}`); m.lobby!.code = code; go('lobby'); }, leaveRoom() { note('leaveRoom'); go('friends'); },
   ready(on) { note(`ready ${on}`); m.lobby!.selfReady = on; players[0].status = on ? 'ready' : 'lobby'; }, start() { note('start'); go('ride'); start(); },
   raceSettings(s) { note(`race ${JSON.stringify(s)}`); Object.assign(m.lobby!.settings, s); },
-  again() { note('again'); go('ride'); start(); }, quit() { note('quit'); go('title'); }, resume() { note('resume'); m.paused = false; }, restart() { note('restart'); m.paused = false; start(); },
+  room() { note('room'); go('lobby'); }, again() { note('again'); go('ride'); start(); }, quit() { note('quit'); go('title'); }, resume() { note('resume'); m.paused = false; }, restart() { note('restart'); m.paused = false; start(); },
   profile(name, look) { note(`profile ${name} ${JSON.stringify(look)}`); m.name = name; m.look = look; }, settings(s) { note(`settings ${JSON.stringify(s)}`); m.settings = { ...m.settings, ...s }; },
   emote(id) { note(`emote ${id}`); }, clip() { note('clip'); }, mute() { note('mute'); ui.toast('Sound off'); }, fullscreen() { note('fullscreen'); if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen(); },
   move() { note('move'); }, confirm() { note('confirm'); }, back() { note('back'); }, touch(c) { note(`touch ${JSON.stringify(c)}`); },

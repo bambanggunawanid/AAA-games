@@ -48,6 +48,8 @@ export interface UiModel {
   hud: HudModel;
   lobby: LobbyModel | null;
   results: { rows: ResultRow[]; timeMs: number | null; best: boolean; topSpeed: number; score: number; online: boolean; isHost: boolean } | null;
+  /** Fastest rides of everybody on this copy of the game, fastest first; empty where nobody keeps them. */
+  fastest: readonly { id: string; name: string; ms: number; color: number; self: boolean }[];
   crash: { title: string; hint: string } | null;     // shown in the middle while lying on the road
   paused: boolean;
   touch: boolean;                // draw touch controls
@@ -59,7 +61,7 @@ export interface UiActions {
   open(s: 'title' | 'rider' | 'settings' | 'friends'): void;
   createRoom(): void; joinRoom(code: string): void; leaveRoom(): void;
   ready(on: boolean): void; start(): void; raceSettings(s: Partial<RaceSettings>): void;
-  again(): void; quit(): void; resume(): void; restart(): void;
+  again(): void; room(): void; quit(): void; resume(): void; restart(): void;
   profile(name: string, look: Appearance): void;
   settings(s: Partial<Settings>): void;
   emote(id: number): void;

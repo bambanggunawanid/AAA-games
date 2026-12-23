@@ -22,7 +22,7 @@ const none = new Float32Array(0);
 const model: UiModel = {
   screen: 'loading', loading: { progress: 0, label: '' }, unsupported: { title: '', text: '' }, canPlayOnline: true, onlineNote: '', name: saved.name, look: saved.look, settings: { ...saved.settings }, best: { ...saved.best },
   hud: { visible: false, speed: 0, clockMs: 0, score: 0, place: 0, of: 0, road: none, roadHeat: none, progress: 0, others: [], section: '', slide: 0, tuck: 0, draft: 0, hint: '', recording: false, tags: [] },
-  lobby: null, results: null, crash: null, paused: false, touch: mobile, stats: '',
+  lobby: null, results: null, fastest: [], crash: null, paused: false, touch: mobile, stats: '',
 };
 let game: Game | null = null, engine: Engine | null = null;
 const actions = new Proxy({} as UiActions, { get: (_, key: keyof UiActions) => (...a: unknown[]) => (game?.actions[key] as ((...x: unknown[]) => void) | undefined)?.(...a) });
