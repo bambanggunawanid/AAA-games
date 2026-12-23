@@ -4,6 +4,7 @@ import type { ArenaView, BotView, CarView, Controls, GameEvent, Ground, Obstacle
 import { clamp, clamp01, lerp, smooth, wrap } from './math.ts';
 import { createBots, newNetState } from './bots.ts';
 import { createHazards } from './obstacles.ts';
+import { BODY } from './outline.ts';
 import { blankRider, createRider } from './rider.ts';
 import { gridSpot, parkSpot } from './spots.ts';
 import { asRoad } from './track.ts';
@@ -26,7 +27,7 @@ export interface SessionPlus extends Session {
 interface Rel { lead: number; shelter: number; paid: number; hit: number; done: number }
 const newRel = (): Rel => ({ lead: 0, shelter: 0, paid: -1e9, hit: -1e9, done: -1 });
 
-const BODIES = 0.72, BODY = 0.3;                               // two riders touch at this distance; radius of one against cars
+const BODIES = 0.72, EDGE = 0.24;                              // two riders touch at this distance; clipped by less than this it is the side of a car, not its front
 const IDLE: Controls = { steer: 0, tuck: false, brake: false, slide: false };
 
 export function createSession(given: Track, ground: Ground, obstacles: Obstacle[], opt: SessionOptions): SessionPlus {
@@ -66,14 +67,14 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
   const near: RiderNetState[] = bots.map(newNetState), rel: Rel[] = bots.map(newRel), others = new Map<string, Rel>();
   const cars = Array.from({ length: traffic.count }, () => ({ ahead: 0, gap: 9, due: -1, horn: -1e9 }));
   const car = { id: 0, kind: 'wagon', tint: 0, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, s: 0, d: 0, speed: 0, steer: 0, wheel: 0 } as CarView;
-  const spot = { s: 0, d: 0 };
+  const spot = { s: 0, d: 0 }, metal = { x: 0, y: 0, z: 0, r: Math.hypot(CAR.halfLength, CAR.halfWidth), h: 1.7, kind: 'prop' as const, box: { hx: CAR.halfWidth, hz: CAR.halfLength, ux: 1, uz: 0 } };
 
   function toGrid(): void {
     const g = gridSpot(track, slot);
     rider.place(g.s, g.d, 0);
     q.started = false; q.score = 0; q.top = 0; q.chain = 0; q.chainT = -1e9; q.clean = true; q.section = track.sectionAt(g.s).index; finished = null; slide.metres = 0; slide.link = 1;
     for (const r of rel) Object.assign(r, newRel());
-    others.clear();
+    others.clear(); rider.forget();
     for (const c of cars) { c.ahead = 0; c.due = -1; c.horn = -1e9; }
     copy(prev, live);
   }
@@ -203,20 +204,22 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
       const ahead = front > 0 ? 1 : -1;
       if (c.ahead === 1 && ahead === -1) { c.gap = Math.abs(side) - CAR.halfWidth - 0.3; if (c.gap < 1.4) c.due = now + 350; }
       c.ahead = ahead;
-      const px = clamp(front, -CAR.halfLength, CAR.halfLength), pz = clamp(side, -CAR.halfWidth, CAR.halfWidth), ex = front - px, ez = side - pz, d2 = ex * ex + ez * ez;
-      if (d2 > BODY * BODY || rider.q.safe > 0) continue;
+      if (rider.q.safe > 0) continue;
+      metal.x = car.x; metal.y = live.y; metal.z = car.z; metal.box.ux = cy; metal.box.uz = -sy;
+      const outline = rider.posture(), m = outline.meet(metal, live.y); if (!m) continue;
       // normal of the touched face, in the world; clipped by a hand's width it is the side, not the front
-      let nf = ex, ns = ez, l = Math.sqrt(d2);
-      if (Math.abs(side) > CAR.halfWidth + BODY - 0.24) { nf = 0; ns = Math.sign(side); l = Math.max(0, Math.abs(side) - CAR.halfWidth); }
-      else if (l < 1e-5) { if (CAR.halfWidth - Math.abs(side) < CAR.halfLength - Math.abs(front)) { nf = 0; ns = Math.sign(side) || 1; } else { nf = Math.sign(front) || 1; ns = 0; } } else { nf /= l; ns /= l; }
-      const nx = nf * sy - ns * cy, nz = nf * cy + ns * sy, b = rider.q;
+      let nx = m.nx, nz = m.nz, depth = m.depth;
+      const right = Math.sign(side) || 1, ox = -cy * right, oz = sy * right, clear = Math.abs(side) - CAR.halfWidth;
+      if (clear > BODY - EDGE) { nx = ox; nz = oz; depth = clamp(outline.reach(-ox, -oz, true) - clear, 0, 0.1); }
+      const b = rider.q;
       const rvx = live.vx - sy * car.speed, rvz = live.vz - cy * car.speed, into = -(rvx * nx + rvz * nz), fast = Math.hypot(rvx, rvz);
-      b.x += nx * (BODY - l); b.z += nz * (BODY - l);
+      b.x += nx * depth; b.z += nz * depth;
       if (into <= 0) continue;
       if (into / fast > T.glance || into > 6) { b.tx = nx; b.tz = nz; if (finished === null) rider.crash('car'); continue; }
       rider.deflect(0, b.yaw + clamp(wrap(Math.atan2(Math.sin(b.yaw) * b.v + nx * into * 1.25, Math.cos(b.yaw) * b.v + nz * into * 1.25) - b.yaw), -0.2, 0.2));
-      b.v = Math.max(2, b.v - 1.5 - into * 0.5); b.wob = Math.min(0.85, b.wob + 0.45); q.clean = false; c.gap = 9; c.due = -1;
-      emit({ type: 'bump', strength: 1 });
+      const light = clear > BODY - 0.1;                          // only a hand or a shoulder brushed along it
+      b.v = Math.max(2, b.v - (light ? 0.4 : 1.5) - into * (light ? 0.15 : 0.5)); b.wob = Math.min(0.85, b.wob + (light ? 0.2 : 0.45)); q.clean = false; c.gap = 9; c.due = -1;
+      emit({ type: 'bump', strength: light ? 0.6 : 1 });
     }
   }
 

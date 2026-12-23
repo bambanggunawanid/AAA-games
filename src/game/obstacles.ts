@@ -1,94 +1,169 @@
 import type { Obstacle, Track } from './types.ts';
 
-/** public/assets/world/instances.json: centimetres, quaternion times 32767, scale times 1000. */
+/** public/assets/world/instances.json, dress.json, crowd.json: centimetres, quaternion times 32767, scale times 1000. */
 export interface InstanceData {
   types: readonly string[];
   pos: ArrayLike<number>; quat: ArrayLike<number>; scale: ArrayLike<number>; type: ArrayLike<number>;
 }
 
-/** An obstacle that knows its name, for the words after a crash. Soft ones catch a rider who is not too fast. */
-export type Solid = Obstacle & { what?: string; soft?: boolean };
+export type Stuff = 'steel' | 'stone' | 'wood' | 'rock';
+export type Light = 'cone' | 'post' | 'bush' | 'bale' | 'sign';
 
-type Spots = readonly (readonly [number, number])[];
-type Shape = { kind: Obstacle['kind']; r: number; h: number; what?: string; soft?: boolean; at?: Spots };     // at: circle centres (x, z) in the model
-const row = (half: number, n: number): Spots => Array.from({ length: n }, (_, i) => [-half + (2 * half * i) / (n - 1), 0] as const);
-const LEGS: Spots = [-6.7, -5.85, 5.85, 6.7].flatMap(x => [-0.8, 0, 0.8].map(z => [x, z] as const));
+/** An obstacle that knows its name, for the words after a crash. With `box` it is an oriented box and r is the circle around it. */
+export type Solid = Obstacle & {
+  what?: string;
+  soft?: boolean;                              // catches a rider who is not too fast
+  stuff?: Stuff;                               // what sparks or splinters
+  box?: { hx: number; hz: number; ux: number; uz: number };       // half sizes, and the box's own X axis in the world; its Z axis is (-uz, ux)
+  light?: Light;                               // is knocked; cones, posts and bushes let him through, bales and signs also hold him
+  id?: number;                                 // index of the placed model, counted through all lists in the order they were given
+};
 
-/** What stops a rider, by model name. First match wins; anything not listed (shrubs, cones, delineators, pebbles) is ridden through. */
-const SHAPES: [RegExp, Shape][] = [
-  [/^oak/, { kind: 'tree', r: 0.45, h: 5 }], [/^cypress/, { kind: 'tree', r: 0.34, h: 5 }],
-  [/^rock/, { kind: 'rock', r: 0.45, h: 0.7 }], [/^outcrop/, { kind: 'rock', r: 1.05, h: 2.4, at: row(0.85, 3) }],
-  [/^cliff/, { kind: 'cliff', r: 1.25, h: 5, at: row(2.9, 4) }],                        // cut face 8 m wide, 3 m deep
-  [/^pole/, { kind: 'pole', r: 0.15, h: 9.5, what: 'a pole' }], [/^(sign|chevron)/, { kind: 'sign', r: 0.06, h: 2.2, what: 'a sign', soft: true }],
-  [/^boulder_sign/, { kind: 'sign', r: 0.35, h: 1.4, what: 'the sign', at: row(0.7, 3) }], [/^arch/, { kind: 'pole', r: 0.45, h: 5.5, what: 'the arch', at: LEGS }],
-  [/^mailbox/, { kind: 'pole', r: 0.1, h: 1.2, what: 'a mailbox' }], [/^trash/, { kind: 'prop', r: 0.32, h: 1, what: 'a trash can' }],
-  [/^haybale/, { kind: 'prop', r: 0.5, h: 0.5, what: 'the hay bales', soft: true, at: [[-0.25, 0], [0.25, 0]] }], [/^fence/, { kind: 'prop', r: 0.12, h: 1.2, what: 'the fence', at: row(1.4, 7) }],
-  [/^(wagon|van|pickup)$/, { kind: 'prop', r: 0.92, h: 1.6, what: 'a parked car', at: [[0, -1.5], [0, -0.5], [0, 0.5], [0, 1.5]] }],
-  [/^(bench|picnic|surf_rack)/, { kind: 'prop', r: 0.5, h: 0.9, what: 'a bench', at: row(0.5, 2) }],
-  [/^lifeguard/, { kind: 'prop', r: 1.4, h: 4, what: 'the tower' }], [/^beach_shack/, { kind: 'prop', r: 1.8, h: 4, what: 'the shack', at: [[-1.6, -1], [1.6, -1], [-1.6, 1], [1.6, 1]] }],
+type Part = readonly [number, number, number?, number?];        // centre (x, z) in the model; with half sizes (x, z) it is a box, without a circle of radius r
+interface Shape { kind: Obstacle['kind']; h: number; r?: number; at?: readonly Part[]; what?: string; soft?: boolean; stuff?: Stuff; light?: Light }
+const box = (hx: number, hz: number, x = 0, z = 0): readonly Part[] => [[x, z, hx, hz]];
+const house = (what: string, w: number, d: number, stuff: Stuff = 'wood', h = 5): Shape => ({ kind: 'wall', h, at: box(w / 2, d / 2), what, stuff });
+const wall = (what: string, stuff: Stuff, h: number, hx: number, hz: number, x = 0, z = 0): Shape => ({ kind: 'wall', h, at: box(hx, hz, x, z), what, stuff });
+const prop = (what: string, stuff: Stuff, h: number, hx: number, hz: number, x = 0, z = 0): Shape => ({ kind: 'prop', h, at: box(hx, hz, x, z), what, stuff });
+const post = (what: string, r: number, h: number, stuff: Stuff = 'steel', at?: readonly Part[]): Shape => ({ kind: 'pole', r, h, what, stuff, at });
+const sign = (what: string, h: number, at: readonly Part[], r = 0.06): Shape => ({ kind: 'sign', r, h, what, soft: true, light: 'sign', stuff: 'steel', at });
+const bush = (r: number, h: number): Shape => ({ kind: 'prop', r, h, what: 'the bushes', light: 'bush' });
+const tree = (r: number, h = 5): Shape => ({ kind: 'tree', r, h, stuff: 'wood' });
+const rock = (r: number, h: number, at?: readonly Part[]): Shape => ({ kind: 'rock', r, h, stuff: 'rock', at });
+/** Cut faces lean out at the front (+Z); `face` is as far as their knees stick out below head height. */
+const cliff = (face: number): Shape => ({ kind: 'cliff', h: 5, stuff: 'rock', at: box(4.2, (face + 1.5) / 2, 0, (face - 1.5) / 2) });
+
+/** What stands in the way, by model name; measured on the models, or their footprints in docs/CHAPTER_TWO.md. First match wins. */
+const SHAPES: readonly (readonly [RegExp, Shape])[] = [
+  // the land
+  [/^oak/, tree(0.45)], [/^cypress/, tree(0.34)], [/^pine_a$/, tree(0.4)], [/^pine_b$/, tree(0.32)], [/^euca_a$/, tree(0.5)], [/^euca_b$/, tree(0.38)], [/^palm/, tree(0.25)],
+  [/^rock_[abd]$/, rock(0.65, 0.75)], [/^rock_c$/, rock(0.72, 0.8)], [/^rock/, rock(0.6, 0.75)], [/^outcrop/, rock(1.9, 2.2, [[-0.7, 0], [0.7, 0]])],
+  [/^cliff_a$/, cliff(1.74)], [/^cliff_c$/, cliff(1.86)], [/^cliff/, cliff(2)],
+  [/^shrub_toyon/, bush(1, 2.2)], [/^shrub_coyote/, bush(0.75, 1.3)], [/^shrub_chamise/, bush(0.62, 1.4)], [/^shrub_(sage|dry)/, bush(0.55, 0.9)], [/^agave/, bush(0.5, 0.72)],
+  [/^pampas/, bush(0.6, 1.6)], [/^ceanothus/, bush(0.8, 1.5)], [/^manzanita/, bush(0.75, 1.5)], [/^(fern|reeds)/, bush(0.4, 0.7)],
+  [/^log_/, prop('a log', 'wood', 0.45, 1.3, 0.25)], [/^stump/, post('a tree stump', 0.35, 0.5, 'wood')], [/^driftwood/, prop('driftwood', 'wood', 0.35, 0.9, 0.2)],
+  [/^(cow|horse)/, prop('a farm animal', 'wood', 1.6, 0.4, 1.15)], [/^deer/, prop('a deer', 'wood', 1.4, 0.22, 0.7)], [/^seal/, prop('a seal', 'wood', 0.7, 0.35, 0.8)],
+  // along the road
+  [/^cone$/, { kind: 'prop', r: 0.17, h: 0.69, light: 'cone' }], [/^delineator$/, { kind: 'pole', r: 0.05, h: 1.2, light: 'post' }],
+  [/^chevron/, sign('a sign', 1.84, box(0.25, 0.05))], [/^sign_speed/, sign('a sign', 2.3, box(0.31, 0.05))], [/^sign/, sign('a sign', 2.7, [[0, 0]])], [/^flag_/, sign('a flag', 4, [[0, 0]], 0.05)],
+  [/^lantern/, sign('a lantern', 1, [[0, 0]], 0.12)], [/^road_work/, sign('the road works', 1.1, box(0.95, 0.25))],
+  [/^haybale/, { kind: 'prop', h: 0.47, what: 'the hay bales', soft: true, light: 'bale', stuff: 'wood', at: box(0.58, 0.32) }],
+  [/^guardrail_end/, { kind: 'wall', h: 0.86, what: 'the end of the rail', stuff: 'steel', at: box(0.17, 0.58, 0, 0.04) }],
+  [/^bridge$/, { kind: 'wall', h: 1.6, what: 'the parapet', stuff: 'stone', at: [-5.06, 5.06].flatMap(x => [0, 160].map(z => [x, z, 0.3, 0.46] as const)) }],       // the four end posts; between them the rider knows the line itself
+  [/^pole/, post('a pole', 0.15, 9.5, 'wood')], [/^lamp_post/, post('a lamp post', 0.12, 6.5)], [/^string_lights/, post('a pole', 0.07, 3, 'wood', [[-4, 0], [4, 0]])], [/^bunting/, post('a pole', 0.05, 3, 'wood', [[-5, 0], [5, 0]])],
+  [/^radio_mast/, post('the mast', 0.7, 42)], [/^windpump$/, post('the wind pump', 0.9, 9)], [/^turbine$/, post('the turbine', 2.2, 80)], [/^telescope/, post('the telescope', 0.25, 1.5)], [/^campfire/, post('the camp fire', 0.6, 0.4, 'stone')],
+  [/^mailbox/, prop('a mailbox', 'wood', 1.3, 0.1, 0.25)], [/^mail_row/, prop('the mailboxes', 'wood', 1.3, 0.8, 0.25)], [/^trash/, { kind: 'prop', r: 0.32, h: 0.9, what: 'a trash can', stuff: 'steel' }],
+  [/^boulder_sign/, { kind: 'sign', h: 1.6, what: 'the sign', stuff: 'stone', at: box(1.4, 0.42, 0, 0.08) }], [/^billboard/, wall('the billboard', 'wood', 5, 4, 0.3)],
+  [/^arch/, { kind: 'pole', h: 5.5, what: 'the arch', stuff: 'wood', at: [[-6.27, 0, 0.85, 1.23], [6.27, 0, 0.85, 1.23]] }],
+  [/^fence/, wall('the fence', 'wood', 1.3, 1.55, 0.08)], [/^picket_fence/, wall('the fence', 'wood', 1, 1.5, 0.06)], [/^wood_gate/, wall('the gate', 'wood', 1.3, 2, 0.1)],
+  [/^stone_wall_end/, wall('the wall', 'stone', 0.95, 0.35, 0.3)], [/^stone_wall/, wall('the wall', 'stone', 0.9, 1.5, 0.28)], [/^barrier/, wall('the barrier', 'steel', 1.1, 1.1, 0.25)],
+  // cars, furniture and houses
+  [/^wagon$/, prop('a parked car', 'steel', 1.6, 0.98, 2.78)], [/^(van|pickup)$/, prop('a parked car', 'steel', 1.8, 0.98, 2.45)],
+  [/^bench/, prop('a bench', 'wood', 0.9, 0.9, 0.33)], [/^picnic/, prop('a picnic table', 'wood', 0.85, 0.94, 0.88)], [/^surf_rack/, prop('the surf rack', 'wood', 2.9, 1.86, 0.57)], [/^bus_stop/, prop('the bus stop', 'wood', 2.5, 1.6, 0.9)],
+  [/^fruit_stand/, prop('the fruit stand', 'wood', 2.4, 1.5, 1)], [/^podium/, prop('the podium', 'wood', 1, 1.6, 0.6)], [/^speakers/, prop('the speakers', 'wood', 2.4, 0.65, 0.5)], [/^tent/, prop('the tent', 'wood', 3, 1.5, 1.5)],
+  [/^bleachers/, wall('the stand', 'steel', 2.2, 4, 1.95, 0, -2)], [/^lifeguard/, wall('the tower', 'wood', 4, 2, 3.2, 0, -1)], [/^beach_shack/, house('the shack', 6.8, 6.8)],
+  [/^farmhouse/, house('the farmhouse', 11, 9)], [/^ranch_a/, house('the house', 14, 8)], [/^ranch_b/, house('the house', 12, 8)], [/^barn/, house('the barn', 14, 10)], [/^cabin/, house('the cabin', 6, 5)],
+  [/^gas_station/, house('the gas station', 16, 12, 'stone')], [/^diner/, house('the diner', 14, 8, 'steel')], [/^greenhouse/, house('the greenhouse', 8, 4, 'steel', 3)], [/^lighthouse/, { ...post('the lighthouse', 3.5, 19, 'stone'), kind: 'wall' }], [/^water_tower/, { ...post('the water tower', 2, 11, 'wood'), kind: 'wall' }],
 ];
+
+/** Ridden through or over, or never within reach. Parts of other models ("van/wheel_fl") are harmless too. The guard rails themselves are a line along the road that the rider knows. */
+const HARMLESS = /^(guardrail|pebbles|iceplant|weed|grass|branch_litter|leaf_litter|fan_|pelican|gull|dog|balloon|plane|propeller|banner|windpump_rotor|turbine_rotor|pier|seastack|sail_|fishing_boat|buoy)|\//;
+
+const shapeOf = (name: string): Shape | undefined => (name.includes('/') ? undefined : SHAPES.find(([re]) => re.test(name))?.[1]);
+/** Model names that have no rule and are not on the list of harmless things. Should be empty. */
+export const unruled = (types: readonly string[]): string[] => types.filter(t => !shapeOf(t) && !HARMLESS.test(t));
 
 /** Farther than this from the asphalt nobody gets before they crash or stop. */
 const REACH = 16;
+/** Stones lower than this are ridden over, bushes lower than the second are only stalks. */
+const LOW = 0.26, LOW_BUSH = 0.5;
+/** Nothing solid comes closer to the asphalt than this: what looks clear must be clear. */
+const CLEAR = 0.25;
 
-/** Stones lower than this are ridden over. */
-const LOW = 0.26;
-
-/** Circles a rider can hit, from the placed models beside the road. */
-export function collectObstacles(instances: InstanceData, types: readonly string[], track: Track): Solid[] {
-  const shapes = types.map(name => SHAPES.find(([re]) => re.test(name))?.[1]), out: Solid[] = [];
-  let hint = 0;
-  for (let i = 0; i < instances.type.length; i++) {
-    const shape = shapes[instances.type[i]], k = instances.scale[i] / 1000;
-    if (!shape || shape.h * k < LOW) continue;
-    const x = instances.pos[i * 3] / 100, y = instances.pos[i * 3 + 1] / 100, z = instances.pos[i * 3 + 2] / 100;
-    const at = track.project(x, z, hint); hint = at.s;
-    if (Math.abs(at.d) > REACH + 6) continue;
-    const qx = instances.quat[i * 4] / 32767, qy = instances.quat[i * 4 + 1] / 32767, qz = instances.quat[i * 4 + 2] / 32767, qw = instances.quat[i * 4 + 3] / 32767;
-    for (const [cx, cz] of shape.at ?? [[0, 0]]) {
-      const wx = x + k * ((1 - 2 * (qy * qy + qz * qz)) * cx + 2 * (qx * qz + qw * qy) * cz);
-      const wz = z + k * (2 * (qx * qz - qw * qy) * cx + (1 - 2 * (qx * qx + qy * qy)) * cz);
-      const p = track.project(wx, wz, at.s), road = track.at(p.s), over = Math.abs(p.d) - (p.d < 0 ? road.hwl : road.hwr);
-      if (over > REACH) continue;
-      // never let a circle hang over the asphalt: what looks clear must be clear
-      const r = Math.min(shape.r * k, over - 0.25);
-      if (r > 0.02) out.push({ x: wx, y, z: wz, r, h: shape.h * k, kind: shape.kind, what: shape.what, soft: shape.soft });
-    }
-  }
+/** Everything a rider can hit, from the placed models beside the road. Several lists count as one: Solid.id and the id of 'knock' events go on from list to list. */
+export function collectObstacles(lists: InstanceData | readonly InstanceData[], track: Track): Solid[];
+/** The names given apart from a single list. */
+export function collectObstacles(list: InstanceData, types: readonly string[], track: Track): Solid[];
+export function collectObstacles(given: InstanceData | readonly InstanceData[], b: Track | readonly string[], c?: Track): Solid[] {
+  const track = c ?? b as Track, lists = 'pos' in given ? [given] : given, out: Solid[] = [];
+  let first = 0;
+  for (const list of lists) { collect(list, c ? b as readonly string[] : list.types, track, first, out); first += list.type.length; }
   return out;
 }
 
-export interface Hazards {
-  /** The obstacle a body of radius r at (x, y, z) touches, or null. */
-  hit(x: number, y: number, z: number, r: number): Solid | null;
+function collect(list: InstanceData, types: readonly string[], track: Track, first: number, out: Solid[]): void {
+  const shapes = types.map(shapeOf), size = shapes.map(s => Math.max(0, ...(s?.at ?? [[0, 0]]).map(p => Math.hypot(p[0], p[1]) + (p[2] === undefined ? s?.r ?? 0 : Math.hypot(p[2], p[3]!)))));
+  let hint = 0;
+  const beyond = (x: number, z: number, s: number) => { const p = track.project(x, z, s), road = track.at(p.s); return Math.abs(p.d) - (p.d < 0 ? road.hwl : road.hwr); };
+  for (let i = 0; i < list.type.length; i++) {
+    const t = list.type[i], shape = shapes[t], k = list.scale[i] / 1000;
+    if (!shape || shape.h * k < (shape.light === 'bush' ? LOW_BUSH : LOW)) continue;
+    const x = list.pos[i * 3] / 100, y = list.pos[i * 3 + 1] / 100, z = list.pos[i * 3 + 2] / 100;
+    const at = track.project(x, z, hint); hint = at.s;
+    if (Math.abs(at.d) > REACH + 6 + size[t] * k) continue;
+    const qx = list.quat[i * 4] / 32767, qy = list.quat[i * 4 + 1] / 32767, qz = list.quat[i * 4 + 2] / 32767, qw = list.quat[i * 4 + 3] / 32767;
+    const xx = 1 - 2 * (qy * qy + qz * qz), xy = 2 * (qx * qy + qw * qz), xz = 2 * (qx * qz - qw * qy), zx = 2 * (qx * qz + qw * qy), zy = 2 * (qy * qz - qw * qx), zz = 1 - 2 * (qx * qx + qy * qy);
+    for (const [cx, cz, px, pz] of shape.at ?? [[0, 0]]) {
+      const wx = x + k * (xx * cx + zx * cz), wz = z + k * (xz * cx + zz * cz), over = beyond(wx, wz, at.s);
+      const o: Solid = { x: wx, y: y + k * (xy * cx + zy * cz), z: wz, r: (shape.r ?? 0) * k, h: shape.h * k, kind: shape.kind, what: shape.what, soft: shape.soft, stuff: shape.stuff, light: shape.light, id: first + i };
+      if (px === undefined || pz === undefined) {
+        o.r = Math.min(o.r, over - CLEAR);
+        if (over <= REACH && o.r > 0.02) out.push(o);
+        continue;
+      }
+      // the heading of the longer side: upright things lean a little with the slope
+      const long = px >= pz, ax = long ? xx : zz, az = long ? xz : -zx, l = Math.hypot(ax, az) || 1, ux = ax / l, uz = az / l;
+      let hx = px * k, hz = pz * k;
+      if (over - Math.hypot(hx, hz) > REACH) continue;
+      for (let n = 0; n < 12 && [[1, 1], [1, -1], [-1, 1], [-1, -1], [1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => beyond(wx + a * hx * ux - b * hz * uz, wz + a * hx * uz + b * hz * ux, at.s) < CLEAR); n++) { hx *= 0.85; hz *= 0.85; }
+      o.box = { hx, hz, ux, uz }; o.r = Math.hypot(hx, hz);
+      if (over > CLEAR && hx > 0.02) out.push(o);
+    }
+  }
 }
 
-const CELL = 8, MARGIN = 0.6;
+export interface Hazards {
+  /** The firm obstacle a body of radius r at (x, y, z) touches, or null. Cones, posts and bushes do not count. */
+  hit(x: number, y: number, z: number, r: number): Solid | null;
+  /** Everything within an arm's length of (x, z), in no order, some a little farther. */
+  near(x: number, z: number): readonly Solid[];
+}
+
+const CELL = 8, MARGIN = 0.95, NONE: readonly Solid[] = [];
 const key = (i: number, j: number) => (i + 4096) * 8192 + j + 4096;
 
-/** Uniform grid over the obstacles; every cell lists all circles that reach into it, so a query looks at one cell only. */
+/** Uniform grid over the obstacles; every cell lists all that reach into it, so a query looks at one cell only. */
 export function createHazards(list: readonly Solid[]): Hazards {
   const cells = new Map<number, Solid[]>();
   for (const o of list) {
-    const r = o.r + MARGIN;
-    for (let i = Math.floor((o.x - r) / CELL); i <= Math.floor((o.x + r) / CELL); i++)
-      for (let j = Math.floor((o.z - r) / CELL); j <= Math.floor((o.z + r) / CELL); j++) {
+    const b = o.box, rx = (b ? Math.abs(b.ux) * b.hx + Math.abs(b.uz) * b.hz : o.r) + MARGIN, rz = (b ? Math.abs(b.uz) * b.hx + Math.abs(b.ux) * b.hz : o.r) + MARGIN;
+    for (let i = Math.floor((o.x - rx) / CELL); i <= Math.floor((o.x + rx) / CELL); i++)
+      for (let j = Math.floor((o.z - rz) / CELL); j <= Math.floor((o.z + rz) / CELL); j++) {
         const k = key(i, j), c = cells.get(k);
         if (c) c.push(o); else cells.set(k, [o]);
       }
   }
+  const near = (x: number, z: number) => cells.get(key(Math.floor(x / CELL), Math.floor(z / CELL))) ?? NONE;
   return {
+    near,
     hit(x, y, z, r) {
-      const c = cells.get(key(Math.floor(x / CELL), Math.floor(z / CELL)));
-      if (!c) return null;
+      const c = near(x, z);
       let best: Solid | null = null, depth = 0;
       for (let i = 0; i < c.length; i++) {
-        const o = c[i], dx = x - o.x, dz = z - o.z, reach = o.r + r;
-        if (y > o.y + o.h || y + 1.7 < o.y) continue;
-        const d2 = dx * dx + dz * dz;
-        if (d2 < reach * reach) { const p = reach - Math.sqrt(d2); if (p > depth) { depth = p; best = o; } }
+        const o = c[i];
+        if (y > o.y + o.h || y + 1.7 < o.y || (o.light && !o.soft)) continue;
+        const p = r - gap(o, x, z);
+        if (p > depth) { depth = p; best = o; }
       }
       return best;
     },
   };
+}
+
+/** Metres from (x, z) to the face of o, negative inside. */
+export function gap(o: Solid, x: number, z: number): number {
+  const dx = x - o.x, dz = z - o.z, b = o.box;
+  if (!b) return Math.hypot(dx, dz) - o.r;
+  const a = Math.abs(dx * b.ux + dz * b.uz) - b.hx, c = Math.abs(dz * b.ux - dx * b.uz) - b.hz;
+  return a > 0 && c > 0 ? Math.hypot(a, c) : Math.max(a, c);
 }

@@ -5,7 +5,7 @@ import { createHazards } from '../../src/game/obstacles.ts';
 import { createSession } from '../../src/game/session.ts';
 import type { OtherRider } from '../../src/game/types.ts';
 import { createDriver, DECENT, describe1, DRAGGER, EXPERT, NOVICE, ride, type Report, type Skill } from './drivers.ts';
-import { made, madeGround, real, realGround, realThings, worlds } from './world.ts';
+import { made, madeGround, outlineOf, real, realGround, realThings, worlds } from './world.ts';
 
 vi.setConfig({ testTimeout: 90_000 });                         // whole races, on a machine that may be busy
 
@@ -35,9 +35,9 @@ describe.skipIf(!real)('targets on the real road', () => {
 describe.skipIf(!realThings.length)('what stands beside the real road', () => {
   it('leaves the asphalt clear, and no rival touches any of it', () => {
     const track = real!, solid = createHazards(realThings), bots = createBots(track, 9, 11), st = newNetState(); let near = 99, touched = 0;
-    for (const o of realThings) { const p = track.project(o.x, o.z, 2000); if (p.s > 2 && p.s < track.length - 2) near = Math.min(near, Math.abs(p.d) - track.halfWidth(p.s, p.d) - o.r); }
+    for (const o of realThings) for (const [x, z] of outlineOf(o)) { const p = track.project(x, z, 2000); if (p.s > 2 && p.s < track.length - 2) near = Math.min(near, Math.abs(p.d) - track.halfWidth(p.s, p.d)); }
     for (let i = 0; i < 11; i++) for (let t = 0; t < bots.finishMs(i) + 15_000; t += 80) { bots.at(i, t, st); if (solid.hit(st.x, st.y, st.z, 0.3)) touched++; }
-    console.log(`  ${realThings.length} solid circles beside the road, the nearest ${near.toFixed(2)} m beyond the asphalt`); expect(near).toBeGreaterThan(0.24); expect(touched).toBe(0);
+    console.log(`  ${realThings.length} solid things beside the road, the nearest ${near.toFixed(2)} m beyond the asphalt`); expect(near).toBeGreaterThan(0.24); expect(touched).toBe(0);
   });
 });
 

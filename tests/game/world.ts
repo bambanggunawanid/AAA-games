@@ -17,6 +17,15 @@ function stand(track: Road | null): Solid[] {
 }
 export const made = createTrack(syntheticTrack()), madeGround = syntheticGround(made);
 export const real = load(), realGround: Ground | null = real && syntheticGround(real);
+/** Points on the edge of a solid thing, as seen from above. */
+export function outlineOf(o: Solid): [number, number][] {
+  const b = o.box, out: [number, number][] = [];
+  for (let i = -4; i <= 4; i++) for (const s of [-1, 1]) {
+    if (!b) { const a = (i / 4 + s / 9) * Math.PI; out.push([o.x + Math.cos(a) * o.r, o.z + Math.sin(a) * o.r]); continue; }
+    for (const [u, v] of [[i / 4, s], [s, i / 4]]) out.push([o.x + u * b.hx * b.ux - v * b.hz * b.uz, o.z + u * b.hx * b.uz + v * b.hz * b.ux]);
+  }
+  return out;
+}
 /** Everything solid beside the real road, empty until it has been placed. */
 export const realThings = stand(real);
 export const worlds: [string, Road, Ground][] = [['made-up track', made, madeGround], ...(real ? [['real track', real, realGround!] as [string, Road, Ground]] : [])];

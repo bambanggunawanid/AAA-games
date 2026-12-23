@@ -6,7 +6,7 @@ import { createRoadView } from '../../src/game/ahead.ts';
 import { createTrack } from '../../src/game/track.ts';
 import { TrackFlag } from '../../src/game/types.ts';
 import { plainData } from './plain.ts';
-import { worlds } from './world.ts';
+import { outlineOf, worlds } from './world.ts';
 
 describe.each(worlds)('%s', (_, track) => {
   const c = track.data.cols, side = (s: number, d: number) => { const p = track.at(s), l = 1 / Math.hypot(p.tx, p.tz); return { x: p.x - p.tz * l * d, z: p.z + p.tx * l * d }; };
@@ -76,20 +76,20 @@ describe('obstacles', () => {
     quat: list.flatMap(o => [0, Math.round(Math.sin((o.yaw ?? 0) / 2) * 32767), 0, Math.round(Math.cos((o.yaw ?? 0) / 2) * 32767)]), scale: list.map(o => (o.scale ?? 1) * 1000), type: list.map(o => o.type),
   });
   it('keeps what is solid and near, sized by model and scale', () => {
-    const o = collectObstacles(put([{ type: 0, s: 100, d: 9, scale: 1.5 }, { type: 1, s: 110, d: 6 }, { type: 2, s: 120, d: -7, scale: 2 }, { type: 0, s: 130, d: 60 }, { type: 4, s: 140, d: 6 }]), types, track);
-    expect(o.map(p => p.kind)).toEqual(['tree', 'rock', 'pole']); expect(o[0].r).toBeCloseTo(0.675, 2); expect(o[1].r).toBeCloseTo(0.9, 2); expect(o[2].r).toBeLessThan(0.2);
+    const o = collectObstacles(put([{ type: 0, s: 100, d: 9, scale: 1.5 }, { type: 1, s: 110, d: 6, scale: 0.4 }, { type: 2, s: 120, d: -7, scale: 2 }, { type: 0, s: 130, d: 60 }, { type: 4, s: 140, d: 6 }]), types, track);
+    expect(o.map(p => p.kind)).toEqual(['tree', 'rock', 'pole']); expect(o[0].r).toBeCloseTo(0.675, 2); expect(o[1].r).toBeCloseTo(1.3, 2); expect(o[2].r).toBeLessThan(0.2);
   });
-  it('covers a cliff with several circles and never reaches over the asphalt', () => {
+  it('makes a cliff one box and never reaches over the asphalt', () => {
     const o = collectObstacles(put([{ type: 3, s: 200, d: 8, yaw: Math.PI / 2 }, { type: 3, s: 300, d: 5, yaw: Math.PI / 2 }, { type: 5, s: 400, d: 0 }]), types, track);
-    expect(o.filter(p => p.kind === 'cliff').length).toBe(8); expect(o.filter(p => p.kind === 'pole').length).toBe(12);
-    for (const p of o) { const q = track.project(p.x, p.z, 200); expect(Math.abs(q.d) - p.r).toBeGreaterThan(3.9); }
+    expect(o.filter(p => p.kind === 'cliff').length).toBe(2); expect(o.filter(p => p.kind === 'pole').length).toBe(2);
+    for (const p of o) for (const [x, z] of outlineOf(p)) expect(Math.abs(track.project(x, z, 200).d)).toBeGreaterThan(4.14);
   });
   it('leaves the road clear between the legs of the arch, and closes both sides', () => {
     const h = createHazards(collectObstacles(put([{ type: 5, s: 400, d: 0 }]), types, track)), p = track.at(400), at = (d: number) => h.hit(p.x - p.tz * d, p.y, p.z + p.tx * d, 0.3);
     for (let d = -5; d <= 5; d += 0.25) expect(at(d)).toBeNull(); for (const d of [-7, -6.3, -5.6, 5.6, 6.3, 7]) expect(at(d)?.kind).toBe('pole');
   });
   it('counts a parked car once, not again for each of its wheels', () => {
-    const names = ['van', 'van/wheel_fl', 'van/wheel_rr'], one = collectObstacles(put([{ type: 0, s: 200, d: 11 }]), names, track), all = collectObstacles(put([{ type: 0, s: 200, d: 11 }, { type: 1, s: 201, d: 10 }, { type: 2, s: 199, d: 12 }]), names, track); expect(one.length).toBe(4); expect(all).toEqual(one);
+    const names = ['van', 'van/wheel_fl', 'van/wheel_rr'], one = collectObstacles(put([{ type: 0, s: 200, d: 11 }]), names, track), all = collectObstacles(put([{ type: 0, s: 200, d: 11 }, { type: 1, s: 201, d: 10 }, { type: 2, s: 199, d: 12 }]), names, track); expect(one.length).toBe(1); expect(all).toEqual(one);
   });
   it('knows parked cars along their whole length, names what was hit, and lets riders roll over small stones', () => {
     const names = ['wagon', 'haybale', 'rock_c'], list = collectObstacles(put([{ type: 0, s: 200, d: 11 }, { type: 1, s: 300, d: 7.6, yaw: Math.PI / 2 }, { type: 2, s: 320, d: 6, scale: 0.3 }, { type: 2, s: 330, d: 6, scale: 0.6 }]), names, track), h = createHazards(list);

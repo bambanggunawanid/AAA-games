@@ -24,6 +24,7 @@ export const T = {
   // trouble
   wobbleFrom: 27, offroadFrom: 9, offroadTime: 1,
   glance: Math.sin(20 * Math.PI / 180), glanceSpeed: 5.5, softSpeed: 9.5,       // straw catches him and thin posts give way up to this speed square to them
+  scrape: 8,                         // m/s2 lost while scraping along steel, stone or wood
   respawnMin: 1.2, respawnMax: 2.5, respawnSpeed: 4,
   // wheels in the air over crests: how hard the road must fall away (m/s2), and gravity up there
   airFrom: 1.15, airGravity: 7,

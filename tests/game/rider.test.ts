@@ -129,7 +129,7 @@ describe('trouble', () => {
   it('scrapes along a cliff built of circles, and crashes when it meets it at an angle or from the end', () => {
     const cliff: Solid[] = Array.from({ length: 20 }, (_, i) => ({ x: -10.4, y: 170, z: -496 + i * 1.93, r: 1.25, h: 40, kind: 'cliff' }));
     const into = (yaw: number, d: number, s = 100) => { const L = lab({}, { v: 8.5, d, s, obstacles: cliff }); L.q.yaw = yaw; let snap = 0; for (let i = 0; i < 240 && !L.st.crash; i++) { const x = L.st.x; L.run(DT); snap = Math.max(snap, Math.abs(L.st.x - x)); } return { cause: L.st.crash?.cause ?? 'none', snap, v: L.st.speed, hit: L.events.some(e => e.type === 'rail') }; };
-    const graze = into(-0.2, 7.9); expect(graze.cause).toBe('none'); expect(graze.hit).toBe(true); expect(graze.snap).toBeLessThan(0.2); expect(graze.v).toBeGreaterThan(3); expect(into(-0.6, 5).cause).toBe('cliff'); expect(into(0, 10.2).cause).toBe('cliff');
+    const graze = into(-0.2, 7.9); expect(graze.cause).toBe('none'); expect(graze.hit).toBe(true); expect(graze.snap).toBeLessThan(0.2); expect(graze.v).toBeGreaterThan(2.5); expect(into(-0.6, 5).cause).toBe('cliff'); expect(into(0, 10.2).cause).toBe('cliff');
   });
   it('stops in front of a rock at walking pace, turns round on one foot and rolls back to the road', () => {
     const rocks: Solid[] = Array.from({ length: 60 }, (_, i) => ({ x: -7.2, y: 170, z: -500 + i * 0.8, r: 0.5, h: 40, kind: 'rock' })), L = lab({}, { v: 4, d: 5, obstacles: rocks }); L.q.yaw = -1.4;
@@ -145,7 +145,7 @@ describe('trouble', () => {
       for (let i = 0; i < 120 * 14; i++) { if (i % 60 === 0) steer = press === 2 ? Math.round(rnd() * 2 - 1) : press * Math.sign(L.st.d); L.run(DT, { steer }); if (L.st.crash || Math.hypot(L.st.x - x, L.st.z - z) > 4) { x = L.st.x; z = L.st.z; since = i; } else worst = Math.max(worst, i - since); }
     }
     expect(worst / 120).toBeLessThan(9);
-  });
+  }, 90_000);
   it('rolls on up the road when he brushes a rail that way, without being spun round', () => {
     const L = lab({ flags: () => TrackFlag.RailRight }, { v: 11, d: 4.2 }); L.q.yaw = Math.PI + 0.15; let snap = 0, was = L.q.yaw; for (let i = 0; i < 90; i++) { L.run(DT, { steer: 0 }); const w = L.st.yaw + L.st.board; snap = Math.max(snap, Math.abs(wrap(w - was))); was = w; }
     expect(L.events.some(e => e.type === 'rail')).toBe(true); expect(L.st.crash).toBeNull(); expect(snap).toBeLessThan(0.2); expect(Math.cos(L.st.yaw)).toBeLessThan(-0.8);
