@@ -2,7 +2,9 @@
 import { createAhead } from './ahead.ts';
 import { drawn } from './controls.ts';
 import { keyed, stepped, watch } from './diff.ts';
-import { flag, h, shown, text } from './dom.ts';
+import { flag, h, shown, svg, text } from './dom.ts';
+import { createFight } from './fight.ts';
+import { alienSign } from './faces.ts';
 import { forInput, hex, unitName, type Input } from './format.ts';
 import type { HudModel, UiModel } from './types.ts';
 
@@ -37,10 +39,11 @@ export function createHud() {
   const speed = h('div', { class: 'speed' }), fast = h('b'), speedDigits = digits(fast, 3), unit = h('small'), unitText = text(unit), draft = h('span', { class: 'draft' }, 'Draft');
   speed.append(fast, unit, draft);
   const score = h('div', { class: 'score' }), scoreDigits = digits(score, 6, true);
-  const hint = h('p', { class: 'hint' }), tags = h('div', { class: 'tags' }), ahead = createAhead();
-  const el = h('div', { class: 'hud', 'aria-hidden': 'true' }, tags, h('div', { class: 'race' }, clock, place, course, section), ahead.el, speed, score, hint);
+  const hint = h('p', { class: 'hint' }), tags = h('div', { class: 'tags' }), ahead = createAhead(), fight = createFight();
+  speed.prepend(fight.fuel);
+  const el = h('div', { class: 'hud', 'aria-hidden': 'true' }, fight.hurt, fight.lock, tags, h('div', { class: 'race' }, clock, place, course, fight.foes, section), ahead.el, speed, fight.lamp, score, fight.skill, fight.arms, hint, fight.warn);
 
-  const visible = flag(el, 'on'), hasPlace = shown(place), hintOn = flag(hint, 'on'), sectionOn = flag(section, 'on'), inDraft = flag(draft, 'on'), before = flag(clock, 'before'), noTags = flag(tags, 'off');
+  const visible = flag(el, 'on'), hasPlace = shown(place), hintOn = flag(hint, 'on'), sectionOn = flag(section, 'on'), inDraft = flag(draft, 'on'), before = flag(clock, 'before'), noTags = flag(tags, 'off'), fights = flag(el, 'fights');
   const units = watch((u: 'mph' | 'kmh') => { unitText(unitName(u)); fast.classList.toggle('wide', u === 'kmh'); });
   let sectionUntil = 0, count = 0, countFrom = 0;
   const enterSection = watch((name: string) => { if (name) { sectionText(name); sectionUntil = performance.now() + 4200; } });
@@ -74,7 +77,7 @@ export function createHud() {
       if (!on) return;
       const t = Math.floor(Math.max(0, u.clockMs) / 100 + 1e-6), s = t / 10 | 0;
       minutes(s / 60 | 0); seconds(s % 60, 2); tenths(t % 10); before(u.clockMs < 0);
-      hasPlace(u.of > 1); mine(u.place); field(u.of);
+      fights(!!u.fight); hasPlace(u.of > 1); mine(u.place); field(u.of);
       units(m.settings.units); speedDigits(Math.round(u.speed * (m.settings.units === 'mph' ? MPH : KMH)));
       // points roll up to the new total instead of jumping
       if (u.score < count || now - countFrom > 1000) count = u.score; else if (u.score > count) count = Math.min(u.score, count + Math.max(1, (u.score - count) * .16));
@@ -85,7 +88,7 @@ export function createHud() {
       dots(u.others, eachDot);
       noTags(!!m.crash); written.length = 0; below = now < message.until ? message.bottom : 0; beside = letter * (1 + .82 * message.letters);
       names(byDistance(u.tags, order), eachTag);
-      ahead.draw(u.road, u.roadHeat, now);
+      ahead.draw(u.road, u.roadHeat, now); fight.update(m, by);
     },
     dispose() { ahead.dispose(); lettering.disconnect(); },
   };
@@ -110,13 +113,15 @@ function dot(line: HTMLElement) {
 }
 
 function tag(layer: HTMLElement) {
-  const name = h('span'), el = layer.appendChild(h('div', { class: 'tag' }, name)), setName = text(name), color = watch((c: number) => { name.style.setProperty('--c', hex(c)); });
+  const name = h('span'), sign = svg(alienSign), el = layer.appendChild(h('div', { class: 'tag' }, name));
+  name.append(sign);
+  const setName = text(name), far = watch((v: boolean) => { sign.toggleAttribute('hidden', !v); }), color = watch((c: number) => { name.style.setProperty('--c', hex(c)); });
   const x = watch((v: string) => { el.style.translate = v; }), y = watch((v: string) => { el.style.transform = v; }), scale = watch((v: string) => { name.style.scale = v; }), clear = watch((v: string) => { el.style.opacity = v; });
   return {
     el, on: true,
     update(t: HudModel['tags'][number], on: boolean) {
       this.on = on;
-      setName(t.name); color(t.color); x(half(t.x)); y(down(t.y));
+      setName(t.name); far(!!t.alien); color(t.color); x(half(t.x)); y(down(t.y));
       const d = t.dist;
       scale(size(Math.min(1, Math.max(.85, 1.05 - d / 160))));
       clear(size(!on ? 0 : Math.min(1, Math.max(0, (d - 2.5) / 3), Math.max(.7, 1.2 - d / 250))));

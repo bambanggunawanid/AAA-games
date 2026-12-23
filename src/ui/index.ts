@@ -3,21 +3,23 @@ import './ui.css';
 import { flag, h } from './dom.ts';
 import { createFocus } from './focus.ts';
 import { createHud } from './hud.ts';
-import { loading, paused, rider, settings, title, unsupported } from './menus.ts';
+import { choose, loading, paused, settings, title, unsupported } from './menus.ts';
 import { createMessages } from './messages.ts';
 import { friends, lobby, results } from './online.ts';
+import { rider } from './rider.ts';
 import { createTouch } from './touch.ts';
 import type { View } from './controls.ts';
 import type { CreateUi, Screen, UiModel } from './types.ts';
 
-type Name = Screen | 'paused';
+type Name = Screen | 'paused' | 'choose';
 
 export const createUi: CreateUi = (root, act) => {
   const layer = h('div', { class: 'dk' }), shade = h('div', { class: 'dk-shade' }), focus = createFocus(layer, act, by => { layer.dataset.input = by; });
   layer.dataset.input = focus.input();
   let inner = false;                            // settings opened from the pause: the app does not need to know
+  let choosing = false;                         // what to ride is asked on top of the title: the app only hears the answer
   const views: Partial<Record<Name, View>> = {
-    loading: loading(), unsupported: unsupported(), title: title(act), rider: rider(act), friends: friends(act), lobby: lobby(act), results: results(act),
+    loading: loading(), unsupported: unsupported(), title: title(act, () => { choosing = true; }), choose: choose(act, () => { choosing = false; }), rider: rider(act), friends: friends(act), lobby: lobby(act), results: results(act),
     settings: settings(act, () => { if (inner) inner = false; else act.open('title'); }),
     paused: paused(act, () => { inner = true; }),
   };
@@ -39,7 +41,7 @@ export const createUi: CreateUi = (root, act) => {
     // the wordmark writes itself once, when the picture first appears
     layer.classList.toggle('opening', next === 'title' && !rows.has('title'));
     name = next; layer.dataset.view = next;
-    if (now) { now.el.classList.remove('off'); now.el.hidden = now.el.inert = false; now.update(m); }
+    if (now) { now.el.classList.remove('off'); now.el.hidden = now.el.inert = false; now.update(m); now.entered?.(); }
     // coming back from a side view the focus is where it was, everywhere else it starts fresh
     const back = next === 'title' || next === 'paused' ? rows.get(next) : null;
     focus.enter(now?.el ?? null, now?.back && (() => now.back!()), back ?? now?.first?.(), next === 'results' ? 700 : 200);
@@ -49,7 +51,8 @@ export const createUi: CreateUi = (root, act) => {
     render(m) {
       const t = performance.now(), lying = m.screen === 'ride' && m.paused;
       if (!lying) inner = false;
-      const want: Name = lying ? inner ? 'settings' : 'paused' : m.screen;
+      if (m.screen !== 'title') choosing = false;
+      const want: Name = lying ? inner ? 'settings' : 'paused' : m.screen === 'title' && choosing ? 'choose' : m.screen;
       if (want !== name) show(want, m);
       thumbs(m.touch);
       views[want]?.update(m);

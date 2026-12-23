@@ -1,32 +1,37 @@
 /** Two thumbs. The left one steers by dragging from wherever it lands, the right one presses the nearest of three rings
- *  and may roll from one to the next without lifting. */
-import { h, shown } from './dom.ts';
+ *  and may roll from one to the next without lifting. Skill, shove and rocket are smaller rings on the arc around them. */
+import { h, shown, svg, text } from './dom.ts';
+import { lampSign, rocketSign } from './faces.ts';
+import { createRing } from './fight.ts';
+import { meant, type Deed, type Spot, type Zone } from './thumbs.ts';
 import type { UiActions, UiModel } from './types.ts';
 
-type Zone = 'tuck' | 'slide' | 'brake';
-const ZONES: readonly Zone[] = ['tuck', 'slide', 'brake'];
+const ZONES: readonly Zone[] = ['tuck', 'slide', 'brake'], DEEDS: readonly Deed[] = ['skill', 'shove', 'fire'];
 
 export function createTouch(act: UiActions) {
   const knob = h('i'), line = h('span', { class: 'line' }, knob), steer = h('div', { class: 'steer' }, line);
-  const rings = ZONES.map(z => h('span', { class: `ring ${z}` }, z[0].toUpperCase() + z.slice(1))), thumb = h('div', { class: 'thumb' }, ...rings);
+  const rings = ZONES.map(z => h('span', { class: `ring ${z}` }, z[0].toUpperCase() + z.slice(1))), energy = createRing(h('b', null, 'Skill'));
+  const shots = h('b'), rounds = text(shots), small = [h('span', { class: 'ring skill' }, energy.el), h('span', { class: 'ring shove' }, 'Shove'), h('span', { class: 'ring fire' }, svg(rocketSign), shots)], there = small.map(shown);
+  const thumb = h('div', { class: 'thumb' }, ...rings, ...small);
+  const lamp = h('button', { type: 'button', class: 'lampkey', 'aria-label': 'Head lamp', click: () => act.lamp() }, svg(lampSign)), hasLamp = shown(lamp);
   // UiActions has no "pause", so this presses the key the game already listens to
   const pause = h('button', { type: 'button', class: 'pause', 'aria-label': 'Pause', click: () => { for (const type of ['keydown', 'keyup']) document.body.dispatchEvent(new KeyboardEvent(type, { key: 'Escape', code: 'Escape', bubbles: true })); } }, h('i'));
-  const tap = h('div', { class: 'tap' }), el = h('div', { class: 'touch' }, steer, thumb, pause);
+  const tap = h('div', { class: 'tap' }), el = h('div', { class: 'touch' }, steer, thumb, pause, lamp);
   const visible = shown(el), tapVisible = shown(tap);
 
-  const now = { steer: 0, tuck: false, brake: false, slide: false };
-  const send = (s: number, tuck: boolean, brake: boolean, slide: boolean) => {
-    if (s === now.steer && tuck === now.tuck && brake === now.brake && slide === now.slide) return;
-    now.steer = s; now.tuck = tuck; now.brake = brake; now.slide = slide;
+  const now = { steer: 0, tuck: false, brake: false, slide: false, skill: false, shove: false, fire: false };
+  const send = (next: typeof now) => {
+    if ((Object.keys(now) as (keyof typeof now)[]).every(k => next[k] === now[k])) return;
+    Object.assign(now, next);
     act.touch({ ...now });
   };
 
   let left = -1, from = 0, reach = 60, tapped = false;
-  const right = new Map<number, Zone>();
+  const right = new Map<number, Zone | Deed>();
   const update = (s = now.steer) => {
-    const on = (z: Zone) => { for (const v of right.values()) if (v === z) return true; return false; };
-    ZONES.forEach((z, i) => rings[i].classList.toggle('on', on(z)));
-    send(s, on('tuck'), on('brake'), on('slide') || tapped);
+    const on = (z: Zone | Deed) => { for (const v of right.values()) if (v === z) return true; return false; };
+    ZONES.forEach((z, i) => rings[i].classList.toggle('on', on(z))); DEEDS.forEach((z, i) => small[i].classList.toggle('on', on(z)));
+    send({ steer: s, tuck: on('tuck'), brake: on('brake'), slide: on('slide') || tapped, skill: on('skill'), shove: on('shove'), fire: on('fire') });
   };
   const release = () => { left = -1; tapped = false; right.clear(); line.classList.remove('on'); line.style.translate = knob.style.translate = ''; update(0); };
 
@@ -49,18 +54,15 @@ export function createTouch(act: UiActions) {
   const letGo = (e: PointerEvent) => { if (e.pointerId !== left) return; left = -1; line.classList.remove('on'); line.style.translate = knob.style.translate = ''; update(0); };
   steer.addEventListener('pointerup', letGo); steer.addEventListener('pointercancel', letGo);
 
-  let centers: { x: number; y: number; r: number }[] = [];
-  const nearest = (e: PointerEvent): Zone => {
-    let best = 0, least = Infinity;
-    centers.forEach((c, i) => { const d = Math.hypot(e.clientX - c.x, e.clientY - c.y) - c.r; if (d < least) { least = d; best = i; } });
-    return ZONES[best];
-  };
+  let zones: Spot<Zone>[] = [], deeds: Spot<Deed>[] = [];
+  const spot = <T>(el: HTMLElement, what: T): Spot<T> => { const b = el.getBoundingClientRect(); return { what, x: b.x + b.width / 2, y: b.y + b.height / 2, r: b.width / 2 }; };
   thumb.addEventListener('pointerdown', e => {
     thumb.setPointerCapture(e.pointerId);
-    centers = rings.map(r => { const b = r.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2, r: b.width / 2 }; });
-    right.set(e.pointerId, nearest(e)); update();
+    zones = rings.map((r, i) => spot(r, ZONES[i])); deeds = small.map((r, i) => spot(r, DEEDS[i])).filter(d => d.r > 0);
+    right.set(e.pointerId, meant(e.clientX, e.clientY, zones, deeds)); update();
   });
-  thumb.addEventListener('pointermove', e => { const z = right.get(e.pointerId); if (z) { const n = nearest(e); if (n !== z) { right.set(e.pointerId, n); update(); } } });
+  // rolling only leads along the riding buttons: a thumb on its way from tuck to slide must not fire anything
+  thumb.addEventListener('pointermove', e => { const z = right.get(e.pointerId); if (z && (ZONES as readonly string[]).includes(z)) { const n = meant(e.clientX, e.clientY, zones, []); if (n !== z) { right.set(e.pointerId, n); update(); } } });
   const lift = (e: PointerEvent) => { if (right.delete(e.pointerId)) update(); };
   thumb.addEventListener('pointerup', lift); thumb.addEventListener('pointercancel', lift);
 
@@ -74,6 +76,11 @@ export function createTouch(act: UiActions) {
     el, tap,
     update(m: UiModel): void {
       const riding = m.screen === 'ride' && !m.paused, state = riding ? m.crash ? 'crash' : m.touch ? 'touch' : 'keys' : '';
+      if (state === 'touch') {
+        const f = m.hud.fight;
+        there[0](!!f); there[1](!!f); there[2](!!f && f.ammo > 0); hasLamp(!!m.hud.lamp); lamp.classList.toggle('lit', !!m.hud.lamp?.on);
+        if (f) { energy.update(f.energy, f.active); rounds(String(f.ammo)); }
+      }
       if (state === live) return;
       live = state;
       visible(state === 'touch' || state === 'crash' && m.touch); el.classList.toggle('idle', state === 'crash'); tapVisible(state === 'crash');

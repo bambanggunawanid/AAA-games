@@ -1,7 +1,10 @@
 /** Every screen of the interface over a still picture, with made-up data. Serve the repo with vite and open /src/ui/demo.html
  *  ?screen=ride&pic=sea|oaks|hills  &touch  &still (nothing moves)  &riders=12  &guest  &solo  &crash  &paused  &note
+ *  &night &open (aliens and rockets unlocked) &who=2 &gear=1 &norooms &alien (against the aliens, also lobby and results) &lost
+ *  &fight[=energy] &run=.6 (skill runs) &ammo=4 &drone=.5 &fuel=.4 &hurt=.8 &lock=.6 &foes=7 &warn
  *  Keys during the ride: 1 message, 2 crash, 3 news, C recording, Esc pause. */
-import type { PlayerView } from '../net/types.ts';
+import { characterOf, gearFor, SKILLS, usualLook } from '../game/roster.ts';
+import type { OpenRoom, PlayerView } from '../net/types.ts';
 import { paint, type Picture } from './demo-picture.ts';
 import { createUi } from './index.ts';
 import { defaultLook, palette } from './palette.ts';
@@ -11,16 +14,20 @@ const q = new URLSearchParams(location.search), has = (k: string) => q.has(k);
 const canvas = document.querySelector<HTMLCanvasElement>('#picture')!, picture = (q.get('pic') ?? 'sea') as Picture;
 const draw = () => paint(canvas, picture);
 draw(); addEventListener('resize', draw);
+if (has('night')) canvas.style.filter = 'brightness(.34) saturate(.45) hue-rotate(170deg)';
 
+const num = (k: string, usual: number) => Number(q.get(k) || usual), fighting = has('alien'), night = has('night') ? 1 : 0, who = num('who', 0);
 const NAMES = ['Mira', 'Jo Alvarez', 'Sun-bleached Sam', 'Teo', 'Wilhelmina Wolfe', 'Kai', 'Ønskeberg Åse', 'Ruth', 'Bo', 'Priya N', 'Łukasz', 'Dana', 'Maximilian Stone', 'Io', 'Fern', 'Augusto'];
 const count = Number(q.get('riders') ?? 6), solo = has('solo'), color = (i: number) => palette.shirt[(i * 3 + 1) % palette.shirt.length].color;
 const players: PlayerView[] = NAMES.slice(0, count).map((name, i) => ({
-  id: String(i), name, look: { ...defaultLook, shirt: color(i) }, status: i === 0 ? 'lobby' : i % 3 === 2 ? 'lobby' : 'ready', isSelf: i === 0, isHost: i === (has('guest') ? 1 : 0),
+  id: String(i), name, look: { ...usualLook(i % 8), gear: gearFor(i % 8, i % 3), shirt: color(i) }, status: i === 0 ? 'lobby' : i % 3 === 2 ? 'lobby' : 'ready', isSelf: i === 0, isHost: i === (has('guest') ? 1 : 0),
   finishMs: null, ping: i ? 18 + i * 37 % 160 : -1, lastSeen: 0,
 }));
 const rows = NAMES.slice(0, count).map((name, i) => ({
-  id: String(i), name, timeMs: count > 4 && i === count - 1 ? null : 161380 + i * 3420 + i * i * 713, place: i + 1, score: Math.round(12480 * .93 ** i), self: i === 1, bot: i > 3, color: color(i), note: count > 4 && i === count - 1 ? 'Still riding' : '',
+  id: String(i), name, timeMs: count > 4 && i === count - 1 ? null : 161380 + i * 3420 + i * i * 713, place: i + 1, score: Math.round(12480 * .93 ** i), self: i === 1, bot: i > 3, alien: fighting && i > 3, color: color(i), note: count > 4 && i === count - 1 ? 'Still riding' : '',
 }));
+
+const ROOMS: OpenRoom[] = NAMES.slice(1, 1 + num('rooms', 5)).map((host, i) => ({ code: `gull-${i}`, host, riders: 1 + i * 5 % 16, mode: i % 2 as 0 | 1, time: (i % 3 === 1 ? 1 : 0), phase: (['lobby', 'racing', 'results', 'lobby', 'countdown'] as const)[i % 5] }));
 
 /** Road ahead: the course as a curve of headings, read from where the rider is. */
 const N = 56, road = new Float32Array(2 * N), heat = new Float32Array(N);
@@ -39,7 +46,7 @@ const m: UiModel = {
   screen: (q.get('screen') ?? 'title') as Screen,
   loading: { progress: Number(q.get('p') ?? 0), label: 'Laying the road' }, unsupported: { title: '', text: '' },
   canPlayOnline: !has('note'), onlineNote: has('note') ? 'Playing together needs the Duskline server. This copy runs without one, so you can ride alone against rivals.' : '',
-  name: 'Robin', look: { ...defaultLook },
+  name: 'Robin', look: { ...usualLook(who), gear: gearFor(who, num('gear', usualLook(who).gear)) },
   settings: { quality: 'auto', motionBlur: .6, fov: 62, units: 'mph', master: .8, effects: 1, music: .45, assist: .35, shake: .5, showStats: has('stats') },
   best: { timeMs: has('new') ? null : 161380, score: 12480 },
   hud: {
@@ -47,30 +54,35 @@ const m: UiModel = {
     others: NAMES.slice(0, Math.max(6, count)).map((name, i) => ({ id: String(i), name, progress: .44 - i * .037, color: color(i), self: i === 1 })),
     section: 'Gull bends', slide: 0, tuck: 0, draft: has('draft') ? 1 : 0, hint: has('hint') ? q.get('hint') || 'Hold space before the bend to slide off speed' : '', recording: has('rec'),
     tags: has('notags') ? [] : [{ id: '0', name: 'Mira', x: 0, y: 0, dist: 14, color: color(0) }, { id: '2', name: 'Sun-bleached Sam', x: 0, y: 0, dist: 46, color: color(2) }],
-    fight: null, lamp: null,
+    fight: has('fight') || fighting ? {
+      energy: q.get('fight') ? num('fight', 1) : .62, skill: SKILLS[characterOf(who).skill].name, active: num('run', 0), ammo: num('ammo', 0), drone: num('drone', 0), fuel: has('fuel') ? num('fuel', .7) : -1, hurt: num('hurt', 0),
+      lock: has('lock') ? { x: 0, y: 0, hold: num('lock', 1), name: 'Zix 2' } : null, warn: has('warn'),
+      foes: NAMES.slice(0, num('foes', fighting ? 7 : 0)).map((name, i) => ({ id: `a${i}`, name, hp: [3, 2, 0, 1, 3, 3, 2][i % 7], max: 3, color: [0x7c5cff, 0xff8a3c][i % 2], ahead: i < 3 })),
+    } : null, lamp: night ? { on: !has('dark') } : null,
   },
   lobby: solo ? null : {
     code: 'amber-gull-42', link: 'https://duskline.example/ride/?room=amber-gull-42', status: (q.get('status') ?? 'online') as 'online', kind: 'server', players, isHost: !has('guest'), selfReady: false,
-    settings: { mode: 0, bots: 3, traffic: 1, time: 0, skills: true, rockets: false, open: false }, canStart: !has('wait'), notice: '',
+    settings: { mode: fighting ? 1 : 0, bots: 3, traffic: 1, time: night, skills: true, rockets: false, open: has('everybody') }, canStart: !has('wait'), notice: '',
   },
-  results: { rows, timeMs: has('dnf') ? null : 165513, best: has('best'), topSpeed: 27.3, score: 11587, online: !solo, isHost: !has('guest'), mode: 0, won: null, team: 'humans', unlocked: [] },
+  results: { rows, timeMs: has('dnf') ? null : 165513, best: has('best'), topSpeed: 27.3, score: 11587, online: !solo, isHost: !has('guest'), mode: fighting ? 1 : 0, won: fighting ? has('lost') ? 'aliens' : 'humans' : null, team: 'humans',
+    unlocked: has('gained') ? ['Rocket crates in every race', 'Zix and Brugg as riders'] : [] },
   fastest: has('nofast') ? [] : rows.slice(0, 6).map((r, i) => ({ id: r.id, name: r.name, ms: 158200 + i * 2210, color: r.color, self: i === 5 })),
   crash: has('crash') ? { title: 'Too fast for the bend', hint: 'Hold space sooner' } : null,
-  paused: has('paused'), mode: 0, time: 0, unlocks: { rockets: false, aliens: false }, rooms: { list: [], busy: false }, touch: has('touch'), stats: '60 fps, 8.2 ms, 1920 x 1080',
+  paused: has('paused'), mode: fighting ? 1 : 0, time: night, unlocks: { rockets: has('open'), aliens: has('open') }, rooms: { list: has('norooms') ? [] : ROOMS, busy: false }, touch: has('touch'), stats: '60 fps, 8.2 ms, 1920 x 1080',
 };
 if (has('paused') && solo) m.lobby = null;
 
 const log: string[] = [], note = (what: string) => { log.push(what); };
 const go = (screen: Screen) => { m.screen = screen; m.paused = false; };
 const ui = createUi(document.querySelector<HTMLElement>('#ui')!, {
-  ride() { note('ride'); m.lobby = null; go('ride'); start(); }, open(s) { note(`open ${s}`); go(s); },
+  ride(mode = 0, time = 0) { note(`ride ${mode} ${time}`); m.mode = mode; m.time = time; m.lobby = null; go('ride'); start(); }, open(s) { note(`open ${s}`); go(s); },
   findRooms() { note('findRooms'); }, quickMatch() { note('quickMatch'); },
-  createRoom() { note('createRoom'); go('lobby'); }, joinRoom(code) { note(`joinRoom ${code}`); m.lobby!.code = code; go('lobby'); }, leaveRoom() { note('leaveRoom'); go('friends'); },
+  createRoom(...o) { note(`createRoom ${o.join(' ')}`); go('lobby'); }, joinRoom(code) { note(`joinRoom ${code}`); m.lobby!.code = code; go('lobby'); }, leaveRoom() { note('leaveRoom'); go('friends'); },
   ready(on) { note(`ready ${on}`); m.lobby!.selfReady = on; players[0].status = on ? 'ready' : 'lobby'; }, start() { note('start'); go('ride'); start(); },
   raceSettings(s) { note(`race ${JSON.stringify(s)}`); Object.assign(m.lobby!.settings, s); },
   room() { note('room'); go('lobby'); }, again() { note('again'); go('ride'); start(); }, quit() { note('quit'); go('title'); }, resume() { note('resume'); m.paused = false; }, restart() { note('restart'); m.paused = false; start(); },
   profile(name, look) { note(`profile ${name} ${JSON.stringify(look)}`); m.name = name; m.look = look; }, settings(s) { note(`settings ${JSON.stringify(s)}`); m.settings = { ...m.settings, ...s }; },
-  emote(id) { note(`emote ${id}`); }, clip() { note('clip'); }, mute() { note('mute'); ui.toast('Sound off'); }, lamp() { note('lamp'); }, fullscreen() { note('fullscreen'); if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen(); },
+  emote(id) { note(`emote ${id}`); }, clip() { note('clip'); }, mute() { note('mute'); ui.toast('Sound off'); }, lamp() { note('lamp'); if (m.hud.lamp) m.hud.lamp = { on: !m.hud.lamp.on }; }, fullscreen() { note('fullscreen'); if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen(); },
   move() { note('move'); }, confirm() { note('confirm'); }, back() { note('back'); }, touch(c) { note(`touch ${JSON.stringify(c)}`); },
 });
 
@@ -78,7 +90,7 @@ let began = performance.now() - m.hud.clockMs, s = 1310, before = performance.no
 function start(): void { began = performance.now() + 3000; [3, 2, 1, 0].forEach((n, i) => setTimeout(() => ui.count(n), i * 1000)); }
 addEventListener('keydown', e => {
   if (m.screen !== 'ride') return;
-  if (e.code === 'Escape') m.paused = !m.paused; else if (e.code === 'Digit1') ui.flash('Close pass', '+150', { tone: 'good' }); else if (e.code === 'Digit2') m.crash = m.crash ? null : { title: 'Too fast for the bend', hint: 'Hold space sooner' }; else if (e.code === 'Digit3') ui.toast('Mira joined'); else if (e.code === 'KeyC') m.hud.recording = !m.hud.recording;
+  if (e.code === 'Escape' && !m.paused) m.paused = true; else if (e.code === 'Digit1') ui.flash('Close pass', '+150', { tone: 'good' }); else if (e.code === 'Digit2') m.crash = m.crash ? null : { title: 'Too fast for the bend', hint: 'Hold space sooner' }; else if (e.code === 'Digit3') ui.toast('Mira joined'); else if (e.code === 'KeyC') m.hud.recording = !m.hud.recording;
 });
 
 const still = has('still');
@@ -90,6 +102,7 @@ function frame(now: number): void {
   lookAhead(s, u.speed);
   const w = innerWidth, h = innerHeight, sway = still ? 0 : Math.sin(now / 900) * 14;
   if (u.tags[0]) { u.tags[0].x = w * .47 + sway; u.tags[0].y = h * .47; u.tags[1].x = w * .57 - sway; u.tags[1].y = h * .43; }
+  if (u.fight?.lock) { u.fight.lock.x = w * .57 - sway; u.fight.lock.y = h * .47; }
   ui.render(m);
 }
 const loop = (now: number) => { frame(now); requestAnimationFrame(loop); };

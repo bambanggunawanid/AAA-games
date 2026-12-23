@@ -68,6 +68,7 @@ export function createFocus(layer: HTMLElement, act: Pick<UiActions, 'move' | 'c
   }
 
   addEventListener('keydown', e => {
+    if (!view && e.isTrusted) used('keys');       // the hints of the ride name the keys of whatever is in use
     if (!view || e.isComposing) return;
     const dir = KEYS[e.code], typing = isText(e.target);
     if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -121,6 +122,11 @@ export function createFocus(layer: HTMLElement, act: Pick<UiActions, 'move' | 'c
     return null;
   }
 
+  function busy(): boolean {
+    for (const p of navigator.getGamepads()) if (p?.connected && (Math.abs(p.axes[0] ?? 0) > .4 || p.buttons.some(b => b.pressed))) return true;
+    return false;
+  }
+
   return {
     enter(el, back, start, calm = 200) {
       if (view?.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
@@ -131,7 +137,8 @@ export function createFocus(layer: HTMLElement, act: Pick<UiActions, 'move' | 'c
     },
     row: () => row,
     poll(now) {
-      if (!pads || !view) return;
+      if (!pads) return;
+      if (!view) { if (by !== 'pad' && busy()) used('pad'); return; }
       const dir = read();
       if (!dir) { held = null; ready = true; return; }
       if (!ready) return;

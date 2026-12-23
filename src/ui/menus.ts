@@ -1,11 +1,11 @@
-/** Loading, title, rider, settings and the pause: everything that needs no other people. */
-import { choice, field, help, item, MORE_KEYS, ONLINE_KEYS, percent, pictures, RIDE_KEYS, row, slider, swatches, TOUCH_HELP, view, type View } from './controls.ts';
+/** Loading, title, the choice of a ride, settings and the pause: everything that needs no other people. */
+import { characterOf } from '../game/roster.ts';
+import { choice, FIGHT_KEYS, help, item, MORE_KEYS, ONLINE_KEYS, PAD_KEYS, PAUSE_TOUCH_HELP, percent, RIDE_KEYS, row, slider, TOUCH_HELP, view, type View } from './controls.ts';
 import { watch } from './diff.ts';
 import { h, shown, svg, text } from './dom.ts';
-import { cleanName, raceTime } from './format.ts';
-import { decks, emblem, wordmark } from './mark.ts';
-import { palette, type ColorPart } from './palette.ts';
-import type { Settings, UiActions, UiModel } from './types.ts';
+import { raceTime } from './format.ts';
+import { emblem, wordmark } from './mark.ts';
+import type { Settings, UiActions } from './types.ts';
 
 export function loading(): View {
   const label = h('p', { class: 'label' }), say = text(label);
@@ -39,50 +39,33 @@ export function unsupported(): View {
   };
 }
 
-export function title(act: UiActions): View {
-  const ride = item('Ride', () => act.ride(), { kind: 'lead' }), friends = item('Ride with friends', () => act.open('friends'));
+export function title(act: UiActions, chooseRide: () => void): View {
+  const ride = item('Ride', chooseRide, { kind: 'lead' }), friends = item('Ride with friends', () => act.open('friends'));
   const rider = item('Rider', () => act.open('rider')), settings = item('Settings', () => act.open('settings'));
   const name = h('h1'); name.append(svg(wordmark));
   const el = view('title', name, h('nav', { class: 'menu' }, ride.el, friends.el, rider.el, settings.el),
-    help('line keys', [...RIDE_KEYS, ['M', 'sound'], ['F', 'full screen']]), h('p', { class: 'help fingers' }, TOUCH_HELP));
+    help('line keys', [...RIDE_KEYS, ['E', 'skill'], ['M', 'sound'], ['F', 'full screen']]), help('line pad', PAD_KEYS.slice(0, 5)), h('p', { class: 'help fingers' }, TOUCH_HELP));
   const best = watch((ms: number | null) => { ride.note(ms == null ? '' : `Best ${raceTime(ms)}`); });
   return {
     el, first: () => ride.el,
     update(m) {
       best(m.best.timeMs);
       friends.note(m.canPlayOnline ? '' : 'Not available here');
-      rider.note(m.name);
+      rider.note(`${m.name} as ${characterOf(m.look.who).name}`);
     },
   };
 }
 
-export function rider(act: UiActions): View {
-  let now: UiModel['look'] | null = null, name = '', waiting = 0;
-  const wear = (change: Partial<UiModel['look']>) => { if (now) act.profile(name, now = { ...now, ...change }); };
-  const send = () => { clearTimeout(waiting); waiting = 0; if (now) act.profile(name.trim() || 'Rider', now); };
-  const who = field('Name', { max: 16, clean: cleanName, typed: t => { name = t; clearTimeout(waiting); waiting = window.setTimeout(send, 350); } });
-  who.input.addEventListener('blur', () => { if (waiting) send(); });
-
-  const body = choice<0 | 1>('Body', [[0, 'A'], [1, 'B']], v => wear({ who: v }));
-  const part = (label: string, key: ColorPart) => {
-    const s = swatches(label, palette[key], c => wear({ [key]: c }), key === 'wheels' ? 'wheels' : '');
-    return { el: s.el, update: () => s.update(now![key]) };
-  };
-  const parts = [part('Shirt', 'shirt'), part('Pants', 'pants'), part('Helmet', 'helmet'), part('Shoes', 'shoes'), part('Skin', 'skin'), part('Hair', 'hair')];
-  const wheels = part('Wheels', 'wheels');
-  const board = pictures('Board', decks.map(d => ({ name: d.name, face: svg(d.art) })), i => wear({ board: i }));
-  const back = item('Back', () => act.open('title'), { back: true });
-  const el = view('rider', h('h1', null, 'Rider'), h('div', { class: 'scroll' }, who.el, body.el, ...parts.map(p => p.el), board.el, wheels.el), back.el);
+/** What kind of ride, and in which light. The word that was used last is where the focus starts. */
+export function choose(act: UiActions, back: () => void): View {
+  let time: 0 | 1 = 0, mode: 0 | 1 = 0;
+  const light = choice<0 | 1>('Time of day', [[0, 'Sunset'], [1, 'Night']], t => { time = t; });
+  const race = item('Race', () => act.ride(0, time), { kind: 'lead', note: 'First to the beach' }), fight = item('Against the aliens', () => act.ride(1, time), { kind: 'lead', note: 'Keep the beach for Earth' });
+  const last = watch((t: 0 | 1) => { time = t; });
   return {
-    el, back: () => act.open('title'), first: () => body.el,
-    update(m) {
-      now = m.look;
-      if (!waiting && document.activeElement !== who.input && name !== m.name) who.input.value = name = m.name;
-      body.update(now.who ? 1 : 0);
-      for (const p of parts) p.update();
-      wheels.update();
-      board.update(now.board);
-    },
+    el: view('choose', h('h1', null, 'Ride'), light.el, h('nav', { class: 'menu' }, race.el, fight.el), item('Back', back, { back: true }).el),
+    back, first: () => mode ? fight.el : race.el,
+    update(m) { mode = m.mode; last(m.time); light.update(time); fight.note(m.unlocks.aliens ? 'Keep the beach for Earth' : 'Win to unlock new riders'); },
   };
 }
 
@@ -119,12 +102,12 @@ export function settings(act: UiActions, back: () => void): View {
 export function paused(act: UiActions, openSettings: () => void): View {
   const again = item('Start over', () => act.restart()), note = h('p', { class: 'say' }, 'The race goes on while you are here.'), online = shown(note);
   const heading = h('h1'), say = text(heading);
-  const alone = help('table keys', [...RIDE_KEYS, ...MORE_KEYS]), together = help('table keys', [...RIDE_KEYS, ...ONLINE_KEYS]), keysAlone = shown(alone), keysTogether = shown(together);
+  const alone = help('table keys', [...RIDE_KEYS, ...FIGHT_KEYS, ...MORE_KEYS]), together = help('table keys', [...RIDE_KEYS, ...FIGHT_KEYS, ...ONLINE_KEYS]), keysAlone = shown(alone), keysTogether = shown(together);
   const quiet = (label: string, go: () => void) => h('button', { type: 'button', class: 'quiet', click: go }, label);
   const el = view('paused', heading, note,
     h('nav', { class: 'menu' }, item('Ride on', () => act.resume()).el, again.el, item('Settings', openSettings).el, item('Leave the ride', () => act.quit()).el,
       row('entry small', quiet('Sound on or off', () => act.mute()), document.fullscreenEnabled && quiet('Full screen', () => act.fullscreen()), quiet('Film a clip', () => { act.clip(); act.resume(); }))),
-    alone, together, h('p', { class: 'help fingers' }, TOUCH_HELP));
+    alone, together, help('table pad', PAD_KEYS), h('p', { class: 'help fingers' }, PAUSE_TOUCH_HELP));
   return {
     el, back: () => act.resume(),
     update(m) {

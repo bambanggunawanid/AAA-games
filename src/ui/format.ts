@@ -1,4 +1,6 @@
 /** Pure text helpers of the interface. No DOM in here. */
+import { characterOf, GEAR, gearFor } from '../game/roster.ts';
+import type { OpenRoom, RacePhase, RaceSettings } from '../net/types.ts';
 import type { Settings } from './types.ts';
 
 export type Input = 'keys' | 'mouse' | 'touch' | 'pad';
@@ -52,10 +54,17 @@ export function roomCode(text: string): string {
   return codeChars(t).replace(/^-+|-+$/g, '');
 }
 
+/** What each fighting key is on a gamepad and on the glass. */
+const PAD: Record<string, string> = { E: 'B', K: 'B', Q: 'X', J: 'X', X: 'LB', L: 'LB' }, GLASS: Record<string, string> = { E: 'skill', K: 'skill', Q: 'shove', J: 'shove', X: 'rocket', L: 'rocket' };
 /** Advice is written for the keyboard. On a phone or a gamepad the same line names the control that is there. */
 export function forInput(text: string, by: Input): string {
   if (by !== 'touch' && by !== 'pad') return text;
-  return text.replace(/\bspace to\b/gi, m => match(m, by === 'touch' ? 'tap to' : 'A to')).replace(/\bspace\b/gi, m => match(m, by === 'touch' ? 'slide' : 'A'));
+  const glass = by === 'touch';
+  return text
+    // one pass: Q becomes X on a gamepad, which must not be taken for the rocket key afterwards
+    .replace(/\b([Pp]ress|[Tt]ap|[Hh]it) ([EKQJXL])\b|(^|[.!?]\s+)?\b([EKQJXL]) to\b/g, (_, verb: string | undefined, key: string, start: string | undefined, alone: string) =>
+      verb ? glass ? `${match(verb, 'tap')} ${GLASS[key]}` : `${verb} ${PAD[key]}` : `${start ?? ''}${glass ? `${start === undefined ? 'tap' : 'Tap'} ${GLASS[alone]}` : PAD[alone]} to`)
+    .replace(/\bspace to\b/gi, m => match(m, glass ? 'tap to' : 'A to')).replace(/\bspace\b/gi, m => match(m, glass ? 'slide' : 'A'));
 }
 const match = (was: string, now: string) => /^[A-Z]/.test(was) ? now[0].toUpperCase() + now.slice(1) : now;
 
@@ -64,3 +73,16 @@ export const crashLine = (hint: string, by: Input): string =>
   forInput(/\bto ride (on|again)\b/i.test(hint) ? hint : `${hint.replace(/[.\s]+$/, '')}${hint ? '. ' : ''}Space to ride on`, by);
 
 export const hex = (c: number): string => '#' + (c & 0xffffff).toString(16).padStart(6, '0');
+
+/* ---------- characters, rooms, the fight ---------- */
+
+export const rideWords = (who: number, gear: number): string => `${characterOf(who).name}, ${GEAR[gearFor(who, gear)].name.toLowerCase()}`;
+/** 1 to 5 points as the share of a bar that is filled. */
+export const share = (stat: number): number => Math.min(1, Math.max(0, stat / 5));
+const count = (n: number, one: string, many: string) => `${n || 'no'} ${n === 1 ? one : many}`;
+/** What the host has set, for those who cannot change it. */
+export const planWords = (s: RaceSettings): string =>
+  `${s.mode ? 'Against the aliens' : 'Race'} ${s.time ? 'at night' : 'at sunset'}, with ${count(s.bots, ...(s.mode ? ['alien', 'aliens'] : ['rival', 'rivals']) as [string, string])} and ${['no', 'some', 'busy'][s.traffic]} traffic. Skills ${s.skills ? 'on' : 'off'}${!s.mode && s.rockets ? ', rockets on the road' : ''}. The host decides.`;
+export const roomWords = (r: Pick<OpenRoom, 'riders' | 'mode' | 'time'>): string => `${count(r.riders, 'rider', 'riders')}, ${r.mode ? 'against the aliens' : 'race'} ${r.time ? 'at night' : 'at sunset'}`;
+export const phaseWords = (p: RacePhase): string => ({ lobby: 'At the start', countdown: 'Starting', racing: 'On the road', results: 'At the beach' })[p];
+export const wonWords = (won: 'humans' | 'aliens'): string => won === 'humans' ? 'Earth keeps the beach' : 'The aliens take the beach';

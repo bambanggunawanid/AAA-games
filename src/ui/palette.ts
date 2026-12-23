@@ -1,4 +1,5 @@
 /** Curated rider colours: sun-bleached cloth, suede and paint that sit well in low golden light. */
+import { characterOf } from '../game/roster.ts';
 import type { Appearance } from '../net/types.ts';
 
 export interface Swatch { name: string; color: number }
@@ -16,6 +17,24 @@ export const palette: Record<ColorPart, readonly Swatch[]> = {
   wheels: list(['Blood orange', 0xe4562a], ['Road yellow', 0xf0b52f], ['Rose', 0xd98583], ['Sea glass', 0x70b9a8], ['Sky', 0x6f9ec2], ['Plum', 0x714870], ['Bone', 0xe8dec8], ['Black', 0x2e2d2c]),
 };
 
+/** What the two from far away may choose from: skins no human has, suits that swallow light, and things that glow. */
+const alien: Record<ColorPart, readonly Swatch[]> = {
+  shirt: list(['Hull grey', 0x5a6070], ['Void', 0x23242e], ['Deep violet', 0x3d2f5c], ['Reef', 0x1f4a4c], ['Moss', 0x46532f], ['Copper', 0x8a5a38], ['Bone', 0xd8d0bc]),
+  pants: list(['Hull grey', 0x5a6070], ['Void', 0x23242e], ['Deep violet', 0x3d2f5c], ['Reef', 0x1f4a4c], ['Moss', 0x46532f], ['Copper', 0x8a5a38], ['Bone', 0xd8d0bc]),
+  helmet: list(['Violet', 0x7c5cff], ['Cyan', 0x3fd0e0], ['Acid', 0x9be04a], ['Ember', 0xff8a3c], ['Coral', 0xf0586c], ['Pearl', 0xe6e2f0], ['Void', 0x23242e]),
+  shoes: list(['Void', 0x22242c], ['Hull grey', 0x5a6070], ['Copper', 0x8a5a38], ['Bone', 0xd8d0bc], ['Deep violet', 0x3d2f5c]),
+  skin: list(['Lagoon', 0x86bfae], ['Swamp', 0x7d9a4c], ['Dusk', 0x8a7fc0], ['Ash', 0xa7aab0], ['Clay', 0xb0785c], ['Ink', 0x3c5470], ['Rose', 0xc490a0]),
+  hair: list(['Void', 0x22262f]),
+  wheels: list(['Violet', 0x7c5cff], ['Cyan', 0x3fd0e0], ['Acid', 0x9be04a], ['Ember', 0xff8a3c], ['Coral', 0xf0586c], ['Pearl', 0xe6e2f0]),
+};
+const distance = (a: number, b: number): number => { const r = (a >> 16) - (b >> 16), g = (a >> 8 & 255) - (b >> 8 & 255), l = (a & 255) - (b & 255); return 2 * r * r + 4 * g * g + 3 * l * l; };
+
+/** The shelf for one character: what this one wears out of the box comes first and takes the place of its closest neighbour. */
+export function swatchesFor(who: number, part: ColorPart): readonly Swatch[] {
+  const c = characterOf(who), own = c.outfit[part], shelf = (c.team === 'alien' ? alien : palette)[part], twin = shelf[nearest(shelf, own)];
+  return [{ name: distance(twin.color, own) < 900 ? twin.name : 'As usual', color: own }, ...shelf.filter(s => s !== twin)];
+}
+
 /** The rider of the art direction: cream shirt, washed jeans, suede shoes, orange wheels. */
 export const defaultLook: Appearance = {
   who: 0, gear: 0, shirt: 0xeee4d0, pants: 0x4c6084, helmet: 0x2a2928, shoes: 0x8b5c37, skin: 0xd5a580, hair: 0x3f2d22, board: 0, wheels: 0xe4562a,
@@ -24,10 +43,6 @@ export const defaultLook: Appearance = {
 /** Index of the closest swatch, so a look from an older version or another player still marks something. */
 export function nearest(swatches: readonly Swatch[], color: number): number {
   let best = 0, least = Infinity;
-  for (let i = 0; i < swatches.length; i++) {
-    const c = swatches[i].color, r = (c >> 16) - (color >> 16 & 255), g = (c >> 8 & 255) - (color >> 8 & 255), b = (c & 255) - (color & 255);
-    const d = 2 * r * r + 4 * g * g + 3 * b * b;
-    if (d < least) { least = d; best = i; }
-  }
+  for (let i = 0; i < swatches.length; i++) { const d = distance(swatches[i].color, color); if (d < least) { least = d; best = i; } }
   return best;
 }
