@@ -30,6 +30,8 @@ export interface Riders {
   rest(): void;
 }
 const lin = (c: number): number[] => [c >> 16 & 255, c >> 8 & 255, c & 255].map(x => { x /= 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; });
+/** Where the drone hangs: to the left of its rider, above and a little ahead, out of the way of the camera behind both. */
+const FLY: V3 = [0.85, 2.2, 0.5];
 const ONCE = new Set(['bail', 'stomp', 'fire', 'shove_l', 'shove_r', 'cast', 'signal']), WHITE = [1, 1, 1], ONE: Quat = [0, 0, 0, 1], X: V3 = [1, 0, 0], Y: V3 = [0, 1, 0], Z: V3 = [0, 0, 1];
 /** The nearest older clip for one that the file does not have. */
 const LIKE: Record<string, string> = { sk_glide: 'cruise', sk_stride: 'push', sk_tuck: 'tuck', sk_carve_l: 'carve_heel', sk_carve_r: 'carve_toe', sk_stop_l: 'slide_heel', sk_stop_r: 'slide_toe', sk_brake: 'airbrake', sk_idle: 'idle', hv_cruise: 'cruise', hv_tuck: 'tuck', hv_drift: 'slide_heel', leap: 'airbrake', struck: 'airbrake', stomp: 'tuck' };
@@ -251,7 +253,7 @@ export function createRiders(s: Shared): Riders | null {
       }
       if (st.flags & F.Lamp) { const m = this.on(body, B.head, this.kit.lamp()), d: V3 = v3.norm([m[8], m[9], m[10]]); this.lamp = { p: m4.point(m, [0, 0.002, 0.045]), d }; if (has('gear', 'headlamp') && away < 40) this.put('headlamp', 'headlamp', m, away < 9 ? 0 : 1, WHITE, undefined, false); }
       if (st.flags & F.Drone && has('gear', 'drone')) {
-        const fx = Math.sin(st.yaw), fz = Math.cos(st.yaw), want: V3 = [st.x - fx * 0.9, st.y + 1.9 + 0.06 * Math.sin(time * 3.1), st.z - fz * 0.9], o = this.fly ??= { p: v3.add(want, [0, this.fresh ? 0 : 4, 0]), at: [st.x, st.y, st.z], yaw: st.yaw, kick: 0 }; if (this.fresh) { o.p = want; o.at = [st.x, st.y, st.z]; o.yaw = st.yaw; }
+        const fx = Math.sin(st.yaw), fz = Math.cos(st.yaw), want: V3 = [st.x + fx * FLY[2] + fz * FLY[0], st.y + FLY[1] + 0.06 * Math.sin(time * 3.1), st.z + fz * FLY[2] - fx * FLY[0]], o = this.fly ??= { p: v3.add(want, [0, this.fresh ? 0 : 4, 0]), at: [st.x, st.y, st.z], yaw: st.yaw, kick: 0 }; if (this.fresh) { o.p = want; o.at = [st.x, st.y, st.z]; o.yaw = st.yaw; }
         // it rides along with the rider and catches up with every change a little late
         const far = ((st.x - o.at[0]) * fx + (st.z - o.at[2]) * fz) * 0.98, go = v3.add(o.p, [fx * far, st.y - o.at[1], fz * far]), f = 1 - Math.exp(-(7 + 16 * o.kick) * dt); o.at = [st.x, st.y, st.z]; o.kick *= Math.exp(-6 * dt); o.p = v3.mix(go, v3.add(want, [-fx * 0.45 * o.kick, 0.12 * o.kick, -fz * 0.45 * o.kick]), f); if (v3.len(v3.sub(o.p, want)) > 9) o.p = want; o.yaw += wrapPi(st.yaw - o.yaw) * f;
         const q = quat.mul(quat.mul(quat.axis(Y, o.yaw), quat.axis(X, 0.16 * sat(v3.len([st.vx, 0, st.vz]) / 12) + 0.02 * Math.sin(time * 5) - 0.5 * o.kick)), quat.axis(Z, 0.25 * st.lean)), m = m4.trs(m4.make(), o.p, q, 1);
