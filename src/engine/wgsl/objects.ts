@@ -41,8 +41,16 @@ struct SO { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
 // casters between the sun and the near side of the shadow box are flattened onto it
 fn caster(p: vec3f, uv: vec2f) -> SO { var c = view.viewProj * vec4f(p, 1.0); c.z = max(c.z, 0.0); return SO(c, uv); }
 
+// people at the roadside: they hop, sway and wave their raised arms, wildest when a rider comes past
+fn cheer(p0: vec3f, c: vec4f, o: Inst, t: f32) -> vec3f {
+  let near = smoothstep(75.0, 14.0, distance(o.pos, frame.hero.xyz)); let mood = sat(0.30 + 0.35 * sin(t * 0.31 + o.seed * 19.0) + 0.65 * near); let beat = t * (5.2 + 2.6 * o.seed) + o.seed * 40.0;
+  var p = p0; let a = (sin(beat + o.seed * 7.0) * 0.42 - 0.08) * mood; let b = (sin(beat * (0.8 + 0.4 * o.seed) + 1.9) * 0.42 - 0.08) * mood;
+  if (c.r > 0.0) { let q = p.xy - vec2f(-0.19, 1.42); let k = a * c.r; p = vec3f(vec2f(-0.19, 1.42) + vec2f(q.x * cos(k) - q.y * sin(k), q.x * sin(k) + q.y * cos(k)), p.z); }
+  if (c.g > 0.0) { let q = p.xy - vec2f(0.19, 1.42); let k = -b * c.g; p = vec3f(vec2f(0.19, 1.42) + vec2f(q.x * cos(k) - q.y * sin(k), q.x * sin(k) + q.y * cos(k)), p.z); }
+  let hop = max(0.0, sin(beat)) * step(0.45, o.seed) * mood; p.y += hop * hop * 0.16; p.x += sin(beat * 0.5) * 0.035 * p.y * mood; p.z += (sin(beat * 0.37 + 2.0) * 0.02 + 0.05 * near) * p.y; return p;
+}
 fn placed(i: VI, id: u32, time: f32) -> vec3f {
-  let o = insts[id & 0xfffffu]; var p = o.pos + qrot(o.q, i.p * o.scale);
+  let o = insts[id & 0xfffffu]; if (mat.flutter < 0.0) { return o.pos + qrot(o.q, cheer(i.p, i.c, o, time) * o.scale); } var p = o.pos + qrot(o.q, i.p * o.scale);
   if (mat.model == 1.0) { p += leafWind(p, i.c, o.seed, o.scale, time); } else if (o.sway > 0.0) { p += leafWind(p, vec4f(0.0, i.c.g, 1.0, 0.0), o.seed, o.scale, time) * o.sway; }
   return p;
 }
@@ -57,11 +65,13 @@ fn placed(i: VI, id: u32, time: f32) -> vec3f {
 fn row3(a: vec4f, b: vec4f, c: vec4f, p: vec4f) -> vec3f { return vec3f(dot(a, p), dot(b, p), dot(c, p)); }
 @vertex fn vs_dyn(i: VI, @builtin(instance_index) id: u32) -> VO {
   let o = dyns[id]; var l = i.p; var lq = i.p;
-  if (o.extra.x > 0.0) { l.y += wing(i, frame.sun.w, o); lq.y += wing(i, frame.sunE.w, o); }
+  if (o.extra.x > 1.5) { l.x += ripple(i, frame.sun.w, o); lq.x += ripple(i, frame.sunE.w, o); } else if (o.extra.x > 0.0) { l.y += wing(i, frame.sun.w, o); lq.y += wing(i, frame.sunE.w, o); }
   let p = row3(o.m0, o.m1, o.m2, vec4f(l, 1.0)); let t = i.t.xyz * 2.0 - 1.0;
   return VO(view.viewProj * vec4f(p, 1.0), i.uv + o.extra.zw, row3(o.m0, o.m1, o.m2, vec4f(octDecode(i.n), 0.0)), vec4f(row3(o.m0, o.m1, o.m2, vec4f(t, 0.0)), i.t.w * 2.0 - 1.0), i.c,
     frame.prevViewProj * vec4f(row3(o.p0, o.p1, o.p2, vec4f(lq, 1.0)), 1.0), p, vec4f(o.tint.rgb, 0.0), i.p);
 }
+// cloth towed through the air
+fn ripple(i: VI, t: f32, o: Dyn) -> f32 { return i.c.r * (sin(i.p.z * 1.1 + t * 9.0 + o.extra.y) * 0.34 + sin(i.p.z * 2.3 + t * 15.0) * 0.11 + sin(i.p.y * 2.0 + t * 6.0) * 0.06); }
 fn wing(i: VI, t: f32, o: Dyn) -> f32 { return i.c.r * i.c.r * sin(t * 7.0 + o.extra.y) * 0.22 * smoothstep(0.2, 0.8, sin(t * 0.35 + o.extra.y * 3.0) * 0.5 + 0.5); }
 @vertex fn vs_dyn_s(i: VI, @builtin(instance_index) id: u32) -> SO { let o = dyns[id]; return caster(row3(o.m0, o.m1, o.m2, vec4f(i.p, 1.0)), i.uv + o.extra.zw); }
 

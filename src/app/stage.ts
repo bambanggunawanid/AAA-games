@@ -1,19 +1,28 @@
 /** Puts everything that moves into the picture: riders with boards, cars, gulls, tyre marks, smoke and dust. */
-import type { CarView, RiderState } from '../game/types.ts';
+import type { ArenaView, CarView, GameEvent, RiderState } from '../game/types.ts';
 import type { RiderNetState } from '../net/types.ts';
 import { RiderFlags } from '../net/types.ts';
 import type { Engine } from '../engine/engine.ts';
 import { createRiders, type RiderView, type Riders } from '../engine/riders.ts';
 import { type Mat4, type Quat, type V3, m4, quat, smooth, v3 } from '../engine/math.ts';
+import { createLights, linear } from './lights.ts';
+import { type Heard, createShow } from './show.ts';
 
-export interface Cast { riders: RiderView[]; cars: readonly CarView[]; dt: number; time: number; eye: V3 }
-export interface Stage { readonly riders: Riders | null; draw(c: Cast): void; /** Nothing on screen now is where it was a frame ago. */ cut(): void; clear(): void }
+export interface Cast { riders: RiderView[]; cars: readonly CarView[]; dt: number; time: number; eye: V3; ahead: V3; arena?: ArenaView | null }
+export interface Stage {
+  readonly riders: Riders | null; draw(c: Cast): void;
+  /** Pictures for what happened: sparks, flying cones, blasts. */
+  happened(e: GameEvent): void;
+  fireworks(shells: number): void;
+  /** What in the sky can be heard. */
+  readonly heard: Heard;
+  /** Nothing on screen now is where it was a frame ago. */ cut(): void; clear(): void;
+}
 
-const linear = (c: number) => [c >> 16 & 255, c >> 8 & 255, c & 255].map(x => { x /= 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; });
 const Y: V3 = [0, 1, 0];
 
 export function createStage(engine: Engine): Stage {
-  const { scene, lib, land, track } = engine.shared, riders = createRiders(engine.shared), parts = new Map<string, { m: Mat4; prev: Mat4; tick: number }>(); let tick = 0;
+  const { scene, lib, land, track } = engine.shared, riders = createRiders(engine.shared), parts = new Map<string, { m: Mat4; prev: Mat4; tick: number }>(), lights = createLights(engine), show = createShow(engine), G = engine.glows; let tick = 0;
   const put = (id: string, model: string, m: Mat4, tint?: number[], extra?: number[], lod = 0, shadow = true) => {
     let p = parts.get(id); if (!p || p.tick !== tick - 1) { p ??= { m: m4.make(), prev: m4.make(), tick }; p.prev.set(m); p.m.set(m); parts.set(id, p); } else { const k = p.prev; p.prev = p.m; p.m = k; p.m.set(m); }
     p.tick = tick; scene.add({ model, m: p.m, prev: p.prev, tint, extra, lod, shadow });
@@ -42,6 +51,11 @@ export function createStage(engine: Engine): Stage {
   function drive(c: CarView, eye: V3): void {
     const d = Math.hypot(c.x - eye[0], c.z - eye[2]); if (d > 1100) return; const id = `car${c.id}`, lod = d < 26 ? 0 : d < 90 ? 1 : 2;
     const q = quat.mul(quat.mul(quat.axis(Y, c.yaw), quat.axis([1, 0, 0], -c.pitch)), quat.axis([0, 0, 1], c.roll)), body = m4.trs(m4.make(), [c.x, c.y, c.z], q, 1); put(id, c.kind, body, linear(c.tint), undefined, lod);
+    if (engine.night && d < 900) {
+      const m = lib.models.get(c.kind), nose = (m?.max[2] ?? 2.4) - 0.06, tail = (m?.min[2] ?? -2.3) + 0.05, dir = v3.norm(m4.clip(body, [0, -0.045, 1]).slice(0, 3).map((x, a) => x - body[12 + a]) as V3), to = v3.norm(v3.sub(eye, [c.x, c.y + 0.7, c.z])), glare = Math.max(0, v3.dot(dir, to)) ** 6;
+      for (const x of [-0.62, 0.62]) { const p = m4.point(body, [x, 0.68, nose]); G.orb(p, 0.20 + 0.75 * glare, [1, 0.88, 0.68], 1.6 + 7 * glare); if (d < 220) G.cone(p, dir, 15, 2.3, [1, 0.88, 0.68], 0.05); G.orb(m4.point(body, [x * 1.08, 0.78, tail]), 0.22, [1, 0.05, 0.03], 2.2); }
+      if (d < 200) lights.add(m4.point(body, [0, 0.72, nose]), [1, 0.88, 0.68], 62, 95, dir, 27);
+    }
     if (d < 260) for (const [w, front] of WHEELS) { const spin: Quat = quat.mul(quat.axis(Y, front ? c.steer : 0), quat.axis([1, 0, 0], c.wheel)); put(`${id}${w}`, `${c.kind}/${w}`, m4.mul(m4.make(), body, m4.trs(m4.make(), hub(c.kind, w), spin, 1)), undefined, undefined, lod ? 1 : 0); }
   }
 
@@ -58,14 +72,49 @@ export function createStage(engine: Engine): Stage {
     });
   }
 
+  /* ---- riders shine: head lamps, jets, the glow below a hoverboard ---- */
+  const extra = () => riders as unknown as Partial<Record<'jets', (id: string) => { p: V3; d: V3 }[] | null> & Record<'lamp', (id: string) => { p: V3; d: V3 } | null> & Record<'hover', (id: string) => V3[] | null>> | null;
+  function shine(v: RiderView, eye: V3): void {
+    const st = v.state as RiderNetState & Partial<RiderState>, d = Math.hypot(st.x - eye[0], st.y - eye[1], st.z - eye[2]), more = extra(); if (d > 700) return;
+    if (st.flags & RiderFlags.Lamp && !(st.flags & RiderFlags.Crashed && Math.random() < 0.3)) {
+      let l = more?.lamp?.(v.id) ?? null; if (!l) { const h = riders?.head(v.id); if (h) { const f: V3 = [Math.sin(st.yaw), 0, Math.cos(st.yaw)]; l = { p: v3.add(v3.mad(h, f, 0.14), [0, -0.10, 0]), d: v3.norm([f[0], st.vy / Math.max(3, Math.hypot(st.vx, st.vz)) - 0.10, f[2]]) }; } }
+      if (l) { const glare = Math.max(0, v3.dot(l.d, v3.norm(v3.sub(eye, l.p)))) ** 8; if (d < 160 || v.hero) lights.add(l.p, [1, 0.94, 0.84], v.hero ? 44 : 30, 78, l.d, 29); G.orb(l.p, 0.06 + 0.5 * glare, [1, 0.94, 0.84], 1.5 + 8 * glare); if (d < 90 && !v.hero) G.cone(l.p, l.d, 9, 1.7, [1, 0.94, 0.84], 0.035); }
+    }
+    if (st.flags & RiderFlags.Jet) for (const j of more?.jets?.(v.id) ?? []) { G.flame(j.p, j.d, 1.25, 0.12, [0.45, 0.65, 1], 7); G.flame(j.p, j.d, 2.1, 0.15, [1, 0.5, 0.16], 3.2); G.orb(j.p, 0.34, [1, 0.62, 0.3], 1.5); lights.add(j.p, [1, 0.58, 0.28], 11, 13); }
+    const h = more?.hover?.(v.id); if (h) { const c = v.look.who === 7 ? [1, 0.46, 0.14] : [0.5, 0.3, 1]; for (const p of h) G.orb(p, 0.42, c, 0.75); if (d < 120 && h[0]) lights.add(h[0], c, engine.night ? 4 : 1.4, 6); }
+  }
+
+  /* ---- light things that were run over ---- */
+  interface Loose { id: number; what: string; model: string; p: V3; v: V3; q: Quat; w: V3; age: number; tint: number[] }
+  const loose: Loose[] = [], away = new Set<number>(), back = (i: number) => { if (away.delete(i)) scene.hide(i, false); };
+  function tumble(dt: number, eye: V3): void {
+    for (let i = loose.length - 1; i >= 0; i--) {
+      const o = loose[i]; o.age += dt;
+      if (o.what === 'post') { const a = 1.25 * Math.exp(-2.6 * o.age) * Math.cos(o.age * 13); if (o.age > 2.2) { loose.splice(i, 1); back(o.id); continue; } const axis = v3.norm([o.v[2], 0, -o.v[0]]); put(`loose${o.id}`, o.model, m4.trs(m4.make(), o.p, quat.mul(quat.axis(axis, a), o.q), 1), o.tint); continue; }
+      if (o.age < 7) { o.v[1] -= 9.81 * dt; o.p = v3.mad(o.p, o.v, dt); const y = ground(o.p[0], o.p[2], 0) + 0.05; if (o.p[1] < y) { o.p[1] = y; if (o.v[1] < -0.6) { o.v[1] *= -0.42; o.w = v3.mul(o.w, 0.75); } else o.v[1] = 0; const k = Math.exp(-2.4 * dt * (o.v[1] === 0 ? 1 : 4)); o.v[0] *= k; o.v[2] *= k; if (Math.hypot(o.v[0], o.v[2]) < 0.4) o.w = v3.mul(o.w, 0.86); } const l = v3.len(o.w); if (l > 0.05) o.q = quat.norm(quat.mul(quat.axis(v3.mul(o.w, 1 / l), l * dt), o.q)); }
+      if (Math.hypot(o.p[0] - eye[0], o.p[2] - eye[2]) < 260) put(`loose${o.id}`, o.model, m4.trs(m4.make(), o.p, o.q, 1), o.tint);
+    }
+  }
+
   return {
-    riders,
-    draw({ riders: list, cars, dt, time, eye }) {
-      tick++; scene.begin(); riders?.draw(list, dt, time, eye, ground); for (const c of cars) drive(c, eye); birds(time, eye);
+    riders, heard: show.heard, fireworks: n => show.fireworks(n),
+    happened(e) {
+      const fx = engine.effects;
+      if (e.type === 'rail' && e.x !== undefined) { const p: V3 = [e.x, e.y ?? 0, e.z ?? 0], hard = 0.5 + e.strength; if (e.what === 'steel') { fx.emit('spark', p, [0, 1.4, 0], Math.round(16 * hard), 3.4, 1.1); G.orb(p, 0.35, [1, 0.7, 0.35], 2.5 * hard); } else if (e.what === 'wood') fx.emit('straw', p, [0, 1.2, 0], 8, 2); else { fx.emit('spark', p, [0, 1, 0], 5, 2.4, 0.8); fx.emit('dust', p, [0, 0.5, 0], 3, 0.8, 0.6); } }
+      else if (e.type === 'blast') show.blast(e.kind, [e.x, e.y, e.z], e.size);
+      else if (e.type === 'knock') {
+        const p: V3 = [e.x, e.y, e.z], v: V3 = [e.vx, 1.5 + 0.16 * Math.hypot(e.vx, e.vz), e.vz];
+        if (e.what === 'bush') { fx.emit('straw', v3.add(p, [0, 0.4, 0]), v3.mul(v, 0.45), 26, 2.2, 1.6); return; } if (e.what === 'bale') { fx.emit('straw', v3.add(p, [0, 0.4, 0]), v3.mul(v, 0.4), 40, 2.6, 1.8); return; }
+        const f = scene.instances.file, i = e.id; if (i >= f.count || away.has(i)) return; const q = quat.norm(f.quat.slice(i * 4, i * 4 + 4)), at: V3 = [f.pos[i * 3] / 100, f.pos[i * 3 + 1] / 100, f.pos[i * 3 + 2] / 100];
+        if (e.what === 'sign') { fx.emit('spark', p, [0, 1, 0], 6, 2); return; } away.add(i); scene.hide(i, true); loose.push({ id: i, what: e.what, model: f.types[f.type[i]], p: at, v, q, w: [e.vz * 0.7, 3, -e.vx * 0.7], age: 0, tint: linear(f.tint[i] ?? 0xffffff) });
+      }
+    },
+    draw({ riders: list, cars, dt, time, eye, ahead, arena }) {
+      tick++; scene.begin(); G.begin(); lights.begin(eye, ahead, time); riders?.draw(list, dt, time, eye, ground); for (const c of cars) drive(c, eye); birds(time, eye); tumble(dt, eye); show.draw(put, lights, eye, time, dt, arena ?? null); for (const v of list) { shine(v, eye); if (v.state.flags & RiderFlags.Drone) show.drone(put, lights, v.id, v.state, eye, time, dt); } lights.end();
       if (dt > 0) { for (const v of list) trail(v, dt, eye); engine.effects.update(dt, (x, z) => land.height(x, z)); }
       if (tick % 600 === 0) for (const [k, p] of parts) if (p.tick < tick - 600) parts.delete(k);
     },
     cut() { parts.clear(); for (const id of owed.keys()) riders?.jump(id); },
-    clear() { parts.clear(); owed.clear(); engine.effects.clear(); engine.road.clearMarks(); },
+    clear() { for (const o of loose) back(o.id); loose.length = 0; show.clear(); parts.clear(); owed.clear(); engine.effects.clear(); engine.road.clearMarks(); },
   };
 }

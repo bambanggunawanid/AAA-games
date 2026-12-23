@@ -18,6 +18,8 @@ export interface Library {
   /** Uploads what has been added since the last call. */
   flush(): void;
   vertices(): GPUBuffer; skins(): GPUBuffer; indices(): GPUBuffer;
+  /** Grows whenever these buffers are replaced by larger ones: whoever has recorded draws must record them again. */
+  readonly version: number;
   layout: GPUBindGroupLayout;
 }
 
@@ -31,7 +33,18 @@ export const SKIN_LAYOUT: GPUVertexBufferLayout = { arrayStride: 8, attributes: 
 
 export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
   const models = new Map<string, Model>(), gltf = new Map<string, Gltf>(), ml = layout(g, 'material', MATERIAL_SLOTS);
-  let verts: Uint8Array[] = [], skins: Uint8Array[] = [], idx: Uint32Array[] = [], nv = 0, ni = 0, vb: GPUBuffer | null = null, sb: GPUBuffer | null = null, ib: GPUBuffer | null = null, dirty = false;
+  /** One big buffer each for corners, joints and triangles. It keeps some room, so that models which come later are only appended. */
+  interface Heap { buf: GPUBuffer | null; used: number; add: Uint8Array[]; room: number; label: string; usage: number }
+  const heap = (label: string, usage: number, room: number): Heap => ({ buf: null, used: 0, add: [], room, label, usage: usage | U.copyDst | U.copySrc }), V = heap('vertices', U.vertex, 24 << 20), K = heap('skin weights', U.vertex, 6 << 20), I = heap('indices', U.index, 10 << 20);
+  let nv = 0, ni = 0, dirty = false, version = 0;
+  function settle(h: Heap): void {
+    const more = h.add.reduce((n, x) => n + x.length, 0); if (!more) return;
+    if (!h.buf || h.used + more > h.buf.size) {
+      const old = h.buf, size = Math.ceil((h.used + more + h.room) / 4) * 4; h.buf = g.device.createBuffer({ label: h.label, size, usage: h.usage }); version++;
+      if (old) { const e = g.device.createCommandEncoder(); e.copyBufferToBuffer(old, 0, h.buf, 0, h.used); g.queue.submit([e.finish()]); old.destroy(); }
+    }
+    for (const x of h.add) { g.queue.writeBuffer(h.buf, h.used, x.buffer as ArrayBuffer, x.byteOffset, x.length); h.used += x.length; } h.add = [];
+  }
 
   async function material(m: GMaterial | undefined, src: Gltf, file: string, max: number, shared: Map<string, Promise<GPUTexture>>): Promise<Material> {
     const load = (i: number, kind: TexKind, none: GPUTexture) => {                       // materials of one file may share an image
@@ -41,13 +54,13 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
     const mm: GMaterial = m ?? { name: 'default', shader: 'standard', tint: false, color: [0.6, 0.6, 0.6, 1], rough: 0.8, metal: 0, emissive: [0, 0, 0], cutout: false, twoSided: false, normalScale: 1, base: -1, normal: -1, orm: -1, emit: -1, extras: {} };
     const white = tex.solid(255, 255, 255), flat = tex.solid(128, 128, 255), s = mm.shader;
     const [a, n, o] = await Promise.all([load(mm.base, mm.cutout ? 'color-cut' : 'color', white), load(mm.normal, 'normal', flat), load(mm.orm, 'data', white)]);
-    const id = s === 'foliage' ? MODEL.foliage : s === 'cloth' ? MODEL.cloth : s === 'skin' ? MODEL.skin : s === 'paint' ? MODEL.paint : MODEL.standard, foliage = s === 'foliage';
-    const u = buffer(g, `mat ${mm.name}`, new Float32Array([...mm.color.slice(0, 4), mm.rough, foliage ? 1 : mm.metal, mm.normalScale, id, ...mm.emissive.slice(0, 3), mm.tint ? 1 : 0, mm.cutout ? 0.5 : 0, s === 'rock' ? 1 : 0, mm.normal < 0 ? 1 : 0, Number(mm.extras.dk_flutter ?? (s === 'cloth' ? 1 : 0))]), U.uniform);
+    const id = s === 'foliage' ? MODEL.foliage : s === 'cloth' || s === 'crowd' ? MODEL.cloth : s === 'skin' ? MODEL.skin : s === 'paint' ? MODEL.paint : MODEL.standard, foliage = s === 'foliage';
+    const u = buffer(g, `mat ${mm.name}`, new Float32Array([...mm.color.slice(0, 4), mm.rough, foliage ? 1 : mm.metal, mm.normalScale, id, ...(s === 'glow' ? [Number(mm.extras.dk_glow ?? 5), mm.extras.dk_night ? 1 : 0, 0] : [(mm.emissive[0] * 0.2126 + mm.emissive[1] * 0.7152 + mm.emissive[2] * 0.0722) / 0.7, 0, 0]), mm.tint ? 1 : 0, mm.cutout ? 0.5 : 0, s === 'rock' ? 1 : 0, mm.normal < 0 ? 1 : 0, s === 'crowd' ? -1 : Number(mm.extras.dk_flutter ?? (s === 'cloth' ? 1 : 0))]), U.uniform);
     return { name: mm.name, group: bind(g, ml, [u, a, n, o], `${file}/${mm.name}`), cutout: mm.cutout, twoSided: mm.twoSided || foliage, glass: s === 'glass', rock: s === 'rock', foliage, order: mm.cutout ? 2 : 1 };
   }
 
   return {
-    models, gltf, layout: ml, vertices: () => vb!, skins: () => sb!, indices: () => ib!,
+    models, gltf, layout: ml, vertices: () => V.buf!, skins: () => K.buf!, indices: () => I.buf!, get version() { return version; },
     async add(file, o = {}) {
       const path = [`models/${file}.glb`, `models/${file}.gltf`].find(p => files.has(p)); if (!path) return null;
       let src: Gltf; try { src = await parseGltf(files, path); } catch (e) { console.warn(`model ${file} left out: ${(e as Error).message}`); return null; }
@@ -72,7 +85,7 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
             sk[i * 8 + 4 + big] += left;
           }
           prims.push({ first: ni, count: p.indices.length, base: nv, mat: p.material >= 0 ? mats[p.material] : (fallback ?? mats[0]) });
-          verts.push(new Uint8Array(buf)); skins.push(sk); idx.push(p.indices); nv += count; ni += p.indices.length; tris += p.indices.length / 3;
+          V.add.push(new Uint8Array(buf)); K.add.push(sk); I.add.push(new Uint8Array(p.indices.buffer, p.indices.byteOffset, p.indices.byteLength)); nv += count; ni += p.indices.length; tris += p.indices.length / 3;
         }
         prims.sort((a, b) => a.mat.order - b.mat.order);
         let model = models.get(name);
@@ -84,10 +97,7 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
       dirty = true; if (o.keep) gltf.set(file, src); return src;
     },
     flush() {
-      if (!dirty) return; dirty = false;
-      const cat = (a: Uint8Array[]) => { const o = new Uint8Array(a.reduce((n, x) => n + x.length, 0)); let at = 0; for (const x of a) { o.set(x, at); at += x.length; } return o; };
-      const v = cat(verts), s = cat(skins), i = cat(idx.map(x => new Uint8Array(x.buffer, x.byteOffset, x.byteLength)));
-      vb?.destroy(); sb?.destroy(); ib?.destroy(); vb = buffer(g, 'vertices', v, U.vertex); sb = buffer(g, 'skin weights', s, U.vertex); ib = buffer(g, 'indices', i, U.index); verts = [v]; skins = [s]; idx = [new Uint32Array(i.buffer)];
+      if (!dirty) return; dirty = false; settle(V); settle(K); settle(I);
     },
   };
 }

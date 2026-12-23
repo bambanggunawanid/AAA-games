@@ -38,11 +38,11 @@ async function start() {
         const st = Object.assign(blankRider(), r), a = track.at(r.s), d = r.d ?? 1.6, vel = r.speed ?? 14, turn = r.turn ?? 0; st.x = a.x + a.rx * d; st.y = a.y + a.ry * d; st.z = a.z + a.rz * d; st.yaw = Math.atan2(a.tx, a.tz) + turn; st.speed = vel; st.vx = a.tx * vel; st.vy = a.ty * vel; st.vz = a.tz * vel;
         return { id: `r${i}`, look: { ...LOOKS[r.look ?? i % LOOKS.length], who: r.who ?? r.body ?? 0, gear: r.gear ?? 0 }, state: st, up: [a.nx, a.ny, a.nz], hero: i === 0 };
       }), cars: CarView[] = (v.cars ?? []).map((c, i) => { const a = track.at(c.s), d = c.d ?? -2; return { id: i, kind: c.kind, tint: c.tint ?? 0xc7a878, x: a.x + a.rx * d, y: a.y + a.ry * d, z: a.z + a.rz * d, yaw: Math.atan2(-a.tx, -a.tz), pitch: Math.asin(-a.grade), roll: -a.bank, s: c.s, d, speed: 12, steer: 0, wheel: 1 }; });
-      if (cast.length) for (let i = 0; i < 40; i++) { time += dt; stage.draw({ riders: cast, cars, dt, time, eye: [0, 0, 0] }); }
+      if (cast.length) for (let i = 0; i < 40; i++) { time += dt; stage.draw({ riders: cast, cars, dt, time, eye: [0, 0, 0], ahead: [0, 0, 1] }); }
       for (let i = 0; i < n; i++) {
         for (const e of v.fx ?? []) { const p = track.at(e.s); engine.effects.emit(e.kind, [p.x + p.rx * e.d, p.y + p.ry * e.d + 0.05, p.z + p.rz * e.d], e.vel ?? [0, 0.4, 0], e.n, e.spread, e.size); } engine.effects.update(0.06, (x, z) => engine.shared.land.height(x, z));
         const cam = pose(v, (i - n + 1) * sp * dt), h = track.at((v.s ?? 0) + 0); time += dt;
-        stage.draw({ riders: cast, cars, dt, time, eye: [cam.x, cam.y, cam.z] }); const f: FrameInput = { time, dt, camera: cam, speed: Math.min(1, sp / 25), hero: [h.x, h.y, h.z], fade: 1, cut: i === 0, motionBlur: sp ? 1 : 0, exposure: v.exposure }; engine.render(f); await g.queue.onSubmittedWorkDone(); if (i === 0 && !v.exposure) await engine.settle();
+        stage.draw({ riders: cast, cars, dt, time, eye: [cam.x, cam.y, cam.z], ahead: look }); const f: FrameInput = { time, dt, camera: cam, speed: Math.min(1, sp / 25), hero: [h.x, h.y, h.z], fade: 1, cut: i === 0, motionBlur: sp ? 1 : 0, exposure: v.exposure }; engine.render(f); await g.queue.onSubmittedWorkDone(); if (i === 0 && !v.exposure) await engine.settle();
       }
     },
     async png() {

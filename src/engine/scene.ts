@@ -15,10 +15,19 @@ export interface InstanceFile { types: string[]; count: number; pos: number[]; q
 
 /** Distances (metres, at scale 1 and a 60 degree lens) where detail levels end, last = gone; and how far a shadow stretches the culling sphere. */
 const RANGES: [RegExp, number[], number][] = [
-  [/^(oak|cypress)/, [24, 62, 150, 9000], 1.1], [/^(shrub|agave)/, [9, 30, 520], 1.1], [/^cliff/, [22, 75, 2600], 1.1], [/^outcrop/, [18, 60, 2200], 1.1], [/^seastack/, [160, 600, 12000], 1.05],
+  [/^(oak|cypress|pine|euca|palm)/, [24, 62, 150, 9000], 1.1], [/^fan_/, [13, 42, 230], 1.05], [/^(barrier|picket|stone_wall|wood_gate)/, [18, 60, 420], 1.05], [/^(flag|bunting|podium|tent|speakers|bleachers|bus_stop|fruit|billboard|lamp_post|lantern|string|mail_row|road_work|telescope|campfire)/, [26, 90, 900], 1.05],
+  [/^(farmhouse|ranch|barn|cabin|gas_station|diner|greenhouse|water_tower|windpump)/, [48, 170, 5000], 1.05], [/^(lighthouse|radio_mast|turbine|sail|fishing_boat)/, [90, 400, 16000], 1.05], [/^(cow|horse|deer|seal|pelican|dog)/, [20, 70, 700], 1.05],
+  [/^(pampas|ceanothus|manzanita|reeds|fern|log_|stump|driftwood|rock_mossy)/, [9, 30, 380], 1.1], [/^(iceplant|weed|branch|leaf_litter)/, [6, 20, 95], 1], [/^(shrub|agave)/, [9, 30, 520], 1.1], [/^cliff/, [22, 75, 2600], 1.1], [/^outcrop/, [18, 60, 2200], 1.1], [/^seastack/, [160, 600, 12000], 1.05],
   [/^rock/, [7, 26, 420], 1.1], [/^pebbles/, [5, 16, 70], 1], [/^pole/, [22, 1600], 1], [/^(sign|chevron|delineator|cone|mailbox|trash|boulder)/, [16, 420], 1], [/^(guardrail|fence)/, [16, 700], 1],
   [/^bridge/, [260, 9000], 1.1], [/^(wagon|van|pickup)/, [16, 55, 900], 1.05], [/.*/, [40, 160, 2500], 1.05],
 ];
+
+/** One list out of several. */
+export function joinInstances(list: readonly InstanceFile[]): InstanceFile {
+  const out: InstanceFile = { types: [], count: 0, pos: [], quat: [], scale: [], type: [], tint: [] };
+  for (const f of list) { const at = f.types.map(t => { const k = out.types.indexOf(t); return k >= 0 ? k : out.types.push(t) - 1; }); out.count += f.count; for (const k of ['pos', 'quat', 'scale', 'tint'] as const) for (const v of f[k]) out[k].push(v); for (const t of f.type) out.type.push(at[t]); }
+  return out;
+}
 
 export interface DynDraw { model: string; m: Mat4; prev: Mat4; tint?: number[]; extra?: number[]; lod?: number; shadow?: boolean }
 export interface SkinDraw { model: string; joints: Float32Array; prev: Float32Array; tints: (name: string) => number[]; flutter: number; lod: number; center: V3; shadow?: boolean }
@@ -38,6 +47,10 @@ export interface Scene {
   /** Group 0 for the recorded draws, shadows and pictures; call when one of them is made anew. */
   setFrame(group: GPUBindGroup, lit?: GPUBindGroup): void;
   readonly count: number;
+  /** Replaces everything that stands still. */
+  fill(file: InstanceFile): void;
+  /** Takes one standing thing out of the picture or puts it back; `index` counts through the whole list. */
+  hide(index: number, away: boolean): void;
   /** Triangles the last frame drew for the camera and the four shadow maps, by model. For tuning only. */
   tally(): Promise<{ view: number; model: string; lod: number; n: number; tris: number }[]>;
 }
@@ -56,6 +69,10 @@ function onWheels(f: InstanceFile, lib: Library): InstanceFile {
 }
 
 export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayout: GPUBindGroupLayout, shadowFormat: GPUTextureFormat, look_: Surface): Scene {
+  const cullPass = computePass(g, 'cull', CULL, ['uniform', 'read', 'read', 'read', 'write', 'write']), argPass = computePass(g, 'args', ARGS, ['read', 'read', 'write']), cu = new Float32Array(24 + 64 + 12), cub = buffer(g, 'cull', cu.byteLength, U.uniform);
+  interface Item { slot: number; prim: Model['lods'][0]['prims'][0]; at: number; index: number }
+  /** Lays out everything that stands still. Called again when more of the land has been loaded. */
+  function place(file: InstanceFile) {
   file = onWheels(file, lib);
   const used = [...new Set(file.type)].map(t => file.types[t]).filter(n => lib.models.has(n)), index = new Map(used.map((n, i) => [n, i])), models = used.map(n => lib.models.get(n)!);
   const keep: number[] = []; for (let i = 0; i < file.count; i++) if (index.has(file.types[file.type[i]])) keep.push(i);
@@ -63,13 +80,12 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
   keep.forEach((i, k) => {
     const o = k * 12, t = index.get(file.types[file.type[i]])!; per[t]++;
     f[o] = file.pos[i * 3] / 100; f[o + 1] = file.pos[i * 3 + 1] / 100; f[o + 2] = file.pos[i * 3 + 2] / 100; f[o + 3] = file.scale[i] / 1000;
-    const q = quat.norm([file.quat[i * 4], file.quat[i * 4 + 1], file.quat[i * 4 + 2], file.quat[i * 4 + 3]]); f.set(q, o + 4); u[o + 8] = file.tint[i] ?? 0xffffff; u[o + 9] = t; f[o + 10] = rnd(); f[o + 11] = /^(oak|cypress|shrub|agave)/.test(used[t]) ? 1 : 0;
+    const q = quat.norm([file.quat[i * 4], file.quat[i * 4 + 1], file.quat[i * 4 + 2], file.quat[i * 4 + 3]]); f.set(q, o + 4); u[o + 8] = file.tint[i] ?? 0xffffff; u[o + 9] = t; f[o + 10] = rnd(); f[o + 11] = /^(oak|cypress|shrub|agave|pine|euca|palm|pampas|ceanothus|manzanita|fern|reeds|weed|bunting|flag)/.test(used[t]) ? 1 : 0;
   });
   const instBuf = buffer(g, 'instances', new Uint8Array(data), U.storage);
 
   // lists: kind x (camera + cascades) x lod
   const kinds = new ArrayBuffer(Math.max(1, used.length) * 48), kf = new Float32Array(kinds), ku = new Uint32Array(kinds), slots = Math.max(1, used.length) * 20, base = new Uint32Array(slots); let total = 0;
-  interface Item { slot: number; prim: Model['lods'][0]['prims'][0]; at: number; index: number }
   const items: Item[][] = [[], [], [], [], []], draws: number[] = [], glass: Item[] = [];
   used.forEach((name, k) => {
     const m = models[k], [, r, sh] = RANGES.find(([re]) => re.test(name))!, L = Math.min(4, m.lods.length), lod = [1e9, 1e9, 1e9, r[r.length - 1]]; for (let i = 0; i < L - 1; i++) lod[i] = r[Math.min(i, r.length - 2)];
@@ -81,14 +97,15 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
     }
   });
   const list = buffer(g, 'visible', Math.max(4, total * 4), U.storage | U.vertex), counts = buffer(g, 'counts', slots * 4, U.storage), args = buffer(g, 'args', Math.max(20, draws.length / 4 * 20), U.storage | U.indirect | U.copySrc), zero = new Uint32Array(slots);
-  const cullPass = computePass(g, 'cull', CULL, ['uniform', 'read', 'read', 'read', 'write', 'write']), argPass = computePass(g, 'args', ARGS, ['read', 'read', 'write']);
-  const cu = new Float32Array(24 + 64 + 12), cub = buffer(g, 'cull', cu.byteLength, U.uniform);
   const cg = cullPass.bind([cub, instBuf, buffer(g, 'kinds', new Uint8Array(kinds), U.storage), buffer(g, 'bases', base, U.storage), counts, list]), ag = argPass.bind([buffer(g, 'draws', new Uint32Array(draws.length ? draws : [0, 0, 0, 0]), U.storage), counts, args]);
+  return { file, used, n, instBuf, items, glass, list, counts, args, zero, cg, ag, slot: new Map(keep.map((i, k) => [i, k])), sizes: f, draws: draws.length / 4, gone: [instBuf, list, counts, args] };
+  }
+  let S = place(file);
 
   // moving things
   const dyn = new Float32Array(MAX_DYN * 32), dynBuf = buffer(g, 'moving', dyn.byteLength, U.storage), jt = new Float32Array(MAX_JOINTS * 4), jointBuf = buffer(g, 'joints', jt.byteLength, U.storage);
   let nd = 0, nj = 0; const dynItems: { prim: Item['prim']; at: number; shadow: boolean; skin: boolean; c: V3; r: number }[] = [], look = new Float32Array(24);
-  const viewLayout = layout(g, 'view', VIEW_SLOTS, 1 | 2), views = Array.from({ length: CASCADES + 1 }, (_, i) => { const b = buffer(g, `view ${i}`, 80, U.uniform); return { b, d: new Float32Array(20), group: bind(g, viewLayout, [b, instBuf, dynBuf, jointBuf], `view ${i}`) }; });
+  const viewLayout = layout(g, 'view', VIEW_SLOTS, 1 | 2), views = Array.from({ length: CASCADES + 1 }, (_, i) => { const b = buffer(g, `view ${i}`, 80, U.uniform); return { b, d: new Float32Array(20), group: bind(g, viewLayout, [b, S.instBuf, dynBuf, jointBuf], `view ${i}`) }; });
 
   const module = shader(g, 'objects', OBJECTS), [pl, plLit] = [frameLayout, look_.layout].map(l => g.device.createPipelineLayout({ bindGroupLayouts: [l, viewLayout, lib.layout] })), cache = new Map<string, GPURenderPipeline>();
   const idLayout: GPUVertexBufferLayout = { arrayStride: 4, stepMode: 'instance', attributes: [{ shaderLocation: 5, offset: 0, format: 'uint32' }] };
@@ -103,14 +120,15 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
     return p;
   };
   /** Everything about placed objects is decided on the GPU, so their draw calls are recorded once. */
-  let recorded: GPURenderBundle[] | null = null;
-  const record = (frameGroup: GPUBindGroup) => items.map((its, v) => {
+  let recorded: GPURenderBundle[] | null = null, recordedAt = -1;
+  const ready = () => { if (!recorded || recordedAt !== lib.version) { recorded = record(frameGroup!); recordedAt = lib.version; } return recorded; };
+  const record = (frameGroup: GPUBindGroup) => S.items.map((its, v) => {
     const b = g.device.createRenderBundleEncoder(v ? { colorFormats: [], depthStencilFormat: shadowFormat } : { colorFormats: look_.formats, depthStencilFormat: DEPTH, sampleCount: look_.samples().multisample?.count });
     b.setBindGroup(0, v ? frameGroup : litGroup!); b.setBindGroup(1, views[v].group); b.setVertexBuffer(0, lib.vertices()); b.setIndexBuffer(lib.indices(), 'uint32'); let lastP: GPURenderPipeline | null = null, lastM: Material | null = null;
     // solid before cut-out, near levels before far ones
     for (const it of [...its].sort((a, z) => a.prim.mat.order - z.prim.mat.order || (a.slot % 4) - (z.slot % 4))) {
       const p = pipe('inst', it.prim.mat, v > 0); if (p !== lastP) { b.setPipeline(p); lastP = p; } if (it.prim.mat !== lastM) { b.setBindGroup(2, it.prim.mat.group); lastM = it.prim.mat; }
-      b.setVertexBuffer(1, list, it.at); b.drawIndexedIndirect(args, it.index * 20);
+      b.setVertexBuffer(1, S.list, it.at); b.drawIndexedIndirect(S.args, it.index * 20);
     }
     return b.finish();
   });
@@ -131,7 +149,12 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
   let frameGroup: GPUBindGroup | null = null, litGroup: GPUBindGroup | null = null;
 
   return {
-    viewLayout, instances: { file, buffer: instBuf, names: used }, get count() { return n; },
+    viewLayout, get instances() { return { file: S.file, buffer: S.instBuf, names: S.used }; }, get count() { return S.n; },
+    hide(i, away) { const k = S.slot.get(i); if (k !== undefined) g.queue.writeBuffer(S.instBuf, k * 48 + 12, new Float32Array([away ? 0 : S.sizes[k * 12 + 3]])); },
+    fill(f) {
+      const old = S; S = place(f); views.forEach((v, i) => { v.group = bind(g, viewLayout, [v.b, S.instBuf, dynBuf, jointBuf], `view ${i}`); }); recorded = null;
+      void g.queue.onSubmittedWorkDone().then(() => { for (const b of old.gone) b.destroy(); });
+    },
     begin() { nd = 0; nj = 0; dynItems.length = 0; },
     add(d) {
       const m = lib.models.get(d.model); if (!m || nd >= MAX_DYN) return; const o = nd * 32;
@@ -149,20 +172,20 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
     prepare(enc, planes, cascades, active, eye, lodScale, density = 1) {
       look.set(planes.subarray(0, 24));
       if (nd) write(g, dynBuf, 0, dyn, nd * 128); if (nj) write(g, jointBuf, 0, jt, nj * 16);
-      cu.set(planes.subarray(0, 24)); cascades.forEach((c, i) => cu.set(c, 24 + i * 16)); cu.set([...eye, lodScale], 88); cu.set(active.map(a => (a ? 1 : 0)), 92); cu[96] = density; write(g, cub, 0, cu); write(g, counts, 0, zero);
-      if (!n) return; const p = enc.beginComputePass({ label: 'cull' }); p.setPipeline(cullPass.pipeline); p.setBindGroup(0, cg); p.dispatchWorkgroups(Math.ceil(n / 64)); p.setPipeline(argPass.pipeline); p.setBindGroup(0, ag); p.dispatchWorkgroups(Math.ceil(draws.length / 256)); p.end();
+      cu.set(planes.subarray(0, 24)); cascades.forEach((c, i) => cu.set(c, 24 + i * 16)); cu.set([...eye, lodScale], 88); cu.set(active.map(a => (a ? 1 : 0)), 92); cu[96] = density; write(g, cub, 0, cu); write(g, S.counts, 0, S.zero);
+      if (!S.n) return; const p = enc.beginComputePass({ label: 'cull' }); p.setPipeline(cullPass.pipeline); p.setBindGroup(0, S.cg); p.dispatchWorkgroups(Math.ceil(S.n / 64)); p.setPipeline(argPass.pipeline); p.setBindGroup(0, S.ag); p.dispatchWorkgroups(Math.ceil(S.draws / 64)); p.end();
     },
-    draw(p) { drawDyn(p, false); recorded ??= record(frameGroup!); p.executeBundles([recorded[0]]); },
-    drawShadow(p, c) { drawDyn(p, true, views[c + 1].d); recorded ??= record(frameGroup!); p.executeBundles([recorded[c + 1]]); },
+    draw(p) { drawDyn(p, false); p.executeBundles([ready()[0]]); },
+    drawShadow(p, c) { drawDyn(p, true, views[c + 1].d); p.executeBundles([ready()[c + 1]]); },
     drawGlass(p, pipes) {
       p.setVertexBuffer(0, lib.vertices()); p.setIndexBuffer(lib.indices(), 'uint32');
       for (const it of dynItems) if (it.prim.mat.glass) { p.setPipeline(it.skin ? pipes.skin : pipes.dyn); if (it.skin) p.setVertexBuffer(1, lib.skins()); p.setBindGroup(2, it.prim.mat.group); p.drawIndexed(it.prim.count, 1, it.prim.first, it.prim.base, it.at); }
-      if (glass.length) p.setPipeline(pipes.inst); for (const it of glass) { p.setBindGroup(2, it.prim.mat.group); p.setVertexBuffer(1, list, it.at); p.drawIndexedIndirect(args, it.index * 20); }
+      if (S.glass.length) p.setPipeline(pipes.inst); for (const it of S.glass) { p.setBindGroup(2, it.prim.mat.group); p.setVertexBuffer(1, S.list, it.at); p.drawIndexedIndirect(S.args, it.index * 20); }
     },
     setFrame(fg, lit = fg) { frameGroup = fg; litGroup = lit; recorded = null; },
     async tally() {
-      const b = g.device.createBuffer({ size: args.size, usage: U.copyDst | U.mapRead }), e = g.device.createCommandEncoder(); e.copyBufferToBuffer(args, 0, b, 0, args.size); g.queue.submit([e.finish()]); await b.mapAsync(1); const a = new Uint32Array(b.getMappedRange()).slice(); b.destroy(); const out: { view: number; model: string; lod: number; n: number; tris: number }[] = [];
-      items.forEach((its, v) => { const by = new Map<number, { n: number; tris: number }>(); for (const it of its) { const c = a[it.index * 5], n = a[it.index * 5 + 1], o = by.get(it.slot) ?? { n: 0, tris: 0 }; o.n = Math.max(o.n, n); o.tris += c / 3 * n; by.set(it.slot, o); } for (const [slot, o] of by) if (o.n) out.push({ view: v, model: used[Math.floor(slot / 20)], lod: slot % 4, n: o.n, tris: o.tris }); });
+      const b = g.device.createBuffer({ size: S.args.size, usage: U.copyDst | U.mapRead }), e = g.device.createCommandEncoder(); e.copyBufferToBuffer(S.args, 0, b, 0, S.args.size); g.queue.submit([e.finish()]); await b.mapAsync(1); const a = new Uint32Array(b.getMappedRange()).slice(); b.destroy(); const out: { view: number; model: string; lod: number; n: number; tris: number }[] = [];
+      S.items.forEach((its, v) => { const by = new Map<number, { n: number; tris: number }>(); for (const it of its) { const c = a[it.index * 5], n = a[it.index * 5 + 1], o = by.get(it.slot) ?? { n: 0, tris: 0 }; o.n = Math.max(o.n, n); o.tris += c / 3 * n; by.set(it.slot, o); } for (const [slot, o] of by) if (o.n) out.push({ view: v, model: S.used[Math.floor(slot / 20)], lod: slot % 4, n: o.n, tris: o.tris }); });
       for (const it of dynItems) out.push({ view: 0, model: 'moving', lod: 0, n: 1, tris: it.prim.count / 3 }); return out;
     },
   };

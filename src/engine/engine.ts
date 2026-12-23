@@ -11,9 +11,10 @@ import { type Land, loadLand } from './land.ts';
 import { type Terrain, createTerrain } from './terrain.ts';
 import { type Road, createRoad } from './road.ts';
 import { type Library, createLibrary } from './models.ts';
-import { CASCADES, type Scene, createScene, loadInstances } from './scene.ts';
+import { CASCADES, type Scene, createScene, joinInstances, loadInstances } from './scene.ts';
 import { textureBank } from './textures.ts';
 import { createOcean } from './ocean.ts';
+import { type Glows, createGlows } from './glow.ts';
 import { createGrass } from './grass.ts';
 import { createLite, type Lite } from './lite.ts';
 import { type Surface, createSurface, litGroups, noisePicture, patch } from './surface.ts';
@@ -45,8 +46,11 @@ export interface Shared {
 }
 export interface FrameInput { time: number; dt: number; camera: CameraPose; speed: number; hero: V3; fade: number; cut: boolean; motionBlur: number; exposure?: number }
 
+/** More of the land: placed models, lamps that burn at night, groups of people. */
+export type LateFile = import('./scene.ts').InstanceFile & { lamps?: number[][]; clusters?: { s: number; x: number; y: number; z: number; n: number }[] };
+
 export interface Engine {
-  shared: Shared; road: Road; effects: Effects; layers: Layer[]; g: Gpu;
+  shared: Shared; road: Road; effects: Effects; glows: Glows; layers: Layer[]; g: Gpu;
   readonly quality: Quality; setQuality(q: Quality): void;
   /** Too slow even at the smallest resolution this quality allows. */
   readonly struggling: boolean;
@@ -58,6 +62,10 @@ export interface Engine {
   night: boolean;
   /** What burns near the camera this frame: twelve numbers a lamp, see `lamps` in wgsl/common.ts. The nearest come first. */
   lamps(list: Float32Array, count: number): void;
+  /** Fetches houses, trees, people and whatever else enriches the land, and puts it in place. Call once the title is up. */
+  enrich(): Promise<void>;
+  /** What stands beside the road in addition to the first list, known from the start because riders can run into it. */
+  readonly late: readonly LateFile[];
   resize(width: number, height: number): void;
   render(f: FrameInput): void;
   /** The last picture as raw RGBA, for tests and stills. */
@@ -86,8 +94,11 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const TILES = ['drygrass', 'scrub', 'dirt', 'rock', 'sand', 'gravel', 'concrete'];
   const tiles = (s: string) => Promise.all(TILES.map(n => picture(`tex/${n}_${s}`, 512)));
   const flat = (r: number, gg: number, b: number, a = 255) => () => bank.solid(r, gg, b, a);
+  /** Smaller pictures where the chip cannot compress them. `keep`: skeletons and motion are asked for by name later. */
+  const how = (m: string) => { const person = /^(rider|alien)/.test(m); return { maxTexture: g.bc ? q.maxTexture : Math.min(q.maxTexture, person ? 1024 : 512), keep: person }; };
   const MODELS = ['rider_a', 'rider_b', 'rider_anim', 'board', 'wagon', 'van', 'pickup', 'oak_a', 'oak_b', 'oak_c', 'cypress_a', 'cypress_b', 'shrubs', 'grass', 'rocks', 'seastacks', 'props', 'bridge', 'arch', 'village', 'gull'];
   const sky = computeSky(SUN, { haze: 2 });
+  const more = Promise.all(['dress', 'crowd'].map(async n => (files.has(`world/${n}.json`) ? files.json<LateFile>(`world/${n}.json`).catch(() => null) : null)));
   const [land, instances, control, light, sunvis, tA, tN, aA, aN, cr, bn, cl] = await Promise.all([
     loadLand(files, tr), loadInstances(files), png('world/control.png', 'rgba8unorm', 4), png('world/light.png', 'rgba8unorm', 4), png('world/sunvis.png', 'r8unorm', 1, true),
     optional(tiles('a.webp').then(i => bank.array(i, true, 'tiles')), () => arrayOf(g, [[118, 92, 58, 128], [70, 62, 44, 128], [146, 114, 80, 128], [176, 146, 108, 128], [196, 172, 136, 128], [150, 136, 116, 128], [150, 146, 138, 128]], true)),
@@ -96,7 +107,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
     optional(picture('tex/cracks.webp').then(i => bank.plain(i, 'rgba8unorm', 'cracks')), flat(0, 0, 0, 0)),
     optional(files.bytes('tex/bluenoise.png').then(decodePng).then(d => dataTexture(g, 'blue noise', d.w, d.h, 'rg8unorm', pair(d.data as Uint8Array, d.ch), 2)), () => dataTexture(g, 'white noise', 128, 128, 'rg8unorm', Uint8Array.from({ length: 128 * 128 * 2 }, () => Math.random() * 256), 2)),
     optional(picture('world/clouds.jpg', 2048).then(i => bank.plain(i, 'rgba8unorm', 'clouds')), flat(0, 0, 0, 0)),
-    ...MODELS.map(m => optional(lib.add(m, { maxTexture: g.bc ? q.maxTexture : Math.min(q.maxTexture, /^rider/.test(m) ? 1024 : 512), keep: /^rider/.test(m) }), () => null)),
+    ...MODELS.map(m => optional(lib.add(m, how(m)), () => null)),
   ] as const) as any as [Land, Awaited<ReturnType<typeof loadInstances>>, GPUTexture, GPUTexture, GPUTexture, GPUTexture, GPUTexture, GPUTexture, GPUTexture, GPUTexture, GPUTexture, GPUTexture];
   clearInterval(tick); progress(0.93, 'Laying the road'); lib.flush();
 
@@ -128,6 +139,12 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   }
   regroup(); daylight(false);
 
+  /* ---- what comes later: characters and gear when somebody wears them, the rest of the land once the title is up ---- */
+  const LATER = ['crowd', 'street', 'places', 'trees2', 'nature', 'event', 'animals'], there = new Set(MODELS), asked = new Set<string>(), late = (await more).filter(f => f !== null);
+  const fetchModel = async (f: string) => { try { const x = await lib.add(f, how(f)); if (x) { lib.flush(); there.add(f); } } catch (e) { console.warn(`${f} stays away:`, String(e)); } };
+  const need = (f: string) => { if (there.has(f)) return true; if (!asked.has(f)) { asked.add(f); void fetchModel(f); } return false; };
+  async function enrich(): Promise<void> { for (const f of LATER) if (!there.has(f)) { await fetchModel(f); await new Promise(ok => setTimeout(ok, 60)); } if (late.length) scene.fill(joinInstances([instances, ...late])); }
+
   /* ---- passes ---- */
   const hdr = g.hdr, args = (...x: Parameters<typeof screenPass> extends [any, ...infer A] ? A : never) => x, make = (q: Quality) => ({ light: args('light', LIGHT, [hdr], ['tex', 'tex', 'tex', 'depth', 'depth-array', 'samp-cmp', 'tex', 'tex', 'tex', 'tex', 'tex', 'tex', 'tex', 'tex-uf', 'tex-uf'], [frameLayout], { constants: { SOFT: q.soft ? 1 : 0, CONTACT: q.contact ? 1 : 0 } }),
     ao: args('ao', AO, ['rg16float'], ['depth', 'tex'], [frameLayout], { constants: { SLICES: q.aoSlices, STEPS: q.aoSteps } }),
@@ -143,8 +160,8 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   }, { aoBlur, taa, tile1, tile2, blurPass, down0, down, up, finalPass, stillPass } = lite ? {} as ReturnType<typeof fixed> : fixed();
   const blurU = buffer(g, 'blur options', 16, U.uniform), finalU = buffer(g, 'final options', 16, U.uniform);
   const layers: Layer[] = [];
-  const shared: Shared = { g, surface, files, frameLayout, viewLayout: scene.viewLayout, terrain, land, lib, scene, sky, quality: q, track: tr, tex: { skyLut, clouds: cl, pano, sunvis, light, control, shadow, shadowSampler: sShadow, tilesA: tA, tilesN: tN }, targets: { depth: null as any, vol: null as any, hdrFormat: hdr }, need: f => lib.gltf.has(f) };
-  progress(0.96, 'Filling the sea'); const effects = createEffects(shared); layers.push(createOcean(shared), createGrass(shared), createWires(shared), createGlass(shared), effects); await shadersReady();
+  const shared: Shared = { g, surface, files, frameLayout, viewLayout: scene.viewLayout, terrain, land, lib, scene, sky, quality: q, track: tr, tex: { skyLut, clouds: cl, pano, sunvis, light, control, shadow, shadowSampler: sShadow, tilesA: tA, tilesN: tN }, targets: { depth: null as any, vol: null as any, hdrFormat: hdr }, need };
+  progress(0.96, 'Filling the sea'); const effects = createEffects(shared, lite ? 220 : 700), glows = createGlows(shared); layers.push(createOcean(shared), createGrass(shared), createWires(shared), createGlass(shared), effects, glows); await shadersReady();
 
   /* ---- targets ---- */
   const ctx = offscreen ? null : canvas.getContext('webgpu')!; ctx?.configure({ device: dev, format: g.format, alphaMode: 'opaque' }); let screenTex: GPUTexture | null = null;
@@ -237,7 +254,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   }
 
   const engine: Engine = {
-    shared, road, effects, layers, g, loaded: quality, get step() { return step1; }, get quality() { return q; }, get struggling() { return !wanted && scale <= q.minScale + 0.01 && slow > 90 && (!lite || step1 === 0); },
+    shared, road, effects, glows, layers, g, loaded: quality, get step() { return step1; }, get quality() { return q; }, get struggling() { return !wanted && scale <= q.minScale + 0.01 && slow > 90 && (!lite || step1 === 0); },
     setQuality(n) {
       if (n.lite !== lite || (wanted?.name === n.name && n.name !== 'fixed')) return; slow = fast = 0;               // the way of drawing is chosen once, when the page loads
       // everything that belongs to a quality changes in one go, once the shaders for it are ready
@@ -283,7 +300,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
       const tex = target(g, 'still', W, H, 'rgba8unorm', T.target | T.copySrc), row = Math.ceil(W * 4 / 256) * 256, b = dev.createBuffer({ size: row * H, usage: U.copyDst | U.mapRead }), e = dev.createCommandEncoder();
       if (light1) light1.show(e, tex.createView(), frameGroup, true); else { const p = e.beginRenderPass({ colorAttachments: [{ view: tex.createView(), loadOp: 'clear', storeOp: 'store' }] }); stillPass.draw(p, frameGroup, t!.groups.still[0]); p.end(); } e.copyTextureToBuffer({ texture: tex }, { buffer: b, bytesPerRow: row }, [W, H]); g.queue.submit([e.finish()]); await b.mapAsync(1); const s = new Uint8Array(b.getMappedRange()), o = new Uint8ClampedArray(W * H * 4); for (let y = 0; y < H; y++) o.set(s.subarray(y * row, y * row + W * 4), y * W * 4); b.unmap(); b.destroy(); tex.destroy(); return { w: W, h: H, data: o };
     },
-    get night() { return night; }, set night(on) { if (on !== night) { daylight(on); valid = false; } },
+    late, enrich, get night() { return night; }, set night(on) { if (on !== night) { daylight(on); valid = false; } },
     lamps(list, count) { const n = Math.min(count, MAX_LAMPS); fu.set(list.subarray(0, n * 12), F.lamps); fu[F.night + 1] = n; },
     project(p) { const c = m4.clip(clean, p); return { x: (c[0] / c[3] * 0.5 + 0.5) * canvas.clientWidth, y: (0.5 - c[1] / c[3] * 0.5) * canvas.clientHeight, visible: c[3] > 0.1 && Math.abs(c[0]) < c[3] * 1.05 && Math.abs(c[1]) < c[3] * 1.05, dist: c[3] }; },
     stats: () => `${W}x${H} at ${Math.round(scale * 100)} % · gpu ${gpuMs.toFixed(1)} ms · cpu ${cpuMs.toFixed(1)} ms · ${terrain.patches} patches · ${scene.count} objects · textures ${(bank.bytes() / 1048576).toFixed(0)} MB · ${g.adapter}`,
