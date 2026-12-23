@@ -203,7 +203,7 @@ class Wardrobe:
 
     def skin(self):
         import rider_skin as Sk
-        c = [(self.drape(p)[0].x, self.drape(p)[0].G.T) for p in ("shirt", "jeans")]; K = Sk.build_skin(self.P, self.H, c, self.helmet_solid()); part = K.merged("skin"); part["under"] = np.concatenate([p["under"] for p in K.pieces]); return K, part
+        c = [(self.drape(p)[0].x, self.drape(p)[0].G.T) for p in ("shirt", "jeans")]; K = Sk.build_skin(self.P, self.H, c, self.helmet_solid()); part = K.merged("skin"); part["under"] = np.concatenate([p["under"] for p in K.pieces]); part["v"], part["W"] = self.drape("shirt")[0].fit_neck(part["v"], part["W"].astype(float), self.names); return K, part
 
     def gloves(self, lod):
         import rider_skin as Sk
@@ -214,7 +214,7 @@ class Wardrobe:
         z = self.P.z; K = Gr.Kit(self.names); hs = ((0.078, 0.105, 0.14, 0.20), (0.080, 0.13, 0.19), (0.09, 0.17))[lod]
         for s in "lr":
             Gr.build_shoe(K, s, Gr.fit_foot(z["v"], z["W"], self.P.ix, s), Gr.leg_rings(z["v"], z["f"], z["W"], self.P.ix, s, hs), nu=(46, 22, 12)[lod], nv=(8, 4, 3)[lod], detail=(2, 1, 0)[lod])
-        return K, K.merged("shoes")
+        part = K.merged("shoes"); part["v"], part["W"] = self.drape("jeans")[0].fit_shoes(part["v"], part["W"].astype(float)); return K, part
 
 
 def _plain(name, part, names):

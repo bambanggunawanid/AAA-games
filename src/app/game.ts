@@ -38,13 +38,13 @@ export interface Game {
 interface Ride {
   id: string; online: boolean; seed: number; session: SessionPlus; camera: ChaseCamera; road: RoadView; bots: number;
   clock: number; count: number; intro: number; over: number; shown: boolean; best: boolean; slow: number; crash: UiModel['crash'];
-  people: Map<string, OtherRider>; list: OtherRider[]; rows: ResultRow[]; rowsAt: number;
+  people: Map<string, OtherRider>; /** Finishers, kept in the results also when they have left. */ done: Map<string, ResultRow>; list: OtherRider[]; rows: ResultRow[]; rowsAt: number;
 }
 const FEET = 3.2808, IDLE: Controls = { steer: 0, tuck: false, brake: false, slide: false }, EMOTES = ['waves', 'cheers', 'points down the road', 'laughs'];
-const RIVALS = 3, LATE = 60000;
+const RIVALS = 3, LATE = 60000, LAST_CALL = 150000;
 
 export function createGame(p: Parts): Game {
-  const { ui, audio, input, model: m, store } = p, saved = store.data, net = createMultiplayer({ lead: true }), coach = createCoach(saved.learned, store.save), times = createTimes(() => { m.fastest = times.top; }), calm = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
+  const { ui, audio, input, model: m, store } = p, saved = store.data, net = createMultiplayer({ lead: true, stragglersMs: LAST_CALL }), coach = createCoach(saved.learned, store.save), times = createTimes(() => { m.fastest = times.top; }), calm = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
   let w: World, film: Film | null = null, ride: Ride | null = null, spectator: { camera: ChaseCamera; state: RiderState; id: string } | null = null;
   let time = 30, now = performance.now(), last = 0, hudOn = true, stood = 0, skipped = '', notice = '', joining = false, inRoom = false, soundT = 0, fade = 0, cut = true, sea = 0.3, trees = 0, mood = '';
   const pose: CameraPose = { x: 0, y: 0, z: 0, tx: 0, ty: 0, tz: 1, roll: 0, fov: 1, focus: 6, aperture: 0 }, views: RiderView[] = [], hero: V3 = [0, 0, 0]; let cars: readonly CarView[] = [], pace = 0, frameDt = 0;
@@ -63,8 +63,9 @@ export function createGame(p: Parts): Game {
   function toTitle(): void { ride = null; spectator = null; music('title'); cut = true; fade = 0; w.stage.clear(); film ??= createFilm(w.track, w.engine.shared.land, 5, w.engine.shared.land.info.shots); film.skip(); open('title'); m.results = null; m.crash = null; m.hud.recording = false; }
 
   function begin(o: { id: string; online: boolean; seed: number; bots: number; traffic: 0 | 1 | 2; grid: number; clock: number; intro: number; late?: number }): void {
+    if (!o.online) m.lobby = null;                               // what an earlier attempt to join left behind
     w.stage.clear(); const session = createSession(w.track, w.engine.shared.land, w.obstacles, { seed: o.seed, bots: o.bots, traffic: o.traffic, gridIndex: o.grid, assist: saved.settings.assist, solo: !o.online, lateMs: o.late });
-    ride = { id: o.id, online: o.online, seed: o.seed, session, camera: createChaseCamera(w.track, w.engine.shared.land), road: createRoadView(w.track), bots: o.bots, clock: o.clock, count: 9, intro: o.intro, over: 0, shown: false, best: false, slow: 1, crash: null, people: new Map(), list: [], rows: [], rowsAt: 0 };
+    ride = { id: o.id, online: o.online, seed: o.seed, session, camera: createChaseCamera(w.track, w.engine.shared.land), road: createRoadView(w.track), bots: o.bots, clock: o.clock, count: 9, intro: o.intro, over: 0, shown: false, best: false, slow: 1, crash: null, people: new Map(), done: new Map(), list: [], rows: [], rowsAt: 0 };
     spectator = null; coach.reset(); m.results = null; m.crash = null; m.hud.section = ''; cut = true; fade = 0; music('ride'); open('ride');
     if (saved.rides++ === 0 || saved.rides % 10 === 0) store.save();
   }
@@ -77,7 +78,7 @@ export function createGame(p: Parts): Game {
   /* ---------- rooms ---------- */
   function lobbyModel(): void {
     const link = page && net.kind === 'artifact' ? `${page}#${net.room}` : `${location.origin}${location.pathname}?room=${net.room}`, me = net.players.get(net.selfId);
-    m.lobby = { code: net.room, link, status: net.status, kind: net.kind, players: [...net.players.values()], isHost: net.isHost, selfReady: me?.status === 'ready', settings: net.race.settings, canStart: net.status === 'online', notice };
+    m.lobby = { code: net.room, link, status: net.status, kind: net.kind, players: [...net.players.values()], isHost: net.isHost, selfReady: me?.status === 'ready', settings: net.race.settings, canStart: net.status === 'online', notice: notice || (net.kind === 'local' ? 'No game server answered, so this room only connects tabs of this browser.' : '') };
   }
   const address = (room: string) => { if (net.kind === 'artifact') return; try { const u = new URL(location.href); if (room) u.searchParams.set('room', room); else u.searchParams.delete('room'); history.replaceState(null, '', u); } catch { /* embedded pages keep their address */ } };
   async function enterRoom(code: string): Promise<void> {
@@ -91,7 +92,11 @@ export function createGame(p: Parts): Game {
 
   net.on('joined', pl => { ui.toast(`${pl.name} joined`); sound('join'); });
   net.on('left', pl => { ui.toast(`${pl.name} left`); sound('leave'); ride?.people.delete(pl.id); });
-  net.on('finish', pl => { if (!pl.isSelf && ride) ui.toast(`${pl.name} is at the beach`); });
+  net.on('finish', pl => {
+    if (pl.isSelf || !ride?.online || net.race.id !== ride.id) return; const first = ride.done.size === 0 && ride.session.finished === null;
+    ride.done.set(pl.id, { id: pl.id, name: pl.name, timeMs: pl.finishMs, place: 0, score: ride.people.get(pl.id)?.state.score ?? 0, self: false, bot: false, color: pl.look.shirt, note: '' });
+    ui.toast(first ? `${pl.name} is at the beach. The race closes in ${Math.floor(LAST_CALL / 60000)}:${String(LAST_CALL / 1000 % 60).padStart(2, '0')}` : `${pl.name} is at the beach`);
+  });
   net.on('emote', (pl, i) => { if (!pl.isSelf) ui.toast(`${pl.name} ${EMOTES[i] ?? 'waves'}`); });
   net.on('notice', t => { ui.toast(t); });
   net.on('status', s => {
@@ -106,7 +111,7 @@ export function createGame(p: Parts): Game {
     if ((r.phase === 'countdown' || r.phase === 'racing') && r.id !== ride?.id && r.id !== skipped) {
       const late = now - r.startAt, mine = r.entrants.indexOf(net.selfId);
       if (late < LATE) begin({ id: r.id, online: true, seed: r.seed, bots: r.settings.bots, traffic: r.settings.traffic, grid: mine >= 0 ? mine : r.entrants.length + [...net.players.keys()].indexOf(net.selfId), clock: late, intro: late < -4000 ? 3400 : 0, late: late > 0 ? late + 400 : undefined });
-      else { skipped = r.id; notice = 'They are on the road. You ride in the next race.'; }
+      else { skipped = r.id; notice = 'They are on the road. You ride in the next race.'; if (ride?.online) toLobby(); }
     }
     if (r.phase === 'lobby') { if (skipped) { skipped = ''; notice = ''; } if (ride?.online) toLobby(); }
     if (r.phase === 'results') { notice = ''; if (ride?.online && !ride.shown) showResults(); }
@@ -119,6 +124,7 @@ export function createGame(p: Parts): Game {
     add(net.selfId || 'me', saved.name, s.finished, s.rider.score, false, true);
     s.bots.forEach((b, i) => add(b.id, b.name, waiting ? b.finishMs : s.expectedFinish(i), 0, true, false));
     if (r.online) for (const pl of net.players.values()) if (!pl.isSelf && (pl.finishMs !== null || r.people.has(pl.id))) add(pl.id, pl.name, pl.finishMs, r.people.get(pl.id)?.state.score ?? 0, false, false);
+    for (const row of r.done.values()) if (!out.some(x => x.id === row.id)) out.push(row);
     out.sort((a, b) => (a.timeMs ?? 1e12) - (b.timeMs ?? 1e12)); out.forEach((x, i) => { x.place = i + 1; }); return out;
   }
   function showResults(): void {
@@ -164,7 +170,7 @@ export function createGame(p: Parts): Game {
     }
     const act = m.paused || r.shown ? IDLE : controls;
     if (s.rider.crash && (act.slide || commands.includes('confirm'))) s.respawn();
-    if (!stop) for (const e of s.update(r.clock, act, r.list)) happened(e, r);
+    if (!stop) for (const e of s.update(r.clock, act, r.list)) if (!r.shown || e.type === 'reset') happened(e, r);
     const rider = s.rider; if (!rider.crash) r.crash = null; m.crash = r.shown ? null : r.crash; r.road.update(rider);
     if (r.online) net.sendState(rider);
 
@@ -243,16 +249,20 @@ export function createGame(p: Parts): Game {
   const look = (n: string, l: Appearance) => { saved.name = cleanName(n); saved.look = { ...l }; m.name = saved.name; m.look = saved.look; store.save(); if (inRoom) net.setProfile({ name: saved.name, look: saved.look }); };
   function settle(s: Partial<Settings>): void {
     Object.assign(saved.settings, s); m.settings = { ...saved.settings }; store.save(); const v = saved.settings; audio.volumes({ master: v.master, effects: v.effects, music: v.music });
-    if (s.quality && w) w.engine.setQuality(qualityFor(v.quality, w.engine.g.adapter, p.mobile));
+    if (s.quality && w) { const q = qualityFor(v.quality, w.engine.g.adapter, p.mobile), was = w.engine.loaded; w.engine.setQuality(q); if (Math.min(q.maxTexture, 2048) > Math.min(was.maxTexture, 2048) || q.terrain > was.terrain + 0.15) ui.toast('Finer textures and terrain come after a reload'); }
   }
   const quit = () => { if (ride?.online || inRoom) leaveRoom(); toTitle(); }, mute = () => { audio.mute(!audio.muted); ui.toast(audio.muted ? 'Sound off' : 'Sound on'); };
   const film1 = () => { if (clip.on) clip.stop(); else if (!clip.start(audio.stream?.())) ui.toast('This browser cannot film the picture'); };
   const actions: UiActions = {
-    ride: () => { if (w) { if (inRoom) leaveRoom(); solo(); } }, open(s) { if (s === 'title' && inRoom) return; if (s === 'friends') void online(); if (s === 'rider') { cut = true; fade = 0; w.stage.clear(); } else if (m.screen === 'rider') { cut = true; fade = 0; w.stage.clear(); film?.skip(); } open(s); },
+    ride: () => { if (w) { if (joining) void net.leave(); if (inRoom) leaveRoom(); solo(); } },
+    open(s) {
+      if (s === 'title' && inRoom) return; if (s !== 'friends') { if (joining) void net.leave(); if (!inRoom) m.lobby = null; }                  // going elsewhere calls off a room that is still opening
+      if (s === 'friends') void online(); if (s === 'rider') { cut = true; fade = 0; w.stage.clear(); } else if (m.screen === 'rider') { cut = true; fade = 0; w.stage.clear(); film?.skip(); } open(s);
+    },
     createRoom: () => void enterRoom(makeRoomCode()), joinRoom: code => { const c = cleanRoomCode(code); if (c) void enterRoom(c); else ui.toast('That does not look like a room code'); }, leaveRoom() { leaveRoom(); toTitle(); open('friends'); },
     ready: on => net.setReady(on), start: () => net.startRace(), raceSettings: s => net.setSettings(s),
     again() { if (!ride?.online) solo(true); else if (!net.isHost) return; else if (net.race.phase === 'results') net.startRace(); else ui.toast('Wait until everybody is down'); },
-    room() { if (net.isHost) net.backToLobby(); },
+    room() { if (!net.isHost) return; if (net.race.phase === 'results') net.backToLobby(); else ui.toast('Wait until everybody is down'); },
     quit, resume() { m.paused = false; input.active = true; }, restart() { if (ride?.online) { ride.session.respawn(); m.paused = false; input.active = true; } else solo(true); },
     profile: look, settings: settle, emote: i => net.emote(i), clip: film1, mute,
     fullscreen() { try { if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => ui.toast('Full screen is not available here')); } catch { ui.toast('Full screen is not available here'); } },
@@ -267,7 +277,7 @@ export function createGame(p: Parts): Game {
     step(at, dt) {
       now = at; dt = clamp(dt, 0, 0.1); frameDt = dt; const commands = input.update(dt);
       for (const c of commands) {
-        if (c === 'mute') mute(); else if (c === 'clip') film1();
+        if (c === 'mute') mute(); else if (c === 'clip') { if (clip.on || (ride && !ride.shown)) film1(); }
         else if (!ride || ride.shown) continue;
         else if (c === 'pause') { m.paused = !m.paused; input.active = !m.paused; } else if (c === 'hud') hudOn = !hudOn; else if (c === 'restart' && !m.paused) { if (ride.online) ride.session.respawn(); else solo(true); }
       }

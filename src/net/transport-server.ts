@@ -30,7 +30,7 @@ const entries = (v: unknown): [string, any][] => (typeof v === 'object' && v !==
 const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((s) => typeof s === 'string') : []);
 
 /** True if one of our servers answers there in time. */
-export function probeServer(o: ServerOptions = {}, patience = 1500): Promise<boolean> {
+export function probeServer(o: ServerOptions = {}, patience = 6000): Promise<boolean> {
   const url = o.url ?? serverAddress(), Socket = o.WebSocket ?? globalThis.WebSocket;
   if (!url || !Socket) return Promise.resolve(false);
   return new Promise((done) => {
@@ -113,6 +113,7 @@ function openLink(room: string, o: ServerOptions): Promise<NetLink> {
       if (m.t === 'room') welcome(m, now);
       else if (m.t === 'peers') update(m);
       else if (m.t === 'pong' && typeof m.c === 'number') { const s = Math.max(0, now - m.c); rtt = rtt < 0 ? s : rtt + (s - rtt) * 0.25; }
+      else if (m.t === 'no' && m.again && opened) lost();                // too many lines at once after an outage, they clear by themselves
       else if (m.t === 'no') refuse(typeof m.text === 'string' ? m.text.slice(0, 200) : 'The game server said no.');
       // Tells the server how far behind this client is, so that it never queues old news for a slow one.
       if (ws && up && seq !== acked && now - ackedAt > ACK_GAP) { acked = seq; ackedAt = now; ws.send(`{"t":"ack","q":${seq}}`); }

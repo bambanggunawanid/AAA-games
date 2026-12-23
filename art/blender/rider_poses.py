@@ -2,7 +2,7 @@
 public/assets/models/rider_anim.glb (skeleton "rig", all actions, one tiny skinned triangle) and art/blend/rider_anim.blend.
 
   /opt/blenv/bin/python art/blender/rider_poses.py                     build
-  ... rider_poses.py --sheet out.png cruise tuck push@0.3 ...          contact sheet only (name@phase, phase 0..1)
+  ... rider_poses.py --sheet out.png cruise tuck push@0.3 ...          contact sheet only (name@phase, phase 0..1; a+b = halfway in the blend; add a rider .glb to dress them)
   ... rider_poses.py --check                                           joint limits, reach, balance and blend distances
 
 Axes are Blender's: travel -Y, up Z, deck top z = 0, road z = -0.118, heel side +X, toe side -X, left foot forward.
@@ -33,7 +33,7 @@ CHEST0, PELVIS0 = 14.0, -4.0     # how far the rest pose already leans
 
 # ---------------------------------------------------------------- rotations
 def about(axis, deg):
-    x, y, c = unit(axis), math.radians(deg), None
+    x, y = unit(axis), math.radians(deg)
     K = np.array([[0, -x[2], x[1]], [x[2], 0, -x[0]], [-x[1], x[0], 0]])
     return np.eye(3) + math.sin(y) * K + (1 - math.cos(y)) * K @ K
 
@@ -112,7 +112,8 @@ def solve(P, info=None):
         Fz = rz(-toe); Ft = Fz @ rx(heel); hb, hf = H0[ix[ba]], H0[ix[fo]]; mid = (hb[1] + hf[1]) / 2
         ball = np.array([x, y, hb[2] + lift]) + Fz @ np.array([0, hb[1] - mid, 0]); T = ball + Ft @ (hf - hb)
         kn = P.get("knee_" + sd); pole = np.array(kn, float) if kn is not None else Fz @ np.array([0, -1., 0]) + D["pelvis"] @ np.array([0, -.45, 0]) + np.array([0, 0, .15])
-        ik(th, ca, fo, A, T, pole, "leg_" + sd); D[fo] = Ft; D[ba] = Fz @ rx(P.get("toes_" + sd, 0.))
+        fr = float(P.get("free_" + sd, 0.)); T = T * (1 - fr) + np.array([x, y, lift]) * fr      # free: the foot hangs from the shin, x y lift is the ankle
+        T = ik(th, ca, fo, A, T, pole, "leg_" + sd); Ft = part(Ft, D[ca] @ rx(24), fr); D[fo] = Ft; D[ba] = part(Fz @ rx(P.get("toes_" + sd, 0.)), Ft, fr)
         shin = pos[ca] - pos[fo]; info["ankle_" + sd] = 90 - math.degrees(math.acos(unit(shin) @ (Ft @ np.array([0, -1., 0]))))
         # arm: the collar bone gives a little where the arm goes
         cl, ua, la, ha = (f"{b}_{sd}" for b in ("clavicle", "upperarm", "lowerarm", "hand")); place(cl); C = D["spine_03"]; sh = P.get("shrug_" + sd, (0., 0.))
@@ -164,19 +165,19 @@ def sway(pose, **amp):
 
 FL, FR = (.0, -.285, 48, 0, 0), (.0, .275, 78, 0, 0)      # where the feet stand while riding
 
-CRUISE = dict(p=(.045, .015, .765), pelvis=(-62, 20, 0), chest=(-34, 32, 0), head=(-4, 4, 0), foot_l=FL, foot_r=FR,
-              arm_l=(.20, -.16, -.43), arm_r=(-.26, .10, -.42), grip_l="relax", grip_r="relax")
-TUCK = dict(p=(.075, .105, .52), pelvis=(-34, 62, 0), chest=(-10, 84, 0), head=(0, 8, 0), foot_l=FL, foot_r=(.0, .255, 66, 0, 16),
-            knee_l=(-.35, -1, .5), knee_r=(-.25, -1, -.1), hand_l=(.085, .155, .765), hand_r=(.02, .175, .775), elbow_l=(1, .1, .25), elbow_r=(-1, .1, .25), grip_l="clasp", grip_r="clasp")
-HEEL = dict(p=(.235, .02, .60), pelvis=(-66, 30, 6), chest=(-38, 40, -12), head=(6, 6, 6), foot_l=FL, foot_r=FR,
-            arm_l=(.36, -.05, -.34), arm_r=(-.36, -.22, -.26), grip_l="relax", grip_r="relax")
-TOE = dict(p=(-.17, .02, .62), pelvis=(-80, 6, 0), chest=(-52, 18, 10), head=(-10, 4, -6), foot_l=FL, foot_r=FR,
-           arm_l=(.36, -.24, -.24), arm_r=(-.28, .30, -.30), grip_l="relax", grip_r="relax")
-SLIDE_H = dict(p=(.36, .06, .33), pelvis=(-62, 34, 8), chest=(-34, 56, 26), head=(-38, 6, 0), foot_l=FL, foot_r=FR,
-               hand_l=(.55, .10, -.06), arm_r=(-.36, -.10, .30), palm_l=(.55, .75, 0, 0, 0, -1), grip_l="flat", grip_r="soft")
-SLIDE_T = dict(p=(-.20, .06, .38), pelvis=(-84, 30, 0), chest=(-58, 52, 0), head=(4, 6, 0), foot_l=FL, foot_r=(.0, .255, 66, 0, 28),
-               knee_r=(-.3, -1, -.4), hand_l=(-.55, -.05, -.06), arm_r=(-.12, .42, .16), palm_l=(-.9, -.35, 0, 0, 0, -1), grip_l="flat", grip_r="soft")
-BRAKE = dict(p=(.02, .005, .885), pelvis=(-38, 2, 0), chest=(-10, 2, 0), head=(0, 3, 0), foot_l=FL, foot_r=FR,
+CRUISE = dict(p=(.085, .045, .775), pelvis=(-60, 18, 0), chest=(-34, 30, 0), head=(-4, 4, 0), foot_l=FL, foot_r=FR,
+              arm_l=(.13, -.17, -.42), arm_r=(-.20, .03, -.43), grip_l="relax", grip_r="relax")
+TUCK = dict(p=(.085, .115, .50), pelvis=(-30, 62, 0), chest=(-8, 86, 0), head=(0, 8, 0), foot_l=FL, foot_r=(.0, .255, 66, 0, 16),
+            knee_l=(-.35, -1, .5), knee_r=(-.25, -1, -.1), hand_l=(.105, .085, .675), hand_r=(.035, .105, .685), elbow_l=(1, .1, .3), elbow_r=(-1, .1, .3), grip_l="clasp", grip_r="clasp")
+HEEL = dict(p=(.245, .035, .60), pelvis=(-66, 30, 6), chest=(-38, 40, -10), head=(6, 6, 6), foot_l=FL, foot_r=FR,
+            arm_l=(.30, -.10, -.34), arm_r=(-.31, -.24, -.27), grip_l="relax", grip_r="relax")
+TOE = dict(p=(-.13, .035, .70), pelvis=(-78, 0, 2), chest=(-50, 16, 9), head=(-10, 4, -5), foot_l=FL, foot_r=(.0, .275, 74, 0, 12),
+           knee_l=(-.55, -1, 0), knee_r=(-.8, -.75, 0), arm_l=(.28, -.24, -.29), arm_r=(-.23, .24, -.34), grip_l="relax", grip_r="relax")
+SLIDE_H = dict(p=(.36, .125, .262), pelvis=(-54, 30, 18), chest=(-20, 46, 44), head=(-34, 6, 6), foot_l=FL, foot_r=FR,
+               hand_l=(.60, .075, -.06), arm_r=(-.33, -.12, .26), elbow_l=(.2, .8, .55), palm_l=(.92, .38, -.27, 0, 0, -1), grip_l="flat", grip_r="soft")
+SLIDE_T = dict(p=(-.225, .115, .335), pelvis=(-90, 48, 14), chest=(-51, 74, 28), head=(18, 4, 0), foot_l=(.0, -.285, 52, 0, 0), foot_r=(.0, .255, 66, 0, 28),
+               knee_l=(-.4, -1, .5), knee_r=(-.3, -1, -.4), hand_l=(-.52, -.085, -.06), arm_r=(.05, .34, .33), elbow_l=(-.2, -.91, -.35), palm_l=(-.77, .64, -.27, 0, 0, -1), grip_l="flat", grip_r="soft")
+BRAKE = dict(p=(.035, .005, .905), pelvis=(-38, 2, 0), chest=(-10, 2, 0), head=(0, 3, 0), foot_l=FL, foot_r=FR,
              arm_l=(.51, -.03, .02), arm_r=(-.51, .05, .02), elbow_l=(0, .5, -1), elbow_r=(0, .5, -1), palm_l=(1, -.1, .1, 0, -1, -.25), palm_r=(-1, 0, .1, 0, -1, -.25), grip_l="spread", grip_r="spread")
 
 PUSH_L = (.0, -.27, 20, 0, 0); GR = ROAD
@@ -191,22 +192,22 @@ PUSH = [
     (.91, dict(p=(-.047, -.18, .797), pelvis=(-23, 24, 0), chest=(-10, 37, 0), foot_r=(-.20, .16, 8, .09, 28), arm_l=(.18, -.06, -.45), arm_r=(-.20, -.02, -.46))),
 ]
 BAIL = [
-    (.00, CRUISE | dict(knee_l=(-.6, -1, .2), knee_r=(-.9, -.6, .2), elbow_l=(1, .5, -.4), elbow_r=(-1, .5, -.4))),
-    (.16, dict(p=(-.06, -.22, .72), pelvis=(-34, 42, 0), chest=(-14, 60, 0), head=(0, -4, 0), foot_l=(.02, -.27, 40, 0, 26), foot_r=(-.20, -.02, 20, .10, 20), arm_l=(.38, -.22, -.12), arm_r=(-.38, -.20, -.10), grip_l="spread", grip_r="spread")),
-    (.32, dict(p=(-.10, -.50, .55), pelvis=(-18, 56, -6), chest=(-6, 80, -10), head=(0, -2, 0), foot_l=(.08, -.10, 20, .10, 60), foot_r=(-.20, -.72, 8, ROAD, 0), arm_l=(.24, -.42, -.10), arm_r=(-.20, -.44, -.10))),
-    (.50, dict(p=(-.12, -.80, .34), pelvis=(-14, 86, -22), chest=(6, 118, -38), head=(4, 60, -14), foot_l=(.12, -.10, 10, .30, 80), foot_r=(-.16, -.42, 5, .0, 60), hand_l=(.10, -1.30, -.02), hand_r=(-.36, -1.22, -.05))),
-    (.68, dict(p=(-.16, -1.02, .20), pelvis=(-30, 104, -62), chest=(-20, 128, -72), head=(-10, 100, -40), foot_l=(.10, -.36, 10, .36, 90), foot_r=(-.10, -.42, 5, .16, 80), hand_l=(-.02, -1.52, .10), hand_r=(-.40, -1.42, -.05))),
-    (.84, dict(p=(-.20, -1.10, .045), pelvis=(-40, 92, -84), chest=(-40, 104, -86), head=(-40, 84, -70), foot_l=(-.02, -.50, 20, .12, 80), foot_r=(-.10, -.44, 20, .0, 70), hand_l=(-.50, -1.45, -.02), hand_r=(-.50, -1.62, -.06))),
-    (1.0, dict(p=(-.20, -1.12, .030), pelvis=(-44, 88, -88), chest=(-44, 98, -88), head=(-44, 82, -78), foot_l=(-.06, -.50, 20, .06, 80), foot_r=(-.10, -.42, 20, -.03, 70), hand_l=(-.52, -1.42, -.05), hand_r=(-.50, -1.62, -.07))),
+    (.00, CRUISE | dict(shrug_l=(0, 0), shrug_r=(0, 0), free_l=0, free_r=0, knee_l=(-.7, -1, .2), knee_r=(-1, -.6, .2), elbow_l=(.6, .9, -.35), elbow_r=(-1, .7, -.35))),
+    (.15, dict(p=(-.04, -.20, .73), pelvis=(-40, 40, 0), chest=(-18, 58, 0), head=(0, -4, 0), foot_l=(.02, -.27, 40, 0, 24), foot_r=(-.20, -.10, 20, .06, 14), knee_r=(-.3, -1, .3), knee_l=(-.4, -1, .1), arm_l=(.38, -.22, -.08), arm_r=(-.38, -.14, .02), grip_l="spread", grip_r="spread")),
+    (.30, dict(p=(-.10, -.52, .56), pelvis=(-26, 52, 6), chest=(-20, 76, 8), head=(0, 4, 0), foot_l=(.06, -.16, 25, .02, 56), foot_r=(-.20, -.74, 8, ROAD, 0), arm_l=(.20, -.44, -.14), arm_r=(-.34, -.32, .10), elbow_l=(1, .2, .3), elbow_r=(-1, .2, .3))),
+    (.46, dict(p=(-.12, -.88, .37), pelvis=(-48, 62, 38), chest=(-52, 78, 50), head=(-30, 40, 30), foot_l=(.10, -.30, .22, .34, 60), free_l=1, foot_r=(-.20, -.66, 8, -.02, 55), arm_l=(.02, -.38, -.22), arm_r=(-.30, -.34, .10))),
+    (.62, dict(p=(-.14, -1.14, .22), pelvis=(-74, 50, 74), chest=(-84, 58, 84), head=(-74, 40, 62), foot_l=(-.02, -.62, 0, .50, 0), foot_r=(-.26, -.62, 0, .16, 0), free_r=1, knee_l=(-1, -.2, .3), knee_r=(-1, -.1, .1), arm_l=(-.26, -.26, -.05), arm_r=(-.42, -.10, .08), elbow_l=(.3, -1, .2), elbow_r=(-.2, .3, 1))),
+    (.80, dict(p=(-.16, -1.26, .115), pelvis=(-92, 30, 84), chest=(-98, 34, 76), head=(-92, 24, 80), foot_l=(-.20, -.56, 0, -.02, 0), foot_r=(-.42, -.70, 0, .06, 0), arm_l=(-.34, -.26, .05), shrug_l=(24, 14), arm_r=(-.40, .02, -.16), grip_l="relax", grip_r="relax")),
+    (1.0, dict(p=(-.16, -1.29, .085), pelvis=(-94, 24, 85), chest=(-100, 26, 76), head=(-94, 16, 84), foot_l=(-.12, -.52, 0, -.045, 0), foot_r=(-.40, -.68, 0, -.03, 0), arm_l=(-.34, -.28, .03), arm_r=(-.38, .06, -.29))),
 ]
 CHEER = [
-    (.00, dict(p=(.02, .00, .865), pelvis=(-46, 4, 0), chest=(-22, 0, 3), head=(-8, -10, 4), foot_l=FL, foot_r=FR, arm_l=(.24, -.10, .42), arm_r=(-.26, .02, .42), elbow_l=(1, .1, -.4), elbow_r=(-1, .3, -.4), wrist_l=(10, 0, 0), wrist_r=(10, 0, 0), grip_l="fist", grip_r="fist")),
+    (.00, dict(p=(.02, .00, .865), pelvis=(-46, 4, 0), chest=(-22, 0, 3), head=(-8, -10, 4), foot_l=FL, foot_r=FR, arm_l=(.24, -.10, .42), arm_r=(-.26, .02, .42), elbow_l=(1, .1, -.4), elbow_r=(-1, .3, -.4), wrist_l=(-16, 0, 0), wrist_r=(-16, 0, 0), grip_l="fist", grip_r="fist")),
     (.25, dict(p=(.03, .01, .815), pelvis=(-48, 12, 0), chest=(-24, 14, 0), head=(-6, 2, 0), arm_l=(.27, -.18, .28), arm_r=(-.28, -.05, .28))),
     (.50, dict(p=(.02, -.005, .875), pelvis=(-44, 2, 0), chest=(-20, -4, -4), head=(-8, -14, -5), arm_l=(.22, -.08, .44), arm_r=(-.24, .04, .43))),
     (.75, dict(p=(.03, .01, .82), pelvis=(-46, 11, 0), chest=(-22, 12, 0), head=(-6, 0, 0), arm_l=(.28, -.16, .30), arm_r=(-.27, -.06, .27))),
 ]
-IDLE_P = dict(p=(-.49, .015, .838), pelvis=(-22, 2, -5), chest=(-16, 4, 4), head=(-14, 4, 0), foot_l=(-.33, -.07, 2, ROAD, 0), foot_r=(-.57, .05, 42, ROAD, 0),
-              arm_l=(.15, -.04, -.50), arm_r=(-.15, -.02, -.50), grip_l="relax", grip_r="relax")
+IDLE_P = dict(p=(-.405, .03, .853), pelvis=(-26, 0, -6), chest=(-14, 6, 5), head=(-10, 4, 3), foot_l=(-.36, .0, 10, ROAD, 0), foot_r=(-.60, -.10, 40, ROAD, 0), knee_r=(-.6, -1, 0),
+              arm_l=(.115, -.05, -.485), arm_r=(-.13, -.10, -.47), shrug_l=(-3, 0), shrug_r=(-3, 0), grip_l="relax", grip_r="relax")
 
 ACTIONS = {     # name: (seconds, pose at phase 0..1)
     "cruise": (2.0, sway(CRUISE, p=[((0, 0, -.009), 1, 0), ((.006, 0, 0), 1, .3)], chest=[((0, -1.4, 0), 1, .1), ((1.6, 0, 1.0), 1, .35)], pelvis=((1.0, .8, .6), 1, .3), arm_l=((.012, .012, .012), 1, .2), arm_r=((-.010, .014, .012), 1, .55), head=((.8, 0, 0), 1, .4))),
@@ -224,18 +225,30 @@ ACTIONS = {     # name: (seconds, pose at phase 0..1)
 
 
 # ---------------------------------------------------------------- looking at it
-def posed(spec):
-    G = solve(spec); return R.skin(V, W, G)
+def clothed(path, lod=1):
+    """Vertices, faces, weights and colours of a finished rider."""
+    import dk
+    dk.reset(); bpy.ops.import_scene.gltf(filepath=path); ob = next(o for o in bpy.data.objects if o.name.endswith(f"_LOD{lod}")); me = ob.data; v = np.empty(len(me.vertices) * 3); me.vertices.foreach_get("co", v); v = v.reshape(-1, 3) @ np.array(ob.matrix_world)[:3, :3].T + np.array(ob.matrix_world)[:3, 3]
+    w = np.zeros((len(v), len(names))); g = [ix.get(a.name, ix["head"]) for a in ob.vertex_groups]; col = np.full((len(v), 4), .5); tone = dict(shirt=(.82, .79, .72), pants=(.22, .30, .48), skin=(.62, .40, .28), hair=(.15, .1, .07), shoes=(.45, .25, .12), glove=(.10, .10, .11), helmet=(.75, .2, .1))
+    for a in me.vertices:
+        for k in a.groups: w[a.index, g[k.group]] += k.weight
+    f = [tuple(a.vertices) for a in me.polygons]; mats = [m.name.lower() for m in me.materials]
+    for a in me.polygons:
+        c = next((x for n, x in tone.items() if n in mats[a.material_index]), None)
+        if c: col[list(a.vertices), :3] = c
+    print("clothed", ob.name, len(v), "z", v[:, 2].min().round(3), v[:, 2].max().round(3), mats); rg = next(o for o in bpy.data.objects if o.type == "ARMATURE"); H = np.array([(rg.matrix_world @ rg.data.bones[n].head_local)[:] for n in names]); return v, f, w / np.maximum(w.sum(1, keepdims=True), 1e-9), col, H
 
-def sheet(out, wanted, cell=(340, 330)):
-    import bpy, dk
+def sheet(out, wanted, model=None, cell=(340, 330)):
+    import dk
     from mathutils import Vector
-    dk.reset(); sc = bpy.context.scene; top = np.array([names[k] for k in W.argmax(1)]); col = np.zeros((len(V), 4)); col[:] = (.62, .40, .28, 1)
+    if model: v0, f0, w0, col, HB = clothed(model)
+    dk.reset(); sc = bpy.context.scene; top = np.array([names[k] for k in W.argmax(1)]); c0 = col if model else None; col = np.zeros((len(V), 4)); col[:] = (.62, .40, .28, 1)
     def paint(cond, c): col[cond, :3] = c
     st = lambda *a: np.array([t.startswith(a) for t in top])
     paint(st("spine", "clavicle", "upperarm"), (.82, .79, .72)); paint(st("thigh", "calf", "pelvis"), (.20, .28, .46)); paint(np.array([t in ("thigh_r", "calf_r") for t in top]), (.34, .44, .62))
     paint(st("foot", "ball"), (.45, .25, .12)); paint(st("hand", "thumb", "index", "middle", "ring", "pinky"), (.10, .10, .11)); paint((top == "head") & (V[:, 2] > V[:, 2].max() - .125), (.75, .2, .1))
-    ob = dk.mesh_from_arrays("body", V.tolist(), F.tolist()); me = ob.data; c = me.color_attributes.new("c", "FLOAT_COLOR", "POINT"); c.data.foreach_set("color", col.astype(np.float32).ravel()); me.color_attributes.active_color = c
+    if not model: v0, f0, w0, c0 = V, F.tolist(), W, col
+    ob = dk.mesh_from_arrays("body", v0.tolist(), f0); me = ob.data; c = me.color_attributes.new("c", "FLOAT_COLOR", "POINT"); c.data.foreach_set("color", c0.astype(np.float32).ravel()); me.color_attributes.active_color = c
     def box(lo, hi, rgb):
         x, y, w = zip(lo, hi); v = [(a, b, d) for a in x for b in y for d in w]; o = dk.mesh_from_arrays("b", v, [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)], smooth=False)
         a = o.data.color_attributes.new("c", "FLOAT_COLOR", "POINT"); a.data.foreach_set("color", np.tile([*rgb, 1], 8).astype(np.float32)); o.data.color_attributes.active_color = a
@@ -246,12 +259,26 @@ def sheet(out, wanted, cell=(340, 330)):
     from PIL import Image, ImageDraw
     img = Image.new("RGB", (cell[0] * 4, cell[1] * len(wanted))); tmp = os.path.join(os.environ["DK_WORK"], "_cell.png")
     for r, w in enumerate(wanted):
-        n, _, ph = w.partition("@"); pose = ACTIONS[n][1](float(ph or 0)); me.vertices.foreach_set("co", posed(pose).astype(np.float32).ravel()); me.update()
+        two = [(n, ACTIONS[n][1](float(ph or 0))) for n, _, ph in (x.partition("@") for x in w.split("+"))]; n, pose = two[-1]; G = solve(pose) if len(two) == 1 else halfway(two[0][1], pose); G = onto(G, HB) if model else G; me.vertices.foreach_set("co", R.skin(v0, w0, G).astype(np.float32).ravel()); me.update()
         cx, cy = float(pose["p"][0]) * .6, float(pose["p"][1]) if n in ("bail", "idle") else 0
         for k, e in enumerate(((cx, cy + 3.0, 1.18), (cx + 3.0, cy, .9), (cx - 3.0, cy, .9), (cx - 1.7, cy - 2.4, 1.1))):
-            e = Vector(e); cam.location = e; cam.rotation_euler = (Vector((cx, cy, .62)) - e).to_track_quat("-Z", "Y").to_euler(); sc.render.filepath = tmp; bpy.ops.render.render(write_still=True); img.paste(Image.open(tmp).convert("RGB"), (k * cell[0], r * cell[1]))
+            e = Vector(e); cam.location = e; cam.rotation_euler = (Vector((cx, cy, .80 if n in ("airbrake", "cheer") else .62)) - e).to_track_quat("-Z", "Y").to_euler(); sc.render.filepath = tmp; bpy.ops.render.render(write_still=True); img.paste(Image.open(tmp).convert("RGB"), (k * cell[0], r * cell[1]))
         ImageDraw.Draw(img).text((6, 4 + r * cell[1]), w + "   behind | heel side | toe side | front", fill=(0, 0, 0))
     img.save(out); print("sheet", out)
+
+def onto(G, H, k=None):
+    """The same bone turns on another body with joints H, the way the game does it: hips scaled by the leg length."""
+    k = k or (H[ix["thigh_l"], 2] - H[ix["foot_l"], 2]) / (H0[ix["thigh_l"], 2] - H0[ix["foot_l"], 2]); O = np.zeros_like(G)
+    for i in range(len(names)):
+        q = parent[i]; at = H[i] if q < 0 else H[i] + ((G[i] @ np.append(H0[i], 1))[:3] - H0[i]) * k if i == 1 else (O[q] @ np.append(H[i], 1))[:3]
+        O[i] = np.eye(4); O[i, :3, :3] = G[i, :3, :3]; O[i, :3, 3] = at - G[i, :3, :3] @ H[i]
+    return O
+
+def balance(G):
+    """Centre of mass from the usual segment shares."""
+    at = lambda n: (G[ix[n]] @ np.append(H0[ix[n]], 1))[:3]; c = .20 * at("pelvis") + .30 * (at("spine_03") + at("neck_01")) / 2 + .08 * (at("head") + G[ix["head"], :3, 2] * .08)
+    for sd in "lr": c = c + .10 * (at(f"thigh_{sd}") * .57 + at(f"calf_{sd}") * .43) + .046 * (at(f"calf_{sd}") * .57 + at(f"foot_{sd}") * .43) + .014 * at(f"ball_{sd}") + .028 * (at(f"upperarm_{sd}") + at(f"lowerarm_{sd}")) / 2 + .022 * at(f"hand_{sd}")
+    return c
 
 def report(only=None):
     ref = local(solve(ACTIONS["cruise"][1](0.)))
@@ -259,7 +286,7 @@ def report(only=None):
         if only and n not in only: continue
         for ph in ((0.,) if n not in ("push", "bail", "cheer") else np.linspace(0, 1, 8)[:-1] if n != "bail" else np.linspace(0, 1, 8)):
             i = {}; G = solve(f(ph), i); v = R.skin(V, W, G); q = local(G); tr = [(math.degrees(2 * math.acos(min(1, abs(a @ b)))), names[k]) for k, (a, b) in enumerate(zip(q, ref))]; tr.sort(reverse=True)
-            print(f"{n}@{ph:.2f} com {v.mean(0).round(2)} low {v[:, 2].min():.3f} neck {i['neck']:.0f} | leg L {i['reach_leg_l']:.2f} R {i['reach_leg_r']:.2f} bend {i['bend_leg_l']:.0f} {i['bend_leg_r']:.0f} ankle {i['ankle_l']:.0f} {i['ankle_r']:.0f} | arm L {i['reach_arm_l']:.2f} R {i['reach_arm_r']:.2f} bend {i['bend_arm_l']:.0f} {i['bend_arm_r']:.0f} twist {i['twist_l']:.0f} {i['twist_r']:.0f} wrist {i['wrist_l']:.0f} {i['wrist_r']:.0f} | far {' '.join(f'{b}:{a:.0f}' for a, b in tr[:3])}")
+            print(f"{n}@{ph:.2f} com {balance(G).round(2)} low {v[:, 2].min():.3f} neck {i['neck']:.0f} | leg L {i['reach_leg_l']:.2f} R {i['reach_leg_r']:.2f} bend {i['bend_leg_l']:.0f} {i['bend_leg_r']:.0f} ankle {i['ankle_l']:.0f} {i['ankle_r']:.0f} | arm L {i['reach_arm_l']:.2f} R {i['reach_arm_r']:.2f} bend {i['bend_arm_l']:.0f} {i['bend_arm_r']:.0f} twist {i['twist_l']:.0f} {i['twist_r']:.0f} wrist {i['wrist_l']:.0f} {i['wrist_r']:.0f} | far {' '.join(f'{b}:{a:.0f}' for a, b in tr[:3])}")
 
 
 # ---------------------------------------------------------------- keys and export
@@ -273,8 +300,19 @@ def local(G):
         out.append(np.array(Matrix(b.tolist()).to_quaternion()))
     return np.array(out)
 
+def halfway(a, b, t=.5):
+    """What the game shows while it blends pose a into pose b: bone-local turns mixed, hips moved in a line."""
+    from mathutils import Quaternion
+    A, B = solve(a), solve(b); qa, qb = local(A), local(B); G = np.zeros_like(A); hip = np.append(H0[1], 1)
+    for i in range(len(names)):
+        k = qa[i] * (1 - t) + qb[i] * (t if qa[i] @ qb[i] > 0 else -t); m = np.array(Quaternion(k / np.linalg.norm(k)).to_matrix()); q = parent[i]; rest = M[i][:3, :3]
+        d = rest @ m @ rest.T if q < 0 else G[q][:3, :3] @ rest @ m @ rest.T
+        at = H0[i] if q < 0 else ((A[1] @ hip) * (1 - t) + (B[1] @ hip) * t)[:3] if i == 1 else (G[q] @ np.append(H0[i], 1))[:3]
+        G[i] = np.eye(4); G[i, :3, :3] = d; G[i, :3, 3] = at - d @ H0[i]
+    return G
+
 def build():
-    import bpy, dk
+    import dk
     from mathutils import Matrix
     dk.reset(); bpy.context.scene.render.fps = 30; arm = bpy.data.armatures.new("rig"); rig = bpy.data.objects.new("rig", arm); bpy.context.scene.collection.objects.link(rig); bpy.context.view_layer.objects.active = rig; bpy.ops.object.mode_set(mode="EDIT")
     for i, n in enumerate(names):
@@ -301,6 +339,6 @@ def build():
 
 if __name__ == "__main__":
     a = sys.argv[1:]
-    if a[:1] == ["--sheet"]: sheet(a[1], a[2:])
+    if a[:1] == ["--sheet"]: sheet(a[1], [x for x in a[2:] if not x.endswith(".glb")], next((x for x in a if x.endswith(".glb")), None))
     elif a[:1] == ["--check"]: report(a[1:])
     else: build()

@@ -76,7 +76,7 @@ def low_cover(x, z, sunward):
     """Groups of fair-weather clouds with gaps between them, closing up to a bank in the distance; the sun keeps a clear window."""
     r = math.sqrt(x * x + z * z); bank = .5 + .5 * f2(x / 15500. + 3.7, z / 15500. - 1.9, 3, 41, .55) * 1.55; group = .5 + .5 * f2(x / 5200. - 6.1, z / 5200. + 2.4, 4, 47, .58) * 1.6
     k = smooth(9000., 26000., r); c = (group * .72 + bank * .28) * (1 - k) + bank * k
-    return smooth(.515 + sunward * (.36 - .20 * k), .86, c) * smooth(3400., 8000., r)
+    return smooth(.515, .86, c) * smooth(3400., 8000., r) * (1 - sunward * (1 - .55 * k))
 
 
 @njit(cache=True, fastmath=True)

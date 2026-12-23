@@ -14,7 +14,7 @@ import { WebSocketServer } from 'ws';
 
 export const LIMITS = {
   message: 4096, presence: 3500, fields: 32, depth: 6,   // bytes, bytes, count, nesting
-  perRoom: 16, rooms: 500, perAddress: 24,
+  perRoom: 16, rooms: 500, perAddress: 48,
   rate: 45, burst: 300,                                  // messages a second, and at once after the network held them back
   joinRate: 0.5, joinBurst: 40,                          // new connections a second per address, and at once
   flush: 33, hold: 20000, joinWait: 8000, beat: 5000,    // ms
@@ -102,7 +102,7 @@ export function createRooms({ trustProxy = 0, limits: given = {} } = {}) {
 
   /* ---------- coming and going ---------- */
 
-  function refuse(c, text) { c.ws.send(JSON.stringify({ t: 'no', text })); c.ws.close(REFUSED, 'refused'); }
+  function refuse(c, text, again) { c.ws.send(JSON.stringify({ t: 'no', text, again })); c.ws.close(REFUSED, 'refused'); }
 
   function join(c, m) {
     if (!fits(m.room, ROOM)) return refuse(c, 'That does not look like a room code.');
@@ -123,7 +123,7 @@ export function createRooms({ trustProxy = 0, limits: given = {} } = {}) {
     if (back) {
       c.fields = old.fields; c.dirty = old.dirty; c.fresh = old.fresh;
       const ws = old.ws;
-      old.ws = old.room = null; ws?.close(REPLACED, 'came back on another connection');
+      old.ws = old.room = null; if (ws) { ws.close(REPLACED, 'came back on another connection'); setTimeout(() => ws.terminate(), 1000).unref(); }     // a dead line must not count against the address for long
     } else players++;
     room.clients.delete(c.id); room.clients.set(c.id, c);
     clearTimeout(c.waiting);
@@ -170,7 +170,7 @@ export function createRooms({ trustProxy = 0, limits: given = {} } = {}) {
       if (c.behind && c.room) deliver(c, t, '');
     });
     ws.send('{"t":"hello","v":1}');
-    if (address.open > limits.perAddress) return refuse(c, 'Too many connections from your network.');
+    if (address.open > limits.perAddress) return refuse(c, 'Too many connections from your network.', true);
     c.waiting = setTimeout(() => ws.close(BAD, 'join first'), limits.joinWait);
   }
 

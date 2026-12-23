@@ -39,6 +39,8 @@ export function createInput(target: EventTarget, pads: () => ArrayLike<Gamepad |
   const controls: Controls = { steer: 0, tuck: false, brake: false, slide: false }, finger: Controls = { ...controls };
   const held: Record<Key, Set<string>> = { left: new Set(), right: new Set(), up: new Set(), down: new Set(), slide: new Set() };
   const hit = new Set<Key>(), given: Command[] = [], out: Command[] = [], padWas = new Set<number>();
+  /** The button that chose something in a menu is still down: it is not the slide yet. */
+  let stale = false;
   let device: Device = 'keys', active = true, steer = 0, pad: Gamepad | null = null;
 
   const release = () => { for (const k of Object.values(held)) k.clear(); hit.clear(); };
@@ -72,16 +74,17 @@ export function createInput(target: EventTarget, pads: () => ArrayLike<Gamepad |
     if (!pad) { padWas.clear(); return null; }
     const press = (i: number, from = 0.5) => (pad!.buttons[i]?.value ?? 0) > from || (pad!.buttons[i]?.pressed ?? false);
     for (const [i, c] of PAD_COMMANDS) if (press(i)) { if (!padWas.has(i)) { padWas.add(i); given.push(c); device = 'pad'; } } else padWas.delete(i);
+    if (!press(0)) stale = false;
     const x = pad.axes[0] ?? 0, a = Math.max(0, Math.abs(x) - DEAD) / (1 - DEAD - 0.04);
     const stick = press(14) ? -1 : press(15) ? 1 : Math.sign(x) * Math.min(1, 0.6 * a + 0.4 * a * a * a);          // fine around the middle
-    const c = { steer: stick, tuck: press(7, 0.25) || press(12), brake: press(6, 0.25) || press(13), slide: press(0) || press(5) };
+    const c = { steer: stick, tuck: press(7, 0.25) || press(12), brake: press(6, 0.25) || press(13), slide: (press(0) && !stale) || press(5) };
     if (c.steer !== 0 || c.tuck || c.brake || c.slide) device = 'pad';
     return c;
   }
 
   return {
     controls, get device() { return device; },
-    get active() { return active; }, set active(on) { if (on !== active) { active = on; release(); steer = 0; } },
+    get active() { return active; }, set active(on) { if (on !== active) { active = on; stale = on; release(); steer = 0; } },
     update(dt) {
       // a tap that began and ended between two frames still counts for one
       const on = (k: Key) => held[k].size > 0 || hit.has(k), p = readPad();

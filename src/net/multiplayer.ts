@@ -98,7 +98,7 @@ export function createMultiplayer(opts: MultiplayerOptions, find: () => Promise<
   let join = 1, ready = false, finishMs: number | null = null;
   let term = 0, topTerm = 0, hostId = '', vacant = 0;    // my own claim, highest claim seen, who I follow, since when nobody claims
   let race = idle(cleanSettings(opts.settings, { bots: 3, traffic: 1 }));
-  let startAt = 0, started = false, firstFinish = 0, allDone = 0, raceSince = -Infinity;
+  let startAt = 0, started = false, firstFinish = 0, allDone = 0, idleSince = 0, raceSince = -Infinity;
   let timed = false;                                     // startAt rests on a round trip to a host, not on a guess
   let raceView: RaceView = { ...race, startAt: 0 };
   let players: ReadonlyMap<string, PlayerView> = new Map();
@@ -203,7 +203,7 @@ export function createMultiplayer(opts: MultiplayerOptions, find: () => Promise<
 
   function setRace(next: Race): void {
     if (next.id !== race.id) {
-      ready = started = false; finishMs = null; firstFinish = allDone = 0; rodeAt = -Infinity;
+      ready = started = false; finishMs = null; firstFinish = allDone = idleSince = 0; rodeAt = -Infinity;
       for (const p of peers.values()) p.finishMs = null;
       raceSince = env.now();
       if (next.id) syncUntil = raceSince + SYNC_TIME;
@@ -239,7 +239,10 @@ export function createMultiplayer(opts: MultiplayerOptions, find: () => Promise<
     if (race.phase !== 'racing') return;
     const riding = myStatus(now) === 'riding' || [...peers.values()].some((p) => !p.gone && p.said?.status === 'riding' && p.finishMs === null && now - p.heard < GONE_RIDING);
     allDone = firstFinish && !riding ? allDone || now : 0;
-    if ((allDone && now - allDone > 1500) || (firstFinish && now - firstFinish > stragglersMs) || now - startAt > RACE_LIMIT) setRace({ ...race, phase: 'results' });
+    // Nobody rides and nobody has finished: the riders left, or all sit in hidden tabs. Whoever waits for the next race gets it soon.
+    idleSince = riding ? 0 : idleSince || now;
+    const staying = race.entrants.includes(selfId) || race.entrants.some((id) => { const p = peers.get(id); return !!p?.said && !p.gone; });
+    if ((allDone && now - allDone > 1500) || (idleSince && now - idleSince > (staying ? 120000 : 15000)) || (firstFinish && now - firstFinish > stragglersMs) || now - startAt > RACE_LIMIT) setRace({ ...race, phase: 'results' });
   }
 
   function showRace(): void {

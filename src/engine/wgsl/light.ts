@@ -15,7 +15,7 @@ fn shadowTap(c: i32, p: vec3f) -> f32 { let q = shadowPos(c, p); return textureS
 export const BRDF = /* wgsl */`
 fn ggx(nh: f32, a: f32) -> f32 { let k = nh * nh * (a * a - 1.0) + 1.0; return a * a / (PI * k * k + 1e-7); }
 fn smith(nl: f32, nv: f32, a: f32) -> f32 { let k = a * a; return 0.5 / (nl * sqrt(nv * nv * (1.0 - k) + k) + nv * sqrt(nl * nl * (1.0 - k) + k) + 1e-5); }
-fn schlick(f0: vec3f, c: f32) -> vec3f { let k = pow(1.0 - c, 5.0); return f0 + (max(vec3f(1.0) , f0) - f0) * k; }
+fn schlick(f0: vec3f, c: f32) -> vec3f { let k = pow(sat(1.0 - c), 5.0); return f0 + (max(vec3f(1.0) , f0) - f0) * k; }
 fn envBrdf(f0: vec3f, rough: f32, nv: f32) -> vec3f {
   let r = rough * vec4f(-1.0, -0.0275, -0.572, 0.022) + vec4f(1.0, 0.0425, 1.04, -0.04); let a = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y; let ab = vec2f(-1.04, 1.04) * a + r.zw;
   return f0 * ab.x + ab.y;
@@ -98,7 +98,7 @@ fn cloudShade(p: vec2f, d: f32) -> f32 {
   let p = worldAt(i.uv, depth); let d = viewDist(depth); let v = normalize(frame.cam.xyz - p); let noise = blue(vec2u(px));
   let g0 = textureLoad(gAlbedo, px, 0); let g1 = textureLoad(gNormal, px, 0); let g2 = textureLoad(gMat, px, 0);
   let albedo = g0.rgb; let n = octDecode(g1.xy * 2.0 - 1.0); let rough = max(g1.z, 0.05); let model = floor(g2.b * 8.0 + 0.001); let trans = g2.g; let metal = g2.r;
-  let S = frame.sun.xyz; let E = frame.sunE.rgb; let nl0 = dot(n, S); let nl = sat(nl0); let nv = max(dot(n, v), 0.03); let h = normalize(S + v); let nh = sat(dot(n, h)); let vh = sat(dot(v, h));
+  let S = frame.sun.xyz; let E = frame.sunE.rgb; let nl0 = dot(n, S); let nl = sat(nl0); let nv = clamp(dot(n, v), 0.03, 1.0); let h = normalize(S + v); let nh = sat(dot(n, h)); let vh = sat(dot(v, h));
 
   // big shadows of the hills come baked, for the ground below; a point in the air looks along the sun ray down to it
   let near = isNear(p.xz); var above = 0.0; if (near) { above = max(p.y - hNear(p.xz, 0), 0.0); }

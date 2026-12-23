@@ -25,12 +25,15 @@ a WebSocket. Limits, such as 16 riders in a room, stand at the top of `rooms.mjs
 
 It needs little: ten races of twelve riders at once took a sixth of one processor core, 80 MB of memory and 45 Mbit/s.
 
+The fastest times are what each browser says about itself, so this is a list among friends. If somebody spoils it, stop the server, delete
+the rows from `times.json` in `DATA`, and start it again.
+
 Run **one** instance. Rooms live in its memory, so two instances behind a load balancer would split friends up. A restart is
 harmless: everybody is back in the room with the same rider a few seconds later, and a race goes on.
 
 ## Your own server with a domain (Caddy)
 
-Point the domain at the machine, install Node 20 or newer and [Caddy](https://caddyserver.com), then:
+Point the domain at the machine, install Node 22.12 or newer and [Caddy](https://caddyserver.com), then:
 
 ```sh
 sudo git clone <this repository> /opt/duskline && cd /opt/duskline
@@ -47,7 +50,8 @@ After=network.target
 [Service]
 WorkingDirectory=/opt/duskline
 ExecStart=/usr/bin/env node server/index.mjs
-Environment=PORT=8787 HOST=127.0.0.1 TRUST_PROXY=1
+Environment=PORT=8787 HOST=127.0.0.1 TRUST_PROXY=1 DATA=/var/lib/duskline
+StateDirectory=duskline
 DynamicUser=yes
 Restart=always
 
@@ -73,7 +77,7 @@ Caddy fetches and renews the certificate by itself and passes WebSockets on with
 
 ```sh
 docker build -f server/Dockerfile -t duskline .
-docker run -p 8787:8787 -e TRUST_PROXY=1 duskline
+docker run -p 8787:8787 -v duskline:/app/server/data -e TRUST_PROXY=1 duskline
 ```
 
 Works wherever a container gets an https address and WebSockets pass through. Set the number of instances to exactly one, the

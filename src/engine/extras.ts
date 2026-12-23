@@ -19,7 +19,7 @@ ${SKY_ONLY}${BRDF}
 struct Out { @location(0) c: vec4f, @location(1) v: vec4f }
 @fragment fn fs_glass(i: VO, @builtin(front_facing) front: bool) -> Out {
   let base = textureSample(tBase, sAniso, i.uv) * mat.color; let v = normalize(frame.cam.xyz - i.wp); var n = normalize(i.n) * select(-1.0, 1.0, front); if (dot(n, v) < 0.0) { n = -n; }
-  let nv = max(dot(n, v), 0.02); let F = 0.04 + 0.96 * pow(1.0 - nv, 5.0); let r = reflect(-v, n); let puv = vec2f(atan2(r.x, -r.z) / (2.0 * PI) + 0.5, acos(clamp(r.y, -1.0, 1.0)) / PI);
+  let nv = clamp(dot(n, v), 0.02, 1.0); let F = 0.04 + 0.96 * pow(1.0 - nv, 5.0); let r = reflect(-v, n); let puv = vec2f(atan2(r.x, -r.z) / (2.0 * PI) + 0.5, acos(clamp(r.y, -1.0, 1.0)) / PI);
   let S = frame.sun.xyz; let h = normalize(S + v); let nl = sat(dot(n, S)); let spec = frame.sunE.rgb * nl * ggx(sat(dot(n, h)), 0.02) * smith(nl, nv, 0.05) * (0.04 + 0.96 * pow(1.0 - sat(dot(v, h)), 5.0));
   let body = base.rgb * (shIrradiance(n) + frame.sunE.rgb * 0.04) * 0.35; let a = clamp(base.a, 0.12, 0.92); let see = mix(a, 1.0, F);
   var c = body * a * (1.0 - F) + textureSampleLevel(skyPano, sLinear, puv, 1.0).rgb * F + min(spec, vec3f(60.0)); let d = distance(i.wp, frame.cam.xyz); let t = airExtinction(frame.cam.y, i.wp.y, d); c = c * t + airLight(-v) * (1.0 - t) * see;

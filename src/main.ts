@@ -24,11 +24,11 @@ const model: UiModel = {
   hud: { visible: false, speed: 0, clockMs: 0, score: 0, place: 0, of: 0, road: none, roadHeat: none, progress: 0, others: [], section: '', slide: 0, tuck: 0, draft: 0, hint: '', recording: false, tags: [] },
   lobby: null, results: null, fastest: [], crash: null, paused: false, touch: mobile, stats: '',
 };
-let game: Game | null = null, engine: Engine | null = null;
+let game: Game | null = null, engine: Engine | null = null, failed = false;
 const actions = new Proxy({} as UiActions, { get: (_, key: keyof UiActions) => (...a: unknown[]) => (game?.actions[key] as ((...x: unknown[]) => void) | undefined)?.(...a) });
 const ui = createUi(document.getElementById('ui')!, actions), audio = createAudio(`${BASE}audio/`), input = createInput(window); input.active = false;
 
-const stop = (title: string, text: string) => { model.unsupported = { title, text }; model.screen = 'unsupported'; canvas.classList.remove('on'); game = null; };
+const stop = (title: string, text: string) => { failed = true; model.unsupported = { title, text }; model.screen = 'unsupported'; canvas.classList.remove('on'); game = null; };
 const invited = cleanRoomCode(query.get('room') ?? location.hash.slice(1));
 for (const e of ['pointerdown', 'keydown'] as const) addEventListener(e, () => void audio.unlock(), { capture: true, passive: true });
 document.addEventListener('visibilitychange', () => { if (document.hidden) game?.hidden(); });
@@ -46,11 +46,15 @@ function loop(t: number): void {
 requestAnimationFrame(loop);
 
 async function load(): Promise<void> {
-  const g = await createGpu(m => console.error('GPU:', m)); void g.lost.then(i => { if (i.reason !== 'destroyed') stop('The picture is gone', 'The graphics card stopped answering. Reload the page to ride on.'); });
+  const g = await createGpu((m, full) => {
+    console.error('GPU:', m); if (!full || failed) return;
+    // too little memory: remember the lightest picture, so that a reload has a better chance
+    const light = saved.settings.quality === 'low'; saved.settings.quality = 'low'; store.save(); stop('Not enough graphics memory', light ? 'This device cannot hold the whole coast. Close other tabs and reload the page to try again.' : 'Reload the page: the game then starts with the lightest picture.');
+  }); void g.lost.then(i => { if (i.reason !== 'destroyed') stop('The picture is gone', 'The graphics card stopped answering. Reload the page to ride on.'); });
   let track!: Track; const quality = qualityFor(saved.settings.quality, g.adapter, mobile); if (test) { quality.name = 'fixed'; quality.shadow = Number(query.get('shadow') ?? 1024); quality.scale = Number(query.get('scale') ?? 1); }
   engine = await createEngine(g, canvas, query.get('base') ?? BASE, async f => (track = createTrack(await f.json<TrackData>('world/track.json'))), quality, (p, label) => { model.loading = { progress: p, label }; }, test);
   const file = engine.shared.scene.instances.file, stage = createStage(engine), obstacles = collectObstacles(file, file.types, track);
-  const made = createGame({ canvas, ui, audio, input, model, store, mobile }); size(); made.enter({ engine, stage, track, obstacles }, invited); game = made; canvas.classList.add('on');
+  const made = createGame({ canvas, ui, audio, input, model, store, mobile }); if (failed) return; size(); made.enter({ engine, stage, track, obstacles }, invited); game = made; canvas.classList.add('on');
   if (test) Object.assign(window, { duskline: { game, engine, model, ui, input, track, stage, obstacles, size } });
 }
 load().catch(e => {

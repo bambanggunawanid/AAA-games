@@ -62,7 +62,7 @@ struct Out { @location(0) c: vec4f, @location(1) v: vec4f }
     let l = L[k]; let c = cos(l.y); let s = sin(l.y); let r = mat2x2f(c, s, -s, c); let uv = r * (x - W * t * l.z) / l.x + f32(k) * 0.37;
     let q = textureSampleGrad(slopes, sAniso, uv, r * gx / l.x, r * gy / l.x); let g = l.w * gustiness * (0.35 + 0.65 * calm); let slope = transpose(r) * q.xy; m += slope * g; s2 += max(q.zw - q.xy * q.xy, vec2f(0.0)) * g * g;
   }
-  let n = normalize(vec3f(-m.x, 1.0, -m.y)); let nv = max(dot(n, V), 0.012); let var_ = (s2.x + s2.y) * 0.5; let sig = sqrt(var_);
+  let n = normalize(vec3f(-m.x, 1.0, -m.y)); let nv = clamp(dot(n, V), 0.012, 1.0); let var_ = (s2.x + s2.y) * 0.5; let sig = sqrt(var_);
 
   // sun glitter: chance that a facet mirrors the sun into the eye
   let H = normalize(S + V); let z = vec2f(-H.x, -H.z) / H.y - m; let prob = exp(-0.5 * (z.x * z.x / s2.x + z.y * z.y / s2.y)) / (2.0 * PI * sqrt(s2.x * s2.y));

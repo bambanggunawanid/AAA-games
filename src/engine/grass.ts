@@ -93,14 +93,14 @@ fn blade(i: VI, t: f32) -> vec3f {
   let noise = ign(i.pos.xy, frame.lens.z); if (base.a * (1.0 + mip * 0.25) < mix(0.42, 0.12 + 0.55 * noise, sat(mip * 0.5)) || i.tint.a < noise * 0.98) { discard; }
   let orm = textureSample(tOrm, sAniso, i.uv).rgb; let dist = distance(i.wp, frame.cam.xyz); var n = normalize(i.n) * select(-1.0, 1.0, front); n = normalize(mix(n, i.up, 0.55));
   let col = base.rgb * mat.color.rgb * i.tint.rgb * 2.0;
-  return gOut(col, orm.r * mix(1.0, i.c.b, 0.85), n, clamp(orm.g * mat.rough, 0.35, 1.0), vec4f(0.0, max(orm.b, 0.25), M_GRASS, 0.0), i.pos, i.prev);
+  return gOut(mix(vec3f(luma(col)), col, 0.86), orm.r * mix(1.0, i.c.b, 0.85), n, clamp(orm.g * mat.rough, 0.35, 1.0), vec4f(0.0, max(orm.b, 0.25), M_GRASS, 0.0), i.pos, i.prev);
 }
 @fragment fn fs_s(i: SO) { if (textureSample(tBase, sAniso, i.uv).a < 0.38) { discard; } }`;
 
 export function createGrass(s: Shared): Layer {
   const { g, lib } = s, D = g.device, kinds = SPECIES.map(n => lib.models.get(n) ?? lib.models.get('grass_tall_a')); if (!kinds[0]) return {};
-  const q = s.quality, total = Math.round(90000 * Math.max(0.6, q.grass)), roomSum = ROOM.reduce((a, b) => a + b), start = new Uint32Array(LISTS), room = new Uint32Array(LISTS); let at = 0;
-  SPECIES.forEach((_, k) => [0.10, 0.28, 0.44, 0.18].forEach((share, l) => { const n = Math.floor(total * ROOM[k] / roomSum * share); start[k * 4 + l] = at; room[k * 4 + l] = n; at += n; }));
+  const q = s.quality, total = 90000, roomSum = ROOM.reduce((a, b) => a + b), start = new Uint32Array(LISTS), room = new Uint32Array(LISTS); let at = 0;
+  SPECIES.forEach((_, k) => [0.10, 0.28, 0.44, 0.50].forEach((share, l) => { const n = Math.floor(total * ROOM[k] / roomSum * share); start[k * 4 + l] = at; room[k * 4 + l] = n; at += n; }));
   const plants = buffer(g, 'plants', at * 32, U.storage | U.vertex), counts = buffer(g, 'plant counts', LISTS * 4, U.storage), draws: number[] = [], opt = new ArrayBuffer((24 + 8 + LISTS * 2) * 4), of = new Float32Array(opt), ou = new Uint32Array(opt), ob = buffer(g, 'grass options', opt.byteLength, U.uniform), zero = new Uint32Array(LISTS);
   ou.set(start, 32); ou.set(room, 32 + LISTS); interface Item { mat: Material; list: number; index: number }
   const seen: Item[] = [], cast: Item[] = [];

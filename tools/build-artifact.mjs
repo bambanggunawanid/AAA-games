@@ -16,7 +16,7 @@ rmSync(out, { recursive: true, force: true }); cpSync(dist, out, { recursive: tr
 const models = join(out, 'assets/models'); for (const f of readdirSync(models)) if (f.endsWith('.glb')) { unpack(join(models, f), models); rmSync(join(models, f)); }
 manifest(join(out, 'assets'));
 
-let html = readFileSync(join(out, 'index.html'), 'utf8'); if (page) html = html.replace('</title>', `</title>\n<meta name="duskline-page" content="${page.replace(/"/g, '')}">`); writeFileSync(join(out, 'index.html'), html);
+let html = readFileSync(join(out, 'index.html'), 'utf8'); if (page) html = html.replace(/<meta name="claude:search"[^>]*>/, m => `${m}\n<meta name="duskline-page" content="${page.replace(/"/g, '')}">`); writeFileSync(join(out, 'index.html'), html);
 const files = [], walk = dir => { for (const e of readdirSync(dir, { withFileTypes: true })) { const p = join(dir, e.name); if (e.isDirectory()) walk(p); else files.push({ as: relative(out, p).split(sep).join('/'), path: p, size: statSync(p).size }); } }; walk(out);
 const total = files.reduce((a, f) => a + f.size, 0), big = files.filter(f => f.size > 32 * 1048576);
 // uploads take at most 256 files and 64 MiB at a time

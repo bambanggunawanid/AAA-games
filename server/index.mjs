@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** Duskline's server: the built game from dist/ and the rooms on /ws.  Needs Node 20 or newer and the ws package.
+/** Duskline's server: the built game from dist/ and the rooms on /ws.  Needs Node 22.12 or newer and the ws package.
  *  PORT (8787), HOST (all interfaces), TRUST_PROXY (number of proxies in front, 0) and DATA (folder for the fastest times,
  *  server/data) come from the environment. */
 import { realpathSync } from 'node:fs';

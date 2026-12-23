@@ -33,5 +33,8 @@ function merge(o: Saved, raw: any): Saved {
 export function openStore(): { data: Saved; save(): void } {
   let raw: unknown = null; try { raw = JSON.parse(localStorage.getItem(KEY) ?? 'null'); } catch { /* start fresh */ }
   const data = merge(defaults(), raw); let due = 0;
-  return { data, save() { if (due) return; due = window.setTimeout(() => { due = 0; try { localStorage.setItem(KEY, JSON.stringify(data)); } catch { /* lasts for this visit */ } }, 250); } };
+  return { data, save() { if (due) return; due = window.setTimeout(() => { due = 0;
+    // another open tab may have ridden a better time meanwhile
+    try { const kept = merge(defaults(), JSON.parse(localStorage.getItem(KEY) ?? 'null')).best; if (kept.timeMs !== null) data.best.timeMs = Math.min(kept.timeMs, data.best.timeMs ?? Infinity); data.best.score = Math.max(kept.score, data.best.score); } catch { /* nothing readable there */ }
+    try { localStorage.setItem(KEY, JSON.stringify(data)); } catch { /* lasts for this visit */ } }, 250); } };
 }

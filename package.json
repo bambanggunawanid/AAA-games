@@ -6,7 +6,7 @@
   "description": "Downhill longboard racing in the browser with friends. Raw WebGPU, Blender-made assets, online rooms.",
   "license": "MIT",
   "engines": {
-    "node": ">=20"
+    "node": ">=22.12"
   },
   "scripts": {
     "dev": "vite --host",

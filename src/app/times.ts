@@ -25,10 +25,11 @@ export function cleanRow(id: unknown, raw: any): Row | null {
 /** The store of a hosted page: one document per player, which only that player may write (rules in the page's declaration). */
 async function hosted(host: { use(n: string): Promise<any> }, changed: () => void): Promise<Store | null> {
   const [db, user] = await Promise.all([host.use('db'), host.use('user')]); if (!db) return null;
-  const self: string = (await user?.id?.()) ?? ''; let rows: Row[] = [];
+  const self: string = (await user?.id?.()) ?? ''; let rows: Row[] = [], own: Row | null = null;
   const take = (snap: any) => { rows = snap.docs.map((d: any) => cleanRow(d.id, d.data())).filter(Boolean); changed(); }, mine = self ? db.doc(`times/${self}`) : null;
+  void mine?.get().then((d: any) => { own ??= cleanRow(self, d.data()); changed(); }, () => {});
   await new Promise<void>(done => { const late = setTimeout(done, 6000), end = () => { clearTimeout(late); done(); }; db.collection('times').orderBy('ms').limit(60).onSnapshot((s: any) => { take(s); end(); }, end); });
-  return { self, rows: () => rows, refresh: async () => {}, async put(r) { if (!mine) return; const old = cleanRow(self, (await mine.get()).data()); if (!old || r.ms < old.ms || r.name !== old.name) await mine.set({ ...r, ms: Math.min(r.ms, old?.ms ?? Infinity), at: Date.now() }); } };
+  return { self, rows: () => (own && !rows.some(r => r.id === self) ? [...rows, own] : rows), refresh: async () => {}, async put(r) { if (!mine) return; const old = cleanRow(self, (await mine.get()).data()), ms = Math.min(r.ms, old?.ms ?? Infinity); if (!old || r.ms < old.ms || r.name !== old.name) await mine.set({ ...r, ms, at: Date.now() }); own = { id: self, ...r, ms }; } };
 }
 
 /** Our own server, see server/times.mjs. The player is known by a random word in this browser. */

@@ -80,11 +80,17 @@ fn cover(wp: vec3f, base: vec3f, dist: f32, edge: f32, gx: vec3f, gy: vec3f) -> 
   sumW = max(sumW, 1e-4); sumA /= sumW; sumN /= sumW; grass /= sumW;
   var o: Cover; var col = sumA.rgb;
   // seen from afar the blades, not the thatch, make the colour; they vary from bleached to rust over the hills
-  let straw = mix(vec3f(0.40, 0.275, 0.115), vec3f(0.52, 0.385, 0.18), big) * mix(0.82, 1.12, mid);
+  let straw = mix(vec3f(0.315, 0.232, 0.118), vec3f(0.455, 0.362, 0.208), big) * mix(0.80, 1.14, mid);
   let far = smoothstep(25.0, 130.0, dist);
   col = mix(col, straw, grass * far * 0.85);
-  col = mix(col, vec3f(0.105, 0.11, 0.055), w[1] / (w[0] + w[1] + 0.3) * far * 0.35);
-  col *= mix(0.80, 1.18, big) * mix(0.9, 1.1, mid);
+  col = mix(col, vec3f(0.105, 0.11, 0.055), w[1] / (w[0] + w[1] + 0.3) * far * 0.45);
+  col *= mix(0.80, 1.18, big) * mix(0.9, 1.1, mid); col = mix(vec3f(luma(col)), col, 0.86);
+  // standing grass has clumps, gaps and shade between the stems; each size is left out before it would flicker
+  let px = dist * frame.lens.y * 2.0 * frame.res.w / max(0.22, abs(dot(base, normalize(frame.cam.xyz - wp)))); let stand = max(grass, 0.6 * sat(w[1])) * smoothstep(6.0, 22.0, dist) * (1.0 - w[3]);
+  if (stand > 0.02) {
+    let a = (vnoise(wp.xz * 0.37 + 9.0) - 0.5) * (1.0 - smoothstep(0.5, 1.3, px)); let b = (vnoise(wp.xz * vec2f(1.25, 1.05) + 31.0) - 0.5) * (1.0 - smoothstep(0.16, 0.42, px)); let f = (vnoise(wp.xz * 3.3 + 57.0) - 0.5) * (1.0 - smoothstep(0.06, 0.16, px));
+    let v = a * 0.9 + b * 1.15 + f * 0.8; col *= 1.0 + stand * clamp(v, -0.62, 0.55);
+  }
   col = mix(col, col * vec3f(0.72, 0.95, 0.55), l.a * 0.6 * (1.0 - w[3]));
   let xy = (sumN.xy * 2.0 - 1.0) * mix(0.25, 1.0, near);
   // tangent frame of a height field: x east, y north

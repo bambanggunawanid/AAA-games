@@ -37,7 +37,7 @@ def pack_rows(pattern, rows, sign, size, gap=0.009):
 
 
 # ------------------------------------------------------------------------------------------------ the draped original
-LAP = dict(front=0.62, back=0.30, reach=0.23)                                        # share of thigh motion at the hem of the shirt, height over which it fades
+LAP = dict(front=0.62, back=0.40, reach=0.26)                                        # share of thigh motion at the hem of the shirt, height over which it fades
 
 
 class Draped:
@@ -54,6 +54,7 @@ class Draped:
             G.tri = G.tri[:, ::-1].copy()                                        # drawn from the inside
         G.T = G.sv[G.tri]; self.e = R.edges_of(G.T); x = g["x"]
         self.x = R.smooth(x, self.e, 2, 0.5, taubin=True); self.n = R.vertex_normals(self.x, G.T)
+        if part == "jeans": self.x = self._ease_knees(z, names, G)
         lap = R.smooth(self.x, self.e, 1, 1.0) - self.x; self.convex = R.smooth(-(lap * self.n).sum(1) / G.h, self.e, 3, 0.6)          # > 0 on the crest of a fold
         soft = R.smooth(self.x, self.e, 5, 0.6); self.ns = R.smooth(R.vertex_normals(soft, G.T), self.e, 4, 0.6); self.ns /= np.linalg.norm(self.ns, axis=1, keepdims=True)
         # how strongly the cloth is folded: change of the normal over about 15 mm
@@ -61,6 +62,12 @@ class Draped:
         k = np.zeros(G.ns); np.add.at(k, self.e[:, 0], d); np.add.at(k, self.e[:, 1], d); k /= np.maximum(np.bincount(self.e.ravel(), minlength=G.ns), 1); self.curv = R.smooth(k, self.e, 3, 0.6)
         self.uvw = G.weld(G.uv); self.surface = Surface(z["v"], z["f"]); self.W = self._weights(z, names)
         if part == "jeans": self._tuck_in()
+
+    def _ease_knees(self, z, names, G):
+        """The fold in the hollow of the knee, pressed deep in the ready stance, would turn into a ledge when the leg stretches."""
+        t, b, _ = Surface(z["v"], z["f"]).query(self.x); w = Surface(z["v"], z["f"]).interp(z["W"].astype(float), t, b); ix = {n: i for i, n in enumerate(names)}
+        k = sum(4 * w[:, ix[f"thigh_{s}"]] * w[:, ix[f"calf_{s}"]] for s in "lr"); k = np.clip(R.smooth(np.clip(k * 1.6, 0, 1), self.e, int((0.035 / G.h) ** 2 / 2), 0.7) * 1.5, 0, 0.85)[:, None]
+        return self.x * (1 - k) + R.smooth(self.x, self.e, 70, 0.6) * k
 
     def _weights(self, z, names):
         """Skin weights that vary along the cloth. The shirt hangs from pelvis, spine, clavicles and upper arms, no forearm ever
@@ -83,7 +90,9 @@ class Draped:
                 k = on(f"front_{s}", f"back_{s}") * smoothstep(0.015, -0.045, y)
                 for bone in ("thigh", "calf", "foot", "ball"):
                     m = w[:, ix[f"{bone}_{o}"]] * k; w[:, ix[f"{bone}_{o}"]] -= m; w[:, ix[f"{bone}_{s}"]] += m
-            w = R.smooth(w, self.e, it(0.038), 0.7); return w / w.sum(1, keepdims=True)
+            for s in "lr":
+                k = 0.42 * on(f"front_{s}", f"back_{s}") * smoothstep(-(self.info["ins"] - 0.10), -self.info["ins"], y); m = w[:, ix[f"calf_{s}"]] * k; w[:, ix[f"calf_{s}"]] -= m; w[:, ix[f"foot_{s}"]] += m
+            w = R.smooth(w, self.e, it(0.045), 0.7); return w / w.sum(1, keepdims=True)
         arms = [ix["upperarm_l"], ix["upperarm_r"]]; body = on("front", "back"); ah = self.info["armhole"]; L = self.info["length"]
         f = body * smoothstep(-ah + 0.02, -ah - 0.05, y); m = w[:, arms].sum(1) * f; w[:, arms] *= (1 - f)[:, None]; w[:, ix["spine_02"]] += m * 0.6; w[:, ix["spine_03"]] += m * 0.4
         for s, o in ("lr", "rl"):
@@ -92,19 +101,38 @@ class Draped:
         k = body * smoothstep(-(L - 0.17), -(L - 0.03), y); hem = np.zeros(len(names)); hem[ix["pelvis"]] = 0.88; hem[ix["spine_01"]] = 0.12
         w = w * (1 - k)[:, None] + hem * k[:, None]
         # the lap: a smooth, wide field that lets the skirt of the shirt ride up on the thighs, most in front, least behind
-        x = self.uvw[:, 0] / self.info["chest"]; front, back = on("front"), on("back"); amount = LAP["front"] * front + LAP["back"] * (back & ~front); amount = R.smooth(amount, self.e, it(0.07), 0.7)
+        x = self.uvw[:, 0] / self.info["chest"]; front, back = on("front"), on("back"); amount = LAP["front"] * front + LAP["back"] * (back & ~front); amount = R.smooth(amount, self.e, it(0.12), 0.7)
         lap = amount * smoothstep(-(L - LAP["reach"]), -L, y) * body; left = smoothstep(-0.36, 0.36, x); w *= (1 - lap)[:, None]
         w[:, ix["thigh_l"]] += lap * left; w[:, ix["thigh_r"]] += lap * (1 - left)
         w = R.smooth(w, self.e, it(0.050), 0.7); return w / w.sum(1, keepdims=True)
 
+    def cover(self, p, panels, length):
+        """How deep points lie under this garment: metres of cloth between them and the opening, negative below it. Also the skin weights there."""
+        sf = Surface(self.x, self.G.T); t, b, d = sf.query(p); deep = sf.interp(self.uvw[:, 1] + length, t, b)
+        on = np.isin(np.arange(self.G.ns), np.concatenate([self.G.sv[self.G.sel(q)] for q in panels])); ok = sf.interp(on.astype(float), t, b) > 0.5
+        o = p - sf.interp(self.x, t, b); n = sf.interp(sf.n, t, b); n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
+        past = np.linalg.norm(o - n * (o * n).sum(1, keepdims=True), axis=1)            # how far beside the cloth: only points beyond an edge have this
+        h = np.where(deep < 0.02, deep - past, deep); return np.where(ok & (d < 0.14), h, np.where(deep < 0.02, np.minimum(h, -d * 0.7), -0.2)), sf.interp(self.W, t, b)
+
     def _tuck_in(self):
-        """Trousers under the shirt: laid close to the skin near the hem of the shirt and left out altogether further up, where nobody sees them.
-        Fills self.hide (metres of shirt below the point, negative when it is not covered)."""
-        S = Draped(self.who, "shirt"); sf = Surface(S.x, S.G.T); t, b, d = sf.query(self.x); deep = sf.interp(S.uvw[:, 1] + S.info["length"], t, b)
-        body = np.isin(np.arange(S.G.ns), np.concatenate([S.G.sv[S.G.sel(p)] for p in ("front", "back")])); ok = sf.interp(body.astype(float), t, b) > 0.5
-        edge = np.where(deep < 0.004, np.inf, d)                                     # a point below the hem is nearest to the hem edge
-        h = np.where(ok & (edge < 0.14), deep, -0.03); self.hide = R.smooth(h, self.e, 6, 0.6)
+        """Trousers under the shirt: near its hem they move exactly like the shirt above them, so the thighs cannot come through, lie close to
+        the skin, and are left out altogether further up, where nobody sees them. self.hide = metres of shirt below the point."""
+        S = Draped(self.who, "shirt"); h, w = S.cover(self.x, ("front", "back"), S.info["length"]); it = lambda r: int(round((r / self.G.h) ** 2 / 2))
+        self.hide = R.smooth(h, self.e, it(0.012), 0.6); k = R.smooth(smoothstep(-0.20, -0.02, self.hide), self.e, it(0.015), 0.7)[:, None]
+        self.W = R.smooth(self.W * (1 - k) + w * k, self.e, it(0.020), 0.7); self.W /= self.W.sum(1, keepdims=True)
         c, n, sd = self.surface.signed(self.x); k = smoothstep(-0.005, 0.05, self.hide); want = np.minimum(sd, 0.0045); self.x = self.x + n * ((want - sd) * k)[:, None]
+
+    def fit_shoes(self, v, W):
+        """The same for shoes under the trouser hem: what is covered moves with the cloth and stays inside it."""
+        h, w = self.cover(v, self.pattern.panels, self.info["ins"]); k = smoothstep(-0.022, 0.012, h)[:, None]
+        c, n, sd = Surface(self.x, self.G.T).signed(v); q = smoothstep(0.0, 0.012, h); v = v + n * (np.minimum(-0.007 - sd, 0) * q)[:, None]; return v, W * (1 - k) + w * k
+
+    def fit_neck(self, v, W, names):
+        """Shirt only: throat and nape under the collar move with it and stay inside it."""
+        t, b, d = Surface(self.x, self.G.T).query(v); at = lambda a: np.einsum("nk,nk...->n...", b, np.asarray(a)[self.G.T[t]]); n = at(self.n); n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
+        o = v - at(self.x); past = np.linalg.norm(o - n * (o * n).sum(1, keepdims=True), axis=1); arm = W[:, [i for i, q in enumerate(names) if "arm" in q or "hand" in q or q[:-5] in ("thumb", "index", "middle", "ring", "pinky")]].sum(1)
+        near = smoothstep(0.35, 0.1, arm) * smoothstep(-0.20, -0.12, v[:, 2] - self.x[:, 2].max()); k = (near * smoothstep(0.05, 0.004, past))[:, None]
+        q = near * smoothstep(0.012, 0.0, past) * (d < 0.05); sd = (o * n).sum(1); return v + n * (np.minimum(-0.006 - sd, 0) * q)[:, None], W * (1 - k) + at(self.W) * k
 
     def at(self, uv, pan):
         return self.G.locate(uv, pan)
@@ -143,8 +171,8 @@ def garment_lod(D: Draped, atlas: Atlas, h, adapt=0.45, lips=2, seed=1, wind=Tru
                 i = g.eidx[(p, e)]; i = i if (len(loop_v) == 0) else i; loop_v.append(g.sv[i]); loop_pt.append(g.uv[i]); loop_pan.append(np.full(len(i), g.names.index(p)))
             rows = _lip(D, g, atlas, edges, loop_v, loop_pt, loop_pan, depth, thick, lips, off)
             v, nn, w, f, uv, pu, pn, dk_ = rows; V.append(v); N.append(nn); WW.append(w); F.append(f); UV.append(uv); PU.append(pu); PN.append(pn); col.append(np.zeros(len(v))); dark.append(dk_); off += len(v)
-    if D.part == "jeans" and lips:                                                  # nothing under the shirt can come through it
-        far = g.weld(D.get(D.hide, loc))[F[0]].min(1) > 0.115; F[0], UV[0], PU[0], PN[0] = F[0][~far], UV[0][~far], PU[0][~far], PN[0][~far]
+    if D.part == "jeans":                                                           # nothing under the shirt can come through it, coarse meshes need more room
+        hide = g.weld(D.get(D.hide, loc)); V[0] = x - n * (smoothstep(-0.01, 0.03, hide) * max(h - 0.0154, 0) * 0.42)[:, None]; far = hide[F[0]].min(1) > (0.045 if lips else 0.035); F[0], UV[0], PU[0], PN[0] = F[0][~far], UV[0][~far], PU[0][~far], PN[0][~far]
     ninner = sum(len(f) for f in F[1:])
     return dict(v=np.vstack(V), n=np.vstack(N), W=np.vstack(WW), f=np.vstack(F), uv=np.vstack(UV), wind=np.concatenate(col), dark=np.concatenate(dark), pu=np.vstack(PU), pan=np.concatenate(PN), outer=len(F[0]), g=g, inner=ninner)
 
@@ -300,6 +328,11 @@ def paint_shirt(D: Draped, P: Sheet, occ):
     for cell, sd, am in ((0.052, 42, 1.0), (0.027, 43, 0.45)):                                              # ridged noise, stretched along the hang of the cloth
         q = X.noise3(np.stack([wx / cell, y / (cell * 3.4), P.pan * 7.3], 1), 1.0, sd, 2, 0.45); crease += am * (1 - np.abs(np.clip(q * 1.35, -1, 1))) ** 3.2
     P.h[body] += (0.00075 * crease * (0.35 + 0.65 * X.smoothstep(-0.25, 0.55, _noise(P, 120, 44, 2))))[body]
+    # broad folds: from the armholes down towards the hips and hanging above the hem, weak under the print
+    side = np.abs(x) / F["chest"]; torso = P.sel("front") | P.sel("back"); dg = (np.abs(x) + 0.42 * (y + 0.05)) + 0.022 * _noise(P, 110, 51, 2); drag = X.noise3(np.stack([dg / 0.062, y / 0.34, P.pan * 5.1 + np.sign(x) * 1.7], 1), 1.0, 52, 2, 0.4)
+    hang = X.noise3(np.stack([(x + 0.02 * _noise(P, 130, 53, 2)) / 0.070, y / 0.30, P.pan * 3.3 + 9], 1), 1.0, 54, 2, 0.4); rdg = lambda q: (1 - np.abs(np.clip(q * 1.5, -1, 1))) ** 2
+    calm = 1 - 0.75 * smoothstep(0.80, 0.45, side) * smoothstep(-0.44, -0.38, y); big_folds = rdg(drag) * smoothstep(0.35, 0.8, side) * smoothstep(-0.10, -0.24, y) * smoothstep(-0.62, -0.40, y) + rdg(hang) * smoothstep(-0.34, -0.52, y) * 0.8
+    P.h += np.where(torso, 0.0042 * big_folds * calm, 0.0020 * rdg(hang) * body).astype(P.h.dtype)
     e = D.pattern.edge
     for p in ("front", "back"):
         for q in ("p", "n"):
@@ -331,7 +364,7 @@ def paint_shirt(D: Draped, P: Sheet, occ):
         soften = n / width * P.texel * 0.42                                          # filter the artwork to the texel size first
         cv = X.sample_image(ndi.gaussian_filter(cov, soften), u, t); ink = X.sample_image(rgb, u, t) * (0.96 + 0.05 * slub[m] + 0.03 * mid[m])[:, None] * (0.93 + 0.07 * ao[m])[:, None]
         cv = np.clip(cv * (0.965 + 0.06 * w[m]), 0, 1); col[m] = col[m] * (1 - cv[:, None]) + ink * cv[:, None]; alpha[m] = 1 - cv; rough[m] = rough[m] * (1 - cv) + (0.60 + 0.05 * slub[m]) * cv; P.h[m] += 0.00010 * cv
-    put("back", -1, -0.135, -0.058, 0.270, 7); put("front", 1, 0.075, -0.135, 0.078, 12)
+    put("back", -1, -0.168, -0.070, 0.336, 7); put("front", 1, 0.075, -0.135, 0.078, 12)
     # woven tab on the hem
     m = np.where(P.sel("front"))[0]; a, b = x[m] - 0.205, y[m] + L - 0.012; k = (np.abs(a) < 0.0065) & (np.abs(b) < 0.013); q = m[k]; edge = np.minimum(0.0065 - np.abs(a[k]), 0.013 - np.abs(b[k])); col[q] = np.array([0.86, 0.33, 0.14]) * (0.95 + 0.05 * np.sin(y[q] * 2 * np.pi / 0.0016))[:, None]; alpha[q] = 0; P.h[q] += 0.0007 * X.smoothstep(0, 0.0012, edge); rough[q] = 0.7
     aom = np.clip(ao, 0, 1) * (0.55 + 0.45 * P.cav)

@@ -7,7 +7,7 @@ export interface Gpu {
 
 export class Unsupported extends Error {}
 
-export async function createGpu(onError: (msg: string) => void): Promise<Gpu> {
+export async function createGpu(onError: (msg: string, outOfMemory: boolean) => void): Promise<Gpu> {
   if (!('gpu' in navigator) || !navigator.gpu) throw new Unsupported('webgpu');
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
   if (!adapter) throw new Unsupported('adapter');
@@ -16,7 +16,7 @@ export async function createGpu(onError: (msg: string) => void): Promise<Gpu> {
   const lim = adapter.limits, requiredLimits: Record<string, number> = {};
   for (const k of ['maxBufferSize', 'maxStorageBufferBindingSize'] as const) requiredLimits[k] = Math.min(lim[k], 512 << 20);
   const device = await adapter.requestDevice({ requiredFeatures, requiredLimits });
-  device.addEventListener('uncapturederror', e => onError((e as GPUUncapturedErrorEvent).error.message));
+  device.addEventListener('uncapturederror', e => { const x = (e as GPUUncapturedErrorEvent).error; onError(x.message, x instanceof GPUOutOfMemoryError); });
   const info = adapter.info, name = [info?.vendor, info?.architecture, info?.description].filter(Boolean).join(' ');
   return {
     device, queue: device.queue, format: navigator.gpu.getPreferredCanvasFormat(),
@@ -93,18 +93,18 @@ struct FS { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
 
 export interface ScreenPass { layout: GPUBindGroupLayout; pipeline: GPURenderPipeline; bind(res: Res[]): GPUBindGroup; draw(p: GPURenderPassEncoder, ...groups: GPUBindGroup[]): void }
 /** A full-screen triangle. `before` are layouts for the groups ahead of the pass's own group (usually the frame group). */
-export function screenPass(g: Gpu, label: string, code: string, formats: (GPUTextureFormat | GPUColorTargetState)[], slots: Slot[], before: GPUBindGroupLayout[] = [], o: Partial<GPURenderPipelineDescriptor> & { entry?: string; vertexEntry?: string; constants?: Record<string, number> } = {}): ScreenPass {
-  const l = layout(g, label, slots, o.vertexEntry ? V | F : F), module = shader(g, label, FULLSCREEN + code);
-  const pipeline = g.device.createRenderPipeline({
+type ScreenArgs = [label: string, code: string, formats: (GPUTextureFormat | GPUColorTargetState)[], slots: Slot[], before?: GPUBindGroupLayout[], o?: Partial<GPURenderPipelineDescriptor> & { entry?: string; vertexEntry?: string; constants?: Record<string, number> }];
+function screenParts(g: Gpu, [label, code, formats, slots, before = [], o = {}]: ScreenArgs) {
+  const l = layout(g, label, slots, o.vertexEntry ? V | F : F), module = shader(g, label, FULLSCREEN + code), desc: GPURenderPipelineDescriptor = {
     label, layout: g.device.createPipelineLayout({ bindGroupLayouts: [...before, l] }), vertex: { module, entryPoint: o.vertexEntry ?? 'vs' },
     fragment: { module, entryPoint: o.entry ?? 'fs', targets: formats.map(f => (typeof f === 'string' ? { format: f } : f)), constants: o.constants },
     primitive: { topology: 'triangle-list' }, depthStencil: o.depthStencil,
-  });
-  return {
-    layout: l, pipeline, bind: res => bind(g, l, res, label),
-    draw(p, ...groups) { p.setPipeline(pipeline); groups.forEach((b, i) => p.setBindGroup(i, b)); p.draw(3); },
   };
+  return { desc, wrap: (pipeline: GPURenderPipeline): ScreenPass => ({ layout: l, pipeline, bind: res => bind(g, l, res, label), draw(p, ...groups) { p.setPipeline(pipeline); groups.forEach((b, i) => p.setBindGroup(i, b)); p.draw(3); } }) };
 }
+export function screenPass(g: Gpu, ...a: ScreenArgs): ScreenPass { const p = screenParts(g, a); return p.wrap(g.device.createRenderPipeline(p.desc)); }
+/** The same, compiled beside the running frames: nothing stutters, and it is ready a little later. */
+export async function screenPassLater(g: Gpu, ...a: ScreenArgs): Promise<ScreenPass> { const p = screenParts(g, a); return p.wrap(await g.device.createRenderPipelineAsync(p.desc)); }
 
 export interface ComputePass { layout: GPUBindGroupLayout; pipeline: GPUComputePipeline; bind(res: Res[]): GPUBindGroup }
 export function computePass(g: Gpu, label: string, code: string | GPUShaderModule, slots: Slot[], before: GPUBindGroupLayout[] = [], entry = 'main', constants?: Record<string, number>): ComputePass {

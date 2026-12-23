@@ -125,6 +125,18 @@ describe('race', () => {
     for (const p of people) expect([...p.mp.players.values()].map((v) => v.finishMs)).toEqual([null, null, null]);
   });
 
+  it('frees the room soon after the last rider has left without finishing', { timeout: LIMIT }, async () => {
+    const { world, party, people: [ann] } = await setup(['Ann']);
+    ann.mp.startRace(); const stop = ride(world, ann); await world.run(70000);
+    const bo = party.person('Bo'); await party.join(world, [bo]); await world.run(1000); expect(bo.mp.race.phase).toBe('racing');
+    stop(); void ann.mp.leave(); await world.run(25000);
+    expect(bo.mp.isHost).toBe(true); expect(bo.mp.race.phase).toBe('results'); bo.mp.startRace(); expect(bo.mp.race.phase).toBe('countdown');
+  });
+  it('keeps the race of a rider whose tab is hidden for a minute', { timeout: LIMIT }, async () => {
+    const { world, people: [ann, bo] } = await setup(['Ann', 'Bo']);
+    ann.mp.startRace(); const stop = [ann, bo].map((p) => ride(world, p)); await world.run(30000); stop.forEach((s) => s()); await world.run(60000);
+    expect(ann.mp.race.phase).toBe('racing'); expect(bo.mp.race.phase).toBe('racing');
+  });
   it('waits for stragglers, but not for ever', { timeout: LIMIT }, async () => {
     const world = createWorld(12), party = createParty(world, { latency: 30 });
     const [ann, bo] = ['Ann', 'Bo'].map((n) => party.person(n, {}, { stragglersMs: 10000 }));

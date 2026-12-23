@@ -1,6 +1,6 @@
 /** The renderer: owns the targets and runs the passes of a frame in order. */
 import type { Track, CameraPose } from '../game/types.ts';
-import { type Gpu, type ScreenPass, T, U, bind, buffer, dataTexture, generateMips, layout, screenPass, shadersReady, target, write } from './gpu.ts';
+import { type Gpu, type ScreenPass, T, U, bind, buffer, dataTexture, generateMips, layout, screenPass, screenPassLater, shadersReady, target, write } from './gpu.ts';
 import { type Files, decodePng, openFiles } from './files.ts';
 import { computeSky, halves, SKY_H, SKY_W, type SkyData } from './atmosphere.ts';
 import { F, FRAME_FLOATS } from './wgsl/common.ts';
@@ -20,7 +20,7 @@ import type { Quality } from './quality.ts';
 import { type Mat4, type V3, clamp, frustumPlanes, m4, v3 } from './math.ts';
 
 export const SUN: V3 = v3.norm([-0.932, 0.199, 0.303]);
-const SHADOW_FORMAT: GPUTextureFormat = 'depth32float', NEAR_PLANE = 0.08, BOX = 900;
+const SHADOW_FORMAT: GPUTextureFormat = 'depth32float', NEAR_PLANE = 0.08, BOX = 900, METER = 512 * 64;
 
 /** Something that adds its own draws to the frame (grass, water, particles). */
 export interface Layer {
@@ -46,6 +46,8 @@ export interface Engine {
   readonly quality: Quality; setQuality(q: Quality): void;
   /** Too slow even at the smallest resolution this quality allows. */
   readonly struggling: boolean;
+  /** The quality it was loaded with; finer textures and terrain only come with a reload. */
+  readonly loaded: Quality;
   resize(width: number, height: number): void;
   render(f: FrameInput): void;
   /** The last picture as raw RGBA, for tests and stills. */
@@ -79,7 +81,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
     optional(picture('tex/cracks.webp').then(i => bank.plain(i, 'rgba8unorm', 'cracks')), flat(0, 0, 0, 0)),
     optional(files.bytes('tex/bluenoise.png').then(decodePng).then(d => dataTexture(g, 'blue noise', d.w, d.h, 'rg8unorm', pair(d.data as Uint8Array, d.ch), 2)), () => dataTexture(g, 'white noise', 128, 128, 'rg8unorm', Uint8Array.from({ length: 128 * 128 * 2 }, () => Math.random() * 256), 2)),
     optional(picture('world/clouds.jpg').then(i => bank.plain(i, 'rgba8unorm', 'clouds')), flat(0, 0, 0, 0)),
-    ...MODELS.map(m => optional(lib.add(m, { maxTexture: q.maxTexture, keep: /^rider/.test(m) }), () => null)),
+    ...MODELS.map(m => optional(lib.add(m, { maxTexture: g.bc ? q.maxTexture : Math.min(q.maxTexture, /^rider/.test(m) ? 1024 : 512), keep: /^rider/.test(m) }), () => null)),
   ] as const) as any as [Land, Awaited<ReturnType<typeof loadInstances>>, GPUTexture, GPUTexture, GPUTexture, GPUTexture, GPUTexture, GPUTexture, GPUTexture, GPUTexture, GPUTexture, GPUTexture];
   clearInterval(tick); progress(0.93, 'Laying the road'); lib.flush();
 
@@ -101,9 +103,9 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   }
 
   /* ---- passes ---- */
-  const hdr = g.hdr, make = () => ({ light: screenPass(g, 'light', LIGHT, [hdr], ['tex', 'tex', 'tex', 'depth', 'depth-array', 'samp-cmp', 'tex', 'tex', 'tex', 'tex', 'tex', 'tex', 'tex', 'tex-uf', 'tex-uf'], [frameLayout], { constants: { SOFT: q.soft ? 1 : 0, CONTACT: q.contact ? 1 : 0 } }),
-    ao: screenPass(g, 'ao', AO, ['rg16float'], ['depth', 'tex'], [frameLayout], { constants: { SLICES: q.aoSlices, STEPS: q.aoSteps } }),
-    vol: screenPass(g, 'volume', VOLUME, ['rgba16float'], ['depth', 'depth-array', 'samp-cmp', 'tex', 'tex', 'tex-uf'], [frameLayout], { constants: { STEPS: q.volumeSteps } }) }); let varied = make();
+  const hdr = g.hdr, args = (...x: Parameters<typeof screenPass> extends [any, ...infer A] ? A : never) => x, make = (q: Quality) => ({ light: args('light', LIGHT, [hdr], ['tex', 'tex', 'tex', 'depth', 'depth-array', 'samp-cmp', 'tex', 'tex', 'tex', 'tex', 'tex', 'tex', 'tex', 'tex-uf', 'tex-uf'], [frameLayout], { constants: { SOFT: q.soft ? 1 : 0, CONTACT: q.contact ? 1 : 0 } }),
+    ao: args('ao', AO, ['rg16float'], ['depth', 'tex'], [frameLayout], { constants: { SLICES: q.aoSlices, STEPS: q.aoSteps } }),
+    vol: args('volume', VOLUME, ['rgba16float'], ['depth', 'depth-array', 'samp-cmp', 'tex', 'tex', 'tex-uf'], [frameLayout], { constants: { STEPS: q.volumeSteps } }) }); const first = make(q); let varied = { light: screenPass(g, ...first.light), ao: screenPass(g, ...first.ao), vol: screenPass(g, ...first.vol) }, wanted: Quality | null = null;
   const aoBlur = screenPass(g, 'ao blur', AO_BLUR, ['rg16float'], ['tex']);
   const taa = screenPass(g, 'temporal', TEMPORAL, ['rgba16float'], ['tex', 'tex', 'tex', 'depth'], [frameLayout]);
   const tile1 = screenPass(g, 'tile max', TILE_MAX, ['rg16float'], ['tex']), tile2 = screenPass(g, 'tile near', TILE_NEAR, ['rg16float'], ['tex']), blurPass = screenPass(g, 'motion blur', BLUR, [hdr], ['tex', 'tex', 'depth', 'tex', 'uniform'], [frameLayout]);
@@ -120,12 +122,14 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   interface Targets { g: GPUTexture[]; depth: GPUTexture; ao: GPUTexture[]; vol: GPUTexture; hdr: GPUTexture; hist: GPUTexture[]; tiles: GPUTexture[]; post: GPUTexture; bloom: GPUTexture[]; groups: Record<string, GPUBindGroup[]> }
   let W = 0, H = 0, w = 0, h = 0, t: Targets | null = null, scale = q.scale, flip = 0, frame = 0, valid = false;
 
-  function allocate() {
-    if (t) { for (const x of [...t.g, t.depth, ...t.ao, t.vol, t.hdr, ...t.hist, ...t.tiles, t.post, ...t.bloom]) x.destroy(); }
+  /** `keep`: only the inner resolution changes, so what belongs to the screen stays, history and exposure included. */
+  function allocate(keep = false) {
+    if (t) { for (const x of [...t.g, t.depth, ...t.ao, t.vol, t.hdr, ...t.tiles, ...(keep ? [] : [...t.hist, t.post, ...t.bloom])]) x.destroy(); }
+    const old = keep ? t : null;
     w = Math.max(16, Math.round(W * scale)); h = Math.max(16, Math.round(H * scale)); const S = T.sampled | T.target;
     const gb = G_FORMATS.map((f, i) => target(g, `g${i}`, w, h, f, S)), depth = target(g, 'depth', w, h, DEPTH, S), ao = [0, 1].map(i => target(g, `ao${i}`, w >> 1, h >> 1, 'rg16float', S)), vol = target(g, 'volume', w / q.volumeDiv | 0, h / q.volumeDiv | 0, 'rgba16float', S);
-    const lit = target(g, 'hdr', w, h, hdr, S), hist = [0, 1].map(i => target(g, `history${i}`, W, H, 'rgba16float', S)), tl = [0, 1].map(i => target(g, `tiles${i}`, Math.ceil(w / 16), Math.ceil(h / 16), 'rg16float', S)), post = target(g, 'post', W, H, hdr, S);
-    const bloom: GPUTexture[] = []; for (let i = 1; i <= 6; i++) bloom.push(target(g, `bloom${i}`, Math.max(1, W >> i), Math.max(1, H >> i), hdr, S | T.copySrc));
+    const lit = target(g, 'hdr', w, h, hdr, S), hist = old?.hist ?? [0, 1].map(i => target(g, `history${i}`, W, H, 'rgba16float', S)), tl = [0, 1].map(i => target(g, `tiles${i}`, Math.ceil(w / 16), Math.ceil(h / 16), 'rg16float', S)), post = old?.post ?? target(g, 'post', W, H, hdr, S);
+    const bloom: GPUTexture[] = old?.bloom ?? []; if (!old) for (let i = 1; i <= 6; i++) bloom.push(target(g, `bloom${i}`, Math.max(1, W >> i), Math.max(1, H >> i), hdr, S | T.copySrc));
     t = {
       g: gb, depth, ao, vol, hdr: lit, hist, tiles: tl, post, bloom, groups: {
         ao: [varied.ao.bind([depth, gb[1]])], aoBlur: [aoBlur.bind([ao[0]])], vol: [varied.vol.bind([depth, shadow, sShadow, skyLut, sunvis, terrain.heightTex])],
@@ -134,7 +138,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
         down: bloom.map((_, i) => (i ? down : down0).bind([i ? bloom[i - 1] : post, sLinear])), up: bloom.slice(1).map(b => up.bind([b, sLinear])), final: [finalPass.bind([post, bloom[0], depth, finalU])], still: [stillPass.bind([post, bloom[0], depth, finalU])],
       },
     };
-    shared.targets.depth = depth; shared.targets.vol = vol; valid = false; for (const l of layers) l.resize?.(shared);
+    shared.targets.depth = depth; shared.targets.vol = vol; if (!keep) valid = false; for (const l of layers) l.resize?.(shared);
   }
 
   /* ---- camera and shadow boxes ---- */
@@ -149,8 +153,10 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   }
   const halton = (i: number, b: number) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
 
-  let exposure = 1, target0 = 1; const meterBuf = [0, 1, 2].map(i => ({ b: dev.createBuffer({ label: `meter${i}`, size: 256 * 16, usage: U.copyDst | U.mapRead }), busy: false }));
-  const ts = g.timestamps ? { set: dev.createQuerySet({ type: 'timestamp', count: 2 }), res: buffer(g, 'ts', 16, U.query | U.copySrc), read: dev.createBuffer({ size: 16, usage: U.copyDst | U.mapRead }), busy: false } : null; let gpuMs = 0, cpuMs = 0, slow = 0, fast = 0, lastAt = 0, gap = 0, raised = -1e9, patience = 0;
+  let exposure = 1, target0 = 1; const meterBuf = [0, 1, 2].map(i => ({ b: dev.createBuffer({ label: `meter${i}`, size: METER, usage: U.copyDst | U.mapRead }), busy: false }));
+  /** How to copy the last bloom level, all of it whatever the shape of the screen. */
+  const meterCopy = (x: GPUTexture) => { const row = Math.ceil(x.width * (hdr === 'rgba16float' ? 8 : 4) / 256) * 256; return { row, h: Math.min(64, x.height, Math.floor(METER / row)) }; };
+  const ts = g.timestamps ? { set: dev.createQuerySet({ type: 'timestamp', count: 2 }), res: buffer(g, 'ts', 16, U.query | U.copySrc), read: dev.createBuffer({ size: 16, usage: U.copyDst | U.mapRead }), busy: false } : null; let gpuMs = 0, cpuMs = 0, slow = 0, fast = 0, lastAt = 0, gap = 0, raised = -1e9, patience = 0, work = 0, timing = false;
 
   function encode(enc: GPUCommandEncoder, out: GPUTextureView, f: FrameInput, still: boolean) {
     const c: FrameContext = { time: f.time, dt: f.dt, eye: [f.camera.x, f.camera.y, f.camera.z], planes, viewProj: clean, speed: f.speed, frame, frameGroup, quality: q }, G = t!.groups;
@@ -189,11 +195,17 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   }
 
   const engine: Engine = {
-    shared, road, effects, layers, g, get quality() { return q; }, get struggling() { return scale <= q.minScale + 0.01 && slow > 90; },
+    shared, road, effects, layers, g, loaded: quality, get quality() { return q; }, get struggling() { return !wanted && scale <= q.minScale + 0.01 && slow > 90; },
     setQuality(n) {
-      const s = n.shadow !== q.shadow, v = (['soft', 'contact', 'aoSlices', 'aoSteps', 'volumeSteps'] as const).some(k => n[k] !== q[k]); q = n; shared.quality = n; scale = n.scale; slow = fast = 0; if (v) varied = make();
-      if (s) { shadow.destroy(); shadow = target(g, 'shadow', q.shadow, q.shadow, SHADOW_FORMAT, T.sampled | T.target, 1, CASCADES); shared.tex.shadow = shadow; cutShadow(); }
-      sAniso = dev.createSampler({ addressModeU: 'repeat', addressModeV: 'repeat', minFilter: 'linear', magFilter: 'linear', mipmapFilter: 'linear', maxAnisotropy: q.aniso }); frameGroup = bind(g, frameLayout, [fb, sAniso, sLinear, bn], 'frame'); scene.setFrame(frameGroup); if (W) allocate();
+      if (wanted?.name === n.name && n.name !== 'fixed') return; slow = fast = 0;
+      // everything that belongs to a quality changes in one go, once the shaders for it are ready
+      const change = () => {
+        const s = n.shadow !== q.shadow; q = n; shared.quality = n; scale = n.scale; slow = fast = 0; wanted = null;
+        if (s) { shadow.destroy(); shadow = target(g, 'shadow', q.shadow, q.shadow, SHADOW_FORMAT, T.sampled | T.target, 1, CASCADES); shared.tex.shadow = shadow; cutShadow(); }
+        sAniso = dev.createSampler({ addressModeU: 'repeat', addressModeV: 'repeat', minFilter: 'linear', magFilter: 'linear', mipmapFilter: 'linear', maxAnisotropy: q.aniso }); frameGroup = bind(g, frameLayout, [fb, sAniso, sLinear, bn], 'frame'); scene.setFrame(frameGroup); if (W) allocate();
+      };
+      if (!(['soft', 'contact', 'aoSlices', 'aoSteps', 'volumeSteps'] as const).some(k => n[k] !== q[k])) return change();
+      wanted = n; const m = make(n); Promise.all([screenPassLater(g, ...m.light), screenPassLater(g, ...m.ao), screenPassLater(g, ...m.vol)]).then(([light, ao, vol]) => { if (wanted !== n) return; varied = { light, ao, vol }; change(); }, e => { console.warn('quality stays as it is:', String(e)); if (wanted === n) wanted = null; });
     },
     resize(nw, nh) {
       const k = Math.min(1, Math.sqrt(q.maxPixels / Math.max(1, nw * nh))); nw = Math.max(16, Math.round(nw * k)); nh = Math.max(16, Math.round(nh * k)); if (nw === W && nh === H && t) return; W = nw; H = nh; if (ctx) { canvas.width = W; canvas.height = H; } else { screenTex?.destroy(); screenTex = target(g, 'screen', W, H, g.format, T.target); } allocate();
@@ -201,22 +213,25 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
     render(f) {
       if (!t) return; const t0 = performance.now(); setFrame(f); const enc = dev.createCommandEncoder({ label: 'frame' }), timed = !!ts && !ts.busy; encode(enc, (ctx ? ctx.getCurrentTexture() : screenTex!).createView(), f, false);
       if (timed) { enc.resolveQuerySet(ts!.set, 0, 2, ts!.res, 0); enc.copyBufferToBuffer(ts!.res, 0, ts!.read, 0, 16); }
-      const m = frame % 6 === 0 ? meterBuf.find(b => !b.busy) : undefined, last = t.bloom[5]; if (m) enc.copyTextureToBuffer({ texture: last }, { buffer: m.b, bytesPerRow: 256 }, [Math.min(last.width, 256 / (hdr === 'rgba16float' ? 8 : 4)), Math.min(16, last.height)]);
+      const m = frame % 6 === 0 ? meterBuf.find(b => !b.busy) : undefined, last = t.bloom[5], mc = meterCopy(last); if (m) enc.copyTextureToBuffer({ texture: last }, { buffer: m.b, bytesPerRow: mc.row }, [last.width, mc.h]);
       g.queue.submit([enc.finish()]);
-      if (m) { m.busy = true; const lw = Math.min(last.width, 256 / (hdr === 'rgba16float' ? 8 : 4)), lh = Math.min(16, last.height); m.b.mapAsync(1).then(() => { target0 = meter(new Uint32Array(m.b.getMappedRange()), lw, lh, hdr); m.b.unmap(); m.busy = false; }, () => { m.busy = false; }); }
+      if (m) { m.busy = true; const lw = last.width, lh = last.height; m.b.mapAsync(1).then(() => { target0 = meter(new Uint32Array(m.b.getMappedRange()), lw, mc.h, lh, mc.row / 4, hdr); m.b.unmap(); m.busy = false; }, () => { m.busy = false; }); }
       if (timed) { ts!.busy = true; ts!.read.mapAsync(1).then(() => { const a = new BigUint64Array(ts!.read.getMappedRange()), ms = Number(a[1] - a[0]) / 1e6; if (ms > 0 && ms < 1000) gpuMs = gpuMs ? gpuMs * 0.9 + ms * 0.1 : ms; ts!.read.unmap(); ts!.busy = false; }, () => { ts!.busy = false; }); }
       exposure += (target0 - exposure) * (f.cut || !valid ? 1 : 1 - Math.exp(-f.dt * 1.6)); prevVP.set(clean); prevEye[0] = f.camera.x; prevEye[1] = f.camera.y; prevEye[2] = f.camera.z; prevTime = f.time; pj = [fu[F.jitter], fu[F.jitter + 1]]; frame++; valid = true; cpuMs = cpuMs * 0.95 + (performance.now() - t0) * 0.05;
       // keep the frame time in range by trading resolution; without GPU timers only the gap between frames tells that the card is too slow
-      const step = t0 - lastAt; lastAt = t0; if (step < 200) gap = gap ? gap * 0.93 + step * 0.07 : step; const load = ts ? gpuMs : gap > 21 ? 20 : gap > 0 && gap < 17.8 && t0 > patience ? 5 : 12;
+      const step = t0 - lastAt; lastAt = t0; if (step < 1000) gap = gap ? gap * 0.93 + step * 0.07 : step;
+      if (!ts && !timing && frame % 15 === 0) { timing = true; const from = performance.now(); void g.queue.onSubmittedWorkDone().then(() => { const ms = performance.now() - from; work = work ? work * 0.8 + ms * 0.2 : ms; timing = false; }, () => { timing = false; }); }
+      // long gaps with little work mean that the browser holds the frames back (battery saver, slow screen), not that the card is slow
+      const load = ts ? gpuMs : gap > 21 ? (work && work < 12 ? 12 : 20) : gap > 0 && gap < 17.8 && t0 > patience ? 5 : 12;
       if (q.name !== 'fixed' && load) {
         if (load > 15.5) { slow++; fast = 0; } else if (load < 10.5) { fast++; slow = Math.max(0, slow - 2); } else { fast = 0; slow = Math.max(0, slow - 2); }
         const n = slow > 45 && scale > q.minScale + 0.01 ? Math.max(q.minScale, scale * 0.9) : fast > 360 && scale < q.scale - 0.01 ? Math.min(q.scale, scale * 1.08) : scale;
-        if (n < scale && t0 - raised < 20000) patience = t0 + 90000; if (n > scale) raised = t0; if (n !== scale && (n < scale || ts || t0 > patience)) { scale = n; slow = fast = 0; allocate(); }
+        if (n < scale && t0 - raised < 20000) patience = t0 + 90000; if (n > scale) raised = t0; if (n !== scale && (n < scale || ts || t0 > patience)) { scale = n; slow = fast = 0; allocate(true); }
       }
     },
     async settle() {
-      const last = t!.bloom[5], lw = Math.min(last.width, 256 / (hdr === 'rgba16float' ? 8 : 4)), lh = Math.min(16, last.height), b = dev.createBuffer({ size: 256 * 16, usage: U.copyDst | U.mapRead }), e = dev.createCommandEncoder();
-      e.copyTextureToBuffer({ texture: last }, { buffer: b, bytesPerRow: 256 }, [lw, lh]); g.queue.submit([e.finish()]); await b.mapAsync(1); exposure = target0 = meter(new Uint32Array(b.getMappedRange()), lw, lh, hdr); b.destroy(); return exposure;
+      const last = t!.bloom[5], mc = meterCopy(last), lw = last.width, lh = last.height, b = dev.createBuffer({ size: METER, usage: U.copyDst | U.mapRead }), e = dev.createCommandEncoder();
+      e.copyTextureToBuffer({ texture: last }, { buffer: b, bytesPerRow: mc.row }, [lw, mc.h]); g.queue.submit([e.finish()]); await b.mapAsync(1); exposure = target0 = meter(new Uint32Array(b.getMappedRange()), lw, mc.h, lh, mc.row / 4, hdr); b.destroy(); return exposure;
     },
     async capture() {
       const tex = target(g, 'still', W, H, 'rgba8unorm', T.target | T.copySrc), row = Math.ceil(W * 4 / 256) * 256, b = dev.createBuffer({ size: row * H, usage: U.copyDst | U.mapRead }), e = dev.createCommandEncoder(), p = e.beginRenderPass({ colorAttachments: [{ view: tex.createView(), loadOp: 'clear', storeOp: 'store' }] });
@@ -235,10 +250,10 @@ function arrayOf(g: Gpu, px: number[][], srgb: boolean) {
   const t = g.device.createTexture({ size: [1, 1, px.length], format: srgb ? 'rgba8unorm-srgb' : 'rgba8unorm', usage: T.sampled | T.copyDst }); px.forEach((p, i) => g.queue.writeTexture({ texture: t, origin: [0, 0, i] }, new Uint8Array(p), { bytesPerRow: 4 }, [1, 1])); return t;
 }
 /** Exposure that brings the average of the last bloom level to a middle tone, with little freedom so that shade stays shade. */
-function meter(px: Uint32Array, w: number, h: number, format: GPUTextureFormat): number {
+function meter(px: Uint32Array, w: number, rows: number, h: number, stride: number, format: GPUTextureFormat): number {
   let sum = 0, n = 0; const f11 = (b: number, m: number) => { const e = b >> m, f = (b & ((1 << m) - 1)) / (1 << m); return e ? 2 ** (e - 15) * (1 + f) : f * 2 ** -14; }, f16 = (b: number) => { const e = (b >> 10) & 31, f = (b & 1023) / 1024; return e ? 2 ** (e - 15) * (1 + f) : f * 2 ** -14; };
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    let r, g, b; if (format === 'rgba16float') { const a = px[y * 64 + x * 2], c = px[y * 64 + x * 2 + 1]; r = f16(a & 0xffff); g = f16(a >>> 16); b = f16(c & 0xffff); } else { const a = px[y * 64 + x]; r = f11(a & 2047, 6); g = f11((a >> 11) & 2047, 6); b = f11(a >>> 22, 5); }
+  for (let y = 0; y < rows; y++) for (let x = 0; x < w; x++) {
+    let r, g, b; if (format === 'rgba16float') { const a = px[y * stride + x * 2], c = px[y * stride + x * 2 + 1]; r = f16(a & 0xffff); g = f16(a >>> 16); b = f16(c & 0xffff); } else { const a = px[y * stride + x]; r = f11(a & 2047, 6); g = f11((a >> 11) & 2047, 6); b = f11(a >>> 22, 5); }
     const l = r * 0.2126 + g * 0.7152 + b * 0.0722, k = 1 - 0.5 * Math.abs(y / h - 0.6); sum += Math.log2(Math.min(l, 6) + 0.004) * k; n += k;
   }
   return clamp(0.30 / 2 ** (sum / n), 0.62, 2.0);

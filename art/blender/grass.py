@@ -1,9 +1,10 @@
 """Dry grass and flowers for Duskline -> public/assets/models/grass.glb
 
 Everything is grown from a plant description: ribbons (blades, stems) that follow an integrated centre line, and small
-patches (spikelets, petals, leaflets) hung on them.  The same description is tessellated for LOD0 and LOD1, and LOD0 is
-rasterised into the card atlas of LOD2, so the three levels agree in outline, colour, wind weights and occlusion.
+patches (spikelets, petals, leaflets) hung on them.  The same description is tessellated for LOD0 and LOD1 and rasterised
+into the card atlas of LOD2, so the three levels agree in outline, colour, wind weights and occlusion.
 
+    tools/heavy.sh /opt/blenv/bin/python art/blender/grass.py all              # atlas, build, cards, export
     tools/heavy.sh /opt/blenv/bin/python art/blender/grass.py atlas            # blade / petal texture atlas
     tools/heavy.sh /opt/blenv/bin/python art/blender/grass.py build [names]    # LOD0 + LOD1 meshes with baked occlusion
     tools/heavy.sh /opt/blenv/bin/python art/blender/grass.py cards            # LOD2 cards and their atlas
@@ -19,6 +20,7 @@ import bpy
 import numpy as np
 from mathutils import Vector, Matrix
 from mathutils.bvhtree import BVHTree
+from scipy.ndimage import distance_transform_edt
 from PIL import Image
 
 TMP = os.path.join(dk.WORK, "grass_parts")
@@ -90,8 +92,9 @@ def paint_fibres(w, h, anchors, seed, contrast=1.0, warp=14, tip_burn=0.35):
     i0 = np.clip(np.floor(pos).astype(int), 0, len(an) - 1); i1 = np.clip(i0 + 1, 0, len(an) - 1)
     f = sstep(0.15, 0.85, pos - np.floor(pos))[..., None, None]
     c = an[i0] * (1 - f) + an[i1] * f
-    start = 0.30 + 0.22 * noise(u, v * 0, 0.045, 1, seed + 1)          # how far the brown base climbs
-    rgb = ramp3(v, c[..., 0, :], c[..., 1, :], c[..., 2, :], np.clip(start, 0.12, 0.6), 0.5 + 0.1 * noise(u, v * 0, 0.06, 1, seed + 2))
+    start = 0.46 + 0.26 * noise(u, v * 0, 0.045, 1, seed + 1)          # how far the brown base climbs
+    rgb = ramp3(v, c[..., 0, :], c[..., 1, :], c[..., 2, :], np.clip(start, 0.22, 0.75), 0.5 + 0.1 * noise(u, v * 0, 0.06, 1, seed + 2))
+    rgb = rgb * mix(0.86, 1.0, sstep(0.15, 0.65, v))[..., None]           # a low sun never reaches the foot of a dense stand
     fib = noise(u, v, 0.42, 1.6, seed + 3, 3) + 0.5 * noise(u, v * 0, 0.9, 1, seed + 4, 2)
     blot = noise(u, v, 0.055, 9.0, seed + 5, 4)
     rgb = rgb * (1 + contrast * (0.20 * fib + 0.17 * blot))[..., None]
@@ -137,7 +140,7 @@ def make_atlas():
     cols = [[(142, 108, 62), (207, 176, 112), (223, 199, 145)], [(150, 122, 78), (216, 192, 138), (229, 209, 161)],
             [(130, 98, 56), (194, 158, 96), (214, 184, 126)], [(128, 116, 68), (182, 166, 98), (214, 192, 132)]]
     col = (u // 24).astype(int); an = np.array(cols, float)[col]
-    c = ramp3(v, an[..., 0, :], an[..., 1, :], an[..., 2, :], np.full(v.shape, 0.3), np.full(v.shape, 0.55))
+    c = ramp3(v, an[..., 0, :], an[..., 1, :], an[..., 2, :], np.full(v.shape, 0.42), np.full(v.shape, 0.55)) * mix(0.88, 1.0, sstep(0.15, 0.6, v))[..., None]
     fib = noise(u, v, 0.5, 1.2, 61, 2); blot = noise(u, v, 0.05, 12, 62, 3)
     c = c * (1 + 0.13 * fib + 0.10 * blot)[..., None]
     for k, joints in enumerate([(0.11, 0.29, 0.52), (0.15, 0.36, 0.60), (0.09, 0.25, 0.46), (0.13, 0.33, 0.57)]):
@@ -322,7 +325,7 @@ class Tuft:
         s.group += 1
         return s.group
 
-    def ribbon(s, P, S, w, zone, px=24, v=(0.0, 1.0), fold=0.0, segs=(3, 2), widen=1.8, lod1=True, bulge=25, up=0.55, col=None,
+    def ribbon(s, P, S, w, zone, px=24, v=(0.0, 1.0), fold=0.0, segs=(3, 2), widen=1.8, lod1=True, bulge=25, col=None,
                flex=1.0, R=None, G=None, tip=True, rnd=None):
         """w: half widths along the line.  fold: degrees each half is raised (gives real 3-vertex sections in LOD0).
         bulge: degrees the edge normals lean outward, rounds the shading of a flat strip."""
@@ -337,17 +340,17 @@ class Tuft:
         rb.G = np.clip(arc / 0.95, 0, 1) ** 1.6 * flex if G is None else np.clip(np.asarray(G, float), 0, 1)
         rb.kind = "ribbon"; rb.uv = (uc, px, y0 + 2 + v[0] * (y1 - y0 - 4), y0 + 2 + v[1] * (y1 - y0 - 4))
         rb.grow = zone in ("straw", "green", "grey", "stem")               # only straw makes up for the blades LOD1 leaves out
-        rb.fold, rb.segs, rb.widen, rb.lod1, rb.bulge, rb.up, rb.tip = math.radians(fold), segs, widen, lod1, math.radians(bulge), up, tip
+        rb.fold, rb.segs, rb.widen, rb.lod1, rb.bulge, rb.tip = math.radians(fold), segs, widen, lod1, math.radians(bulge), tip
         rb.rnd = rng.uniform() if rnd is None else rnd; rb.group = s.group
         s.items.append(rb)
         return rb
 
-    def patch(s, V, F, UV, R, G, rnd, lods=(0,), up=0.35, soft=None):
+    def patch(s, V, F, UV, R, G, rnd, lods=(0,), soft=None):
         """Small free-form piece.  UV in atlas pixels.  Vertex normals are averaged from the faces unless `soft` is given."""
         it = type("Patch", (), {})()
         it.kind = "patch"; it.V = np.asarray(V, float); it.F = [tuple(f) for f in F]; it.UV = np.asarray(UV, float)
         it.R = np.broadcast_to(np.asarray(R, float), (len(it.V),)); it.G = np.broadcast_to(np.asarray(G, float), (len(it.V),))
-        it.rnd = rnd; it.lods = lods; it.up = up; it.soft = None if soft is None else np.asarray(soft, float); it.group = s.group
+        it.rnd = rnd; it.lods = lods; it.soft = None if soft is None else np.asarray(soft, float); it.group = s.group
         s.items.append(it)
         return it
 
@@ -473,12 +476,12 @@ def keep_above(P, z=0.012):
 
 
 def leaf(T, crown, L, W, zone="straw", lean=(8, 35), droop=(0.6, 1.8), twist=2.0, fold=0, segs=(3, 2), kink=None, wind_=0.3, kind="leaf",
-         lod1=True, widen=1.9, spread=0.04, px=24, nod=0.0, up=0.55, wobble=0.35, flex=1.0, v=(0, 1)):
+         lod1=True, widen=1.9, spread=0.04, px=24, nod=0.0, wobble=0.35, flex=1.0, v=(0, 1)):
     """A blade that starts at the ground."""
     rng = T.rng; p = root(rng, crown, spread); az = out_az(rng, p, 1.1)
     P = keep_above(centre_line(rng, p, az, rng.uniform(*lean), L, wind=wind_ * rng.uniform(0.6, 1.4), droop=rng.uniform(*droop), nod=nod, wobble=wobble, kink=kink))
     S = frame(P, az, twist * rng.uniform(-1, 1), rng.uniform(-0.5, 0.5))
-    return T.ribbon(P, S, taper(kind) * W / 2, zone, px=px, fold=fold, segs=segs, lod1=lod1, widen=widen, up=up, flex=flex, v=v)
+    return T.ribbon(P, S, taper(kind) * W / 2, zone, px=px, fold=fold, segs=segs, lod1=lod1, widen=widen, flex=flex, v=v)
 
 
 def joint_leaf(T, st, t, L, W, zone="straw", lean=(25, 60), droop=(1.2, 2.8), twist=3.0, fold=0, segs=(3, 2), lod1=False, widen=1.9, kink=None, px=24, kind="leaf"):
@@ -510,14 +513,14 @@ def litter(T, n, L=(0.07, 0.20), W=(0.0055, 0.0085), lod1=0):
     for i in range(n):
         T.new_group(); r, a = 0.26 * math.sqrt(rng.uniform()), rng.uniform(0, 6.283); p = np.array([r * math.cos(a), r * math.sin(a), rng.uniform(-0.02, 0.03)]); az = rng.uniform(0, 6.283)
         P = keep_above(centre_line(rng, p, az, rng.uniform(42, 86), rng.uniform(*L), wind=0.1, droop=0.3, wobble=0.3))
-        T.ribbon(P, frame(P, az, 0, rng.uniform(-0.8, 0.8)), taper("needle") * rng.uniform(*W) / 2, "grey" if rng.uniform() < 0.72 else "straw", px=22, segs=(1, 1), lod1=i < lod1, widen=1.9, up=0.6, bulge=35, v=(0.1, 0.9))
+        T.ribbon(P, frame(P, az, 0, rng.uniform(-0.8, 0.8)), taper("needle") * rng.uniform(*W) / 2, "grey" if rng.uniform() < 0.72 else "straw", px=22, segs=(1, 1), lod1=i < lod1, widen=1.9, bulge=35, v=(0.1, 0.9))
 
 
 def culm(T, crown, L, W=0.0042, lean=(3, 13), droop=0.15, nod=0.9, nod_at=0.55, wind_=0.35, segs=(4, 2), widen=1.6, lod1=True, col=None, wobble=0.14, spread=0.03, az=None):
     rng = T.rng; p = root(rng, crown, spread); az = out_az(rng, p, 0.9) if az is None else az
     P = centre_line(rng, p, az, rng.uniform(*lean), L, wind=wind_ * rng.uniform(0.6, 1.4), droop=droop, nod=nod, nod_at=nod_at, wobble=wobble)
     S = frame(P, az, rng.uniform(0.8, 1.9) * rng.choice([-1, 1]), rng.uniform(0, 3.14))
-    return T.ribbon(P, S, taper("stem") * W / 2, "stem", px=16, segs=segs, lod1=lod1, widen=widen, bulge=50, up=0.5, col=col)
+    return T.ribbon(P, S, taper("stem") * W / 2, "stem", px=16, segs=segs, lod1=lod1, widen=widen, bulge=50, col=col)
 
 
 def weights(st, t):
@@ -571,7 +574,7 @@ def spikelet_oat(T, stem, t, az, reach, l, w, lods=(0,), scale1=1.5, rise=0.35):
         soft = [n, n * 0.8 - s * 0.6, n * 0.8 + s * 0.6, n]; R = list(q)
         if lod == 0:                                                     # pedicel: one sliver from the stem
             d = side * 0.0012; V += [a - d, a + d]; uv += STEM_UV; F.append((4, 5, 0)); soft += [n, n]; R += [r0, r0]
-        T.patch(V, F, uv, R, g0, rnd, lods=(lod,), up=0.35, soft=lift(soft))
+        T.patch(V, F, uv, R, g0, rnd, lods=(lod,), soft=lift(soft))
 
 
 def spikelet_big(T, stem, t, az, reach, l, w, lods=(0,), scale1=1.55, rise=0.5):
@@ -596,7 +599,7 @@ def spikelet_big(T, stem, t, az, reach, l, w, lods=(0,), scale1=1.55, rise=0.5):
             uv += [(ZONE["grey"][0] + 20, 500), (ZONE["grey"][0] + 26, 500), (ZONE["grey"][0] + 23, 700)]; F.append((b, b + 1, b + 2)); soft += [n] * 3; R += [0.4, 0.4, 0.8]
         else:
             V.append(e + h * L); st.append((0, 0.97)); F = [(0, 1, 3), (0, 3, 2)]; soft.append(n); R.append(0.6); uv = cell_uv("husk", k, st)
-        T.patch(V, F, uv, r0 + (1 - r0) * np.array(R), g0, rnd, lods=(lod,), up=0.32, soft=lift(soft))
+        T.patch(V, F, uv, r0 + (1 - r0) * np.array(R), g0, rnd, lods=(lod,), soft=lift(soft))
 
 
 def spikelet_brome(T, stem, t, az, reach, l, w, lods=(0,), scale1=1.15, out=(0.1, 0.5), needles=5, spread=0.17):
@@ -613,7 +616,7 @@ def spikelet_brome(T, stem, t, az, reach, l, w, lods=(0,), scale1=1.15, out=(0.1
         uv = list(cell_uv("brome", k, st))
         if lod == 0 and reach > 0.004:
             d = side * 0.0012; b = len(V); V += [a - d, a + d, e + h * L * 0.03]; uv += STEM_UV + [STEM_UV[0]]; F.append((b, b + 1, b + 2)); soft += [n, n, n]; R += [0, 0, 0.1]
-        T.patch(V, F, uv, r0 + (1 - r0) * np.array(R), g0, rnd, lods=(lod,), up=0.35, soft=lift(soft))
+        T.patch(V, F, uv, r0 + (1 - r0) * np.array(R), g0, rnd, lods=(lod,), soft=lift(soft))
 
 
 def panicle(T, st, n, spike, t0=0.66, reach=(0.02, 0.055), every=2, lod1=True, **kw):
@@ -682,22 +685,22 @@ def grass_tall_b(T):
 def grass_oat_a(T):
     """Common wild oat: a few tall culms with big nodding spikelets, meant to stand above the others."""
     rng = T.rng; cr = crowns(rng, 4, 0.17)
-    spike = lambda T, s, t, az, reach, lods: spikelet_big(T, s, t, az, reach, rng.uniform(0.032, 0.042), rng.uniform(0.0125, 0.0165), lods)
+    spike = lambda T, s, t, az, reach, lods: spikelet_big(T, s, t, az, reach, rng.uniform(0.038, 0.050), rng.uniform(0.0165, 0.0215), lods)
     for i in range(5):
         T.new_group()
         c = culm(T, cr[i % 4], [1.14, 1.02, 0.92, 1.06, 0.84][i], W=0.0055, nod=rng.uniform(0.9, 1.9), nod_at=0.5, segs=(5, 3), lod1=True, lean=(3, 11))
-        panicle(T, c, 6 if i < 3 else 5, spike, t0=0.60, reach=(0.022, 0.070), every=2)
+        panicle(T, c, 6 if i < 3 else 5, spike, t0=0.60, reach=(0.026, 0.078), every=2)
         joint_leaf(T, c, rng.uniform(0.15, 0.45), rng.uniform(0.24, 0.40), rng.uniform(0.0085, 0.0120), pick(rng, 0.4, 0), segs=(4, 2), lod1=i % 2 == 0)
         for k in range(3):
             strand(T, rng.uniform(0.22, 0.40), rng.uniform(0.0060, 0.0090), pick(rng, 0.2, 0.05), lean=(10, 45), on=c, t=0.14 + 0.15 * k + rng.uniform(-0.05, 0.05), lod1=k < 2)
     for i in range(5):
         T.new_group()
-        leaf(T, cr[i % 4], rng.uniform(0.36, 0.70), rng.uniform(0.0075, 0.0110), pick(rng, 0.25, 0), lean=(6, 26), droop=(0.7, 2.0), fold=26 if i % 3 == 0 else 0, segs=(3 if i % 3 == 0 else 4, 2), lod1=i % 2 == 0)
+        leaf(T, cr[i % 4], rng.uniform(0.36, 0.72), rng.uniform(0.0085, 0.0125), pick(rng, 0.25, 0), lean=(6, 26), droop=(0.7, 2.0), fold=26 if i % 3 == 0 else 0, segs=(3 if i % 3 == 0 else 4, 2), lod1=i % 2 == 0)
     for i in range(2):
         T.new_group()
         leaf(T, cr[i % 4], rng.uniform(0.12, 0.28), rng.uniform(0.0060, 0.0090), rng.choice(["grey", "straw"]), lean=(40, 78), droop=(0.6, 1.6), segs=(2, 1), lod1=False, kind="needle", spread=0.08)
     for i in range(32):
-        T.new_group(); strand(T, rng.uniform(0.24, 0.76), rng.uniform(0.0050, 0.0076), pick(rng), lean=(1, 15), lod1=i % 2 == 0)
+        T.new_group(); strand(T, rng.uniform(0.24, 0.76), rng.uniform(0.0060, 0.0092), pick(rng), lean=(1, 15), lod1=i % 2 == 0)
     litter(T, 17, lod1=4)
 
 
@@ -709,7 +712,7 @@ def head_chess(T, st, l, w, lods=(0, 1)):
         V = [b, b + a * L * 0.42 - s * W / 2 - n * W * 0.25, b + a * L * 0.42 + s * W / 2 - n * W * 0.25, b + a * L * 0.86 + n * W * 0.1, b + a * L * 1.12 - s * W * 0.42, b + a * L * 1.2 + s * W * 0.36]
         F = [(0, 1, 3), (0, 3, 2)] + ([(1, 3, 4), (3, 2, 5)] if lod == 0 else [])
         V, st_ = V[:6 if lod == 0 else 4], [(0, 0), (-1, 0.3), (1, 0.3), (0, 0.6), (-0.4, 1), (0.4, 1)][:6 if lod == 0 else 4]
-        T.patch(V, F, cell_uv("brome", k, st_), r0, g0, rnd, lods=(lod,), up=0.35, soft=lift([n, n - s * .7, n + s * .7, n, n - s * .4, n + s * .4][:len(V)]))
+        T.patch(V, F, cell_uv("brome", k, st_), r0, g0, rnd, lods=(lod,), soft=lift([n, n - s * .7, n + s * .7, n, n - s * .4, n + s * .4][:len(V)]))
 
 
 def grass_short_a(T):
@@ -734,22 +737,22 @@ def grass_short_a(T):
 
 
 # ---- flowers
-def stalk(T, p, az, lean, L, W, zone, col=None, segs=(3, 2), droop=0.2, nod=0.0, nod_at=0.7, wind_=0.3, wobble=0.2, lod1=True, widen=1.5, px=16, R=None, G=None, v=(0, 1), up=0.45):
+def stalk(T, p, az, lean, L, W, zone, col=None, segs=(3, 2), droop=0.2, nod=0.0, nod_at=0.7, wind_=0.3, wobble=0.2, lod1=True, widen=1.5, px=16, R=None, G=None, v=(0, 1)):
     rng = T.rng
     P = centre_line(rng, p, az, lean, L, wind=wind_, droop=droop, nod=nod, nod_at=nod_at, wobble=wobble)
-    return T.ribbon(P, frame(P, az, 1.2, rng.uniform(0, 3)), taper("stem") * W / 2, zone, px=px, segs=segs, lod1=lod1, widen=widen, bulge=50, up=up, col=col, R=R, G=G, v=v)
+    return T.ribbon(P, frame(P, az, 1.2, rng.uniform(0, 3)), taper("stem") * W / 2, zone, px=px, segs=segs, lod1=lod1, widen=widen, bulge=50, col=col, R=R, G=G, v=v)
 
 
-def branch(T, st, t, az, lean, L, W, zone, segs=(2, 1), lod1=True, droop=0.1, widen=1.5, up=0.45, px=16, wind_=0.15, wobble=0.25, v=(0.4, 1)):
+def branch(T, st, t, az, lean, L, W, zone, segs=(2, 1), lod1=True, droop=0.1, widen=1.5, px=16, wind_=0.15, wobble=0.25, v=(0.4, 1)):
     a, tan, side = st.at(t); r0, g0 = weights(st, t); q = np.linspace(0, 1, Ribbon.M + 1)
-    return stalk(T, a, az, lean, L, W, zone, segs=segs, lod1=lod1, droop=droop, widen=widen, R=r0 + (1 - r0) * 0.6 * q ** 2, G=g0 + 0.5 * L * q, up=up, px=px, wind_=wind_, wobble=wobble, v=v)
+    return stalk(T, a, az, lean, L, W, zone, segs=segs, lod1=lod1, droop=droop, widen=widen, R=r0 + (1 - r0) * 0.6 * q ** 2, G=g0 + 0.5 * L * q, px=px, wind_=wind_, wobble=wobble, v=v)
 
 
-def sliver(T, a, b, w, zone, side, R, G, rnd, lods=(0,), v=(0.1, 1.0), u=0.0, up=0.4):
+def sliver(T, a, b, w, zone, side, R, G, rnd, lods=(0,), v=(0.1, 1.0), u=0.0):
     """one triangle: base centred on a, point at b"""
     d = unit(side) * w / 2; n = lift(np.cross(b - a, side)); n = unit(n)
     st = [(u - 0.25, v[0]), (u + 0.25, v[0]), (u, v[1])]
-    T.patch([a - d, a + d, b], [(0, 1, 2)], zone_uv(zone, st), R, G, rnd, lods=lods, up=up, soft=[n, n, n])
+    T.patch([a - d, a + d, b], [(0, 1, 2)], zone_uv(zone, st), R, G, rnd, lods=lods, soft=[n, n, n])
 
 
 def straw_skirt(T, cr, n, L=(0.16, 0.42), thatch=6, lod1=3, skip=1):
@@ -778,7 +781,7 @@ def poppy_flower(T, st, r, cup, lods=(0, 1)):
             nr = [unit(a * 0.8 + rad(q + s) * -0.35) for s in (0, -w1, w1, -w2, 0, w2)]
             if lod:
                 V = [V[0], V[3], V[4], V[5]]; uv = [uv[0], uv[3], uv[4], uv[5]]; F = [(0, 1, 2), (0, 2, 3)]; nr = [nr[0], nr[3], nr[4], nr[5]]
-            T.patch(V, F, zone_uv("poppy", uv), r0, g0, rnd, lods=(lod,), up=0.25, soft=lift(nr))
+            T.patch(V, F, zone_uv("poppy", uv), r0, g0, rnd, lods=(lod,), soft=lift(nr))
 
 
 def flower_poppy(T):
@@ -793,7 +796,7 @@ def flower_poppy(T):
         s = stalk(T, p, az, rng.uniform(8, 28), rng.uniform(0.18, 0.32), 0.0030, "poppy_leaf", segs=(2, 1), lod1=False, droop=-0.2, px=20)
         c, a, side = s.at(1.0); r0, g0 = weights(s, 1); o = np.cross(a, side); L = 0.030 if i % 2 else 0.065; w = 0.0045 if i % 2 else 0.0026
         V = [c + side * w, c + rot(side, a, 2.1) * w, c + rot(side, a, 4.2) * w, c + a * L]
-        T.patch(V, [(0, 1, 3), (1, 2, 3), (2, 0, 3)], zone_uv("poppy_leaf", [(-0.6, 0.3), (0, 0.3), (0.6, 0.3), (0, 1)]), r0, g0, rng.uniform(), up=0.3)
+        T.patch(V, [(0, 1, 3), (1, 2, 3), (2, 0, 3)], zone_uv("poppy_leaf", [(-0.6, 0.3), (0, 0.3), (0.6, 0.3), (0, 1)]), r0, g0, rng.uniform())
     for i in range(13):                                                                    # dissected leaves
         T.new_group(); p = root(rng, cr[i % 4], 0.035); az = out_az(rng, p, 0.9)
         s = stalk(T, p, az, rng.uniform(22, 62), rng.uniform(0.10, 0.22), 0.0030, "poppy_leaf", segs=(2, 1), droop=0.7, lod1=i % 2 == 0, widen=1.5, px=20, v=(0.1, 0.7))
@@ -801,9 +804,9 @@ def flower_poppy(T):
         for j in range(8):
             t = [0.55, 0.55, 0.75, 0.75, 0.9, 0.9, 1.0, 1.0][j]; a, tan, side = s.at(t); r0, g0 = weights(s, t); o = (1 if j % 2 else -1) * rng.uniform(0.35, 1.0)
             d = unit(tan + side * o + np.cross(tan, side) * rng.uniform(-0.4, 0.4)); L = rng.uniform(0.028, 0.050) * (1.1 - 0.3 * t)
-            sliver(T, a, a + d * L, 0.0046, "poppy_leaf", np.cross(d, UP), [r0, r0, min(1, r0 + 0.15)], g0, rnd, v=(0.35, 1.0), u=rng.uniform(-0.6, 0.6), up=0.5)
+            sliver(T, a, a + d * L, 0.0046, "poppy_leaf", np.cross(d, UP), [r0, r0, min(1, r0 + 0.15)], g0, rnd, v=(0.35, 1.0), u=rng.uniform(-0.6, 0.6))
             if i % 2 == 0 and j in (0, 3, 4, 7):
-                sliver(T, a - d * L * 0.2, a + d * L * 1.15, 0.0135, "poppy_leaf", np.cross(d, UP), [r0, r0, min(1, r0 + 0.15)], g0, rnd, lods=(1,), v=(0.35, 1.0), u=rng.uniform(-0.5, 0.5), up=0.5)
+                sliver(T, a - d * L * 0.2, a + d * L * 1.15, 0.0135, "poppy_leaf", np.cross(d, UP), [r0, r0, min(1, r0 + 0.15)], g0, rnd, lods=(1,), v=(0.35, 1.0), u=rng.uniform(-0.5, 0.5))
     straw_skirt(T, cr, 24, L=(0.14, 0.36), thatch=22, lod1=4)
 
 
@@ -826,14 +829,14 @@ def flower_mustard(T):
                     o = dirv(ph, math.pi / 2); e = c + a * h + o * rr; n = unit(UP * 0.8 + o * 0.8 + rng.normal(0, 0.15, 3)); z = 0.0100 * rng.uniform(0.85, 1.15) * (1 if lod == 0 else 1.7)
                     x = unit(np.cross(n, [0.2, 0.9, 0.3])); y = np.cross(n, x)
                     V = [e - x * z, e - y * z - n * z * 0.35, e + x * z, e + y * z - n * z * 0.35]
-                    T.patch(V, [(0, 1, 2), (0, 2, 3)], zone_uv("mustard", [(-0.9, 0.6), (0, 0.05), (0.9, 0.6), (0, 0.98)]), min(1, r0 + 0.1), g0, rnd, lods=(lod,), up=0.3, soft=lift([n] * 4))
+                    T.patch(V, [(0, 1, 2), (0, 2, 3)], zone_uv("mustard", [(-0.9, 0.6), (0, 0.05), (0.9, 0.6), (0, 0.98)]), min(1, r0 + 0.1), g0, rnd, lods=(lod,), soft=lift([n] * 4))
             for k in range(3):                                                             # pods held close to the stem
                 t = 0.45 + 0.42 * k / 3 + rng.uniform(0, 0.08); a2, tan, sd = b.at(t); r1, g1 = weights(b, t); o = dirv(rng.uniform(0, 6.28), math.pi / 2)
                 sliver(T, a2, a2 + unit(tan + o * 0.55) * rng.uniform(0.020, 0.032), 0.0032, "mustard_leaf", np.cross(tan, o), [r1, r1, min(1, r1 + 0.1)], g1, rnd, v=(0.4, 1))
         for k in range(2):                                                                 # ragged stem leaves, larger below
             t = 0.10 + 0.15 * k; a, tan, side = s.at(t); r0, g0 = weights(s, t); az = rng.uniform(0, 6.28); LL = 0.17 - 0.04 * k
             P = centre_line(rng, a, az, rng.uniform(45, 70), LL, droop=1.3, wobble=0.4); q = np.linspace(0, 1, len(P)); w = np.interp(q, [0, .25, .4, .62, .8, 1], [.10, .42, .28, 1, .8, 0]) * 0.021
-            T.ribbon(P, frame(P, az, 0.6), w, "mustard_leaf", px=54, fold=22, segs=(3, 2), lod1=k == 0, widen=1.2, R=r0 + (1 - r0) * q ** 2, G=g0 + 0.1 * q, up=0.5, col=0.5)
+            T.ribbon(P, frame(P, az, 0.6), w, "mustard_leaf", px=54, fold=22, segs=(3, 2), lod1=k == 0, widen=1.2, R=r0 + (1 - r0) * q ** 2, G=g0 + 0.1 * q, col=0.5)
     straw_skirt(T, cr, 30, L=(0.18, 0.58), thatch=30, lod1=4)
 
 
@@ -848,12 +851,12 @@ def flower_lupine(T):
             f = (k + 0.5) / n; t = t0 + (1.0 - t0) * f ** 0.92; c, a, side = s.at(t); r0, g0 = weights(s, t); o = rot(unit(np.cross(a, [0.3, 0.8, 0.1])), a, k * 2.4 + rng.uniform(0, 0.5))
             z = 0.0215 * (1 - 0.60 * f ** 1.8) * rng.uniform(0.9, 1.1); d = unit(o * (1 - 0.5 * f) + a * (0.05 + 1.0 * f)); b = c + o * 0.002; x = unit(np.cross(d, a)); nn = np.cross(x, d); w = z * 0.52
             V = [b, b + d * z * 0.55 - x * w - nn * w * 0.55, b + d * z * 0.55 + x * w - nn * w * 0.55, b + d * z + a * z * 0.25]
-            T.patch(V, [(0, 1, 3), (0, 3, 2)], zone_uv("lupine_old" if f < 0.18 else "lupine", [(0, 0.05), (-0.9, 0.55), (0.9, 0.55), (0, 0.98)]), min(1, r0 + 0.05), g0, rnd, lods=(0,), up=0.3, soft=lift([nn, nn - x * 0.6, nn + x * 0.6, nn]))
+            T.patch(V, [(0, 1, 3), (0, 3, 2)], zone_uv("lupine_old" if f < 0.18 else "lupine", [(0, 0.05), (-0.9, 0.55), (0.9, 0.55), (0, 0.98)]), min(1, r0 + 0.05), g0, rnd, lods=(0,), soft=lift([nn, nn - x * 0.6, nn + x * 0.6, nn]))
         m = [13, 12, 11, 9, 8][i]
         for k in range(m):                                                                 # further away: fewer, larger, one triangle each
             f = (k + 0.5) / m; t = t0 - 0.01 + (1.01 - t0) * f ** 0.9; c, a, side = s.at(min(t, 1)); r0, g0 = weights(s, min(t, 1)); o = rot(unit(np.cross(a, [0.3, 0.8, 0.1])), a, k * 2.4)
             z = 0.034 * (1 - 0.50 * f ** 1.8); d = unit(o * (1 - 0.55 * f) + a * (0.15 + 0.9 * f)); x = unit(np.cross(d, a)); nn = np.cross(x, d); w = z * 0.62; b = c - o * z * 0.22
-            T.patch([b - x * w, b + x * w, b + d * z * 1.25], [(0, 1, 2)], zone_uv("lupine_old" if f < 0.15 else "lupine", [(-0.9, 0.15), (0.9, 0.15), (0, 0.98)]), min(1, r0 + 0.05), g0, rnd, lods=(1,), up=0.3, soft=lift([nn - x * 0.5, nn + x * 0.5, nn]))
+            T.patch([b - x * w, b + x * w, b + d * z * 1.25], [(0, 1, 2)], zone_uv("lupine_old" if f < 0.15 else "lupine", [(-0.9, 0.15), (0.9, 0.15), (0, 0.98)]), min(1, r0 + 0.05), g0, rnd, lods=(1,), soft=lift([nn - x * 0.5, nn + x * 0.5, nn]))
     for i in range(6):                                                                     # palmate leaves
         T.new_group(); p = root(rng, cr[i % 4], 0.03); az = out_az(rng, p, 0.9)
         s = stalk(T, p, az, rng.uniform(12, 44), rng.uniform(0.16, 0.34), 0.0032, "lupine_leaf", segs=(1, 1), lod1=i < 4, droop=0.3, px=30)
@@ -863,7 +866,7 @@ def flower_lupine(T):
             for k in range(m):
                 o = rot(e, ax, k * 6.283 / m + rng.normal(0, 0.12)); L = rng.uniform(0.038, 0.054); d = unit(o + ax * rng.uniform(0.15, 0.5)); x = unit(np.cross(ax, o)); n = np.cross(d, x); w = L * (0.17 if lod == 0 else 0.42)
                 V = [c, c + d * L * 0.62 - x * w + ax * w * 0.4, c + d * L * 0.62 + x * w + ax * w * 0.4, c + d * L - ax * L * 0.08]
-                T.patch(V, [(0, 1, 3), (0, 3, 2)], zone_uv("lupine_leaf", [(0, 0.05), (-0.42, 0.6), (0.42, 0.6), (0, 0.98)]), [r0, min(1, r0 + .2), min(1, r0 + .2), min(1, r0 + .3)], g0, rnd, lods=(lod,), up=0.4, soft=lift([n, n + x * 0.4, n - x * 0.4, n]))
+                T.patch(V, [(0, 1, 3), (0, 3, 2)], zone_uv("lupine_leaf", [(0, 0.05), (-0.42, 0.6), (0.42, 0.6), (0, 0.98)]), [r0, min(1, r0 + .2), min(1, r0 + .2), min(1, r0 + .3)], g0, rnd, lods=(lod,), soft=lift([n, n + x * 0.4, n - x * 0.4, n]))
     straw_skirt(T, cr, 14, L=(0.16, 0.46), thatch=16, lod1=5)
 
 
@@ -878,13 +881,13 @@ def thistle_head(T, st, r, lods=(0, 1)):
                 q = k * 6.283 / m + ring * 0.7; V.append(c + a * r * h + rad(q) * r * w); uv.append((k / m * 1.6 - 0.8, 0.35 + 0.4 * ring)); nr.append(rad(q) + a * 0.3 * ring)
         for k in range(m):
             k2 = (k + 1) % m; F += [(0, 1 + k, 1 + k2), (1 + k, 1 + m + k, 1 + m + k2), (1 + k, 1 + m + k2, 1 + k2)] if lod == 0 else [(0, 1 + k, 1 + k2), (1 + k, 1 + m + k, 1 + k2)]
-        T.patch(V, F, zone_uv("bract", uv), r0, g0, rnd, lods=(lod,), up=0.25, soft=unit(np.array(nr)))
+        T.patch(V, F, zone_uv("bract", uv), r0, g0, rnd, lods=(lod,), soft=unit(np.array(nr)))
         for k in range(12 if lod == 0 else 4):                                             # spines
             q = k * 2.4 + rng.uniform(0, 0.4); h = rng.uniform(0.2, 1.15); o = rad(q); b = c + a * r * h + o * r * 0.55
-            sliver(T, b, b + unit(o + a * rng.uniform(-0.45, 0.65)) * r * rng.uniform(1.2, 1.95), 0.0050 * (1 if lod == 0 else 2.2), "bract", np.cross(o, a), [r0, r0, min(1, r0 + 0.05)], g0, rnd, lods=(lod,), v=(0.45, 1.0), u=rng.uniform(-0.6, 0.6), up=0.25)
+            sliver(T, b, b + unit(o + a * rng.uniform(-0.45, 0.65)) * r * rng.uniform(1.2, 1.95), 0.0050 * (1 if lod == 0 else 2.2), "bract", np.cross(o, a), [r0, r0, min(1, r0 + 0.05)], g0, rnd, lods=(lod,), v=(0.45, 1.0), u=rng.uniform(-0.6, 0.6))
         for k in range(8 if lod == 0 else 2):                                              # down
             q = k * 2.4; o = rad(q); b = c + a * r * 1.15 + o * r * 0.18; w = r * (0.32 if lod == 0 else 0.95)
-            sliver(T, b, b + unit(a + o * rng.uniform(0.15, 0.85)) * r * rng.uniform(1.0, 1.5), w, "pappus", np.cross(o, a), [r0, r0, min(1, r0 + 0.2)], g0, rnd, lods=(lod,), v=(0.25, 1.0), u=rng.uniform(-0.5, 0.5), up=0.3)
+            sliver(T, b, b + unit(a + o * rng.uniform(0.15, 0.85)) * r * rng.uniform(1.0, 1.5), w, "pappus", np.cross(o, a), [r0, r0, min(1, r0 + 0.2)], g0, rnd, lods=(lod,), v=(0.25, 1.0), u=rng.uniform(-0.5, 0.5))
 
 
 def thistle_dry(T):
@@ -900,7 +903,7 @@ def thistle_dry(T):
     for i in range(8):                                                                     # curled leaves with spiny lobes
         t = 0.04 + 0.085 * i; a, tan, side = s.at(t); r0, g0 = weights(s, t); az = i * 2.4 + rng.uniform(-0.3, 0.3); L = 0.20 - 0.013 * i
         P = centre_line(rng, a, az, rng.uniform(40, 75), L, droop=1.9, wobble=0.6); q = np.linspace(0, 1, len(P)); w = np.interp(q, *lobes) * L * 0.155
-        rb = T.ribbon(P, frame(P, az, rng.uniform(-1.6, 1.6)), w, "thistle_leaf", px=110, segs=(8, 2), lod1=i in (0, 1, 3, 5), widen=0.8, R=r0 + (1 - r0) * 0.8 * q ** 2, G=g0 + 0.08 * q, up=0.4, col=0.5, bulge=30)
+        rb = T.ribbon(P, frame(P, az, rng.uniform(-1.6, 1.6)), w, "thistle_leaf", px=110, segs=(8, 2), lod1=i in (0, 1, 3, 5), widen=0.8, R=r0 + (1 - r0) * 0.8 * q ** 2, G=g0 + 0.08 * q, col=0.5, bulge=30)
         rb.rings0 = [int(x * (len(P) - 1)) for x in (0, .20, .30, .44, .54, .68, .78, .90, 1.0)]
     straw_skirt(T, cr, 20, L=(0.18, 0.54), thatch=16, lod1=6)
 
@@ -1025,7 +1028,6 @@ CARDS = [(0.25, 0.06), (1.05, -0.07), (1.83, 0.08), (2.60, -0.05)]          # az
 TILE, SS = 256, 6
 CARD_COLS, CARD_ROWS = 8, 4
 CARD_W, CARD_H = TILE * CARD_COLS, TILE * CARD_ROWS
-WIDEN2 = 1.55                                                          # drawn once on one plane, seen at an angle: blades must be wider
 _atlas = {}
 
 
@@ -1037,7 +1039,7 @@ def blade_maps():
 
 def assign_cards(m):
     """Every plant part goes to the plane it lies closest to and leans along, shared out evenly."""
-    ids = np.unique(m["GR"]); load = np.zeros(len(CARDS)); out = {}
+    ids = np.unique(m["GR"][m["F"][:, 0]]); load = np.zeros(len(CARDS)); out = {}
     fa = np.linalg.norm(np.cross(m["V"][m["F"][:, 1]] - m["V"][m["F"][:, 0]], m["V"][m["F"][:, 2]] - m["V"][m["F"][:, 0]]), axis=1) / 2; fg = m["GR"][m["F"][:, 0]]; tot = fa.sum()
     order = sorted(ids, key=lambda g: -fa[fg == g].sum())
     for g in order:
@@ -1065,11 +1067,6 @@ def card_tile(m, sel, az, off, box):
     return box_(k)[..., 0], box_(maps)
 
 
-def mip_cover(a, level, cut=0.5):
-    n = 2 ** level; h, w = a.shape
-    return float((a.reshape(h // n, n, w // n, n).mean((1, 3)) > cut).mean())
-
-
 CARD_PAD = 5
 
 
@@ -1082,27 +1079,72 @@ def engine_pass(a, level):
     return float(np.clip((b - lo) / (hi - lo), 0, 1).mean())
 
 
-def make_cards(gain=1.0):
+def card_box(m, sel, az):
+    q = m["V"][np.unique(m["F"][sel])]; e = np.array([math.cos(az), math.sin(az), 0])
+    return (q @ e).min() - 0.004, (q @ e).max() + 0.004, -0.02, q[:, 2].max() + 0.004
+
+
+def shown(m):
+    """Blade area a viewer at eye level meets, m2, averaged over all directions."""
+    a, b, c = (m["V"][m["F"][:, k]] for k in range(3)); n = np.cross(b - a, c - a) / 2
+    return float(np.mean([np.abs(n @ np.array([math.cos(p), math.sin(p), 0])).sum() for p in np.linspace(0, math.pi, 24, endpoint=False)]))
+
+
+CARD_KEEP, CARD_AIM = 0.6, 1.2
+
+
+def card_source(T, w, ao=None):
+    """What the cards are painted from: the LOD1 blades, two plain ones in five left out, the rest `w` times as wide.  Strands
+    three texels wide are still there at the mips the far shadow cascade reads (17 mm a texel); finer ones vanish from it and the field
+    looks flat.  A pixel is over 2 cm at the distance where cards take over, so nothing is lost to the eye."""
+    m = T.mesh(1, w); plain = {}
+    for it in T.items:
+        plain.setdefault(it.group, []).append(it)
+    ids = [g for g, its in plain.items() if len(its) == 1 and its[0].kind == "ribbon" and its[0].grow and its[0].lod1]
+    drop = np.array([g for i, g in enumerate(ids) if int((i + 1) * CARD_KEEP) == int(i * CARD_KEEP)], int)
+    if ao is not None:
+        m["C"][:, 2] = ao
+    m["F"] = m["F"][~np.isin(m["GR"][m["F"][:, 0]], drop)]
+    return m
+
+
+def card_widen(T, target, which, levels=(3, 4)):
+    """How much wider the blades must be painted so the four planes show as much as the real tuft at the mips cards are seen at."""
+    w = 1.3; ss = 3; n = TILE * ss
+    for _ in range(8):
+        m = card_source(T, w); fg = m["GR"][m["F"][:, 0]]; got = 0.0
+        for k, (az, off) in enumerate(CARDS):
+            sel = np.array([k in which[g] for g in fg]); x0, x1, z0, z1 = card_box(m, sel, az); e = np.array([math.cos(az), math.sin(az), 0])
+            P = np.stack([(CARD_PAD + (m["V"] @ e - x0) / (x1 - x0) * (TILE - 2 * CARD_PAD)) * ss, (TILE - (m["V"][:, 2] - z0) / (z1 - z0) * (TILE - CARD_PAD)) * ss, m["V"] @ np.array([-e[1], e[0], 0])], 1)
+            cov = np.zeros((n, n), np.uint8); raster(P, m["F"][sel].astype(np.int64), np.zeros((len(P), 0)), n, n, np.full((n, n), 1e9), np.zeros((n, n, 0)), cov)
+            a = cov.reshape(TILE, ss, TILE, ss).mean((1, 3)); got += np.mean([engine_pass(a, l) for l in levels]) * (x1 - x0) * (z1 - z0) * TILE / (TILE - 2 * CARD_PAD) * TILE / (TILE - CARD_PAD) * 2 / math.pi
+        if abs(got / target - 1) < 0.015:
+            break
+        w = float(np.clip(w * (target / got) ** 0.85, 0.6, 2.0))
+    return w, got
+
+
+def make_cards():
     """LOD2.  Alpha is true coverage, so ordinary and dithered cut-out tests both work.  Tangent space is the usual one: u along the
     card, v up, normal the way the card faces (plus UPMIX up, like the blades)."""
     t = time.time(); rgb = np.zeros((CARD_H, CARD_W, 3)); alpha = np.zeros((CARD_H, CARD_W)); nm = np.zeros((CARD_H, CARD_W, 3)); orm = np.zeros((CARD_H, CARD_W, 3))
     nm[...] = (0, 0, 1)
     for ai, name in enumerate(ASSETS):
-        fn, seed = MAKERS[name]; T = Tuft(name, seed); fn(T); T.upmix = 0.0; m = T.mesh(0, WIDEN2)
-        thin = load(name, 0); m["C"][:, 2] = thin["C"][:, 2]; which = assign_cards(m); fg = m["GR"][m["F"][:, 0]]
+        fn, seed = MAKERS[name]; T = Tuft(name, seed); fn(T); T.upmix = 0.0; thin = load(name, 0); ao1 = load(name, 1)["C"][:, 2]; which = assign_cards(card_source(T, 1.3)); want = shown(thin) * CARD_AIM; wide, got = card_widen(T, want, which)
+        m = card_source(T, wide, ao1); fg = m["GR"][m["F"][:, 0]]
         zmax = thin["V"][:, 2].max(); bins = np.linspace(0, zmax, 9)
         aoz = np.array([np.percentile(thin["C"][(thin["V"][:, 2] >= a - 0.02) & (thin["V"][:, 2] <= b + 0.02), 2], 85) for a, b in zip(bins[:-1], bins[1:])]); zc = (bins[:-1] + bins[1:]) / 2
         env = lambda z: np.interp(z, zc, np.maximum.accumulate(aoz))
         wt = lambda z, k: np.interp(z, zc, [np.average(thin["C"][(thin["V"][:, 2] >= a - 0.03) & (thin["V"][:, 2] <= b + 0.03), k]) for a, b in zip(bins[:-1], bins[1:])])
         V, F, UV, N, C = [], [], [], [], []; true = np.zeros(len(CARDS))
         for k, (az, off) in enumerate(CARDS):
-            sel = np.array([k in which[g] for g in fg]); vs = np.unique(m["F"][sel]); e = np.array([math.cos(az), math.sin(az), 0]); nn = np.array([math.sin(az), -math.cos(az), 0]); q = m["V"][vs]; n3 = unit(nn + UP * UPMIX); b3 = np.cross(n3, e)       # seen from the side nn looks to
-            x0, x1 = (q @ e).min() - 0.004, (q @ e).max() + 0.004; z0, z1 = -0.02, q[:, 2].max() + 0.004
+            sel = np.array([k in which[g] for g in fg]); e = np.array([math.cos(az), math.sin(az), 0]); nn = np.array([math.sin(az), -math.cos(az), 0]); n3 = unit(nn + UP * UPMIX); b3 = np.cross(n3, e)       # seen from the side nn looks to
+            x0, x1, z0, z1 = card_box(m, sel, az)
             cov, mp = card_tile(m, sel, az, off, (x0, x1, z0, z1))
             c, r = ai, k; sl = (slice(r * TILE, (r + 1) * TILE), slice(c * TILE, (c + 1) * TILE)); w = np.maximum(cov, 1e-6)[..., None]; mask = cov > 0.02
-            col = mp[..., :3] / w * gain; n_ts = unit(mp[..., 3:6] / w + 1e-9) @ np.stack([e, b3, n3]).T
+            col = mp[..., :3] / w; n_ts = unit(mp[..., 3:6] / w + 1e-9) @ np.stack([e, b3, n3]).T
             zz = z0 + (TILE - (np.arange(TILE) + 0.5)) / (TILE - CARD_PAD) * (z1 - z0); ao = np.clip(mp[..., 6] / w[..., 0] / env(zz)[:, None], 0, 1)
-            fill = lambda q: dk.dilate_rgb(q, mask, 48)
+            near = distance_transform_edt(~mask, return_distances=False, return_indices=True); fill = lambda q: q[near[0], near[1]]      # gaps take the nearest blade
             rgb[sl] = fill(col); nm[sl] = unit(fill(n_ts)); orm[sl] = fill(np.stack([ao, mp[..., 7] / w[..., 0], mp[..., 8] / w[..., 0]], -1))
             alpha[sl] = cov; true[k] = cov.mean()
             # geometry: two stacked quads so the stem line can bend
@@ -1114,9 +1156,9 @@ def make_cards(gain=1.0):
             F += [(b, b + 1, b + 3), (b, b + 3, b + 2), (b + 2, b + 3, b + 5), (b + 2, b + 5, b + 4)]
         np.savez(os.path.join(TMP, f"{name}_LOD2.npz"), V=np.array(V), F=np.array(F), UV=np.array(UV), N=np.array(N), C=np.array(C), GR=np.zeros(len(V), int))
         a2 = alpha[:, ai * TILE:(ai + 1) * TILE]
-        dk.log(f"{name}_LOD2: {len(F)} tris, coverage {true.mean():.3f}, drawn at mips 0..6 " + " ".join(f"{engine_pass(a2, l):.3f}" for l in range(7)))
+        dk.log(f"{name}_LOD2: {len(F)} tris, blades x {wide:.2f}, shows {got * 1e4:.0f} of {want * 1e4:.0f} cm2, coverage {true.mean():.3f}, drawn at mips 0..6 " + " ".join(f"{engine_pass(a2, l):.3f}" for l in range(7)))
     dk.save_img(CARD_A, np.concatenate([np.clip(dk.srgb(np.clip(rgb, 0, 1)), 30 / 255, 240 / 255), alpha[..., None]], -1), 88)
-    dk.save_normal(CARD_N, nm, 90); dk.save_img(CARD_O, orm, 88)
+    dk.save_normal(CARD_N, unit(nm.reshape(CARD_H // 2, 2, CARD_W // 2, 2, 3).mean((1, 3)) + 1e-9), 88); dk.save_img(CARD_O, orm, 88)      # half size: far grass hardly needs it
     dk.log(f"cards {time.time() - t:.1f}s  " + " ".join(f"{os.path.getsize(f) // 1024} KB" for f in (CARD_A, CARD_N, CARD_O)))
 
 
@@ -1158,8 +1200,7 @@ def preview_material(name, base, orm, cutout=False, normal="true"):
             L(ge.outputs["True Normal"], b.inputs["Normal"])
     last = m2
     if cutout:
-        r = N("ShaderNodeMath"); r.operation = "GREATER_THAN"; r.inputs[1].default_value = 0.5; L(tb.outputs["Alpha"], r.inputs[0])
-        tp = N("ShaderNodeBsdfTransparent"); m3 = N("ShaderNodeMixShader"); L(r.outputs[0], m3.inputs[0]); L(tp.outputs[0], m3.inputs[1]); L(m2.outputs[0], m3.inputs[2])
+        tp = N("ShaderNodeBsdfTransparent"); m3 = N("ShaderNodeMixShader"); L(tb.outputs["Alpha"], m3.inputs[0]); L(tp.outputs[0], m3.inputs[1]); L(m2.outputs[0], m3.inputs[2])
         last = m3
     L(last.outputs[0], out.inputs["Surface"])
     return m
@@ -1212,8 +1253,8 @@ def ground_material():
     return m
 
 
-def scatter(protos, mix_, area, density, rng, coll, yaw=None, zfn=None, keep=None, scale=(0.75, 1.3)):
-    """Jittered-grid placement of tufts (the engine does the same on the GPU).  protos: list of lists of objects."""
+def scatter(proto, mix_, area, density, rng, coll, yaw=None, zfn=None, keep=None, scale=(0.75, 1.3)):
+    """Jittered-grid placement of tufts (the engine does the same on the GPU).  proto(kind, x, y) gives the object to copy."""
     x0, y0, x1, y1 = area; st = 1 / math.sqrt(density); n = 0; tris = 0
     p = np.array(mix_, float); p /= p.sum()
     for iy in range(int((y1 - y0) / st)):
@@ -1221,7 +1262,7 @@ def scatter(protos, mix_, area, density, rng, coll, yaw=None, zfn=None, keep=Non
             x, y = x0 + (ix + rng.uniform(0, 1)) * st, y0 + (iy + rng.uniform(0, 1)) * st
             if keep is not None and not keep(x, y, rng):
                 continue
-            src = protos[int(rng.choice(len(protos), p=p))]
+            src = proto(int(rng.choice(len(p), p=p)), x, y)
             o = bpy.data.objects.new("i", src.data); coll.objects.link(o)
             o.location = (x, y, 0 if zfn is None else zfn(x, y)); o.rotation_euler[2] = rng.uniform(0, 6.283) if yaw is None else rng.normal(0, yaw)
             k = rng.uniform(*scale); o.scale = (k, k, k * rng.uniform(0.92, 1.08)); n += 1; tris += len(src.data.polygons)
@@ -1268,15 +1309,15 @@ def backdrop(y=70, h=13):
     dk.set_material(dk.mesh_from_arrays("ridge", V, [[i, i + 1, n + i + 1, n + i] for i in range(n - 1)]), dk.material("ridge", color=tuple(dk.to_linear(np.array([86, 84, 54]) / 255)), rough=1.0))
 
 
-def stage_clump(names, mode="true", res=(720, 480), samples=24, tag=None, views="back,front", density=11.0, lod=0, yaw=0.9):
+def stage_clump(names, mode="true", res=(720, 480), samples=24, tag=None, views="back,front", density=11.0, yaw=0.9):
     """A clump of one species three metres off, as the rider passes it."""
     ps, lab = [], []
     for name in names:
         dk.reset(); dk.golden_hour(ground=False); bpy.context.scene.view_settings.exposure = EXPOSURE; rng = np.random.default_rng(4)
         bpy.ops.mesh.primitive_plane_add(size=300); dk.set_material(bpy.context.object, ground_material()); backdrop()
-        m = load(name, lod); p = to_object(name, m, preview_material("blades", BLADE_A, BLADE_O, normal=mode)); p.hide_render = True
+        m = load(name, 0); p = to_object(name, m, preview_material("blades", BLADE_A, BLADE_O, normal=mode)); p.hide_render = True
         coll = bpy.data.collections.new("c"); bpy.context.scene.collection.children.link(coll); h = m["V"][:, 2].max()
-        scatter([p], [1], (-1.7, -0.9, 1.7, 1.6), density, rng, coll, yaw=yaw, keep=lambda x, y, r: (x / 1.5) ** 2 + ((y - 0.3) / 1.1) ** 2 < 1 + r.normal(0, 0.12))
+        scatter(lambda k, x, y: p, [1], (-1.7, -0.9, 1.7, 1.6), density, rng, coll, yaw=yaw, keep=lambda x, y, r: (x / 1.5) ** 2 + ((y - 0.3) / 1.1) ** 2 < 1 + r.normal(0, 0.12))
         for v in views.split(","):
             az, loc, look, lens = {"back": (24, (0.3, -3.6, 1.15), (0, 0, 0.44 * max(h, 0.6)), 45), "front": (205, (0.3, -3.6, 1.15), (0, 0, 0.44 * max(h, 0.6)), 45),
                                    "close": (30, (0.25, -1.75, 0.35 + h * 0.75), (0.05, 0, h * 0.62), 50)}[v]
@@ -1300,8 +1341,9 @@ def stage_shape(names, res=(480, 560), lods="0,1", tag=None):
     sheet(ps, os.path.join(dk.WORK, f"shape_{tag or names[0]}.png"), 4, lab)
 
 
-def road_scene(lod=0, mode="true", names=("grass_tall_a",), weights=(1,), density=6.0, seed=1, yaw=None, bank=True):
-    """Two-lane road running up +Y, gravel shoulder, grass from the shoulder on, a cut bank rising on the right."""
+def road_scene(lod="0", mode="true", names=("grass_tall_a",), weights=(1,), density=6.0, seed=1, yaw=None, bank=True):
+    """Two-lane road running up +Y, gravel shoulder, grass from the shoulder on, a cut bank rising on the right.
+    lod: 0, 1, 2, or auto = the distances the game switches at."""
     dk.reset(); dk.golden_hour(ground=False); bpy.context.scene.view_settings.exposure = EXPOSURE; rng = np.random.default_rng(seed)
     gm = ground_material()
 
@@ -1315,10 +1357,14 @@ def road_scene(lod=0, mode="true", names=("grass_tall_a",), weights=(1,), densit
     dk.set_material(dk.mesh_from_arrays("ground", np.stack([X.ravel(), Y.ravel(), Z.ravel()], 1), np.stack([q[:-1, :-1], q[:-1, 1:], q[1:, 1:], q[1:, :-1]], -1).reshape(-1, 4)), gm)
     road = dk.mesh_from_arrays("road", [[-3.9, -6, 0.02], [3.9, -6, 0.02], [3.9, 90, 0.02], [-3.9, 90, 0.02]], [[0, 1, 2, 3]])
     dk.set_material(road, dk.material("asphalt", color=(0.12, 0.115, 0.108), rough=0.55))
-    mat = preview_material("blades", BLADE_A, BLADE_O, normal=mode)
-    protos = [to_object(n, load(n, lod), mat) for n in names]
-    for o in protos:
-        o.hide_render = True
+    mats = [preview_material("blades", BLADE_A, BLADE_O, normal=mode)] * 2 + [preview_material("cards", CARD_A, CARD_O, cutout=True, normal="game")]; protos = {}
+    for l in ((0, 1, 2) if lod == "auto" else (int(lod),)):
+        for i, n in enumerate(names):
+            protos[i, l] = to_object(f"{n}_{l}", load(n, l), mats[l]); protos[i, l].hide_render = True
+
+    def proto(i, x, y):
+        d = math.hypot(x - 1.9, y)
+        return protos[i, (0 if d < 7.5 else 1 if d < 24 else 2) if lod == "auto" else int(lod)]
     coll = bpy.data.collections.new("field"); bpy.context.scene.collection.children.link(coll)
 
     def keep(x, y, r):
@@ -1326,11 +1372,11 @@ def road_scene(lod=0, mode="true", names=("grass_tall_a",), weights=(1,), densit
         return r.uniform() < float(sstep(-0.3, 1.1, e))
     n = t = 0
     for area in ((4.2, -1, 24, 42), (-24, -1, -4.2, 42)):
-        a, b = scatter(protos, weights, area, density, rng, coll, yaw=yaw, zfn=z, keep=keep); n += a; t += b
+        a, b = scatter(proto, weights, area, density, rng, coll, yaw=yaw, zfn=z, keep=keep); n += a; t += b
     dk.log(f"field: {n} tufts, {t / 1e6:.2f} M triangles")
 
 
-def stage_field(tag="a", lod=0, mode="true", names="grass_tall_a", weights="1", density=6.0, res=(800, 450), samples=24, yaw=None, shots="back,front"):
+def stage_field(tag="a", lod="0", mode="true", names="grass_tall_a", weights="1", density=6.0, res=(800, 450), samples=24, yaw=None, shots="back,front"):
     names = names.split(","); weights = [float(x) for x in weights.split(",")]
     road_scene(lod, mode, names, weights, density, yaw=yaw); ps = []; lab = []
     for s in shots.split(","):
@@ -1410,18 +1456,20 @@ def stage_export():
 def main(argv):
     cmd, args = (argv[0] if argv else "all"), argv[1:]
     kw = dict(a.split("=", 1) for a in args if "=" in a); names = [a for a in args if "=" not in a] or list(MAKERS)
-    num = {"lod": int, "density": float, "samples": int, "yaw": float}
+    num = {"density": float, "samples": int, "yaw": float}
     kw = {k: num.get(k, str)(v) for k, v in kw.items()}
     if "res" in kw:
         kw["res"] = tuple(int(x) for x in kw["res"].split("x"))
-    if cmd == "atlas":
+    if cmd == "all":
+        make_atlas(); [build(n) for n in MAKERS]; make_cards(); stage_export()
+    elif cmd == "atlas":
         make_atlas()
     elif cmd == "build":
         [build(n) for n in names]
     elif cmd == "export":
         stage_export()
     elif cmd == "cards":
-        make_cards(**{k: float(v) for k, v in kw.items()})
+        make_cards()
     elif cmd == "shape":
         stage_shape(names, **kw)
     elif cmd == "clump":

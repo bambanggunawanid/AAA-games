@@ -38,3 +38,9 @@ describe('gamepad and touch', () => {
   });
   it('takes touch values from outside', () => { const { input } = setup(); input.touch({ steer: 0.4, slide: true }); input.update(0.016); expect(input.controls).toEqual({ steer: 0.4, tuck: false, brake: false, slide: true }); expect(input.device).toBe('touch'); input.touch(null); input.update(0.016); expect(input.controls.steer).toBe(0); });
 });
+
+it('does not slide with the press that chose "Ride on" in the menu', () => {
+  const { pad, plug, input } = setup(); plug(); const press = (on: boolean) => { pad.buttons[0] = { value: on ? 1 : 0, pressed: on }; }; input.update(1 / 60);
+  input.active = false; press(true); input.update(1 / 60); input.active = true; input.update(1 / 60); expect(input.controls.slide).toBe(false);
+  press(false); input.update(1 / 60); press(true); input.update(1 / 60); expect(input.controls.slide).toBe(true);
+});
