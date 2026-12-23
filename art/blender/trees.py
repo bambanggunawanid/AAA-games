@@ -374,8 +374,8 @@ class Atlas:
     def put(s, x, y, c):
         h, w = c["a"].shape; q = (slice(y, y + h), slice(x, x + w)); s.rgb[q], s.a[q], s.n[q] = c["rgb"], c["a"], c["n"]; s.orm[q] = np.stack([c["ao"], c["rough"], c["trans"]], -1)
 
-    def finish(s, path, qb=80, qn=82, qo=74):
-        """Bleed colour outwards, then write base (WebP + alpha), normal and ORM (JPEG)."""
+    def finish(s, path, qb=80, qn=82, qo=74, limit=None):
+        """Bleed colour outwards, then write base (WebP + alpha), normal and ORM (JPEG), compressed until all three fit in `limit` bytes."""
         import dk
         from scipy.ndimage import distance_transform_edt, gaussian_filter
         from PIL import Image
@@ -384,10 +384,14 @@ class Atlas:
         def bleed(x, soft):                             # nearest colour close to the leaves, blurred further out: cheap to compress, clean in the mips
             near = x[idx[0], idx[1]]; w = np.clip((d - 3) / 10, 0, 1)[..., None]; far = np.stack([gaussian_filter(near[..., k], soft) for k in range(3)], -1); return near * (1 - w) + far * w
         base = np.concatenate([bleed(s.rgb, 9), s.a[..., None]], -1); nn = norm(bleed(s.n, 9)); nn = np.where(m[..., None], s.n, nn); orm = bleed(s.orm, 9)
-        Image.fromarray((np.clip(base, 0, 1) * 255 + 0.5).astype(np.uint8)).save(path + "_b.webp", quality=qb, method=6, exact=True, alpha_quality=70)
         n = ATLAS // 2; half = lambda x: x.reshape(n, 2, n, 2, 3).mean((1, 3))     # 400 texels per metre are plenty for shading, the outline needs the full 2048
-        dk.save_normal(path + "_n.jpg", norm(half(nn)), qn); dk.save_img(path + "_o.jpg", half(orm), qo)
-        print("  atlas:", [f"{os.path.getsize(path + k) / 1024:.0f} KB" for k in ("_b.webp", "_n.jpg", "_o.jpg")], flush=True)
+        base = Image.fromarray((np.clip(base, 0, 1) * 255 + 0.5).astype(np.uint8)); nn = norm(half(nn)); orm = half(orm)
+        while True:
+            base.save(path + "_b.webp", quality=qb, method=6, exact=True, alpha_quality=70); dk.save_normal(path + "_n.jpg", nn, qn); dk.save_img(path + "_o.jpg", orm, qo); size = sum(os.path.getsize(path + k) for k in ("_b.webp", "_n.jpg", "_o.jpg"))
+            if limit is None or size <= limit or qb < 50:
+                break
+            qb, qn, qo = qb - 6, qn - 5, qo - 5
+        print("  atlas:", [f"{os.path.getsize(path + k) / 1024:.0f} KB" for k in ("_b.webp", "_n.jpg", "_o.jpg")], "at quality", qb, qn, qo, flush=True)
 
 
 # ================================================================================================ foliage
@@ -681,7 +685,8 @@ def build(name, blend=True):
     import pickle
     with open(f"{WORK}/cache_{name}.pkl", "wb") as fh:
         pickle.dump(dict(M=full, box=box, grid=grid), fh)
-    far = far_cards(full[0], tex, atlas, box, grid, R); atlas.finish(f"{WORK}/{name}_leaves", *R.get("q", (78, 74, 66)))
+    far = far_cards(full[0], tex, atlas, box, grid, R); fixed = sum(48 * len(q["P"]) + 6 * len(q["T"]) for q in full) + sum(os.path.getsize(f"{WORK}/bark_{kind}{k}") for k in ("_b.webp", "_n.jpg", "_o.jpg"))
+    atlas.finish(f"{WORK}/{name}_leaves", *R.get("q", (78, 74, 66)), limit=3.44e6 - fixed)
     far["mat"] = np.ones(len(far["T"]), int); full.append(far)
     dk.reset(); bk = f"{WORK}/bark_{kind}"
     mats = [dk.material("bark", bk + "_b.webp", bk + "_n.jpg", bk + "_o.jpg", shader="standard"), dk.material("leaves", f"{WORK}/{name}_leaves_b.webp", f"{WORK}/{name}_leaves_n.jpg", f"{WORK}/{name}_leaves_o.jpg", shader="foliage", cutout=True, two_sided=True)]

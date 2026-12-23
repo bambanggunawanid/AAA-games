@@ -253,14 +253,14 @@ export function kernels(sr: number, cars: number, riders: number, ratio = 1): Ke
         const S = side[e], o = out[e], R = S.rand, sign = e ? 1 : -1;
         const patchy = 1 + 0.16 * S.patchy.step(0.1 + v / 9, n), load1 = contact * (1 + 0.3 * sign * lean) * (1 - 0.4 * slide), dl = (load1 - S.load) / n;
         const spacing = (asphalt * 0.0126 + concrete * 0.0066 + gravel * 0.021 + grass * 0.03 + 1e-4) * S.k, rate = vv / spacing;
-        const per = sr / rate, irregular = 0.72 + 0.15 * gravel, loud = pow(roll, 0.78);
+        const per = sr / rate, irregular = 0.72 + 0.15 * gravel, loud = 1.55 * pow(roll, 0.7);
         const stone = (asphalt * 0.62 + concrete * 0.4) * loud * sqrt(per) * 0.26 * patchy;
         S.patch.set(rate * 1.15, 0.95); const soft = 1 - exp(-TAU * rate * 1.9 / sr);
         S.macro.set(18 + vv * 6, 0.6); S.grit.set(3600 * S.k + 55 * v, 1.3); S.scrub.set(1300 + 40 * v, 0.7);
-        const rumble = (asphalt * (0.62 + 0.6 * q[6]) + concrete * 0.42 + gravel * 1.25 + grass * 0.5) * loud * patchy;
+        const rumble = (asphalt * (0.62 + 0.6 * q[6]) + concrete * 0.42 + gravel * 1.7 + grass * 0.4) * loud * patchy;
         const gritP = 1 - 2 * min(0.45, vv * (1.6 + 5 * q[6]) * hard / sr), gritA = (asphalt + concrete * 0.3) * loud * 2.6;
         const scrub = lean * lean * loud * 0.07 * hard, airy = 0.009 * loud * hard;
-        const crunch = 1 + 0.55 * S.crunch.step(6, n), pebbleP = 1 - 2 * min(0.4, vv * 34 / sr), pebbles = gravel * pow(roll, 0.7) * 3.1 * max(crunch, 0.15);
+        const crunch = 1 + 0.55 * S.crunch.step(6, n), pebbleP = 1 - 2 * min(0.4, vv * 62 / sr), pebbles = gravel * pow(roll, 0.7) * 6 * max(crunch, 0.15);
         const tuft = max(0.1, 1 + 0.55 * S.tuft.step(2 + v * 0.5, n)), swish = grass * pow(roll, 1.1) * 0.13 * tuft, thud = grass * pow(roll, .7) * 2.6 * tuft;
         if (gravel > 0.001) { S.pebble[0].set(620 * S.k, 1.6); S.pebble[1].set(1500 * S.k, 1.8); S.pebble[2].set(3500 * S.k, 1.5); }
         if (grass > 0.001) S.swish.set(2300 * S.k + 40 * v, 0.6);

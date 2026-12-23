@@ -79,4 +79,4 @@ export function volumeGain(kind: 'master' | 'effects' | 'music', v: number): num
 }
 
 /** Share of the effects and the music while riding and in the menus. */
-export const EFFECTS_IDLE = 0.7, MUSIC_RIDE = 0.62, MUSIC_IDLE = 0.85;
+export const EFFECTS_IDLE = 0.7, MUSIC_RIDE = 0.54, MUSIC_IDLE = 0.85;

@@ -688,9 +688,14 @@ def view_mats(name, tex, tint=(0xc7, 0xa8, 0x78)):
             mx = nt.nodes.new("ShaderNodeMix"); mx.data_type = "RGBA"; mx.blend_type = "MULTIPLY"; col = lin(*tint); mx.inputs[7].default_value = (*col, 1); nt.links.new(im.outputs["Alpha"], mx.inputs[0]); nt.links.new(im.outputs["Color"], mx.inputs[6]); nt.links.new(mx.outputs[2], b.inputs["Base Color"]); b.inputs["Coat Weight"].default_value = 1.0; b.inputs["Coat Roughness"].default_value = .03
         if s == "glass":
             nt.links.new(im.outputs["Alpha"], b.inputs["Alpha"])
-        out[s] = m
+        im.image.alpha_mode = "CHANNEL_PACKED"; out[s] = m             # alpha 0 means "not tinted", the colour under it still counts
     return out
 
 
 def export_mats(name, tex):
-    return {s: material(f"{name}_{s}", t["base"], t.get("normal"), t.get("orm"), {"paint": "paint", "trim": "standard", "glass": "glass"}[s], s == "paint", rough=.05) for s, t in tex.items()}
+    out = {s: material(f"{name}_{s}", t["base"], t.get("normal"), t.get("orm"), {"paint": "paint", "trim": "standard", "glass": "glass"}[s], s == "paint", rough=.05) for s, t in tex.items()}
+    for m in out.values():
+        for n in m.node_tree.nodes:
+            if n.type == "TEX_IMAGE" and n.image and n.image.filepath.endswith(".webp"):
+                n.image.alpha_mode = "CHANNEL_PACKED"
+    return out

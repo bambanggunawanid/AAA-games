@@ -48,7 +48,8 @@ def coast_profile(h, d, cl, X, Z):
     top = lerp(rock(dj), sandy, beach)
     land = smin(h, top, 3.0)
     o = np.maximum(-d, 0)
-    rocky = -(0.5 + 1.6 * sstep(0, 16, o) + 4.6 * sstep(10, 130, o) + 11 * sstep(90, 600, o) + 20 * sstep(500, 2200, o)) + np.maximum(fbm(X, Z, 30, 4, seed=74) - 0.12, 0) * 9 * np.exp(-o / 48)
+    rocky = -(0.5 + 1.6 * sstep(0, 16, o) + 4.6 * sstep(10, 130, o) + 11 * sstep(90, 600, o) + 20 * sstep(500, 2200, o))
+    rocky = rocky + np.maximum(fbm(X, Z, 30, 4, seed=74) - 0.12, 0) * 9 * np.exp(-o / 48)                                # reefs close to the cliffs
     sand = -(0.02 + 0.032 * np.minimum(o, 110) + 0.9 * np.exp(-((o - 46) / 14) ** 2) - 0.55 * np.exp(-((o - 78) / 16) ** 2) + 12 * sstep(110, 600, o) + 20 * sstep(500, 2200, o))
     return np.where(d > 0, np.maximum(land, 0.12), np.minimum(lerp(rocky, sand, beach), 1.2)), beach
 
@@ -77,7 +78,8 @@ def detail():
     h = h + (fbm(X, Z, 34, 4, seed=80) * 1.1 + fbm(X, Z, 9, 3, seed=81) * 0.22) * inland * (0.35 + 0.65 * rough)
     h = slumps(h, d, X, Z, dist)
     h = np.where(d > -6, h, 0); m = slope(h, 2.0)[2]
-    hard = np.clip(0.62 + 0.75 * fbm(X, Z, 210, 3, seed=82), 0.15, 0.97); hard = np.maximum(hard, 1 - sstep(10, 60, dist) * 0.9); hard = np.maximum(hard, sstep(0.55, 0.8, m) * 0.9)
+    hard = np.clip(0.62 + 0.75 * fbm(X, Z, 210, 3, seed=82), 0.15, 0.97); hard = np.maximum(hard, 1 - sstep(10, 60, dist) * 0.9)
+    hard = np.maximum(hard, sstep(0.55, 0.8, m) * 0.9)
     log("rain"); q = h.copy(); h = droplets(h + fbm(X, Z, 17, 3, seed=86) * 0.5, hard, 380000, 3, limit=1.6) - fbm(X, Z, 17, 3, seed=86) * 0.5
     h = q + (h - q) * lerp(0.25, 0.9, sstep(-0.1, 0.5, fbm(X, Z, 150, 3, seed=87))); log("rain done")
     h = thermal(h, np.tan(np.radians(46 + 4 * fbm(X, Z, 260, 2, seed=83))), d < 2, 2.0, 14)
@@ -102,7 +104,8 @@ def settle(h, r, X, Z, D):
     for sig, wt in ((18, 1.0), (45, 0.05), (110, 0.002)):                                  # near passes win, far ones carry the field on
         A += wt * gaussian_filter(num, sig / c, truncate=6); B += wt * gaussian_filter(den, sig / c, truncate=6)
     f = resample(A / np.maximum(B, 1e-12), N) * (1 - sstep(20, 130, np.minimum(np.abs(D[..., 0]), 1e3)))
-    log(f"settle: gap before {np.abs(gap[~b]).mean():.1f} m mean, {np.abs(gap[~b]).max():.1f} max, after {np.abs((gap - g)[~b]).mean():.1f} / {np.abs((gap - g)[~b]).max():.1f}, low side raised {g[~b].mean():.1f}")
+    a, b_ = np.abs(gap[~b]), np.abs((gap - g)[~b])
+    log(f"settle: gap before {a.mean():.1f} m mean, {a.max():.1f} max, after {b_.mean():.1f} / {b_.max():.1f}, low side raised {g[~b].mean():.1f}")
     return h + f
 
 
@@ -123,9 +126,11 @@ def corridor(h, r, X, Z, S, D, d):
         gone = np.maximum(np.minimum(s - roadmod.DECK0, roadmod.DECK1 - s), 0) * 1.5                 # the embankment ends in a short cone at the bridge
         flat = hw + BLEND + 0.4 + wide + 0.5 * n14 * (wide < 1); out = np.maximum(a - flat, 0)
         rock = np.where(side > 0, np.interp(s, r.s, c["cut_r"]), np.interp(s, r.s, c["cut_l"]))
-        ca = np.tan(np.radians(np.clip(np.maximum(lerp(43 + 8 * n40, 61 + 4 * n40, rock), steep + 13), 34, 64))); fa = np.tan(np.radians(np.clip(np.maximum(33 + 4 * n40, steep + 8), 26, 36.5)))
+        ca = np.tan(np.radians(np.clip(np.maximum(lerp(43 + 8 * n40, 61 + 4 * n40, rock), steep + 13), 34, 64)))
+        fa = np.tan(np.radians(np.clip(np.maximum(33 + 4 * n40, steep + 8), 26, 35)))
         apron = E - 0.10 - 0.028 * np.maximum(a - hw - BLEND, 0) * (wide > 0.5)
-        u = apron + out * ca + (n14 * 0.9 + n6 * 0.35) * sstep(1.5, 7, out) * (0.6 + 0.8 * rock); l = apron - out * fa - 0.03 * np.maximum(out - 22, 0) ** 2 + n14 * 0.5 * sstep(1, 8, out)
+        u = apron + out * ca + (n14 * 0.9 + n6 * 0.35) * sstep(1.5, 7, out) * (0.6 + 0.8 * rock)
+        l = apron - out * fa - 0.03 * np.maximum(out - 22, 0) ** 2 + n14 * 0.5 * sstep(1, 8, out)
         u = np.where(ok, u + gone * 0.8, 1e9); l = np.where(ok, l - gone, -1e9); prep.append((ok, s, dd, a, side, E, hw, wide, deck, flat))
         up = np.minimum(up, u); lo = np.maximum(lo, l)
     k = 1.6
@@ -162,8 +167,10 @@ def spurs(h, r, X, Z):
 def terrace(h, r, X, Z):
     """Along the run-out the land between the road and the sea is a low terrace, so that the water shows over it."""
     q = np.arange(3780, 4381, 4); at = lambda v: int((v + HALF) * N / (2 * HALF)); b = slice(at(60), at(660)), slice(at(-1040), at(-560))
-    dx, dz = X[b][..., None] - r.x[q], Z[b][..., None] - r.z[q]; far_ = np.hypot(dx, dz); near_ = far_.min(-1); w = np.exp((near_[..., None] - far_) / 14); w /= w.sum(-1, keepdims=True)
-    s, y, right = (w * q).sum(-1), (w * r.y[q]).sum(-1), (w * (dz * r.tx[q] - dx * r.tz[q])).sum(-1); top = y - 0.8 - 0.024 * near_ + 0.8 * fbm(X[b], Z[b], 46, 3, seed=135) - 3.2 * sstep(0.50, 0.92, fbm(X[b], Z[b], 150, 2, seed=136, mode=1)) * sstep(20, 70, near_)
+    dx, dz = X[b][..., None] - r.x[q], Z[b][..., None] - r.z[q]; far_ = np.hypot(dx, dz); near_ = far_.min(-1); w = np.exp((near_[..., None] - far_) / 14)
+    w /= w.sum(-1, keepdims=True)
+    s, y, right = (w * q).sum(-1), (w * r.y[q]).sum(-1), (w * (dz * r.tx[q] - dx * r.tz[q])).sum(-1)
+    top = y - 0.8 - 0.024 * near_ + 0.8 * fbm(X[b], Z[b], 46, 3, seed=135) - 3.2 * sstep(0.50, 0.92, fbm(X[b], Z[b], 150, 2, seed=136, mode=1)) * sstep(20, 70, near_)
     h = h.copy(); h[b] = lerp(h[b], smin(h[b], top, 3.0), sstep(4, 24, right) * sstep(3800, 3890, s) * (1 - sstep(4335, 4375, s))); return h
 
 
@@ -213,8 +220,10 @@ def bridge(h, r, X, Z):
     s = b["s0"] + u; dep = L.canyon_depth(s); sec = b["y"] + u * np.tan(b["pitch"]) - dep - v * 0.17 * sstep(6, 40, dep)
     q = np.clip(np.minimum(u, roadmod.DECK1 - roadmod.DECK0 - u), 0, 45) / 45
     w = (1 - sstep(5 + 13 * q, 13 + 50 * q, np.abs(v))) * sstep(0.5, 4, np.minimum(u, roadmod.DECK1 - roadmod.DECK0 - u))
-    h = lerp(h, sec, w); m = slope(gaussian_filter(h, 3), 2.0)[2]; zone = sstep(0.48, 0.78, m) * sstep(3, 12, dep) * (1 - sstep(70, 240, np.abs(v))) * (u > 0) * (u < roadmod.DECK1 - roadmod.DECK0)
-    f = (h + 2.2 * fbm(X, Z, 60, 3, seed=120)) / 8.4; f = f - np.floor(f); bands = (sstep(0.18, 0.62, f) - f) * 8.4                       # beds of hard rock: a step, then a ledge with scrub
+    h = lerp(h, sec, w); m = slope(gaussian_filter(h, 3), 2.0)[2]
+    zone = sstep(0.48, 0.78, m) * sstep(3, 12, dep) * (1 - sstep(70, 240, np.abs(v))) * (u > 0) * (u < roadmod.DECK1 - roadmod.DECK0)
+    # beds of hard rock: a step, then a ledge with scrub
+    f = (h + 2.2 * fbm(X, Z, 60, 3, seed=120)) / 8.4; f = f - np.floor(f); bands = (sstep(0.18, 0.62, f) - f) * 8.4
     return h + zone * (bands * np.clip(0.30 + 1.1 * fbm(X, Z, 52, 3, seed=121), 0, 0.75) + (fbm(X, Z, 30, 3, seed=122, mode=1) - 0.45) * 1.5)
 
 
@@ -240,7 +249,8 @@ def encode(h, lo, hi):
 def cut():
     r = load_road(); de = load("detail"); h = de["h"].astype(float); d = de["d"].astype(float); X, Z = grid(N, HALF)
     S, D = nearest(r, X, Z, 170); S = S.astype(float); D = D.astype(float); log("nearest")
-    h = settle(h, r, X, Z, D); h = spurs(h, r, X, Z); h = bridge(h, r, X, Z); h = terrace(h, r, X, Z); base = h.copy(); h = corridor(h, r, X, Z, S, D, d); h = lot(h, r, X, Z, S, D); h = ends(h, r, X, Z, S, D)
+    h = settle(h, r, X, Z, D); h = spurs(h, r, X, Z); h = bridge(h, r, X, Z); h = terrace(h, r, X, Z); base = h.copy(); h = corridor(h, r, X, Z, S, D, d)
+    h = lot(h, r, X, Z, S, D); h = ends(h, r, X, Z, S, D)
     h = np.where(d > 0, np.maximum(h, 0.12), h)
     fa = load("far"); fh = fa["h"].astype(float); fh = far_with_near(fh); h = join_border(h, fh, X, Z)
     # the far map repeats the near land in its middle, and agrees with it along the border
@@ -251,8 +261,8 @@ def cut():
     c = L.coastline(12); c = c[(np.abs(c[:, 1]) < HALF)]
     w = world_json(); w.update(near=dict(min=lo, max=hi), far=dict(min=flo, max=fhi), seaLevel=0, coast=[[round(float(x), 1), round(float(z), 1)] for x, z, _ in c])
     w.setdefault("landmarks", []); write_world(w)
-    save("ground", h=h.astype(np.float32), natural=base.astype(np.float32), d=d.astype(np.float32), beach=de["beach"], s=S[..., 0].astype(np.float32), off=D[..., 0].astype(np.float32),
-         s2=S[..., 1].astype(np.float32), off2=D[..., 1].astype(np.float32), terraces=de["terraces"])
+    save("ground", h=h.astype(np.float32), natural=base.astype(np.float32), d=d.astype(np.float32), beach=de["beach"], s=S[..., 0].astype(np.float32),
+            off=D[..., 0].astype(np.float32), s2=S[..., 1].astype(np.float32), off2=D[..., 1].astype(np.float32), terraces=de["terraces"])
     L.save_view(h, 2.0, "dev_ground.png")
 
 

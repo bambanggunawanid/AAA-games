@@ -53,17 +53,22 @@ export function createHud() {
   const dots = keyed<HudModel['others'][number], ReturnType<typeof dot>>(o => o.id, () => dot(course), d => d.el.remove());
   const eachDot = (d: ReturnType<typeof dot>, o: HudModel['others'][number]) => d.update(o);
   const names = keyed<HudModel['tags'][number], ReturnType<typeof tag>>(t => t.id, () => tag(tags), t => t.el.remove());
-  let near: HudModel['tags'] = [];
+  // names never lie on each other or on a message: from near to far, one is written if it touches none of those before it
+  const order: HudModel['tags'] = [], written: HudModel['tags'] = [];
+  let letter = 16, middle = 0, below = 0, beside = 0;
+  const lettering = new ResizeObserver(([e]) => { letter = parseFloat(getComputedStyle(tags).fontSize); middle = e.contentRect.width / 2; });
+  lettering.observe(tags);
   const eachTag = (t: ReturnType<typeof tag>, m: HudModel['tags'][number]) => {
-    // where two names would lie on each other only the nearer one is written
-    let covered = false;
-    for (let i = 0; i < near.length && !covered; i++) covered = near[i].dist < m.dist && Math.abs(near[i].y - m.y) < 18 && Math.abs(near[i].x - m.x) < 78;
-    t.update(m, covered);
+    const room = letter * (t.on ? 1 : 1.3);     // a name that had to go comes back a little later, so nothing flickers
+    let free = m.y - room * 1.7 > below || Math.abs(m.x - middle) > beside + room * .25 * m.name.length;
+    for (let i = 0; i < written.length && free; i++) free = Math.abs(written[i].y - m.y) > room * 1.6 || Math.abs(written[i].x - m.x) > room * (1 + .25 * (written[i].name.length + m.name.length));
+    if (free && m.dist > 3) written.push(m);
+    t.update(m, free);
   };
 
   return {
     el,
-    update(m: UiModel, now: number, by: Input): void {
+    update(m: UiModel, now: number, by: Input, message: { until: number; bottom: number; letters: number }): void {
       const u = m.hud, on = m.screen === 'ride' && u.visible && !m.paused;
       visible(on);
       if (!on) return;
@@ -78,11 +83,23 @@ export function createHud() {
       enterSection(u.section); sectionOn(now < sectionUntil && !m.crash);
       showHint(m.crash ? '' : u.hint, by);
       dots(u.others, eachDot);
-      noTags(!!m.crash); near = u.tags; names(near, eachTag);
+      noTags(!!m.crash); written.length = 0; below = now < message.until ? message.bottom : 0; beside = letter * (1 + .82 * message.letters);
+      names(byDistance(u.tags, order), eachTag);
       ahead.draw(u.road, u.roadHeat, now);
     },
-    dispose: ahead.dispose,
+    dispose() { ahead.dispose(); lettering.disconnect(); },
   };
+}
+
+/** Sorts into the same array every frame. The riders hardly change their order, so this costs next to nothing. */
+function byDistance(tags: HudModel['tags'], order: HudModel['tags']): HudModel['tags'] {
+  order.length = tags.length;
+  for (let i = 0; i < tags.length; i++) {
+    let at = i;
+    for (; at > 0 && order[at - 1].dist > tags[i].dist; at--) order[at] = order[at - 1];
+    order[at] = tags[i];
+  }
+  return order;
 }
 
 /** As wide as the line it runs on, so its place is a percentage and needs no measuring. */
@@ -96,12 +113,13 @@ function tag(layer: HTMLElement) {
   const name = h('span'), el = layer.appendChild(h('div', { class: 'tag' }, name)), setName = text(name), color = watch((c: number) => { name.style.setProperty('--c', hex(c)); });
   const x = watch((v: string) => { el.style.translate = v; }), y = watch((v: string) => { el.style.transform = v; }), scale = watch((v: string) => { name.style.scale = v; }), clear = watch((v: string) => { el.style.opacity = v; });
   return {
-    el,
-    update(t: HudModel['tags'][number], covered: boolean) {
+    el, on: true,
+    update(t: HudModel['tags'][number], on: boolean) {
+      this.on = on;
       setName(t.name); color(t.color); x(half(t.x)); y(down(t.y));
       const d = t.dist;
       scale(size(Math.min(1, Math.max(.85, 1.05 - d / 160))));
-      clear(size(covered ? 0 : Math.min(1, Math.max(0, (d - 2.5) / 3), Math.max(.5, 1.35 - d / 110))));
+      clear(size(!on ? 0 : Math.min(1, Math.max(0, (d - 2.5) / 3), Math.max(.7, 1.2 - d / 250))));
     },
   };
 }

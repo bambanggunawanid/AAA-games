@@ -69,7 +69,8 @@ def finished(r):
 
 
 def far_height():
-    w = json.load(open(os.path.join(OUT, "world.json")))["far"]; return np.asarray(Image.open(os.path.join(OUT, "far_height.png")), float) / 65535 * (w["max"] - w["min"]) + w["min"]
+    w = json.load(open(os.path.join(OUT, "world.json")))["far"]
+    return np.asarray(Image.open(os.path.join(OUT, "far_height.png")), float) / 65535 * (w["max"] - w["min"]) + w["min"]
 
 
 def half_size(a):
@@ -89,8 +90,9 @@ def paths(r, h, m):
     from skimage.graph import route_through_array
     cost = 1 + (m * 3.2) ** 2 + 6 * (m > 0.8); half = HALF; n = h.shape[0]; ij = lambda p: (int((p[1] + half) * n / (2 * half)), int((p[0] + half) * n / (2 * half)))
     at = lambda s, d: tuple(float(v) for v in np.array(r.point(float(s), float(d)))[[0, 2]])
-    legs = [(at(20, -20), (1010, -300)), (at(20, -20), (1290, -640)), (at(766, -13), (560, -560)), (at(1370, -14), (120, -880)), (at(1370, -14), (180, -790)), (at(2300, 13), (30, -640)), (at(2300, 13), (-250, -1010)),
-            (at(3096, 13), (-1008, -308)), (at(3096, 13), (-880, -430)), (at(3468, 13), (-812, 40)), (at(3954, 15), (-815, 190)), (at(4400, -22), (-1000, 640)), (at(4400, 18), (-985, 520)), (at(4400, -22), (-760, 700))]
+    legs = [(at(20, -20), (1010, -300)), (at(20, -20), (1290, -640)), (at(766, -13), (560, -560)), (at(1370, -14), (120, -880)), (at(1370, -14), (180, -790)),
+            (at(2300, 13), (30, -640)), (at(2300, 13), (-250, -1010)), (at(3096, 13), (-1008, -308)), (at(3096, 13), (-880, -430)),
+            (at(3468, 13), (-812, 40)), (at(3954, 15), (-815, 190)), (at(4400, -22), (-1000, 640)), (at(4400, 18), (-985, 520)), (at(4400, -22), (-760, 700))]
     out = np.zeros(h.shape); ways = []
     for a, b in legs:
         p, _ = route_through_array(cost, ij(a), ij(b), fully_connected=True, geometric=True); p = np.array(p); ways.append(p); out[p[:, 0], p[:, 1]] = 1
@@ -98,7 +100,8 @@ def paths(r, h, m):
 
 
 def cover():
-    r = load_road(); gr, g, h = finished(r); X, Z = grid(N, HALF); d = g["d"].astype(float); s = g["s"].astype(float); off = np.where(s >= 0, g["off"], 1e3).astype(float); a = np.abs(off); side = np.sign(off)
+    r = load_road(); gr, g, h = finished(r); X, Z = grid(N, HALF); d = g["d"].astype(float); s = g["s"].astype(float)
+    off = np.where(s >= 0, g["off"], 1e3).astype(float); a = np.abs(off); side = np.sign(off)
     gx, gz, m = slope(gaussian_filter(h, 1.0), 2.0); up = 1 / np.sqrt(1 + m * m); bend = gaussian_filter(h, 9) - gaussian_filter(h, 4)          # > 0 in hollows, < 0 on ridges
     wide = gaussian_filter(h, 34) - gaussian_filter(h, 9); la = load("land"); from land import EDGE
     flow = resample(np.log10(np.maximum(la["area"], 16)), N, HALF, EDGE); far_ = np.maximum(np.abs(X), np.abs(Z))
@@ -124,18 +127,23 @@ def cover():
     toe = np.where(e < 40, sstep(3.0, 5.0, e) * (1 - sstep(7.0, 11.0, e + 2.5 * n10)) * sstep(0.8, 3.0, sample_out(gr, r, s, side, hw)), 0) * (0.75 + 0.5 * n5)
     soil = bank * sstep(0.62, 0.86, m) * (1 - sstep(12, 30, e)) * (0.62 + 0.55 * n10) * (1 - walls)
     fill = (h - y0 < -0.8) * (e < 26) * sstep(0.5, 0.64, m) * (0.42 + 0.5 * n10 + 0.3 * n5)
-    scar = sstep(0.52, 0.78, n28 * 0.95 + n10 * 0.55 + 0.22 * sstep(0.62, 0.92, m) - 0.25 * shade) * sstep(0.55, 0.80, m) * 0.85                       # where the turf has slipped
+    # where the turf has slipped
+    scar = sstep(0.52, 0.78, n28 * 0.95 + n10 * 0.55 + 0.22 * sstep(0.62, 0.92, m) - 0.25 * shade) * sstep(0.55, 0.80, m) * 0.85
     bald = sstep(0.50, 0.80, ridge * 0.42 + n10 * 0.75 + n28 * 0.55) * 0.62
     small = half_size(h); tr, ways = paths(r, small, half_size(m)); tr = np.clip(gaussian_filter(tr, 0.55) * 1.6, 0, 1); tr = resample(tr, N) * (0.75 + 0.5 * n10); log("trails")
     terr = resample(g["terraces"], N) * (0.16 + 0.2 * n10)
-    dirt = np.clip(np.maximum.reduce([lot, look, bays, np.clip(toe, 0, 1), np.clip(soil, 0, 1), np.clip(fill, 0, 1), scar * 0.8, bald, np.clip(tr, 0, 1), np.clip(terr, 0, 1)]), 0, 1) * (1 - rock)
+    dirt = np.clip(np.maximum.reduce([lot, look, bays, toe, soil, fill, scar * 0.8, bald, tr, terr]), 0, 1) * (1 - rock)
     # ---------------------------------------------------------------- scrub, in patches with firm edges
-    coast = np.exp(-np.maximum(d - 15, 0) / 95); ragged = np.where(e < 200, e + 26 * n28 + 9 * n10, 1e3); verge = 1 - sstep(3, 14, ragged); along = lambda s0, s1: sstep(s0 - 30, s0 + 30, s) * (1 - sstep(s1 - 30, s1 + 30, s))
+    coast = np.exp(-np.maximum(d - 15, 0) / 95); ragged = np.where(e < 200, e + 26 * n28 + 9 * n10, 1e3); verge = 1 - sstep(3, 14, ragged)
+    along = lambda s0, s1: sstep(s0 - 30, s0 + 30, s) * (1 - sstep(s1 - 30, s1 + 30, s))
     mile = along(1930, 2480) * (1 - sstep(10, 90, ragged)); n240 = fbm(X, Z, 240, 3, seed=204)
-    field = 0.86 * shade + 0.42 * np.minimum(gully, 1.2) + 0.42 * coast + 0.12 * sstep(3.6, 4.6, flow) - 0.34 * ridge + 0.75 * n240 + 0.62 * n90 + 0.52 * n28 + 0.32 * n10 + 0.12 * n5
-    field = field - 0.5 * verge - 0.7 * mile - 0.3 * along(0, 430) * (1 - sstep(18, 70, ragged)); scrub = sstep(0.92, 1.16, field) * (0.72 + 0.28 * sstep(-0.3, 0.4, n10)); thin = sstep(0.62, 0.95, field) * 0.22
+    field = 0.86 * shade + 0.42 * np.minimum(gully, 1.2) + 0.42 * coast + 0.12 * sstep(3.6, 4.6, flow) - 0.34 * ridge
+    field += 0.75 * n240 + 0.62 * n90 + 0.52 * n28 + 0.32 * n10 + 0.12 * n5
+    field = field - 0.5 * verge - 0.7 * mile - 0.3 * along(0, 430) * (1 - sstep(18, 70, ragged))
+    scrub = sstep(0.92, 1.16, field) * (0.72 + 0.28 * sstep(-0.3, 0.4, n10)); thin = sstep(0.62, 0.95, field) * 0.22
     beach_h = np.where(g["beach"] > 0.35, 1.0, 0.0)
-    sand = beach_h * (1 - sstep(3.0, 5.6, h + 1.0 * n10 + 1.6 * n28 + 0.6 * n5)) * (d > -40); blow = beach_h * sstep(0.12, 0.42, n10 + 0.4 * n28) * (1 - sstep(5, 10, h)) * (d < 130) * 0.7
+    sand = beach_h * (1 - sstep(3.0, 5.6, h + 1.0 * n10 + 1.6 * n28 + 0.6 * n5)) * (d > -40)
+    blow = beach_h * sstep(0.12, 0.42, n10 + 0.4 * n28) * (1 - sstep(5, 10, h)) * (d < 130) * 0.7
     sand = np.clip(np.maximum(sand, blow) * (1 - sstep(0.75, 1.05, m)), 0, 1) * (1 - 0.8 * lot); sand = np.maximum(sand, np.where((d <= 0) & (h < 0.4), 0.85 * beach_h, 0))
     keep = (1 - rock) * (1 - 0.92 * dirt); scrub = np.maximum(scrub, thin) * keep * (1 - 0.95 * sand) * (d > 0)
     # ---------------------------------------------------------------- grass
@@ -144,14 +152,19 @@ def cover():
     # towards the border the maps turn into what the engine paints on the far land
     w = sstep(HALF - 260, HALF - 20, far_); big = np.clip(shade + 0.75 * n90, 0, 1); far_rock = sstep(0.34, 0.55, 1 - up); inland = d > 0
     grass, scrub, dirt, rock = (lerp(x, y * inland, w) for x, y in ((grass, 1 - big), (scrub, big * 0.9), (dirt, 0.12), (rock, far_rock)))
-    c = np.stack([half_size(np.clip(v, 0, 1)) for v in (grass, scrub, dirt, rock)], -1); log("cover " + ", ".join(f"{n} {v:.2f}" for n, v in zip(("grass", "scrub", "dirt", "rock"), c[half_size(d) > 0].mean(0))))
+    c = np.stack([half_size(np.clip(v, 0, 1)) for v in (grass, scrub, dirt, rock)], -1)
+    log("cover " + ", ".join(f"{n} {v:.2f}" for n, v in zip(("grass", "scrub", "dirt", "rock"), c[half_size(d) > 0].mean(0))))
     Image.fromarray(np.stack([quant(c[..., i], 24) for i in range(4)], -1)).save(os.path.join(OUT, "control.png"), optimize=True)
-    green = np.clip(0.75 * sstep(4.0, 5.2, flow + 0.35 * n28) * sstep(0.0, 0.6, gully) + 0.42 * sstep(0.62, 0.95, shade + 0.2 * n28) * (1 - lit * 0.4) + 0.25 * sstep(0.5, 1.1, gully + 0.3 * n28) + 0.15 * coast * n28, 0, 1) * (d > 0) * (1 - sand)
+    green = 0.75 * sstep(4.0, 5.2, flow + 0.35 * n28) * sstep(0.0, 0.6, gully) + 0.25 * sstep(0.5, 1.1, gully + 0.3 * n28)
+    green += 0.42 * sstep(0.62, 0.95, shade + 0.2 * n28) * (1 - lit * 0.4) + 0.15 * coast * n28; green = np.clip(green, 0, 1) * (d > 0) * (1 - sand)
     f = lambda v: half_size(v).astype(np.float32)
-    save("cover", grass=f(grass), scrub=f(scrub), dirt=f(dirt), rock=f(rock), sand=f(sand), green=f(green), slope=f(m), gully=f(gully), ridge=f(ridge), shade=f(shade), coast=f(d), edge=f(np.minimum(e, 999)), flow=f(flow), hollow=f(wide), lit=f(lit), n90=f(n90), n28=f(n28))
+    save("cover", grass=f(grass), scrub=f(scrub), dirt=f(dirt), rock=f(rock), sand=f(sand), green=f(green), slope=f(m), gully=f(gully), ridge=f(ridge),
+            shade=f(shade), coast=f(d), edge=f(np.minimum(e, 999)), flow=f(flow), hollow=f(wide), lit=f(lit), n90=f(n90), n28=f(n28))
     np.savez(os.path.join(WORK, "trails.npz"), **{f"w{i}": w_ for i, w_ in enumerate(ways)})
-    view = np.stack([c[..., 0] * 210 + c[..., 1] * 70 + c[..., 2] * 150 + c[..., 3] * 120, c[..., 0] * 175 + c[..., 1] * 85 + c[..., 2] * 110 + c[..., 3] * 115, c[..., 0] * 95 + c[..., 1] * 45 + c[..., 2] * 75 + c[..., 3] * 110], -1)
-    view = view * (0.35 + 0.75 * half_size(shade_(h)))[..., None]; sa = f(sand)[..., None]; view = view * (1 - sa) + np.array([225, 205, 160]) * sa; view[(f(h) < 0)] = (45, 75, 95)
+    view = np.stack([c[..., 0] * 210 + c[..., 1] * 70 + c[..., 2] * 150 + c[..., 3] * 120,
+            c[..., 0] * 175 + c[..., 1] * 85 + c[..., 2] * 110 + c[..., 3] * 115, c[..., 0] * 95 + c[..., 1] * 45 + c[..., 2] * 75 + c[..., 3] * 110], -1)
+    view = view * (0.35 + 0.75 * half_size(shade_(h)))[..., None]; sa = f(sand)[..., None]; view = view * (1 - sa) + np.array([225, 205, 160]) * sa
+    view[(f(h) < 0)] = (45, 75, 95)
     Image.fromarray(np.clip(view, 0, 255).astype(np.uint8)).save(os.path.join(WORK, "dev_cover.png"))
 
 
@@ -175,7 +188,8 @@ def crowns(h, light, dark, c, rad, sx, sy, sz, half):
     for k in range(c.shape[0]):
         cx, cy, cz = c[k]; rx, ry = rad[k]; reach = 150.0
         x0, x1 = cx - hx * reach, cx + hx * rx; z0, z1 = cz - hz * reach, cz + hz * rx
-        i0 = max(0, int((min(x0, x1) - rx - 2 + half) / cell)); i1 = min(n - 1, int((max(x0, x1) + rx + 2 + half) / cell)); j0 = max(0, int((min(z0, z1) - rx - 2 + half) / cell)); j1 = min(n - 1, int((max(z0, z1) + rx + 2 + half) / cell))
+        i0 = max(0, int((min(x0, x1) - rx - 2 + half) / cell)); i1 = min(n - 1, int((max(x0, x1) + rx + 2 + half) / cell))
+        j0 = max(0, int((min(z0, z1) - rx - 2 + half) / cell)); j1 = min(n - 1, int((max(z0, z1) + rx + 2 + half) / cell))
         for j in range(j0, j1 + 1):
             for i in range(i0, i1 + 1):
                 x = -half + (i + 0.5) * cell; z = -half + (j + 0.5) * cell; ax = x - cx; az = z - cz
@@ -192,17 +206,22 @@ def crowns(h, light, dark, c, rad, sx, sy, sz, half):
 
 def light():
     r = load_road(); gr, g, h = finished(r); co = load("cover"); sky = load("sky"); I = json.load(open(os.path.join(OUT, "instances.json"))); box = models()
-    P = np.array(I["pos"], float).reshape(-1, 3) / 100; Sc = np.array(I["scale"], float) / 1000; T = np.array(I["type"]); li = np.ones((N, N)); da = np.ones((N, N)); names = np.array(I["types"])[T]
-    big = np.array([n.startswith(("oak", "cypress")) for n in names]); lo = np.array([box[n][0] if n in box else (0, 0, 0) for n in names]); hi = np.array([box[n][1] if n in box else (0, 0, 0) for n in names])
-    w = (hi - lo) * Sc[:, None]; q = np.array([n.startswith("cypress") for n in names]); cy = P[:, 1] + hi[:, 1] * Sc * np.where(q, 0.66, 0.62); rad = np.stack([np.maximum(w[:, 0], w[:, 2]) * 0.42, hi[:, 1] * Sc * 0.36], -1)
+    P = np.array(I["pos"], float).reshape(-1, 3) / 100; Sc = np.array(I["scale"], float) / 1000; T = np.array(I["type"]); li = np.ones((N, N))
+    da = np.ones((N, N)); names = np.array(I["types"])[T]
+    big = np.array([n.startswith(("oak", "cypress")) for n in names]); lo = np.array([box[n][0] if n in box else (0, 0, 0) for n in names])
+    hi = np.array([box[n][1] if n in box else (0, 0, 0) for n in names])
+    w = (hi - lo) * Sc[:, None]; q = np.array([n.startswith("cypress") for n in names]); cy = P[:, 1] + hi[:, 1] * Sc * np.where(q, 0.66, 0.62)
+    rad = np.stack([np.maximum(w[:, 0], w[:, 2]) * 0.42, hi[:, 1] * Sc * 0.36], -1)
     crowns(h, li, da, np.stack([P[:, 0], cy, P[:, 2]], -1)[big], rad[big], *SUN, HALF); log("crowns", int(big.sum()))
     small = np.array([n.startswith(("shrub", "agave", "rock", "outcrop", "cliff")) for n in names]) & (np.maximum(w[:, 0], w[:, 2]) > 0.8); area = w[:, 0] * w[:, 2]
-    i, j = ((P[:, 0] + HALF) / 2).astype(int), ((P[:, 2] + HALF) / 2).astype(int); ok = small & (i >= 0) & (i < N) & (j >= 0) & (j < N); cov = np.zeros((N, N)); np.add.at(cov, (j[ok], i[ok]), area[ok] / 4)
+    i, j = ((P[:, 0] + HALF) / 2).astype(int), ((P[:, 2] + HALF) / 2).astype(int); ok = small & (i >= 0) & (i < N) & (j >= 0) & (j < N)
+    cov = np.zeros((N, N)); np.add.at(cov, (j[ok], i[ok]), area[ok] / 4)
     da *= 1 - 0.42 * np.clip(gaussian_filter(np.minimum(cov, 3), 0.7), 0, 1); tree = 1 - li * da
     under = sstep(0.15, 0.7, 1 - da); green = np.clip(co["green"] + 0.35 * half_size(under), 0, 1)
     c = [np.clip(sky["sky"], 0, 1), half_size(np.clip(tree, 0, 1)), co["sand"], green]
     Image.fromarray(np.stack([quant(c[0], 40), quant(c[1], 24), quant(c[2], 20), quant(c[3], 16)], -1)).save(os.path.join(OUT, "light.png"), optimize=True)
-    log(f"light.png: sky {c[0].mean():.2f}, shade {c[1].mean():.3f}, sand {c[2].mean():.3f}, green {c[3].mean():.2f}, {os.path.getsize(os.path.join(OUT, 'light.png')) / 1e6:.2f} MB")
+    size = os.path.getsize(os.path.join(OUT, "light.png")) / 1e6
+    log(f"light.png: sky {c[0].mean():.2f}, shade {c[1].mean():.3f}, sand {c[2].mean():.3f}, green {c[3].mean():.2f}, {size:.2f} MB")
     Image.fromarray((np.stack([c[0], 1 - c[1], 1 - c[3]], -1) * 255).astype(np.uint8)).save(os.path.join(WORK, "dev_light.png"))
 
 

@@ -22,7 +22,8 @@ export const createUi: CreateUi = (root, act) => {
     paused: paused(act, () => { inner = true; }),
   };
   const hud = createHud(), touch = createTouch(act), messages = createMessages(), thumbs = flag(layer, 'thumbs');
-  layer.append(hud.el, touch.tap, touch.el, messages.el, ...Object.values(views).map(v => v.el));
+  // the messages lie under the numbers and names: the shade behind them must not dim those
+  layer.append(messages.el, hud.el, touch.tap, touch.el, ...Object.values(views).map(v => v.el));
   root.append(layer, shade);
   for (const font of ['400 1em "Young Serif"', '500 1em Barlow', '600 1em Barlow']) void document.fonts.load(font);
 
@@ -52,7 +53,7 @@ export const createUi: CreateUi = (root, act) => {
       if (want !== name) show(want, m);
       thumbs(m.touch);
       views[want]?.update(m);
-      hud.update(m, t, focus.input());
+      hud.update(m, t, focus.input(), messages.spot);
       messages.update(m, focus.input());
       touch.update(m);
       focus.poll(t);

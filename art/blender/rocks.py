@@ -1122,16 +1122,19 @@ def inset(F, amount, keep=("bed",), ex=None):
 
 
 def make_outcrop(seed, beds, tilt, turn, envelope, joint=1.7, joint2=1.4, weather=0.4, hard=1.0, gapes=0.45, gap=(0.010, 0.035), fallen=5, stones=70, reach=(2.6, 1.9), hackle=0.013, pit=0.0,
-                 coarse=0.05, ledge=0.018, spall=0.3, debris=16, swing=0.014, drop=0.10, top=3.4, warp=0.06):
+                 coarse=0.05, ledge=0.018, spall=0.3, debris=16, swing=0.014, drop=0.10, top=3.4, warp=0.06, master=()):
     """Bedrock that stands out of a hillside: beds and joints like the cuts, envelope(x, y) gives the height of what is left."""
     a, b = math.radians(tilt[0]), math.radians(tilt[1]); B = unit((math.sin(a), math.sin(b), math.cos(a) * math.cos(b)))
     M = Mass(seed, B, warp=(warp, 1.7, 0.010, 0.40)); rng = M.rng; x = unit(np.array([1.0, 0, 0]) - B[0] * B); x = rot_axis(B, math.radians(turn)) @ x; y = np.cross(B, x); axes = [x, y, B]
+    through = [(unit((x, y)[q] + rng.normal(0, 0.05, 3)), d) for q, d in master]                      # joints that run through all beds
     rest = box_poly((-reach[0], -reach[1], -0.62), (reach[0], reach[1], top)); w0, w1 = extent(rest, B); w = w0 - rng.uniform(0, beds[0][0]); k = 0; blocks = []; info = []
     while rest is not None and w < w1:
         t, kind = beds[k % len(beds)]; t *= rng.uniform(0.86, 1.16); w += t; n = unit(B + rng.normal(0, 0.014, 3)); A, rest = split(rest, n, w * (n @ B), "bed")
         if A is not None:
-            q = max(t, 0.3)
-            for F in shatter(A, [unit(x + rng.normal(0, 0.05, 3)), unit(y + rng.normal(0, 0.05, 3))], (joint * q, joint2 * q), rng, 0.07, ("J1", "J2"), 0.55):
+            q = max(t, 0.3); cols = [A]
+            for m, d in through:
+                cols = [v for C in cols for v in split(C, m, d + rng.normal(0, 0.012), "J1") if v is not None and np.ptp(pts_of(v), 0).min() > 0.12]
+            for F in (F for C in cols for F in shatter(C, [unit(x + rng.normal(0, 0.05, 3)), unit(y + rng.normal(0, 0.05, 3))], (joint * q, joint2 * q), rng, 0.07, ("J1", "J2"), 0.55)):
                 blocks.append(F); info.append((kind, k, t))
         k += 1
     keep = []
@@ -1212,10 +1215,11 @@ def outcrop_a():
 
 
 def outcrop_b():
-    """A tor: a few big blocks rounded by weather, stacked on each other, with hollows."""
-    beds = [(0.82, "hard"), (0.66, "hard"), (0.94, "hard"), (0.55, "hard")]
-    env = lambda x, y: hump(x, y, (-0.45, 0.0, 1.60, 1.35, 2.50, 5.0), (1.25, 0.15, 1.10, 1.10, 1.45, 4.5), (-1.70, -0.1, 0.80, 0.95, 0.85, 4.0)) + 0.12 * pn1(92, x / 0.8, y / 0.8) - 0.05
-    return make_outcrop(103, beds, (8, -5), -24, env, joint=2.45, joint2=2.0, weather=1.0, hard=0.30, gapes=0.85, gap=(0.008, 0.026), pit=0.055, coarse=0.030, ledge=0.026, spall=0.12, swing=0.016, drop=0.0, fallen=4, hackle=0.009, warp=0.11)
+    """A tor: a few big blocks rounded by weather; the joints between them run from bed to bed."""
+    beds = [(1.02, "hard"), (0.62, "hard"), (1.16, "hard"), (0.80, "hard")]
+    env = lambda x, y: hump(x, y, (-0.50, 0.0, 1.75, 1.45, 2.75, 5.0), (1.30, 0.10, 1.05, 1.15, 1.55, 4.5), (-1.85, -0.1, 0.75, 0.95, 0.95, 4.0)) + 0.10 * pn1(92, x / 0.8, y / 0.8) - 0.05
+    return make_outcrop(103, beds, (7, -4), -24, env, joint=3.4, joint2=3.0, weather=1.0, hard=0.30, gapes=0.80, gap=(0.010, 0.030), pit=0.055, coarse=0.030, ledge=0.026, spall=0.12, swing=0.012, drop=0.0, fallen=4, hackle=0.009, warp=0.11,
+                        master=((0, -1.30), (0, 0.22), (0, 1.38), (1, -0.42), (1, 0.85)))
 
 
 def free_rock(seed, size, cuts, wea, breaks=1.4, turn=None, sink=0.10, bed_tilt=(8, 5), layers=None, warp=0.035, reach=(0.60, 0.88), pit_cell=0.14, **par):

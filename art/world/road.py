@@ -192,7 +192,8 @@ def racing_line(kappa, hw, ds=1.0):
         if t <= 1e-7: break
         moved = np.abs(nd - d).max(); d, c = nd, nc
         if moved < 1e-4: break
-    d = gaussian_filter1d(gaussian_filter1d(d, 6, mode="nearest"), 4, mode="nearest"); dd = np.gradient(np.gradient(d))   # rounds the corners where the line meets the edge of its band
+    # rounds the corners where the line meets the edge of its band
+    d = gaussian_filter1d(gaussian_filter1d(d, 6, mode="nearest"), 4, mode="nearest"); dd = np.gradient(np.gradient(d))
     return d, kappa / (1 - kappa * d) + dd
 
 
@@ -243,8 +244,9 @@ def build(p):
     secs = []; at = 0
     for name, length, _ in PLAN: secs.append(dict(name=name, s0=at, s1=min(at + length, COUNT - 1))); at += length
     data = dict(version=1, step=1, count=COUNT, start=START, finish=FINISH, sections=secs,
-                cols=dict(x=r3(x), y=r3(y), z=r3(z), hwl=r3(hwl, 2), hwr=r3(hwr, 2), bank=r3(bank, 4), line=r3(line, 2), vmax=r3(vmax, 1), flags=fl.tolist()),
-                bridge=dict(s0=DECK0, s1=DECK1, x=round(float(x[i]), 3), y=round(float(y[i]), 3), z=round(float(z[i]), 3), yaw=round(yaw, 5), pitch=round(float(np.arctan2(y[DECK1] - y[i], np.hypot(x[DECK1] - x[i], z[DECK1] - z[i]))), 5)))
+            cols=dict(x=r3(x), y=r3(y), z=r3(z), hwl=r3(hwl, 2), hwr=r3(hwr, 2), bank=r3(bank, 4), line=r3(line, 2), vmax=r3(vmax, 1), flags=fl.tolist()),
+            bridge=dict(s0=DECK0, s1=DECK1, x=round(float(x[i]), 3), y=round(float(y[i]), 3), z=round(float(z[i]), 3), yaw=round(yaw, 5),
+            pitch=round(float(np.arctan2(y[DECK1] - y[i], np.hypot(x[DECK1] - x[i], z[DECK1] - z[i]))), 5)))
     with open(os.path.join(OUT, "track.json"), "w") as fo: json.dump(data, fo, separators=(",", ":"))
     log(f"track.json {os.path.getsize(os.path.join(OUT, 'track.json')) / 1e3:.0f} KB, hairpins at {[round(h[0]) for h in hp]}, "
         f"y {y[0]:.1f} -> {y[-1]:.1f}, vmax min {vmax.min():.1f}, line {line.min():.2f}..{line.max():.2f}")

@@ -67,6 +67,8 @@ export function createMusic(ctx: BaseAudioContext, out: AudioNode, book: Book, l
 
   return {
     go: (m: Mood) => void go(m),
+    /** The line is crossed: the band ends together with the last chord, which is the cue `finish`.  If nothing else is asked for it soon plays on. */
+    bow(): void { if (deck?.kind !== 'ride') return; turn++; leave(deck, ctx.currentTime + 0.1, 0.05); deck = null; playing = 'off'; stems = []; after = ctx.currentTime + 6; },
     /** Fetches a piece before it is needed. */
     prepare: (k: 'title' | 'ride') => fetchAll(k).then(() => {}),
     update(mix: MusicMix, tempo: number): void {
@@ -77,6 +79,7 @@ export function createMusic(ctx: BaseAudioContext, out: AudioNode, book: Book, l
       if (stems.length) { stems[0](mix.drums); stems[1]?.(mix.guitar); stems[2]?.(mix.lead); }
       for (const c of cut) c(mix.cutoff);
       levelTo(playing === 'ride' ? mix.level : 1);
+      if (now > after && want === 'ride') void go('ride');
       if (now > after && want === 'results') {                                      // the title tune comes back softly under the table of results
         after = Infinity; const mine = turn;
         void fetchAll('title').then(t => { if (mine === turn && want === 'results') { deck = null; open('title', t, 1.6, 0.6, 0.28); playing = 'results'; } });

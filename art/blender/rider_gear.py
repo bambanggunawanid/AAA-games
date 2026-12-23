@@ -278,7 +278,7 @@ def build_shoe(kit: Kit, side, foot, legs, nu=46, nv=8, laces=True, detail=2):
             for loop in (1, 0):
                 e = top + np.array([dx, dy, dz]) * (1.0 if loop else 0.82) + (0, -26 * (1 - loop), 6 * loop); c1 = top + (e - top) * 0.5 + (0, 0, 13); p = np.stack([(1 - t) ** 2 * top + 2 * t * (1 - t) * c1 + t * t * e for t in np.linspace(0, 1, 6)]); p[:, 2] += 1.5 * loop; G = ribbon(p, np.array([0.15 * sg, 0.4, 1.0]), 6.6 if loop else 5.6, 1.2); kit.grid("lace", m(G), SHOE_RECT["lace"], w(G), flip=not fl, sv=[0, 0.12, 0.88, 1], ref=ref(G))
     # ribbed sock between shoe and trouser leg
-    a = np.linspace(0, 2 * np.pi, 18 if detail == 2 else 9, endpoint=False); s = 1 if side == "l" else -1; ring = np.stack([np.stack([c[0] + s * (r[0] + 0.0022) * np.cos(a), c[1] + (r[1] + 0.0022) * np.sin(a), np.full(len(a), z)], 1) for z, c, r in legs], 1); zz = np.array([l[0] for l in legs]); k = np.clip((np.tile(zz, len(a)) - 0.085) / 0.06, 0, 1); kit.grid("sock", ring, SHOE_RECT["sock"], {fb: 1 - k, f"calf_{side}": k}, wrap=True, flip=fl)
+    a = np.linspace(0, 2 * np.pi, 18 if detail == 2 else 9, endpoint=False); s = 1 if side == "l" else -1; slim = lambda z: np.interp(z, [0.10, 0.14, 0.20], [1.0, 0.90, 0.74]); ring = np.stack([np.stack([c[0] + s * (r[0] + 0.0022) * slim(z) * np.cos(a), c[1] + (r[1] + 0.0022) * slim(z) * np.sin(a), np.full(len(a), z)], 1) for z, c, r in legs], 1); zz = np.array([l[0] for l in legs]); k = np.clip((np.tile(zz, len(a)) - 0.085) / 0.06, 0, 1); kit.grid("sock", ring, SHOE_RECT["sock"], {fb: 1 - k, f"calf_{side}": k}, wrap=True, flip=fl)
 
 
 def _mir(n, flip):

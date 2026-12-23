@@ -70,9 +70,10 @@ export const scenes: Record<string, Scene> = {
   ride: { seconds: 34, volumes: { effects: 0 }, step(t, f, s, once) {
     once('m', 0.05, () => s.music('ride')); roll(f, 26 * ease(t, 6, 22)); f.crouch = bump(t, 24, 28, 0.4); f.slide = 0.85 * bump(t, 29, 31, 0.3);
   } },
-  band: { seconds: 62, volumes: { effects: 0 }, step(t, f, s, once) {
-    f.inRide = t > 14 && t < 28; once('t', 0.05, () => s.music('title')); once('r', 14, () => s.music('ride')); once('f', 27.6, () => s.cue('win')); once('e', 30.1, () => s.music('results')); once('b', 58, () => s.music('title'));
-    f.speed = f.inRide ? 24 : 0;
+  /** Title, ride, the finish line, results, title: every change that the music has to make. */
+  band: { seconds: 62, step(t, f, s, once) {
+    f.inRide = t > 14 && t < 31; once('t', 0.05, () => s.music('title')); once('r', 14, () => s.music('ride')); once('f', 27.6, () => { s.cue('win'); s.cue('cheer', { gain: 0.6 }); }); once('e', 31, () => s.music('results')); once('b', 58, () => s.music('title'));
+    roll(f, 24 * ease(t, 14, 20) * (1 - ease(t, 27.6, 31)));
   } },
   hands: { seconds: 26, volumes: { music: 0 }, step(t, f, s, once) {
     f.inRide = false; f.sea = 0;

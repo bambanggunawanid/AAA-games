@@ -272,7 +272,9 @@ class Ground:
         from scipy.ndimage import map_coordinates
         x, z = np.broadcast_arrays(np.asarray(x, float), np.asarray(z, float))
         if x.ndim == 0: return self.y(x[None], z[None])[0]
-        u = (z + HALF) * N / (2 * HALF) - 0.5, (x + HALF) * N / (2 * HALF) - 0.5; e = sample(self.edge, x, z); smooth = map_coordinates(self.h, u, order=3, prefilter=False, mode="nearest")     # beyond the road mesh the shader draws a B-spline through the texels
+        # beyond the road mesh the shader draws a B-spline through the texels
+        u = (z + HALF) * N / (2 * HALF) - 0.5, (x + HALF) * N / (2 * HALF) - 0.5; e = sample(self.edge, x, z)
+        smooth = map_coordinates(self.h, u, order=3, prefilter=False, mode="nearest")
         return np.where(e < BLEND, sample(self.h, x, z) + sample(self.add, x, z) * (1 - sstep(SHOULDER, BLEND, e)), smooth)
 
     def normal(self, x, z, step=1.5):
@@ -285,17 +287,22 @@ def load_ground(r):
 
 
 # size of every model: lowest and highest corner, from the finished files, or as the contract describes them while a file is missing
-NOMINAL = dict(
-    oak_a=((-7, -0.5, -6.3), (7, 9.1, 6.3)), oak_b=((-5.5, -0.5, -5.5), (5.5, 7.8, 5.5)), oak_c=((-6, -0.5, -5), (6, 8, 5)), cypress_a=((-4, -0.5, -4), (5, 11, 4)), cypress_b=((-3.5, -0.5, -3.5), (5.5, 9, 3.5)),
-    shrub_sage=((-0.6, 0, -0.6), (0.6, 0.9, 0.6)), shrub_coyote=((-0.9, 0, -0.9), (0.9, 1.3, 0.9)), shrub_chamise=((-0.8, 0, -0.8), (0.8, 1.4, 0.8)), shrub_toyon=((-1.2, 0, -1.2), (1.2, 2.2, 1.2)),
-    shrub_dry=((-0.6, 0, -0.6), (0.6, 0.8, 0.6)), agave_a=((-0.7, 0, -0.7), (0.7, 0.8, 0.7)), pebbles_a=((-0.6, -0.05, -0.6), (0.6, 0.1, 0.6)),
-    seastack_a=((-10, -6, -8), (10, 24, 8)), seastack_b=((-8, -6, -8), (8, 16, 8)), seastack_c=((-6, -6, -6), (6, 12, 6)), guardrail=((-0.12, -0.6, -2.0), (0.35, 0.8, 2.0)),
-    wagon=((-0.9, 0, -2.4), (0.9, 1.5, 2.4)), van=((-0.95, 0, -2.4), (0.95, 2.1, 2.4)), pickup=((-0.95, 0, -2.6), (0.95, 1.8, 2.6)))
+NOMINAL = dict( oak_a=((-7, -0.5, -6.3), (7, 9.1, 6.3)), oak_b=((-5.5, -0.5, -5.5), (5.5, 7.8, 5.5)), oak_c=((-6, -0.5, -5), (6, 8, 5)),
+        cypress_a=((-4, -0.5, -4), (5, 11, 4)), cypress_b=((-3.5, -0.5, -3.5), (5.5, 9, 3.5)), shrub_sage=((-0.6, 0, -0.6), (0.6, 0.9, 0.6)),
+        shrub_coyote=((-0.9, 0, -0.9), (0.9, 1.3, 0.9)), shrub_chamise=((-0.8, 0, -0.8), (0.8, 1.4, 0.8)), shrub_toyon=((-1.2, 0, -1.2), (1.2, 2.2, 1.2)),
+        shrub_dry=((-0.6, 0, -0.6), (0.6, 0.8, 0.6)), agave_a=((-0.7, 0, -0.7), (0.7, 0.8, 0.7)), pebbles_a=((-0.6, -0.05, -0.6), (0.6, 0.1, 0.6)),
+        seastack_a=((-10, -6, -8), (10, 24, 8)), seastack_b=((-8, -6, -8), (8, 16, 8)), seastack_c=((-6, -6, -6), (6, 12, 6)),
+        guardrail=((-0.12, -0.6, -2.0), (0.35, 0.8, 2.0)), wagon=((-0.9, 0, -2.4), (0.9, 1.5, 2.4)), van=((-0.95, 0, -2.4), (0.95, 2.1, 2.4)),
+        pickup=((-0.95, 0, -2.6), (0.95, 1.8, 2.6)))
 NOMINAL.update({f"rock_{k}": ((-0.5, -0.3, -0.5), (0.5, 0.45, 0.5)) for k in "abcdef"}); NOMINAL.update({f"outcrop_{k}": ((-2, -0.8, -1.6), (2, 2.4, 1.6)) for k in "ab"})
-NOMINAL.update({f"cliff_{k}": ((-4.7, -0.6, -1.5), (4.7, 5.3, 1.4)) for k in "abcd"}); NOMINAL.update({k: ((-1.15, -1.2, -0.2), (1.15, 9.6, 0.4)) for k in ("pole", "pole_transformer")})
-NOMINAL.update({k: ((-0.42, -0.3, -0.06), (0.42, 2.5, 0.06)) for k in ("sign_turn_l", "sign_turn_r", "sign_hairpin_l", "sign_hairpin_r", "sign_winding", "sign_grade", "sign_speed")}); NOMINAL.update({k: ((-0.32, -0.3, -0.06), (0.32, 1.9, 0.06)) for k in ("chevron", "chevron_l")})
-NOMINAL.update(guardrail_end=((-0.2, -0.6, 0), (0.35, 0.8, 1.2)), delineator=((-0.06, -0.2, -0.05), (0.06, 1.0, 0.05)), fence=((-1.5, -0.3, -0.08), (1.5, 1.25, 0.08)), cone=((-0.19, 0, -0.19), (0.19, 0.72, 0.19)), haybale=((-0.52, 0, -0.24), (0.52, 0.4, 0.24)),
-               mailbox=((-0.15, -0.3, -0.3), (0.15, 1.3, 0.3)), trash_can=((-0.32, 0, -0.32), (0.32, 1.0, 0.32)), boulder_sign=((-1.1, -0.2, -0.3), (1.1, 1.5, 0.3)))
+NOMINAL.update({f"cliff_{k}": ((-4.7, -0.6, -1.5), (4.7, 5.3, 1.4)) for k in "abcd"})
+NOMINAL.update({k: ((-1.15, -1.2, -0.2), (1.15, 9.6, 0.4)) for k in ("pole", "pole_transformer")})
+NOMINAL.update({k: ((-0.42, -0.3, -0.06), (0.42, 2.5, 0.06)) for k in ("sign_turn_l", "sign_turn_r", "sign_hairpin_l", "sign_hairpin_r", "sign_winding",
+        "sign_grade", "sign_speed")})
+NOMINAL.update({k: ((-0.32, -0.3, -0.06), (0.32, 1.9, 0.06)) for k in ("chevron", "chevron_l")})
+NOMINAL.update(guardrail_end=((-0.2, -0.6, 0), (0.35, 0.8, 1.2)), delineator=((-0.06, -0.2, -0.05), (0.06, 1.0, 0.05)),
+        fence=((-1.5, -0.3, -0.08), (1.5, 1.25, 0.08)), cone=((-0.19, 0, -0.19), (0.19, 0.72, 0.19)), haybale=((-0.52, 0, -0.24), (0.52, 0.4, 0.24)),
+        mailbox=((-0.15, -0.3, -0.3), (0.15, 1.3, 0.3)), trash_can=((-0.32, 0, -0.32), (0.32, 1.0, 0.32)), boulder_sign=((-1.1, -0.2, -0.3), (1.1, 1.5, 0.3)))
 
 
 def models():

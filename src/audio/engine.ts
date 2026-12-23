@@ -124,7 +124,7 @@ export async function createSound(ctx: BaseAudioContext, o: Options) {
       if (c === 'horn' && p.x !== undefined && p.z !== undefined) { asked = { x: p.x, y: p.y ?? 0, z: p.z }; return; }
       const now = ctx.currentTime;
       if (c === 'win' && now - lastFinish > 0.5) cues!.play('finish', p);            // a win is the flourish plus the tune
-      if (c === 'finish' || c === 'win') lastFinish = now;
+      if (c === 'finish' || c === 'win') { lastFinish = now; music?.bow(); }
       cues!.play(c, p);
     },
     music: (m: Mood) => music?.go(m),

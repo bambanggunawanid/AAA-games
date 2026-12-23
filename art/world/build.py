@@ -29,7 +29,8 @@ def main():
     t0 = time.time()
     for k, cmd in STAGES:
         if want and k not in want: continue
-        t = time.time(); print(f"== {k}", flush=True); code = subprocess.call([sys.executable, os.path.join(HERE, cmd[0]), *cmd[1:]]); print(f"== {k}: {time.time() - t:.0f} s", flush=True)
+        t = time.time(); print(f"== {k}", flush=True); code = subprocess.call([sys.executable, os.path.join(HERE, cmd[0]), *cmd[1:]])
+        print(f"== {k}: {time.time() - t:.0f} s", flush=True)
         if code: sys.exit(code)
     print(f"world built in {time.time() - t0:.0f} s")
 

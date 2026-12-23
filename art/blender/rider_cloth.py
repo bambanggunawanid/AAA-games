@@ -140,6 +140,8 @@ class Pattern:
         g = h * 0.28; xs, ys = np.meshgrid(np.arange(lo[0], hi[0], g), np.arange(lo[1], hi[1], g))
         P = np.stack([xs.ravel(), ys.ravel()], 1) + rng.uniform(-g / 2, g / 2, (xs.size, 2)); P = P[inside_polygon(P, bnd)]
         r = h * density(p, P); d, _ = cKDTree(_dense(bnd)).query(P); ok = d > 0.55 * r; P, r = P[ok], r[ok]
+        if not len(P):                                                          # a strip narrower than one triangle
+            return P
         o = rng.permutation(len(P)); P, r = P[o], r[o]
         return P[_darts(P, r * 0.86, lo, float(r.min()) * 0.86)]
 

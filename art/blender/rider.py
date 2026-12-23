@@ -158,8 +158,8 @@ def stage_shirt(who):
 # ------------------------------------------------------------------------------------------------ from the drape to the game mesh
 #            shirt  jeans  lips  skin  glove hand  shoe detail
 LODS = [dict(shirt=0.0152, jeans=0.0154, lips=2, skin=0, hand=1750, shoes=2),
-        dict(shirt=0.0275, jeans=0.0290, lips=1, skin=2100, hand=420, shoes=1),
-        dict(shirt=0.0530, jeans=0.0560, lips=0, skin=520, hand=150, shoes=0)]
+        dict(shirt=0.0255, jeans=0.0262, lips=1, skin=2500, hand=460, shoes=1),
+        dict(shirt=0.0475, jeans=0.0500, lips=0, skin=560, hand=170, shoes=0)]
 
 
 class Wardrobe:

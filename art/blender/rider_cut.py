@@ -82,7 +82,45 @@ class Draped:
             for s in "lr":
                 m = np.zeros(G.ns, bool); m[G.sv[G.sel(f"sleeve_{s}")]] = True; k = m * smoothstep(-0.045, -0.115, y); o = np.ones(len(names), bool); o[ix[f"upperarm_{s}"]] = False
                 mv = w[:, o].sum(1) * k; w[:, o] *= (1 - k)[:, None]; w[:, ix[f"upperarm_{s}"]] += mv
-        it = int(round((0.035 / G.h) ** 2 / 2)); w = R.smooth(w, self.e, it, 0.7); return w / w.sum(1, keepdims=True)
+        it = int(round((0.035 / G.h) ** 2 / 2)); w = R.smooth(w, self.e, it, 0.7); w /= w.sum(1, keepdims=True)
+        return self._over_the_lap(w, z, names, ix) if self.part == "shirt" else w
+
+    def _over_the_lap(self, w, z, names, ix, clear=0.006):
+        """In a deep crouch the thighs push the skirt of the shirt up. Finds the smallest share of thigh motion that keeps the
+        cloth outside the trousers in a set of crouches, and spreads it smoothly."""
+        J = Draped(self.who, "jeans"); rig = R.Rig(names, z["parent"], z["M"], z["length"]); G = self.G; y = self.uvw[:, 1]; low = np.zeros(G.ns, bool)
+        for p in ("front", "back"):
+            low[G.sv[G.sel(p)]] = True
+        low &= y < -0.30; k = np.where(low)[0]; share = np.zeros((G.ns, 2)); rx, ry, rz = (lambda d: R.rot("x", d)), (lambda d: R.rot("y", d)), (lambda d: R.rot("z", d)); poses = []
+        for pel, sp, th, sp2, turn in ((42, 12, -88, 5, 0), (30, 10, -80, 0, 0), (12, 6, -62, 8, 0), (24, 8, -70, 24, 14), (24, 8, -70, 24, -14)):
+            q = {"pelvis": rz(turn) @ rx(pel), "spine_01": rx(sp), "spine_02": rx(sp)}; q.update({f"thigh_{s}": ry((-1 if s == "l" else 1) * sp2 * (1 if s == ("l" if turn >= 0 else "r") else 0.4)) @ rx(th) for s in "lr"}); q.update({f"calf_{s}": rx(-th * 0.62) for s in "lr"}); poses.append(rig.fk(q))
+        jw = R.limit_influences(J.W, 4); x = self.x[k]; h = np.c_[x, np.ones(len(x))]
+        for it in range(3):
+            W = w.copy(); keep = 1 - share.sum(1, keepdims=True); W *= keep
+            for i, s in enumerate("lr"):
+                W[:, ix[f"thigh_{s}"]] += share[:, i]
+            need = np.zeros((G.ns, 2))
+            for Gp in poses:
+                S = Surface(R.skin(J.x, jw, Gp), J.G.T); p0 = R.skin(x, W[k], Gp); sd = S.signed(p0)[2]; todo = np.where((sd < clear) & (sd > -0.16))[0]
+                for i, s in enumerate("lr"):
+                    m = todo[(x[todo, 0] > -0.02) if s == "l" else (x[todo, 0] < 0.02)]
+                    if not len(m): continue
+                    p1 = (h[m] @ Gp[ix[f"thigh_{s}"]].T)[:, :3]; t = np.full(len(m), 1.0); done = np.zeros(len(m), bool)
+                    for u in np.arange(0.08, 1.01, 0.08):
+                        r = np.where(~done)[0]
+                        if not len(r): break
+                        ok = S.signed(p0[m[r]] * (1 - u) + p1[r] * u)[2] > clear; t[r[ok]] = u; done[r[ok]] = True
+                    t[~done] = 0.5; need[k[m], i] = np.maximum(need[k[m], i], t * keep[k[m], 0])
+            if need.max() == 0: break
+            n = need.copy()
+            for _ in range(int(round(0.012 / G.h)) + 1):                              # widen, then soften, so that the soft field still covers the need
+                a = n.copy(); np.maximum.at(a, self.e[:, 0], n[self.e[:, 1]]); np.maximum.at(a, self.e[:, 1], n[self.e[:, 0]]); n = a
+            share = np.clip(share + R.smooth(n, self.e, int(round((0.030 / G.h) ** 2 / 2)), 0.7), 0, 1); tot = share.sum(1, keepdims=True); share = np.where(tot > 0.96, share * 0.96 / np.maximum(tot, 1e-6), share)
+            log("lap: round", it, (need.max(1) > 0).sum(), "vertices pushed, share up to", round(float(share.max()), 2))
+        w = w * (1 - share.sum(1, keepdims=True))
+        for i, s in enumerate("lr"):
+            w[:, ix[f"thigh_{s}"]] += share[:, i]
+        return w / w.sum(1, keepdims=True)
 
     def at(self, uv, pan):
         return self.G.locate(uv, pan)

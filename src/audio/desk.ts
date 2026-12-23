@@ -3,7 +3,7 @@ import { SOUND_SPEED } from './space.ts';
 import { limiterNode } from './worklet.ts';
 
 const CEILING = 0.79;                          // -2 dBFS: what lies between two samples stays under -1
-const BED = 0.47;                              // the continuous sounds against one-shots and music: a fast ride comes to about -16 LUFS
+const BED = 0.46;                              // the continuous sounds against one-shots and music: a fast ride comes to about -16 LUFS
 const AIR = 0.8;                               // surf, grass and crickets, which have to be there when the board stands still
 
 /** Returns a function that moves a parameter without a step and skips calls that would change nothing. */

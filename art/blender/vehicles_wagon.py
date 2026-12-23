@@ -313,7 +313,7 @@ def front_end(car):
     G = []
     for z, k in ((.212, .075), (.30, .030), (.545, .022)):
         a = zring(z, 9, 88, 9 if q.lod == 0 else 5); a = np.vstack([a, BODY.on("-y", np.array([[.30, z], [0, z]]))]); a[:, 1] = np.minimum(a[:, 1], -2.452); G.append(a - BODY.normal(a) * k * np.array([1, 1, 0]))
-    G = np.stack(G, 1); G[0, :, 1] = -2.452; car.add(surf(G, flip=True), "trim", "plastic", "valance_f", dens=.4)
+    G = np.stack(G, 1); G[0, :, 1] = -2.452; e = G[:1].copy(); e[0, :, 0] = np.maximum(Xs(np.full(3, -2.447), e[0, :, 2]) - .005, e[0, :, 0] + .002); G = np.concatenate([e, G]); car.add(surf(G, flip=True), "trim", "plastic", "valance_f", dens=.4)      # closed against the fender
     xs = np.linspace(-.93, .93, 9); V = np.array([[(x, yf(x, .54) + s + .06 * sstep(.8, .93, abs(x)), .541) for s in (-.075, .02)] for x in xs]); car.add(surf(V), "trim", "plastic", sw("plastic"), False)
     if q.lod == 0:
         n = nrm(np.array([0, -1, 0])); plate(car, face_frame((0, -2.752 - .0205, .466), n), "plate")
@@ -353,6 +353,12 @@ def side_kit(car):
         car.add(surf(P.reshape(s)), "trim", "cowl", "cowl", False, dens=.8)
 
 
+def rack_post(q, y, x, z0, z1):
+    """Cast foot of the roof rack: wide sole on the roof, waist, small head under the rail."""
+    n = 10 if q.lod == 0 else 6; h = z1 - z0; R = [(-.006, .068, .027), (.16 * h, .064, .025), (.52 * h, .040, .018), (h, .031, .0155)] if q.lod == 0 else [(-.006, .066, .026), (h, .034, .017)]
+    P = np.array([[(x + b, y + a, z0 + k) for a, b in superarc((0, 0), ly, lx, 3.0, 0, 360, n + 1)[:-1]] for k, ly, lx in R]); g = surf(P, closed_j=True); return g if (g.n * (g.v - (x, y, z0 + h / 2)) * (1, 1, 0)).sum() > 0 else g.flip()
+
+
 def roof_load(car):
     q = car.q; ztop = lambda x, y: float(GREEN.on("+z", np.array([[x, y]]))[0, 2]); zb = 1.512
     ys = np.linspace(.12, 2.12, {0: 6, 1: 3, 2: 2}[q.lod])
@@ -361,7 +367,7 @@ def roof_load(car):
         car.add(sweep(P, Z, pr, prof_closed=True, angle=90, cap=q.lod == 0), "trim", "chrome", sw("chrome"))
         if q.lod < 2:
             for y in (.12, 1.12, 2.12):
-                zz = ztop(.575, y); car.add(rbox((.040, .100, zb - zz), .004, faces="xXyYZ", seg=0).move((.575, y, (zb + zz) / 2 - .012)), "trim", "plastic", sw("plastic"))
+                zz = ztop(.575, y); car.add(rack_post(q, y, .575, zz, zb - .014 - .010 * ((y - 1.1) / 1.0) ** 2), "trim", "plastic", sw("plastic"))
     bars = (.46, 1.74)
     if q.lod < 2:
         for y in bars:
@@ -385,13 +391,15 @@ def cabin(car):
         return
     lo = LOD1; A = lambda g, sf, ch, mir=True, d=.35: car.add(g, "trim", sf, ch, mir, dens=d)
     # shells: trim panels, headlining, inside of the pillars
-    ys = np.linspace(-.78, 2.42, 9 if q.lod == 0 else 5); S = np.array([[(float(wp(y)) - k, y, z) for k, z in ((.105, .26), (.110, .86), (.090, .945), (.070, .962))] for y in ys]); A(surf(S, flip=True), "vinyl", "cards")
+    h0, h1 = AX_R - .445, AX_R + .445; ys = [-.78, -.2, .35, h0, h0 + .002, AX_R, h1 - .002, h1, 2.05, 2.42] if q.lod == 0 else [-.78, h0, h0 + .002, h1 - .002, h1, 2.42]
+    S = np.array([[(float(wp(y)) - (w if h0 + .001 < y < h1 - .001 else k), y, z) for k, w, z in ((.105, .405, .26), (.107, .400, .725), (.108, .108, .740), (.090, .090, .945), (.070, .070, .962))] for y in ys]); A(surf(S, flip=True), "vinyl", "cards")       # steps in over the wheel housing
     ud = side(GREEN, UNDER_DRIP); W = [side(GREEN, offset2(L, .012)) for L in (W_FD, W_RD, W_CG)]
     A(panel(GREEN, UP, [ud], cut=W, q=lo if q.lod else LOD1, off=-.036, roll=0, fit=False, ang=90, l1=1.2, l2=.6)[0][0].flip(), "vinyl", "pillars")
     dl = GREEN.on("+x", DRIP); n = 40; t = np.linspace(-1, 1, n); fr = GREEN.on("-y", np.stack([t * dl[0, 0], np.full(n, .925)], 1)); rr = GREEN.on("+y", np.stack([-t * dl[-1, 0], np.full(n, .925)], 1))
     rl = dense(np.vstack([fr[1:-1], dl, rr[1:-1], (dl * (-1, 1, 1))[::-1]]), .015)
     A(panel(GREEN, TOP, [rl], cut=[GREEN.on("-y", offset2(WSH, .012)), GREEN.on("+y", offset2(RGL, .012))], q=lo, off=-.034, roll=0, fit=False, ang=50, l1=.7, l2=.5)[0][0].flip(), "headliner", "lining", False)
-    car.add(surf(np.array([[(x, y, .31) for x in (-.88, .88)] for y in (-1.0, 2.5)]), flip=True), "trim", "carpet", sw("carpet"), False)
+    for y0, y1, w in ((-1.0, h0, .88), (h0, h1, .58), (h1, 2.5, .88)):
+        car.add(surf(np.array([[(x, y, .31) for x in (-w, w)] for y in (y0, y1)]), flip=True), "trim", "carpet", sw("carpet"), False)
     car.add(surf(np.array([[(x, 2.43 - .02 * (z - .3), z) for x in (-.80, .80)] for z in (.31, .965)]), flip=False), "trim", "vinyl", sw("vinyl"), False)
     # dashboard with a cowl over the instruments
     xs = np.linspace(-.84, .84, 13 if q.lod == 0 else 5); hump = lambda x: .034 * (sstep(.14, .22, x) - sstep(.54, .62, x))
@@ -399,7 +407,7 @@ def cabin(car):
     hub = (.375, -.300, .845); steering_wheel(car, hub, 27)
     for x in (.375, -.375):
         seat(car, x, .02, .54, .33, .62, 15, True, "seat_f")
-    seat(car, 0, .93, 1.36, .33, .56, 14, False, "seat_r")
+    seat(car, 0, .80, 1.17, .33, .56, 14, False, "seat_r")
     driver(car, (.375, .16, .545), hub, 27, target=1150)
     if q.lod == 0:                                                # luggage behind the back seat
         A(rbox((.56, .36, .36), .03, faces="xXyYZ").xf(place((.30, 1.95, .60), rz=8)), "cooler", "cooler", False, .5)

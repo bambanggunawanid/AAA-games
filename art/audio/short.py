@@ -79,8 +79,8 @@ def finish(seconds=3.2):
     return fade(limit(level(out, -15), -2, .1), .001, 1.5)
 
 
-def win(seconds=4.2):
-    """The motif in major, up to the high E.  It starts after the rake of finish()."""
+def win(seconds=3.7):
+    """The motif in major, up to the high E.  It starts after the rake of finish() and is over when the results begin."""
     f = Feel("win", .003, .002, .0, .05); u = 60 / 128 / 2
     ev = perform(parse("B4:1 G#5!:2 F#5:1 E5:1 F#5:1 E5:1 B4:1 (E5+G#4)~:9"), u, f, .8, 1.0, vib=(18, 5.4, .15), at=.42)
     x = combo_amp(play(NECK, ev, seconds, "win"), drive=1.6, bass=1, mid=-1, treble=3, verb=.46, dwell=2.8, power=1.2, loud=.26)

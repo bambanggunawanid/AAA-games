@@ -29,6 +29,7 @@ const page = await browser.newPage({ viewport: { width: w, height: h } });
 page.on('console', m => { if (/404 \(Not Found\)|stand-in|left out: models/.test(m.text())) return; if (m.type() === 'error' || m.type() === 'warning') { if (m.type() === 'error') bad++; console.log(`[${m.type()}] ${m.text().slice(0, 900)}`); } }); page.on('pageerror', e => { bad++; console.log(`[page] ${(e.stack ?? String(e)).slice(0, 900)}`); });
 await page.goto(`${base}?test&shadow=${shadow}${extra ? `&${extra}` : ''}${room ? `&room=${room}` : ''}`); await page.waitForFunction(() => window.duskline || window.dusklineFailed, null, { timeout: limit * 1000 });
 const failed = await page.evaluate(() => window.dusklineFailed); if (failed) { console.log('failed:', failed); await browser.close(); process.exit(1); }
+await page.keyboard.press('Shift');                               // the first key switches the sound on, as it does for a player
 console.log(`loaded at ${at()}`);
 await page.evaluate(() => {
   const D = window.duskline; let now = performance.now(); const DT = 1 / 60, wrap = a => Math.atan2(Math.sin(a), Math.cos(a));

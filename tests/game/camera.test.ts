@@ -44,7 +44,7 @@ describe.each(worlds)('camera on the %s', (_, track, ground) => {
     const place = (s: number, d: number, h: number) => { const p = track.at(s), l = 1 / Math.hypot(p.tx, p.tz), x = p.x - p.tz * l * d, z = p.z + p.tx * l * d; return { x, y: Math.max(track.surfaceY(s, d), ground.height(x, z)) + h, z }; };
     const from = (name: string, s: number, d: number, to: number) => { const b = place(to, 1.7, 1); return { name, ...place(s, d, 1.5), tx: b.x, ty: b.y, tz: b.z, s }; };
     const walled: Ground = { ...ground, height: (x, z) => { const q = track.project(x, z, 860); return ground.height(x, z) + (q.s > 836 && q.s < 846 && Math.abs(q.d) < 30 ? 8 : 0); } };
-    for (const [land, shot, least] of [[ground, from('grid', track.start + 16, -14, track.start + 150), 0.75], [ground, from('coming', 900, 5.5, 840), 0.8], [walled, from('wall', 890, 6, 850), 0.5]] as const) {
+    for (const [land, shot, least] of [[ground, from('grid', track.start + 16, -19, track.start + 300), 0.9], [ground, from('coming', 900, 5.5, 840), 0.9], [walled, from('wall', 890, 6, 850), 0.6]] as const) {
       const film = createFilm(track, land, 5, [shot]); let n = 0, seen = 0;
       for (let i = 0; i < 60 * 60 && !(n && film.shot.name !== shot.name); i++) {
         const p = film.update(1 / 60); if (film.shot.name !== shot.name || i % 6) continue; n++;

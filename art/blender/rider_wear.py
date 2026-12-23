@@ -243,7 +243,7 @@ def report(C, G, frame, verbose=False):
 
 JEANS_FIT = {
     "rider_a": dict(rise_f=0.160, rise_b=0.195, rise_side=0.200, waist_ease=0.004, hip_ease=0.062, thigh_ease=0.070, hem=0.430, knee=0.440, inseam=0.835, rise_ease=0.095),
-    "rider_b": dict(rise_f=0.178, rise_b=0.208, rise_side=0.210, waist_ease=0.004, hip_ease=0.055, thigh_ease=0.078, hem=0.420, knee=0.425, inseam=0.757, rise_ease=0.090, order=0.33),
+    "rider_b": dict(rise_f=0.178, rise_b=0.208, rise_side=0.210, waist_ease=0.004, hip_ease=0.055, thigh_ease=0.078, hem=0.420, knee=0.425, inseam=0.738, rise_ease=0.090, order=0.33),
 }
 
 
