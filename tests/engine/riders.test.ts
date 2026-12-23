@@ -116,7 +116,7 @@ describe.skipIf(!NEEDED.every(n => existsSync(join(models, `${n}.glb`))))('rider
     st.views.get('p')!.state.x = 1; const r = st.ride('p', 0, 0, S, 2); expect(st.riders.drone('p')![0]).toBeLessThan(0.5); expect(r.at[0]).toBe(1); st.ride('p', 0, 0); expect(st.riders.drone('p')).toBeNull();
   });
   it('wears the lamp on the brow, shining ahead', () => {
-    for (const m of loaded.filter(n => /^(rider_[a-f]|alien)/.test(n))) { const r = rigOf(m), p = browOf(store.get(m)!, r), head = r.restP[r.at.get('head')! * 3 + 1]; expect(p[0]).toBe(0); expect(p[1]).toBeGreaterThan(head + 0.05); expect(p[2]).toBeGreaterThan(r.restP[r.at.get('head')! * 3 + 2] + 0.04); }
+    for (const m of loaded.filter(n => /^(rider_[a-f]|alien)/.test(n))) { const r = rigOf(m), p = browOf(store.get(m)!, r), head = r.restP[r.at.get('head')! * 3 + 1]; expect(p[0]).toBe(0); expect(p[1]).toBeGreaterThan(head + 0.05); expect(p[2]).toBeGreaterThan(r.restP[r.at.get('head')! * 3 + 2] + (m === 'rider_f' ? 0.02 : 0.04)); }          // Nova wears it above the goggles, a little farther back
     const st = stage(), o = st.ride('p', 0, 0, { flags: F.Lamp }, 40), l = st.riders.lamp('p')!; expect(degrees(l.d, [0, 0, 1])).toBeLessThan(25); expect(away(l.p, st.riders.head('p')!)).toBeLessThan(0.3); expect(o.names).toContain('headlamp'); st.ride('p', 0, 0); expect(st.riders.lamp('p')).toBeNull();
   });
   it('leaps with the jump jet only when that is the skill', () => { const hip = (who: number, flags: number) => { const st = stage(), o = st.ride('p', who, 0, { flags }, 60); return bone(o.skin, 'pelvis')[1]; }; expect(hip(5, F.Airborne) - hip(5, F.Airborne | F.Skill)).toBeGreaterThan(0.2); expect(Math.abs(hip(0, F.Airborne) - hip(0, F.Airborne | F.Skill))).toBeLessThan(0.02); });
