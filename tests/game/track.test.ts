@@ -88,6 +88,9 @@ describe('obstacles', () => {
     const h = createHazards(collectObstacles(put([{ type: 5, s: 400, d: 0 }]), types, track)), p = track.at(400), at = (d: number) => h.hit(p.x - p.tz * d, p.y, p.z + p.tx * d, 0.3);
     for (let d = -5; d <= 5; d += 0.25) expect(at(d)).toBeNull(); for (const d of [-7, -6.3, -5.6, 5.6, 6.3, 7]) expect(at(d)?.kind).toBe('pole');
   });
+  it('counts a parked car once, not again for each of its wheels', () => {
+    const names = ['van', 'van/wheel_fl', 'van/wheel_rr'], one = collectObstacles(put([{ type: 0, s: 200, d: 11 }]), names, track), all = collectObstacles(put([{ type: 0, s: 200, d: 11 }, { type: 1, s: 201, d: 10 }, { type: 2, s: 199, d: 12 }]), names, track); expect(one.length).toBe(4); expect(all).toEqual(one);
+  });
   it('knows parked cars along their whole length, names what was hit, and lets riders roll over small stones', () => {
     const names = ['wagon', 'haybale', 'rock_c'], list = collectObstacles(put([{ type: 0, s: 200, d: 11 }, { type: 1, s: 300, d: 7.6, yaw: Math.PI / 2 }, { type: 2, s: 320, d: 6, scale: 0.3 }, { type: 2, s: 330, d: 6, scale: 0.6 }]), names, track), h = createHazards(list);
     expect(list.filter(o => o.kind === 'rock').length).toBe(1); expect(list.find(o => Math.abs(track.project(o.x, o.z, 300).s - 300) < 1)?.what).toBe('the hay bales');

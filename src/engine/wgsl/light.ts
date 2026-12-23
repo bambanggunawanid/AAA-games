@@ -160,16 +160,21 @@ fn cloudShade(p: vec2f, d: f32) -> f32 {
   let t = airExtinction(frame.cam.y, p.y, d); c = c * t + airLight(dir) * (1.0 - t);
   return vec4f(c * vol.a + vol.rgb, 1.0);
 }
+// vnoise that repeats after n cells in x, for patterns that go once around the horizon
+fn ring(p: vec2f, n: f32) -> f32 {
+  let i = floor(p); let f = p - i; let u = f * f * (3.0 - 2.0 * f); let a = i.x - n * floor(i.x / n); let b = i.x + 1.0 - n * floor((i.x + 1.0) / n);
+  return mix(mix(hash21(vec2f(a, i.y)), hash21(vec2f(b, i.y)), u.x), mix(hash21(vec2f(a, i.y + 1.0)), hash21(vec2f(b, i.y + 1.0)), u.x), u.y);
+}
 // The painted clouds, with frayed edges and small billows that a panorama has no pixels for: sunlight, sky light, cover.
 fn cloudAt(dir: vec3f) -> vec3f {
   if (dir.y < -0.01) { return vec3f(0.0); }
   let uv = cloudUv(dir); if (textureSampleLevel(cloudTex, sLinear, uv, 4.0).b < 0.004) { return vec3f(0.0); }
-  let q = vec2f(uv.x * 6.2832, asin(dir.y) * 2.3) * 24.0;
-  let warp = (vec2f(vnoise(q), vnoise(q + 40.0)) - 0.5) * vec2f(0.0030, 0.0110) + (vec2f(vnoise(q * 3.1 + 7.0), vnoise(q * 3.1 + 71.0)) - 0.5) * vec2f(0.0013, 0.0050);
-  let k = textureSampleLevel(cloudTex, sLinear, uv + warp, 0.0); if (k.b < 0.01) { return vec3f(0.0); }
+  let q = vec2f(uv.x * 150.0, asin(dir.y) * 55.2);                     // 150 cells once around the sky, and the noise joins there
+  let warp = (vec2f(ring(q, 150.0), ring(q + 40.0, 150.0)) - 0.5) * vec2f(0.0030, 0.0110) + (vec2f(ring(q * 3.1 + 7.0, 465.0), ring(q * 3.1 + 71.0, 465.0)) - 0.5) * vec2f(0.0013, 0.0050);
+  let at = uv + warp; let k = textureSampleLevel(cloudTex, sLinear, vec2f(fract(at.x), at.y), 0.0); if (k.b < 0.01) { return vec3f(0.0); }
   let s = frame.sun.xyz; let to = normalize(vec2f(sin(atan2(s.x, -s.z) - atan2(dir.x, -dir.z)), (asin(s.y) - asin(dir.y)) * 2.0) + 1e-3) * 0.16; let p = q * 1.9;
-  let n = vnoise(p) * 0.50 + vnoise(p * 2.3 + 11.0) * 0.30 + vnoise(p * 5.2 + 23.0) * 0.20; let o = vnoise(p + to * 1.6) * 0.50 + vnoise((p + to) * 2.3 + 11.0) * 0.30;
-  let cut = n * 0.58; let a = smoothstep(0.0, 1.0, (k.b - cut) / (1.0 - cut) * 1.15); let relief = 1.0 + clamp((n - vnoise(p * 5.2 + 23.0) * 0.20 - o) * 1.7, -0.32, 0.42);
+  let n = ring(p, 285.0) * 0.50 + ring(p * 2.4 + 11.0, 684.0) * 0.30 + ring(p * 5.2 + 23.0, 1482.0) * 0.20; let o = ring(p + to * 1.6, 285.0) * 0.50 + ring((p + to) * 2.4 + 11.0, 684.0) * 0.30;
+  let cut = n * 0.58; let a = smoothstep(0.0, 1.0, (k.b - cut) / (1.0 - cut) * 1.15); let relief = 1.0 + clamp((n - ring(p * 5.2 + 23.0, 1482.0) * 0.20 - o) * 1.7, -0.32, 0.42);
   return vec3f(k.r * relief, k.g * (0.75 + 0.25 * relief), 0.0) / max(k.b, 0.35) + vec3f(0.0, 0.0, a);
 }
 fn clouds(dir: vec3f, sky: vec3f, k: vec3f) -> vec3f {

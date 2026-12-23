@@ -132,6 +132,13 @@ describe('race', () => {
     stop(); void ann.mp.leave(); await world.run(25000);
     expect(bo.mp.isHost).toBe(true); expect(bo.mp.race.phase).toBe('results'); bo.mp.startRace(); expect(bo.mp.race.phase).toBe('countdown');
   });
+  it('waits a minute for a rider whose line broke while only a latecomer is there', { timeout: LIMIT }, async () => {
+    const { world, party, people: [ann] } = await setup(['Ann']);
+    ann.mp.startRace(); const stop = ride(world, ann); await world.run(70000);
+    const cy = party.person('Cy'); await party.join(world, [cy]); await world.run(1000);
+    ann.line.plug(false); await world.run(45000); ann.line.plug(true); await world.run(15000);
+    expect(ann.mp.race.phase).toBe('racing'); expect(cy.mp.race.phase).toBe('racing'); stop();
+  });
   it('keeps the race of a rider whose tab is hidden for a minute', { timeout: LIMIT }, async () => {
     const { world, people: [ann, bo] } = await setup(['Ann', 'Bo']);
     ann.mp.startRace(); const stop = [ann, bo].map((p) => ride(world, p)); await world.run(30000); stop.forEach((s) => s()); await world.run(60000);

@@ -107,7 +107,7 @@ export function createMultiplayer(opts: MultiplayerOptions, find: () => Promise<
   let touched = true, dirty = true, warned = false;
   let ticked = 0, published = -Infinity, syncUntil = -Infinity, reunionUntil = -Infinity, viewsAt = -Infinity;
   let cancelGo: (() => void) | null = null;
-  let rodeAt = -Infinity, sentRider: number[] | null = null, packed: number[] | null = null, saidStatus = '';
+  let rodeAt = -Infinity, lostAt = -Infinity, sentRider: number[] | null = null, packed: number[] | null = null, saidStatus = '';
   let emoteCount = 0, emoteRing: number[] = [], emoteTokens = 4, emoteAt = 0;
   let echoes: unknown[] = [], echoesAt = -Infinity;
 
@@ -203,7 +203,7 @@ export function createMultiplayer(opts: MultiplayerOptions, find: () => Promise<
 
   function setRace(next: Race): void {
     if (next.id !== race.id) {
-      ready = started = false; finishMs = null; firstFinish = allDone = idleSince = 0; rodeAt = -Infinity;
+      ready = started = false; finishMs = null; firstFinish = allDone = idleSince = 0; rodeAt = lostAt = -Infinity;
       for (const p of peers.values()) p.finishMs = null;
       raceSince = env.now();
       if (next.id) syncUntil = raceSince + SYNC_TIME;
@@ -241,7 +241,7 @@ export function createMultiplayer(opts: MultiplayerOptions, find: () => Promise<
     allDone = firstFinish && !riding ? allDone || now : 0;
     // Nobody rides and nobody has finished: the riders left, or all sit in hidden tabs. Whoever waits for the next race gets it soon.
     idleSince = riding ? 0 : idleSince || now;
-    const staying = race.entrants.includes(selfId) || race.entrants.some((id) => { const p = peers.get(id); return !!p?.said && !p.gone; });
+    const staying = now - lostAt < 60000 || race.entrants.includes(selfId) || race.entrants.some((id) => { const p = peers.get(id); return !!p?.said && !p.gone; });
     if ((allDone && now - allDone > 1500) || (idleSince && now - idleSince > (staying ? 120000 : 15000)) || (firstFinish && now - firstFinish > stragglersMs) || now - startAt > RACE_LIMIT) setRace({ ...race, phase: 'results' });
   }
 
@@ -296,6 +296,8 @@ export function createMultiplayer(opts: MultiplayerOptions, find: () => Promise<
       const silent = now - p.heard > (p.said?.status === 'riding' ? GONE_RIDING : GONE);
       if (p.gone ? now >= Math.min(reunionUntil, p.gone + REUNION) : silent) {
         // Silent but still listed by the link: keep the entry, a sign of life brings the player back.
+        // a rider whose line broke, not one who left: the race waits a while for him
+        if (p.said?.status === 'riding' && race.entrants.includes(p.id) && (!p.gone || p.gone - p.heard > 3000)) lostAt = now;
         if (p.gone) peers.delete(p.id); else p.said = null;
         touched = true;
       }

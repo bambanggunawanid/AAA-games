@@ -38,7 +38,7 @@ export interface Game {
 
 interface Ride {
   id: string; online: boolean; seed: number; session: SessionPlus; camera: ChaseCamera; road: RoadView; bots: number;
-  clock: number; count: number; intro: number; over: number; shown: boolean; best: boolean; slow: number; crash: UiModel['crash'];
+  clock: number; count: number; intro: number; over: number; shown: boolean; /** The race ended before this rider did: rolling on over the line counts no more. */ closed: boolean; best: boolean; slow: number; crash: UiModel['crash'];
   people: Map<string, OtherRider>; /** Finishers, kept in the results also when they have left. */ done: Map<string, ResultRow>; list: OtherRider[]; rows: ResultRow[]; rowsAt: number;
 }
 const FEET = 3.2808, IDLE: Controls = { steer: 0, tuck: false, brake: false, slide: false }, EMOTES = ['waves', 'cheers', 'points down the road', 'laughs'];
@@ -73,7 +73,7 @@ export function createGame(p: Parts): Game {
   function begin(o: { id: string; online: boolean; seed: number; bots: number; traffic: 0 | 1 | 2; grid: number; clock: number; intro: number; late?: number }): void {
     if (!o.online) m.lobby = null;                               // what an earlier attempt to join left behind
     dressed.clear(); w.stage.clear(); const session = createSession(w.track, w.engine.shared.land, w.obstacles, { seed: o.seed, bots: o.bots, traffic: o.traffic, gridIndex: o.grid, assist: saved.settings.assist, solo: !o.online, lateMs: o.late });
-    ride = { id: o.id, online: o.online, seed: o.seed, session, camera: follow(), road: createRoadView(w.track), bots: o.bots, clock: o.clock, count: 9, intro: o.intro, over: 0, shown: false, best: false, slow: 1, crash: null, people: new Map(), done: new Map(), list: [], rows: [], rowsAt: 0 };
+    ride = { id: o.id, online: o.online, seed: o.seed, session, camera: follow(), road: createRoadView(w.track), bots: o.bots, clock: o.clock, count: 9, intro: o.intro, over: 0, shown: false, closed: false, best: false, slow: 1, crash: null, people: new Map(), done: new Map(), list: [], rows: [], rowsAt: 0 };
     spectator = null; coach.reset(); m.results = null; m.crash = null; m.hud.section = ''; cut = true; fade = 0; music('ride'); open('ride');
     if (saved.rides++ === 0 || saved.rides % 10 === 0) store.save();
   }
@@ -129,14 +129,14 @@ export function createGame(p: Parts): Game {
   function rows(r: Ride): ResultRow[] {
     const s = r.session, out: ResultRow[] = [], waiting = r.online && net.race.phase !== 'results';
     const add = (id: string, name: string, timeMs: number | null, score: number, bot: boolean, me: boolean) => out.push({ id, name, timeMs, place: 0, score, self: me, bot, color: lookOf(id).shirt, note: timeMs === null && !waiting ? 'Not finished' : '' });
-    add(net.selfId || 'me', saved.name, s.finished, s.rider.score, false, true);
+    add(net.selfId || 'me', saved.name, r.closed ? null : s.finished, s.rider.score, false, true);
     s.bots.forEach((b, i) => add(b.id, b.name, waiting ? b.finishMs : s.expectedFinish(i), 0, true, false));
     if (r.online) for (const pl of net.players.values()) if (!pl.isSelf && (pl.finishMs !== null || r.people.has(pl.id))) add(pl.id, pl.name, pl.finishMs, r.people.get(pl.id)?.state.score ?? 0, false, false);
     for (const row of r.done.values()) if (!out.some(x => x.id === row.id)) out.push(row);
     out.sort((a, b) => (a.timeMs ?? 1e12) - (b.timeMs ?? 1e12)); out.forEach((x, i) => { x.place = i + 1; }); return out;
   }
   function showResults(): void {
-    const r = ride!; r.shown = true; r.rows = rows(r); m.results = { rows: r.rows, timeMs: r.session.finished, best: r.best, topSpeed: r.session.topSpeed, score: r.session.rider.score, online: r.online, isHost: net.isHost };
+    const r = ride!; r.shown = true; r.closed = r.session.finished === null; r.rows = rows(r); m.results = { rows: r.rows, timeMs: r.session.finished, best: r.best, topSpeed: r.session.topSpeed, score: r.session.rider.score, online: r.online, isHost: net.isHost };
     music('results'); m.crash = null; open('results'); if (r.session.finished === null) void times.open();
   }
 

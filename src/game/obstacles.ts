@@ -23,7 +23,7 @@ const SHAPES: [RegExp, Shape][] = [
   [/^boulder_sign/, { kind: 'sign', r: 0.35, h: 1.4, what: 'the sign', at: row(0.7, 3) }], [/^arch/, { kind: 'pole', r: 0.45, h: 5.5, what: 'the arch', at: LEGS }],
   [/^mailbox/, { kind: 'pole', r: 0.1, h: 1.2, what: 'a mailbox' }], [/^trash/, { kind: 'prop', r: 0.32, h: 1, what: 'a trash can' }],
   [/^haybale/, { kind: 'prop', r: 0.5, h: 0.5, what: 'the hay bales', soft: true, at: [[-0.25, 0], [0.25, 0]] }], [/^fence/, { kind: 'prop', r: 0.12, h: 1.2, what: 'the fence', at: row(1.4, 7) }],
-  [/^(wagon|van|pickup)/, { kind: 'prop', r: 0.92, h: 1.6, what: 'a parked car', at: [[0, -1.5], [0, -0.5], [0, 0.5], [0, 1.5]] }],
+  [/^(wagon|van|pickup)$/, { kind: 'prop', r: 0.92, h: 1.6, what: 'a parked car', at: [[0, -1.5], [0, -0.5], [0, 0.5], [0, 1.5]] }],
   [/^(bench|picnic|surf_rack)/, { kind: 'prop', r: 0.5, h: 0.9, what: 'a bench', at: row(0.5, 2) }],
   [/^lifeguard/, { kind: 'prop', r: 1.4, h: 4, what: 'the tower' }], [/^beach_shack/, { kind: 'prop', r: 1.8, h: 4, what: 'the shack', at: [[-1.6, -1], [1.6, -1], [-1.6, 1], [1.6, 1]] }],
 ];
