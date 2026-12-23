@@ -73,7 +73,7 @@ export function createGame(p: Parts): Game {
   };
   const nameOf = (id: string) => (id === 'me' || id === net.selfId ? saved.name : net.players.get(id)?.name ?? ride?.session.bots.find(b => b.id === id)?.name ?? 'Somebody');
   const spotOf = (id: string): { x: number; y: number; z: number } | null => { if (!ride) return null; if (id === 'me' || id === net.selfId) return ride.session.rider; if (id === 'ufo') return ride.session.arena.ufo; const st = ride.session.bots.find(b => b.id === id)?.state ?? ride.people.get(id)?.state; return st ? { x: st.x, y: st.y + 1, z: st.z } : null; };
-  const ear = createEar(sound); let lamp = true, night = false, searching = false, guarded = false;
+  const ear = createEar(sound); let lamp = true, night = false, searching = false, guarded = false, idle = 0;
   /** Day or night, whatever is on the screen: the ride decides, then the room, then what was ridden last. Clothes are chosen by daylight. */
   function sky(): void { const n = ride ? ride.time === 1 : m.screen === 'lobby' ? net.race.settings.time === 1 : m.screen === 'rider' ? false : m.time === 1; if (n === night) return; night = n; w.engine.night = n; cut = true; fade = 0; }
   const shining = (st: RiderNetState, on = true): RiderNetState => { if (night && on && !(st.flags & RiderFlags.Gone)) st.flags |= RiderFlags.Lamp; return st; };
@@ -331,7 +331,7 @@ export function createGame(p: Parts): Game {
       if (saved.settings.quality === 'auto' && w.engine.struggling) { const now_ = w.engine.quality, next = ({ ultra: 'high', high: 'medium', medium: 'low' } as const)[now_.name as 'high'], q = next && qualityFor(next, '', p.mobile);
         if (q && q.lite === now_.lite) w.engine.setQuality(q); else if (q && !saved.light) { saved.light = true; store.save(); ui.toast('Reload the page for a lighter, smoother picture'); } }
       if (w.engine.quality.lite && w.engine.step !== saved.step && ride && ride.clock > 25000) { saved.step = w.engine.step; store.save(); }
-      if (ride) rideStep(ride, dt, input.controls, commands); else { time += dt; if (m.screen === 'rider') studio(dt); else if (m.screen === 'lobby') waiting(dt); else filmStep(dt); }
+      if (ride) rideStep(ride, dt, input.controls, commands); else { time += dt; if ((idle += dt) > 1.2) { idle = 0; w.stage.riders?.prepare(); } if (m.screen === 'rider') studio(dt); else if (m.screen === 'lobby') waiting(dt); else filmStep(dt); }
       fade = Math.min(1, fade + dt / (cut ? 0.6 : 0.45)); if ((soundT += dt) > 0) { hear(soundT); soundT = 0; }
       m.touch = input.device === 'touch' || (p.mobile && input.device !== 'pad'); m.stats = m.settings.showStats ? `${dt ? Math.round(1 / Math.max(last = last ? last * 0.95 + dt * 0.05 : dt, 1e-4)) : 0} fps, ${w.engine.stats()}` : '';
     },

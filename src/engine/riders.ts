@@ -1,7 +1,7 @@
 /** Riders, what they ride and what they carry: chooses and blends the recorded poses, keeps feet on the deck and gloves on the road, and hands the result to the scene. */
 import { type Appearance, type RiderNetState, RiderFlags as F } from '../net/types.ts';
 import type { RiderState } from '../game/types.ts';
-import { Gear, type GearId, characterOf, gearFor } from '../game/roster.ts';
+import { Gear, type GearId, CHARACTERS, characterOf, gearFor } from '../game/roster.ts';
 import type { Shared } from './engine.ts';
 import type { Gltf } from './files.ts';
 import { type Body, type Clip, type Pose, type Rig, type Upper, type World, below, blend, forward, makeBody, makeLimbs, makePose, makeRig, makeWorld, overlay, posOf, reach, readClips, rotOf, sample, skinRows, turn, upper } from './skeleton.ts';
@@ -11,6 +11,8 @@ export interface RiderView { id: string; look: Appearance; state: RiderNetState 
 /** A place in the world and the way it points. */
 export interface Beam { p: V3; d: V3 }
 export interface Riders {
+  /** Measures one character that has arrived but was never drawn, so that nobody waits for it at the start of a race. False when there is none left. */
+  prepare(): boolean;
   draw(views: RiderView[], dt: number, time: number, eye: V3, ground: (x: number, z: number, s: number) => number): void;
   /** Top of the helmet, the gloves and the wheels that leave marks (the two rear ones, or one of each shoe) of a rider drawn in the last frame. */
   head(id: string): V3 | null; glove(id: string): V3 | null; wheels(id: string): V3[] | null;
@@ -108,7 +110,7 @@ export function createRiders(s: Shared): Riders | null {
   const kitOf = (who: number): Kit => known(characterOf(who).model) ?? (who & 1 ? known('rider_b') : null) ?? known('rider_a')!; if (!known('rider_a')) return null; known('rider_b');
 
   // a whole field stands close together at the start: the light way draws only the own rider at full detail
-  const [near0, near1] = s.quality.lite ? [2.5, 13] : [7, 22];
+  const [near0, near1] = s.quality?.lite ? [2.5, 13] : [7, 22];
   const level = (v: RiderView, eye: V3): [number, number] => { const d = v3.len(v3.sub([v.state.x, v.state.y, v.state.z], eye)); return [d, v.hero || d < near0 ? 0 : d < near1 ? 1 : 2]; };
   const aiming = new Set<string>(); let tick = 0;
 
@@ -287,6 +289,7 @@ export function createRiders(s: Shared): Riders | null {
 
   const actors = new Map<string, Actor>(), get = <T,>(id: string, f: (o: Actor) => T | null): T | null => { const o = actors.get(id); return o ? f(o) : null; };
   return {
+    prepare() { for (const c of CHARACTERS) if (!kits.has(c.model) && lib.gltf.get(c.model)?.skins.length) { known(c.model); return true; } return false; },
     draw(views, dt, time, eye, ground) {
       tick++; for (const v of views) {
         const who = characterOf(v.look.who).id, gear = gearFor(who, v.look.gear), kit = kitOf(who); let o = actors.get(v.id);

@@ -15,7 +15,8 @@ export interface Library {
   models: Map<string, Model>;                     // "oak_a", "wagon", "wagon/wheel_fl" ...
   gltf: Map<string, Gltf>;                        // by file name without extension, kept for skins and animations
   /** `fine`: the materials that deserve `maxTexture`, all others and every roughness picture get half of it. */
-  add(file: string, o?: { maxTexture?: number; keep?: boolean; fine?: RegExp }): Promise<Gltf | null>;
+  /** `gentle`: pictures are made small before they reach the graphics chip, for devices with little memory. `calm`: a little at a time, because somebody is riding meanwhile. */
+  add(file: string, o?: { maxTexture?: number; keep?: boolean; fine?: RegExp; gentle?: boolean; calm?: boolean }): Promise<Gltf | null>;
   /** Uploads what has been added since the last call. */
   flush(): void;
   vertices(): GPUBuffer; skins(): GPUBuffer; indices(): GPUBuffer;
@@ -47,10 +48,14 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
     for (const x of h.add) { g.queue.writeBuffer(h.buf, h.used, x.buffer as ArrayBuffer, x.byteOffset, x.length); h.used += x.length; } h.add = [];
   }
 
-  async function material(m: GMaterial | undefined, src: Gltf, file: string, max: number, shared: Map<string, Promise<GPUTexture>>, fine?: RegExp): Promise<Material> {
+  async function material(m: GMaterial | undefined, src: Gltf, file: string, max: number, shared: Map<string, Promise<GPUTexture>>, fine?: RegExp, gentle = false): Promise<Material> {
     const load = (i: number, kind: TexKind, none: GPUTexture) => {                       // materials of one file may share an image
       if (i < 0) return none; const key = `${i} ${kind}`; let t = shared.get(key);
-      if (!t) shared.set(key, t = src.images[i]().then(im => { const o = tex.upload(im, kind, `${file}/${m!.name}/${kind}`, fine && (kind === 'data' || !fine.test(m!.name)) ? max / 2 : max); im.close(); return o; })); return t;
+      const most = fine && (kind === 'data' || !fine.test(m!.name)) ? max / 2 : max;
+      if (!t) shared.set(key, t = src.images[i]().then(async im => {
+        const k = most / Math.max(im.width, im.height); if (gentle && k < 1) { const big = im; im = await createImageBitmap(big, { resizeWidth: Math.max(4, Math.round(big.width * k)), resizeHeight: Math.max(4, Math.round(big.height * k)), resizeQuality: 'medium', premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); big.close(); }
+        const o = tex.upload(im, kind, `${file}/${m!.name}/${kind}`, most); im.close(); return o;
+      })); return t;
     };
     const mm: GMaterial = m ?? { name: 'default', shader: 'standard', tint: false, color: [0.6, 0.6, 0.6, 1], rough: 0.8, metal: 0, emissive: [0, 0, 0], cutout: false, twoSided: false, normalScale: 1, base: -1, normal: -1, orm: -1, emit: -1, extras: {} };
     const white = tex.solid(255, 255, 255), flat = tex.solid(128, 128, 255), s = mm.shader;
@@ -66,9 +71,11 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
     async add(file, o = {}) {
       const path = [`models/${file}.glb`, `models/${file}.gltf`].find(p => files.has(p)); if (!path) return null;
       let src: Gltf; try { src = await parseGltf(files, path); } catch (e) { console.warn(`model ${file} left out: ${(e as Error).message}`); return null; }
-      const seen = new Map<string, Promise<GPUTexture>>(), mats = await Promise.all(src.materials.map(m => material(m, src, file, o.maxTexture ?? 4096, seen, o.fine))), fallback = src.materials.length ? null : await material(undefined, src, file, 64, seen);
-      src.nodes.forEach((node, at) => {
-        if (node.mesh < 0) return;
+      const seen = new Map<string, Promise<GPUTexture>>(), one = (m: GMaterial) => material(m, src, file, o.maxTexture ?? 4096, seen, o.fine, o.gentle), mats: Material[] = []; if (o.gentle || o.calm) for (const m of src.materials) mats.push(await one(m)); else mats.push(...await Promise.all(src.materials.map(one))); const fallback = src.materials.length ? null : await material(undefined, src, file, 64, seen);
+      // nobody sees a model before all of it is there
+      const made = new Map<string, Model>(); let since = performance.now(); const breathe = async () => { if (o.calm && performance.now() - since > 5) { await new Promise(ok => setTimeout(ok)); since = performance.now(); } };
+      for (const [at, node] of src.nodes.entries()) {
+        if (node.mesh < 0) continue;
         const m = /^(.+?)_LOD(\d)$/.exec(node.name), name = m ? m[1] : `${file}/${node.name}`, lod = m ? +m[2] : 0, prims: Prim[] = [], min: V3 = [1e9, 1e9, 1e9], max: V3 = [-1e9, -1e9, -1e9]; let tris = 0;
         for (const p of src.meshes[node.mesh].prims) {
           const P = p.attrs.POSITION.data as Float32Array, count = P.length / 3, N = p.attrs.NORMAL && toFloat(p.attrs.NORMAL), Tn = p.attrs.TANGENT && toFloat(p.attrs.TANGENT), UV = p.attrs.TEXCOORD_0 && toFloat(p.attrs.TEXCOORD_0), C = p.attrs.COLOR_0, CF = C && toFloat(C), buf = new ArrayBuffer(count * STRIDE), d = new DataView(buf);
@@ -87,15 +94,15 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
             sk[i * 8 + 4 + big] += left;
           }
           prims.push({ first: ni, count: p.indices.length, base: nv, mat: p.material >= 0 ? mats[p.material] : (fallback ?? mats[0]) });
-          V.add.push(new Uint8Array(buf)); K.add.push(sk); I.add.push(new Uint8Array(p.indices.buffer, p.indices.byteOffset, p.indices.byteLength)); nv += count; ni += p.indices.length; tris += p.indices.length / 3;
+          V.add.push(new Uint8Array(buf)); K.add.push(sk); I.add.push(new Uint8Array(p.indices.buffer, p.indices.byteOffset, p.indices.byteLength)); nv += count; ni += p.indices.length; tris += p.indices.length / 3; await breathe();
         }
         prims.sort((a, b) => a.mat.order - b.mat.order);
-        let model = models.get(name);
-        if (!model) models.set(name, model = { name, file, lods: [], center: [0, 0, 0], radius: 0, min, max, pivot: pivotOf(src.nodes, at), node: at });
+        let model = made.get(name);
+        if (!model) made.set(name, model = { name, file, lods: [], center: [0, 0, 0], radius: 0, min, max, pivot: pivotOf(src.nodes, at), node: at });
         model.lods[lod] = { prims, tris };
         if (lod === 0 || !model.radius) { model.min = min; model.max = max; model.center = [0, 1, 2].map(a => (min[a] + max[a]) / 2) as V3; model.radius = Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2; }
-      });
-      for (const m of models.values()) for (let l = 0; l < m.lods.length; l++) m.lods[l] ??= m.lods.find(Boolean)!;
+      }
+      for (const m of made.values()) models.set(m.name, m); for (const m of made.values()) for (let l = 0; l < m.lods.length; l++) m.lods[l] ??= m.lods.find(Boolean)!;
       dirty = true; if (o.keep) gltf.set(file, src.skins.length || src.animations.length ? src : { ...src, meshes: [], images: [] }); return src;          // of things without bones only the names and places are asked for later
     },
     flush() {

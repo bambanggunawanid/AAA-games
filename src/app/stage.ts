@@ -89,8 +89,8 @@ export function createStage(engine: Engine): Stage {
       let l = more?.lamp(v.id) ?? null; if (!l) { const h = riders?.head(v.id); if (h) { const f: V3 = [Math.sin(st.yaw), 0, Math.cos(st.yaw)]; l = { p: v3.add(v3.mad(h, f, 0.14), [0, -0.10, 0]), d: v3.norm([f[0], st.vy / Math.max(3, Math.hypot(st.vx, st.vz)) - 0.10, f[2]]) }; } }
       if (l) { const glare = Math.max(0, v3.dot(l.d, v3.norm(v3.sub(eye, l.p)))) ** 8; if (d < 160 || v.hero) lights.add(l.p, [1, 0.94, 0.84], v.hero ? 44 : 30, 78, l.d, 29); G.orb(l.p, 0.06 + 0.5 * glare, [1, 0.94, 0.84], 1.5 + 8 * glare); if (d < 90 && !v.hero) G.cone(l.p, l.d, 9, 1.7, [1, 0.94, 0.84], 0.035); }
     }
-    if (st.flags & RiderFlags.Jet) for (const j of more?.jets(v.id) ?? []) { G.flame(j.p, j.d, 1.25, 0.12, [0.45, 0.65, 1], 7); G.flame(j.p, j.d, 2.1, 0.15, [1, 0.5, 0.16], 3.2); G.orb(j.p, 0.34, [1, 0.62, 0.3], 1.5); lights.add(v3.mad(j.p, j.d, 0.55), [1, 0.58, 0.28], engine.night ? 1.5 : 0.45, 9); }
-    const h = more?.hover(v.id); if (h) { const c = v.look.who === 7 ? [1, 0.46, 0.14] : [0.5, 0.3, 1]; for (const p of h) G.orb(p, 0.42, c, 0.75); if (d < 120 && h[0]) lights.add(h[0], c, engine.night ? 2.4 : 0.9, 6); }
+    if (st.flags & RiderFlags.Jet) for (const j of more?.jets(v.id) ?? []) { G.flame(j.p, j.d, 1.25, 0.12, [0.45, 0.65, 1], 7); G.flame(j.p, j.d, 2.1, 0.15, [1, 0.5, 0.16], 3.2); G.orb(j.p, 0.34, [1, 0.62, 0.3], 1.5); lights.add(v3.mad(j.p, j.d, 0.55), [1, 0.58, 0.28], engine.night ? 0.45 : 0.14, 9); }
+    const h = more?.hover(v.id); if (h) { const c = v.look.who === 7 ? [1, 0.46, 0.14] : [0.5, 0.3, 1]; for (const p of h) G.orb(p, 0.36, c, engine.night ? 0.6 : 0.4); if (d < 120 && h[0]) lights.add(h[0], c, engine.night ? 0.42 : 0.13, 6); }
   }
 
   /* ---- light things that were run over ---- */

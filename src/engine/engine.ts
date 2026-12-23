@@ -99,7 +99,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const tiles = (s: string) => Promise.all(TILES.map(n => picture(`tex/${n}_${s}`, 512)));
   const flat = (r: number, gg: number, b: number, a = 255) => () => bank.solid(r, gg, b, a);
   /** Smaller pictures where the chip cannot compress them. `keep`: skeletons and motion are asked for by name later. */
-  const how = (m: string) => { const person = /^(rider|alien)/.test(m); return { maxTexture: g.pack ? q.maxTexture : Math.min(q.maxTexture, person ? 1024 : 512), keep: person || m === 'gear' || m === 'hover' || m === 'event' || m === 'street', fine: lite && person ? /shirt|skin/ : undefined }; };
+  const how = (m: string) => { const person = /^(rider|alien)/.test(m); return { maxTexture: g.pack ? q.maxTexture : Math.min(q.maxTexture, person ? 1024 : 512), keep: person || m === 'gear' || m === 'hover' || m === 'event' || m === 'street', fine: lite && person ? /shirt|skin/ : undefined, gentle: lite }; };
   const MODELS = ['rider_a', 'rider_b', 'rider_anim', 'board', 'wagon', 'van', 'pickup', 'oak_a', 'oak_b', 'oak_c', 'cypress_a', 'cypress_b', 'shrubs', 'grass', 'rocks', 'seastacks', 'props', 'bridge', 'arch', 'village', 'gull'];
   const sky = computeSky(SUN, { haze: 2 });
   const more = Promise.all(['dress', 'crowd'].map(async n => (files.has(`world/${n}.json`) ? files.json<LateFile>(`world/${n}.json`).catch(() => null) : null)));
@@ -145,10 +145,12 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
 
   /* ---- what comes later: characters and gear when somebody wears them, the rest of the land once the title is up ---- */
   const LATER = ['crowd', 'street', 'places', 'trees2', 'nature', 'event', 'animals'], there = new Set(MODELS), asked = new Set<string>(), late = (await more).filter(f => f !== null);
-  const fetchModel = async (f: string) => { try { const x = await lib.add(f, how(f)); if (x) { lib.flush(); there.add(f); } } catch (e) { console.warn(`${f} stays away:`, String(e)); } };
+  const fetchModel = async (f: string) => { try { const x = await lib.add(f, { ...how(f), calm: true }); if (x) { lib.flush(); there.add(f); } } catch (e) { console.warn(`${f} stays away:`, String(e)); } };
   const need = (f: string) => { if (there.has(f)) return true; if (!asked.has(f)) { asked.add(f); void fetchModel(f); } return false; };
   let enriching: Promise<void> | null = null; const enrich = () => (enriching ??= enrichOnce());
-  async function enrichOnce(): Promise<void> { for (const f of LATER) if (!there.has(f)) { await fetchModel(f); await new Promise(ok => setTimeout(ok, 60)); } if (late.length) scene.fill(joinInstances(placed)); enriched = true; }
+  async function enrichOnce(): Promise<void> { for (const f of LATER) if (!there.has(f)) { await fetchModel(f); await new Promise(ok => setTimeout(ok, 60)); } if (late.length) scene.fill(joinInstances(placed)); enriched = true;
+    // everybody who can be met on the road, so that no race has to wait for a face
+    for (const f of ['gear', 'hover', 'alien_a', 'alien_b', 'rider_c', 'rider_d', 'rider_e', 'rider_f']) if (!there.has(f) && !asked.has(f)) { asked.add(f); await fetchModel(f); await new Promise(ok => setTimeout(ok, 60)); } }
   let enriched = false; const placed: InstanceFile[] = [instances, ...late];
 
   /* ---- passes ---- */
