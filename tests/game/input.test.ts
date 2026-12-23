@@ -37,6 +37,10 @@ describe('gamepad and touch', () => {
     pad.axes[0] = -1; pad.buttons[7].value = 0.8; pad.buttons[0] = { value: 1, pressed: true }; expect([...input.update(0.016)]).toEqual(['confirm']); expect(input.controls).toEqual({ steer: -1, tuck: true, brake: false, slide: true, ...none }); expect(input.device).toBe('pad'); expect(input.update(0.016).length).toBe(0);
     pad.axes[0] = 0.5; input.update(0.016); expect(input.controls.steer).toBeGreaterThan(0.2); expect(input.controls.steer).toBeLessThan(0.45);
   });
+  it('knows a tablet from the start, and a key sent by the page itself does not make a keyboard of it', () => {
+    const t = new EventTarget(), input = createInput(t, () => [], 'touch'); expect(input.device).toBe('touch'); key(t, 'keydown', 'Escape', 'Escape'); expect([...input.update(0.016)]).toEqual(['pause']); expect(input.device).toBe('touch');
+    key(t, 'keydown', 'KeyP', 'Escape', {}); key(t, 'keydown', 'ArrowLeft'); expect(input.device).toBe('keys'); expect(createInput(t, () => []).device).toBe('keys');
+  });
   it('takes touch values from outside', () => { const { input } = setup(); input.touch({ steer: 0.4, slide: true }); input.update(0.016); expect(input.controls).toEqual({ steer: 0.4, tuck: false, brake: false, slide: true, ...none }); expect(input.device).toBe('touch'); input.touch(null); input.update(0.016); expect(input.controls.steer).toBe(0); });
 });
 

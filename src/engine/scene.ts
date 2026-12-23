@@ -85,7 +85,7 @@ function squares(own: number[], f: Float32Array, size: number): { members: Uint3
   return { members, cells };
 }
 
-export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayout: GPUBindGroupLayout, shadowFormat: GPUTextureFormat, look_: Surface): Scene {
+export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayout: GPUBindGroupLayout, shadowFormat: GPUTextureFormat, look_: Surface, /** Things that can be run into, by their place in the list. */ firm: ReadonlySet<number> = new Set()): Scene {
   const cullPass = computePass(g, 'cull', CULL, ['uniform', 'read', 'read', 'read', 'write', 'write']), argPass = computePass(g, 'args', ARGS, ['read', 'read', 'write']), cu = new Float32Array(24 + 64 + 12), cub = buffer(g, 'cull', cu.byteLength, U.uniform);
   interface Item { slot: number; prim: Model['lods'][0]['prims'][0]; at: number; index: number }
   /** What the survey needs to know about a kind of thing: who they are, how far they are seen, and which draws belong to each view and level. */
@@ -99,7 +99,7 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
   for (let k = 0; k < n; k++) {
     if (k % 2000 === 1999) yield; const i = keep[k], o = k * 12, t = kindOf[file.type[i]]; per[t]++; own[t].push(k);
     f[o] = file.pos[i * 3] / 100; f[o + 1] = file.pos[i * 3 + 1] / 100; f[o + 2] = file.pos[i * 3 + 2] / 100; f[o + 3] = file.scale[i] / 1000;
-    const q = quat.norm([file.quat[i * 4], file.quat[i * 4 + 1], file.quat[i * 4 + 2], file.quat[i * 4 + 3]]); f.set(q, o + 4); u[o + 8] = file.tint[i] ?? 0xffffff; u[o + 9] = t; f[o + 10] = rnd(); f[o + 11] = sways[t];
+    const q = quat.norm([file.quat[i * 4], file.quat[i * 4 + 1], file.quat[i * 4 + 2], file.quat[i * 4 + 3]]); f.set(q, o + 4); u[o + 8] = file.tint[i] ?? 0xffffff; u[o + 9] = t; const r = rnd(); f[o + 10] = firm.has(i) ? r * 0.34 : r; f[o + 11] = sways[t];           // the seed also decides who is left out where few small things are drawn (Quality.density)
   }
   yield; const instBuf = buffer(g, 'instances', new Uint8Array(data), U.storage);
 

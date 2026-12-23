@@ -102,7 +102,7 @@ fn past(uv: vec2f) -> vec3f {   // Catmull-Rom in five taps
   if (frame.lens.z < 1.0 || any(was < vec2f(0.0)) || any(was > vec2f(1.0))) { return vec4f(dec(mix(wide, soon, 0.35)), pack(fresh, far)); }
   let speed = length(v * frame.outRes.xy); let st = open(textureLoad(hist, clamp(vec2i(was * frame.outRes.xy), vec2i(0), vec2i(frame.outRes.xy) - 1), 0).a); var known = st.x;
   // something nearer stood here a moment ago
-  let there = far + dot(frame.prevCam.xyz - frame.cam.xyz, vec3f(frame.view[0].z, frame.view[1].z, frame.view[2].z)); let bared = smoothstep(1.10, 1.35, max(there, 0.05) / st.y);
+  let there = far + dot(frame.prevCam.xyz - frame.cam.xyz, vec3f(frame.view[0].z, frame.view[1].z, frame.view[2].z)); let bared = smoothstep(1.10, 1.35, max(min(there, 4000.0), 0.05) / st.y);                    // history cannot hold more than 4 km
   // particles and lights carry the motion of what is behind them, so there the present counts more
   let here = enc(min(textureLoad(cur, c, 0).rgb, vec3f(400.0))); let bare = enc(min(textureLoad(plain, c, 0).rgb, vec3f(400.0))); let airy = sat(length(here - bare) * 6.0 / (0.12 + bare.x));
   // is the past still true? Its average over the footprint of the nine samples is compared with theirs: single samples miss wires and edges, their average hardly does

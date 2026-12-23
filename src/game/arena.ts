@@ -28,8 +28,8 @@ const ROOM = 10, ROOM_LIGHT = 5, SAME_MS = 5;
 export interface Presses { skill: boolean; shove: boolean; fire: boolean }
 interface Mine extends Knock { sent: boolean; how: 'rocket' | 'zap' | 'shove' | 'quake' | 'well'; by: string; own: boolean }
 interface Shot { id: string; kind: 'rocket' | 'plasma' | 'zap'; from: string; to: string; t0: number; ms: number; n: number; hits: number; x: number; y: number; z: number; ex: number; ey: number; ez: number; done: number; blocked: boolean }
-/** What is known about a player's way over the line: last sample, race clock of the crossing, and until when a guess waits for the player's own word. */
-interface Crossing { s: number; t: number; at: number; guess: number; until: number }
+/** What is known about a player's way over the line: last upright sample, race clock of the crossing, a guess that waits until then for the player's own word, and when he was last seen. */
+interface Crossing { s: number; t: number; at: number; guess: number; until: number; seen: number }
 interface Pose { x: number; y: number; z: number; vx: number; vy: number; vz: number; s: number; flags: number; yaw: number }
 
 export interface ArenaHelp {
@@ -56,7 +56,7 @@ export function createArena({ track, ground, opt, rider, bots, near, lineOf, lea
 
   const view = { energy: 0, skill: null as { id: typeof ability; left: number } | null, ammo: 0, drone: 0, fuel: q.fuel, hurt: 0, lock: null as { id: string; hold: number } | null,
     crates: [] as CrateView[], shots: [] as ShotView[], strikes: [] as StrikeView[], ufo: null as { x: number; y: number; z: number; yaw: number } | null, won: null as ArenaView['won'] };
-  let energy = 0, run: { id: typeof ability; t0: number; ms: number } | null = null, ammo = aliens ? FIGHT.rockets : 0, drone = 0, zapIn = 0, hurt = 0, aim = '', hold = 0, streak = 0, elbowT = 0, fireT = 0, hitT = 99, ghosted = 0, over = false;
+  let energy = 0, run: { id: typeof ability; t0: number; ms: number } | null = null, ammo = aliens ? FIGHT.rockets : 0, drone = 0, zapIn = 0, hurt = 0, aim = '', hold = 0, streak = 0, elbowT = 0, fireT = 0, hitT = 99, ghosted = 0, over = false, awake = 0;
   const inbox: [string, RiderAction][] = [];
   let actions: Omit<RiderAction, 'n'>[] = [], people: readonly OtherRider[] = [], ago = 0, now = 0, tick = 0, beamed = false;
   const taken = new Set<number>(), emptied = new Set<number>(), shots: Shot[] = [], pulls: { from: string; until: number; felt: boolean }[] = [], told = new Set<string>(), crossed = new Map<string, Crossing>();
@@ -295,29 +295,31 @@ export function createArena({ track, ground, opt, rider, bots, near, lineOf, lea
 
   /* ---------- the result ---------- */
 
-  /** When this player crossed the line: what he says himself, or else the samples on both sides of it. Those can lie a minute apart (hidden tab, lost
-   *  connection); then his word is waited for, but not for ever. */
+  const crossing = (id: string): Crossing => { let c = crossed.get(id); if (!c) crossed.set(id, c = { s: -1, t: 0, at: Infinity, guess: Infinity, until: 0, seen: -Infinity }); return c; };
+  /** What the samples say about a player and the line. It is only a guess: he may lie on his back and be put back before it, and the samples on both sides
+   *  can be a minute apart (hidden tab, lost connection). So his own word (`finishes`) is waited for, but not for ever. */
   function watch(p: OtherRider): void {
-    const o = p.state, t = o.t > 0 && Math.abs(o.t - now) < 5000 ? o.t : now, old = crossed.get(p.id), c = old ?? { s: o.s, t, at: Infinity, guess: Infinity, until: 0 }; if (!old) crossed.set(p.id, c);
-    if (p.finishMs != null) { c.at = p.finishMs; return; }
-    if (c.at < Infinity) return;
-    if (c.guess < Infinity) { if (now >= c.until) c.at = c.guess; return; }
-    if (o.s >= track.finish || o.flags & RiderFlags.Finished) {
-      const between = old && c.s < track.finish && o.s >= track.finish; c.guess = between ? c.t + (t - c.t) * clamp01((track.finish - c.s) / Math.max(1e-6, o.s - c.s)) : t;
-      if (between && t - c.t < 1000) c.at = c.guess; else c.until = now + FIGHT.word_MS;
-    }
+    const o = p.state, t = o.t > 0 && Math.abs(o.t - now) < 5000 ? o.t : now, c = crossing(p.id); c.seen = now; if (c.at < Infinity) return;
+    if (o.flags & RiderFlags.Crashed) { c.guess = Infinity; return; }
+    if (o.s < track.finish && !(o.flags & RiderFlags.Finished)) c.guess = Infinity;
+    else if (c.guess === Infinity) { c.guess = c.s >= 0 && c.s < track.finish && o.s >= track.finish ? c.t + (t - c.t) * clamp01((track.finish - c.s) / Math.max(1e-6, o.s - c.s)) : t; c.until = now + FIGHT.word_MS; }
     c.s = o.s; c.t = t;
   }
   function decide(finished: number | null): void {
     if (!humans().length && ![...crossed.keys()].some(id => !isAlien(whoOf(id)))) return;              // aliens among themselves: a race like any other
-    for (const c of crossed.values()) if (c.at === Infinity && c.guess < Infinity) return;
+    for (const c of crossed.values()) if (c.at === Infinity && c.guess < Infinity) { if (now < c.until) return; c.at = c.guess; }
     let h = Infinity, a = Infinity, wiped = bots.length ? 0 : Infinity;
     if (finished !== null) if (alien) a = finished; else h = finished;
     if (alien) wiped = Infinity;
     for (const [id, c] of crossed) if (isAlien(whoOf(id))) { a = Math.min(a, c.at); wiped = Infinity; } else h = Math.min(h, c.at);
     for (let i = 0; i < bots.length; i++) { a = Math.min(a, fates[i].when(lineOf(i) - lean(i))); wiped = Math.max(wiped, fates[i].goneAt); }
-    const first = Math.min(h, a, wiped); if (first + FIGHT.sure_MS > now) return;
-    view.won = a < h && a < wiped ? 'aliens' : 'humans'; emit({ type: 'won', team: view.won, why: wiped === first ? 'wiped' : 'beach' });
+    const first = Math.min(h, a, wiped); if (first + FIGHT.sure_MS > now) return; const lost = a < h && a < wiped;
+    // somebody of the other side who is out of sight may have been quicker: a moment for the news to arrive, after a pause or while his line is silent
+    if (first !== wiped) for (const id of order) if (id !== me && isAlien(whoOf(id)) !== lost) {
+      const c = crossed.get(id), quiet = now - (c?.seen ?? -Infinity); if ((c?.at ?? Infinity) < Infinity || quiet < 1000) continue;
+      if (now < awake + FIGHT.word_MS || c && quiet < 12_000 && now < first + FIGHT.word_MS && c.s + 45 * (first - c.t) / 1000 > track.finish) return;
+    }
+    view.won = lost ? 'aliens' : 'humans'; emit({ type: 'won', team: view.won, why: wiped === first ? 'wiped' : 'beach' });
   }
 
   /* ---------- every step ---------- */
@@ -432,6 +434,10 @@ export function createArena({ track, ground, opt, rider, bots, near, lineOf, lea
       if (reel.heavy || reel.light) o.flags |= RiderFlags.Struck;
       o.yaw = wrap(o.yaw + reel.spin); o.board += reel.sway; o.y += reel.up;
     },
+    /** A player says when he crossed the line; that counts whether or not he can be seen. */
+    finishes(id: string, ms: number): void { if (id !== me) crossing(id).at = ms; },
+    /** The clock jumped to `ms`: this client has not looked for a while. */
+    woke(ms: number): void { awake = ms; },
     receive(from: string, a: RiderAction): void { if (from !== me) inbox.push([from, a]); },
     takeActions() { const a = actions; if (a.length) actions = []; return a; },
     takeKnocks(): Knock[] {
@@ -449,7 +455,7 @@ export function createArena({ track, ground, opt, rider, bots, near, lineOf, lea
     },
     reset(): void {
       energy = 0; run = null; ammo = aliens ? FIGHT.rockets : 0; drone = 0; hurt = 0; aim = ''; hold = 0; streak = 0; elbowT = 0; fireT = 0; hitT = 99; actions = []; beamed = false; view.won = null;
-      taken.clear(); emptied.clear(); shots.length = 0; pulls.length = 0; told.clear(); crossed.clear(); trail.fill(NaN); room = []; given = null; inbox.length = 0; mine.length = 0; judge(); slip.fill(0);
+      awake = 0; taken.clear(); emptied.clear(); shots.length = 0; pulls.length = 0; told.clear(); crossed.clear(); trail.fill(NaN); room = []; given = null; inbox.length = 0; mine.length = 0; judge(); slip.fill(0);
     },
   };
 }

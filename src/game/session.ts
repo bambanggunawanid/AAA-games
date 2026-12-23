@@ -23,6 +23,8 @@ export interface SessionPlus extends Session {
   expectedFinish(i: number): number;
   /** Rival clock (ms) at which rival i passes s. */
   rivalClockAt(i: number, s: number): number;
+  /** Race clock at which another player says to have crossed the line. */
+  finishes(id: string, ms: number): void;
   /** More of the land has become solid. False while the rider stands in the middle of something new: ask again a moment later. */
   solids(h: Hazards): boolean;
   /** Fills the skill as so many style points would, for tests and tools. */
@@ -295,7 +297,7 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
       for (const k of PRESSES) { const on = controls[k] === true; if (on && !down[k]) press[k] = true; down[k] = on; }             // kept until the next step takes it
       const goal = Math.ceil(clock / STEP_MS - 1e-6);
       // after a long pause (hidden tab) the rider goes on from where he was instead of riding blind
-      if (goal - n > 120) { if (opt.solo) for (let i = 0; i < lean.length; i++) lean[i] += (goal - 1 - n) * STEP_MS * (q.rate - 1); n = goal - 1; }
+      if (goal - n > 120) { if (opt.solo) for (let i = 0; i < lean.length; i++) lean[i] += (goal - 1 - n) * STEP_MS * (q.rate - 1); n = goal - 1; arena.woke(goal * STEP_MS); }
       while (n < goal) { if (n === goal - 1) copy(prev, live); advance(controls, people, clock); n++; }
       const f = clamp01(1 - (n * STEP_MS - clock) / STEP_MS);
       show(f); traffic.sample(clock, unseen);
@@ -316,7 +318,7 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
       return { place, of };
     },
     expectedFinish: i => bots[i].finishMs ?? arena.fates[i].when(rivals.finishMs(i) - lean[i]),
-    rivalClockAt: (i, s) => rivals.clockAt(i, s), charge: arena.charge,
+    rivalClockAt: (i, s) => rivals.clockAt(i, s), charge: arena.charge, finishes: arena.finishes,
     solids(h) { const b = rider.q, at = rider.posture(); for (const o of h.near(b.x, b.z)) if ((!o.light || o.soft) && at.meet(o, b.y)) return false; solid = h; return true; },
   };
   return session;

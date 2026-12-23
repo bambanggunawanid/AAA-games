@@ -94,8 +94,8 @@ export function settings(act: UiActions, back: () => void): View {
     item('Back', back, { back: true }).el);
   return {
     el, back,
-    update({ settings: s, touch }) {
-      rows.quality.update(s.quality); const heavy = s.quality !== 'low' && !(s.quality === 'auto' && touch); rows.upscaling.show(heavy); crisp(heavy);          // tablets draw the light way, which has neither
+    update({ settings: s, lite }) {
+      rows.quality.update(s.quality); const heavy = !lite && s.quality !== 'low'; rows.upscaling.show(heavy); crisp(heavy);          // the light way of drawing has neither
        rows.upscaling.update(s.upscaling); rows.sharpness.update(s.sharpness); rows.smooth.update(s.smooth); rows.motionBlur.update(s.motionBlur); rows.fov.update(s.fov); rows.shake.update(s.shake); rows.showStats.update(s.showStats);
       rows.units.update(s.units); rows.assist.update(s.assist); rows.master.update(s.master); rows.effects.update(s.effects); rows.music.update(s.music);
       full.update(!!document.fullscreenElement);

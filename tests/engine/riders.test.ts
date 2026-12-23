@@ -24,10 +24,10 @@ describe.skipIf(!NEEDED.every(n => existsSync(join(models, `${n}.glb`))))('rider
   beforeEach(() => { Math.random = rng(3); }); afterEach(() => { Math.random = random; });
 
   const boxOf = (g: Gltf, mesh: number) => { const min: V3 = [9, 9, 9], max: V3 = [-9, -9, -9]; for (const p of g.meshes[mesh].prims) { const P = p.attrs.POSITION.data; for (let i = 0; i < P.length; i++) { min[i % 3] = Math.min(min[i % 3], P[i]); max[i % 3] = Math.max(max[i % 3], P[i]); } } return { min, max }; };
-  const stage = (list: Iterable<string> = loaded, swap: Record<string, Gltf> = {}) => {
+  const stage = (list: Iterable<string> = loaded, swap: Record<string, Gltf> = {}, atOnce = true) => {
     const gltf = new Map<string, Gltf>(), known = new Map<string, unknown>(), asked = new Set<string>(); let skins: SkinDraw[] = [], parts: Drawn[] = [], time = 1;
     const bring = (n: string) => { const g = swap[n] ?? store.get(n); if (!g) return; gltf.set(n, g); for (const o of g.nodes) if (o.mesh >= 0) { const name = /^(.+?)_LOD\d$/.exec(o.name)?.[1] ?? `${n}/${o.name}`; known.set(name, { pivot: o.t, ...boxOf(g, o.mesh) }); } }; for (const n of list) bring(n);
-    const riders = createRiders({ lib: { gltf, models: known }, scene: { addSkinned: (o: SkinDraw) => { skins.push({ ...o, joints: o.joints.slice(), prev: o.prev.slice() }); }, add: (o: Drawn) => { parts.push({ ...o, m: o.m.slice(), prev: o.prev.slice() }); } }, need: (f: string) => { asked.add(f); return gltf.has(f); } } as unknown as Shared)!;
+    const riders = createRiders({ lib: { gltf, models: known }, scene: { addSkinned: (o: SkinDraw) => { skins.push({ ...o, joints: o.joints.slice(), prev: o.prev.slice() }); }, add: (o: Drawn) => { parts.push({ ...o, m: o.m.slice(), prev: o.prev.slice() }); } }, need: (f: string) => { asked.add(f); return gltf.has(f); } } as unknown as Shared, atOnce)!;
     const views = new Map<string, RiderView>();
     /** Sets or changes a rider and draws everybody for some frames; everybody rolls along +Z. */
     const ride = (id: string, who: number, gear: number, s: State = {}, frames = 1, dt = 1 / 60, eye?: V3) => {
@@ -52,6 +52,12 @@ describe.skipIf(!NEEDED.every(n => existsSync(join(models, `${n}.glb`))))('rider
     const st = stage(['rider_a', 'rider_b', 'rider_anim', 'board']); for (const c of CHARACTERS) { const o = st.ride('p', c.id, c.gears[0]); expect(o.skin.model).toBe(c.id === 0 ? 'rider_a' : c.id === 1 ? 'rider_b' : c.id & 1 ? 'rider_b' : 'rider_a'); expect(st.asked.has(c.model)).toBe(true); }
     expect(st.asked.has('gear') && st.asked.has('hover')).toBe(true); expect(finite(st.all())).toBe(true);
     const last = CHARACTERS.find(c => c.id > 1 && loaded.includes(c.model)); if (!last) return; st.ride('q', last.id, last.gears[0], {}, 5); st.bring(last.model); const o = st.ride('q', last.id, last.gears[0]); expect(o.skin.model).toBe(last.model); expect(o.skin.prev).toEqual(o.skin.joints);
+  });
+  it('measures a character that arrives in the middle of a ride in small pieces, with a stand-in until then', () => {
+    const last = CHARACTERS.find(c => c.id > 1 && loaded.includes(c.model)); if (!last) return; const st = stage(['rider_a', 'rider_b', 'rider_anim', 'board', 'gear', 'hover'], {}, false); st.ride('q', last.id, last.gears[0], {}, 3); st.bring(last.model);
+    const stood = st.ride('q', last.id, last.gears[0]).skin.model; expect(stood).toMatch(/^rider_[ab]$/); let steps = 0, worst = 0; for (;;) { const t = performance.now(), more = st.riders.prepare(0, false); worst = Math.max(worst, performance.now() - t); if (!more) break; steps++; expect(st.ride('q', last.id, last.gears[0]).skin.model).toMatch(steps < 5 ? /^rider_[ab]$/ : /./); }
+    const t = performance.now(), o = st.ride('q', last.id, last.gears[0]), first = performance.now() - t; expect(o.skin.model).toBe(last.model); expect(steps).toBeGreaterThan(8); if (process.env.TELL) process.stderr.write(`  ${last.model} in ${steps} pieces, the longest ${worst.toFixed(1)} ms, first picture ${first.toFixed(1)} ms\n`);
+    expect(st.riders.prepare(0, false)).toBe(false); for (const c of loaded) st.bring(c); while (st.riders.prepare(50)); for (const c of CHARACTERS) if (loaded.includes(c.model)) expect(st.ride('q', c.id, c.gears[0]).skin.model).toBe(c.model);
   });
   it('changes gear without smearing and picks what a character can ride', () => {
     const st = stage(); st.ride('p', 0, 0, {}, 5); const o = st.ride('p', 0, 1); expect(o.names.sort()).toEqual(['skate_l', 'skate_r']); for (const p of o.parts) expect(p.prev).toEqual(p.m); expect(o.skin.prev).toEqual(o.skin.joints); const again = st.ride('p', 0, 1); expect(again.parts[0].prev).not.toEqual(again.parts[0].m);
@@ -124,7 +130,7 @@ describe.skipIf(!NEEDED.every(n => existsSync(join(models, `${n}.glb`))))('rider
 
   it('never breaks when files or clips are missing', { timeout: 40000 }, () => {
     const old = { ...store.get('rider_anim')!, animations: store.get('rider_anim')!.animations.filter(a => OLD.includes(a.name)) }, r = rng(8), sets: [string[], Record<string, Gltf>][] = [[['rider_a'], {}], [['rider_a', 'rider_b', 'rider_anim', 'board'], {}], [loaded, { rider_anim: old }]];
-    for (const [list, swap] of sets) { const st = stage(list, swap); if (list.length === 1) { store.get('rider_a')!.animations = old.animations; } for (let i = 0; i < 160; i++) { const who = r() * 8 | 0; if (i % 5 === 0) st.riders.play('p', ['fire', 'stomp', 'cast', 'shove_l'][r() * 4 | 0]); st.riders.aim('p', r() < 0.5); const s = any(r); if (r() < 0.1) s.flags = F.Crashed | F.Armed; st.ride('p', who, r() * 4 | 0, s, 3); expect(finite(st.all())).toBe(true); for (const f of ['jets', 'muzzle', 'drone', 'lamp', 'hover', 'wheels', 'glove'] as const) st.riders[f]('p'); } }
+    for (const [list, swap] of sets) { if (list.length === 1) { expect(stage(list, swap).riders).toBeNull(); store.get('rider_a')!.animations = old.animations; } const st = stage(list, swap); for (let i = 0; i < 160; i++) { const who = r() * 8 | 0; if (i % 5 === 0) st.riders.play('p', ['fire', 'stomp', 'cast', 'shove_l'][r() * 4 | 0]); st.riders.aim('p', r() < 0.5); const s = any(r); if (r() < 0.1) s.flags = F.Crashed | F.Armed; st.ride('p', who, r() * 4 | 0, s, 3); expect(finite(st.all())).toBe(true); for (const f of ['jets', 'muzzle', 'drone', 'lamp', 'hover', 'wheels', 'glove'] as const) st.riders[f]('p'); } }
     // old clips only: nothing in the hands, the launcher stays on the back
     const st = stage(loaded, { rider_anim: old }); st.riders.aim('p', true); expect(degrees(ahead(part(st.ride('p', 0, 0, { flags: F.Armed }, 40).parts, 'launcher').m), [0, 0, 1])).toBeGreaterThan(20);
   });

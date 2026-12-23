@@ -42,7 +42,7 @@ export interface Game {
 interface Ride {
   id: string; online: boolean; seed: number; mode: 0 | 1; time: 0 | 1; skills: boolean; rockets: boolean; won: Team | null; unlocked: string[]; session: SessionPlus; camera: ChaseCamera; road: RoadView; bots: number;
   clock: number; count: number; intro: number; over: number; shown: boolean; /** The race ended before this rider did: rolling on over the line counts no more. */ closed: boolean; best: boolean; slow: number; crash: UiModel['crash'];
-  /** What this ride takes for solid. */ firm: Hazards; people: Map<string, OtherRider>; /** Finishers, kept in the results also when they have left. */ done: Map<string, ResultRow>; list: OtherRider[]; rows: ResultRow[]; rowsAt: number;
+  /** What this ride takes for solid. */ firm: Hazards; /** Who is or was in it, also after leaving. */ who: Map<string, number>; people: Map<string, OtherRider>; /** Finishers, kept in the results also when they have left. */ done: Map<string, ResultRow>; list: OtherRider[]; rows: ResultRow[]; rowsAt: number;
 }
 const FEET = 3.2808, IDLE: Controls = { steer: 0, tuck: false, brake: false, slide: false }, EMOTES = ['waves', 'cheers', 'points down the road', 'laughs'];
 const RIVALS = 3, LATE = 60000, LAST_CALL = 150000, FULL = 16;
@@ -88,11 +88,11 @@ export function createGame(p: Parts): Game {
   function begin(o: { id: string; online: boolean; seed: number; mode: 0 | 1; time: 0 | 1; skills: boolean; rockets: boolean; bots: number; traffic: 0 | 1 | 2; grid: number; clock: number; intro: number; late?: number; order?: readonly string[] }): void {
     if (!o.online) m.lobby = null;                               // what an earlier attempt to join left behind
     dressed.clear(); ear.clear(); w.stage.clear(); m.mode = o.mode; m.time = o.time; lamp = true; if (o.mode) for (const f of ['ufo', 'alien_a', 'alien_b', 'hover', 'gear']) w.engine.shared.need(f);
-    const solids = firm(), session = createSession(w.track, w.engine.shared.land, solids, {
+    const who = new Map([...net.players.values()].map(pl => [pl.id, pl.look.who])), solids = firm(), session = createSession(w.track, w.engine.shared.land, solids, {
       seed: o.seed, bots: o.bots, traffic: o.traffic, gridIndex: o.grid, assist: saved.settings.assist, solo: !o.online, lateMs: o.late, mode: o.mode, who: saved.look.who, gear: saved.look.gear, skills: o.skills, rockets: o.rockets,
-      self: o.online ? net.selfId : 'me', order: o.order ?? ['me'], whoOf: id => net.players.get(id)?.look.who ?? 0,
+      self: o.online ? net.selfId : 'me', order: o.order ?? ['me'], whoOf: id => net.players.get(id)?.look.who ?? who.get(id) ?? 0,
     });
-    ride = { id: o.id, online: o.online, seed: o.seed, mode: o.mode, time: o.time, skills: o.skills, rockets: o.rockets, won: null, unlocked: [], session, camera: follow(), road: createRoadView(w.track), bots: o.bots, clock: o.clock, count: 9, intro: o.intro, over: 0, shown: false, closed: false, best: false, slow: 1, crash: null, firm: solids, people: new Map(), done: new Map(), list: [], rows: [], rowsAt: 0 };
+    ride = { id: o.id, online: o.online, seed: o.seed, mode: o.mode, time: o.time, skills: o.skills, rockets: o.rockets, won: null, unlocked: [], session, camera: follow(), road: createRoadView(w.track), bots: o.bots, clock: o.clock, count: 9, intro: o.intro, over: 0, shown: false, closed: false, best: false, slow: 1, crash: null, firm: solids, who, people: new Map(), done: new Map(), list: [], rows: [], rowsAt: 0 };
     spectator = null; coach.reset(); m.results = null; m.crash = null; m.hud.section = ''; cut = true; fade = 0; music('ride'); open('ride');
     if (saved.rides++ === 0 || saved.rides % 10 === 0) store.save();
   }
@@ -211,9 +211,10 @@ export function createGame(p: Parts): Game {
     const now1 = firm(); if (now1 !== r.firm && s.solids(now1)) r.firm = now1;
     // other people, where the network says they are now
     r.list.length = 0;
+    if (r.online) for (const row of r.done.values()) if (row.timeMs !== null) s.finishes(row.id, row.timeMs);
     if (r.online) for (const pl of net.players.values()) {
-      if (pl.isSelf) continue; let o = r.people.get(pl.id); const state = net.sample(pl.id, now, o?.state ?? newNetState());
-      if (!state) { r.people.delete(pl.id); continue; } if (!o) r.people.set(pl.id, o = { id: pl.id, name: pl.name, state, bot: false }); o.state = state; o.name = pl.name; o.finishMs = pl.finishMs; r.list.push(o);
+      if (pl.isSelf) continue; r.who.set(pl.id, pl.look.who); if (pl.finishMs !== null) s.finishes(pl.id, pl.finishMs); let o = r.people.get(pl.id); const state = net.sample(pl.id, now, o?.state ?? newNetState());
+      if (!state) { r.people.delete(pl.id); continue; } if (!o) r.people.set(pl.id, o = { id: pl.id, name: pl.name, state, bot: false }); o.state = state; o.name = pl.name; r.list.push(o);
     }
     const act = m.paused || r.shown ? IDLE : controls;
     if (s.rider.crash && (act.slide || commands.includes('confirm'))) s.respawn();
@@ -305,6 +306,8 @@ export function createGame(p: Parts): Game {
   function settle(s: Partial<Settings>): void {
     Object.assign(saved.settings, s); m.settings = { ...saved.settings }; store.save(); const v = saved.settings; audio.volumes({ master: v.master, effects: v.effects, music: v.music }); w?.engine.tune(v);
     if (s.quality && w) { const q = qualityFor(v.quality, w.engine.g.adapter, p.mobile), was = w.engine.loaded; w.engine.setQuality(q); saved.light = false; store.save(); if (q.lite !== was.lite) ui.toast('This picture comes after a reload'); else if (Math.min(q.maxTexture, 2048) > Math.min(was.maxTexture, 2048) || q.terrain > was.terrain + 0.15) ui.toast('Finer textures and terrain come after a reload'); }
+    // another share of the pixels or another aim is a new trial: Auto starts from its first guess again
+    else if ((s.upscaling || s.smooth) && v.quality === 'auto' && w && !w.engine.quality.lite) { const q = qualityFor('auto', w.engine.g.adapter, p.mobile); if (q.name !== w.engine.quality.name) w.engine.setQuality(q); }
   }
   const quit = () => { if (ride?.online || inRoom) leaveRoom(); toTitle(); }, mute = () => { audio.mute(!audio.muted); ui.toast(audio.muted ? 'Sound off' : 'Sound on'); };
   const torch = () => { if (ride?.time && !ride.shown) { lamp = !lamp; sound('lamp'); } };
@@ -333,7 +336,7 @@ export function createGame(p: Parts): Game {
 
   const game: Game = {
     actions, state: { get screen() { return m.screen; }, get ride() { return ride?.session ?? null; }, net, get clock() { return ride?.clock ?? 0; }, get film() { return film; } },
-    enter(world, invited) { w = world; settle({}); void online(); void times.open(); toTitle(); sky(); if (invited) void enterRoom(invited, { ...USUAL }); void w.engine.enrich(); },
+    enter(world, invited) { w = world; m.lite = w.engine.quality.lite; settle({}); void online(); void times.open(); toTitle(); sky(); if (invited) void enterRoom(invited, { ...USUAL }); void w.engine.enrich(); },
     hidden() { if (ride && !ride.online && !ride.shown && m.screen === 'ride') { m.paused = true; input.active = false; } input.release(); },
     step(at, dt) {
       now = at; dt = clamp(dt, 0, 0.1); frameDt = dt; const commands = input.update(dt);
@@ -343,10 +346,12 @@ export function createGame(p: Parts): Game {
         else if (c === 'pause') { m.paused = !m.paused; input.active = !m.paused; } else if (c === 'hud') hudOn = !hudOn; else if (c === 'restart' && !m.paused) { if (ride.online) ride.session.respawn(); else solo(true); }
       }
       if (inRoom) followRace(); sky();
-      if (saved.settings.quality === 'auto' && w.engine.struggling) { const now_ = w.engine.quality, next = ({ ultra: 'high', high: 'medium', medium: 'low' } as const)[now_.name as 'high'], q = next && qualityFor(next, '', p.mobile);
-        if (q && q.lite === now_.lite) w.engine.setQuality(q); else if (q && !saved.light) { saved.light = true; store.save(); ui.toast('Reload the page for a lighter, smoother picture'); } }
+      // a share of the pixels that the player chose is no proof against the quality, nor is an aim above sixty against this way of drawing
+      if (saved.settings.quality === 'auto' && w.engine.struggling && (w.engine.quality.lite || saved.settings.upscaling === 'auto' || saved.settings.upscaling === 'performance')) { const now_ = w.engine.quality, next = ({ ultra: 'high', high: 'medium', medium: 'low' } as const)[now_.name as 'high'], q = next && qualityFor(next, '', p.mobile);
+        if (q && q.lite === now_.lite) w.engine.setQuality(q); else if (q && !saved.light && saved.settings.smooth <= 60) { saved.light = true; store.save(); ui.toast('Reload the page for a lighter, smoother picture'); } }
       if (w.engine.quality.lite && w.engine.step !== saved.step && ride && ride.clock > 25000) { saved.step = w.engine.step; store.save(); }
-      if (ride) rideStep(ride, dt, input.controls, commands); else { time += dt; if ((idle += dt) > 1.2) { idle = 0; if (!w.stage.riders?.prepare()) firm(); } if (m.screen === 'rider') studio(dt); else if (m.screen === 'lobby') waiting(dt); else filmStep(dt); }
+      const busy = w.stage.riders?.prepare(ride ? 2 : 4, !ride);                    // characters that have just arrived are measured in small pieces
+      if (ride) rideStep(ride, dt, input.controls, commands); else { time += dt; if (!busy && (idle += dt) > 1.2) { idle = 0; firm(); } if (m.screen === 'rider') studio(dt); else if (m.screen === 'lobby') waiting(dt); else filmStep(dt); }
       fade = Math.min(1, fade + dt / (cut ? 0.6 : 0.45)); if ((soundT += dt) > 0) { hear(soundT); soundT = 0; }
       m.touch = input.device === 'touch' || (p.mobile && input.device !== 'pad'); m.stats = m.settings.showStats ? `${dt ? Math.round(1 / Math.max(last = last ? last * 0.95 + dt * 0.05 : dt, 1e-4)) : 0} fps, ${w.engine.stats()}` : '';
     },

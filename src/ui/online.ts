@@ -56,7 +56,7 @@ const GREETINGS = [[0, 'Wave'], [1, 'Cheer'], [2, 'Point'], [3, 'Laugh']] as con
 
 export function lobby(act: UiActions): View {
   const code = h('span', { class: 'code' }), setCode = text(code), link = h('span', { class: 'link' }), setLink = text(link);
-  let url = '', later = 0, on = false, host = false, waits = false, leaving = false, foes = 0;
+  let url = '', later = 0, on = false, host = false, waits = false, leaving = false, foes = 0, /** The room had rockets on: whoever takes it over can switch them off, and on again. */ had = false;
   const copy = item('Copy link', async () => {
     const ok = await copyText(url);
     if (!ok) { getSelection()?.selectAllChildren(link); }
@@ -100,12 +100,12 @@ export function lobby(act: UiActions): View {
       if (document.activeElement !== leave.btn) leaving = false;
       if (!l) { say('Connecting.'); return; }
       url = l.link; on = l.selfReady; host = l.isHost;
-      if (setCode(l.code)) code.style.setProperty('--n', String(Math.max(8, l.code.length))); setLink(l.link.replace(/^https?:\/\/(www\.)?/, '')); copy.show(!!l.link);
+      if (setCode(l.code)) { had = false; code.style.setProperty('--n', String(Math.max(8, l.code.length))); } had ||= l.settings.rockets; setLink(l.link.replace(/^https?:\/\/(www\.)?/, '')); copy.show(!!l.link);
       people(l.players, each); company(l.players.length > 1 && l.status === 'online');
       const r = l.settings, riding = l.phase === 'racing' || l.phase === 'countdown'; foes = r.bots; waits = l.phase !== 'lobby';
       setShown(host); planShown(!host); set.toggleAttribute('inert', riding); set.classList.toggle('off', riding);
       if (host) {
-        bots.show(!r.mode); aliens.show(!!r.mode); rockets.show(m.unlocks.rockets && !r.mode);        // against the aliens there are always rockets
+        bots.show(!r.mode); aliens.show(!!r.mode); rockets.show((m.unlocks.rockets || had) && !r.mode);        // against the aliens there are always rockets
         mode.update(r.mode); bots.update(r.bots); aliens.update(r.bots); traffic.update(r.traffic); time.update(r.time); skills.update(r.skills); rockets.update(r.rockets); open.update(r.open);
       } else setPlan(planWords(r));
       start.show(host); start.off(!l.canStart); start.note(l.canStart ? '' : riding ? 'After the race that is going on' : 'Waiting for everyone');

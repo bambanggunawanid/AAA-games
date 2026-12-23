@@ -102,8 +102,9 @@ export function createGrass(s: Shared): Layer {
   // the light way plants a smaller field, and only every other frame
   // a denser field needs wider lattices, or it would thin out sooner; multiples of 8
   const lite = s.surface.lite, side = (grass: number) => (lite ? 96 : grass > 1.6 ? 224 : 160), RINGS = lite ? 4 : 5;
-  const total = lite ? 36000 : 150000, roomSum = ROOM.reduce((a, b) => a + b), start = new Uint32Array(LISTS), room = new Uint32Array(LISTS); let at = 0;
-  SPECIES.forEach((_, k) => [0.10, 0.28, 0.44, 0.50].forEach((share, l) => { const n = Math.floor(total * ROOM[k] / roomSum * share); start[k * 4 + l] = at; room[k * 4 + l] = n; at += n; }));
+  const share_ = ROOM.map((r, k) => (!lite && SPECIES[k] === 'flower_lupine' ? 0.5 : r));                    // a slope full of lupines
+  const total = lite ? 36000 : 150000, roomSum = share_.reduce((a, b) => a + b), start = new Uint32Array(LISTS), room = new Uint32Array(LISTS); let at = 0;
+  SPECIES.forEach((_, k) => [0.10, 0.28, 0.44, 0.50].forEach((share, l) => { const n = Math.floor(total * share_[k] / roomSum * share); start[k * 4 + l] = at; room[k * 4 + l] = n; at += n; }));
   const plants = buffer(g, 'plants', at * 32, U.storage | U.vertex), counts = buffer(g, 'plant counts', LISTS * 4, U.storage), draws: number[] = [], opt = new ArrayBuffer((24 + 8 + LISTS * 2) * 4), of = new Float32Array(opt), ou = new Uint32Array(opt), ob = buffer(g, 'grass options', opt.byteLength, U.uniform), zero = new Uint32Array(LISTS);
   ou.set(start, 32); ou.set(room, 32 + LISTS); interface Item { mat: Material; list: number; index: number }
   const seen: Item[] = [], cast: Item[] = [];

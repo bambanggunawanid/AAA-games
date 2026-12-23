@@ -134,11 +134,35 @@ describe('who wins', () => {
     const p = person('p', made), r = fight({ bots: 1, who: 6, gear: 3, order: ['me', 'p', 'q'], whoOf: (id: string) => (id === 'q' ? 0 : 6) }, (_, ms) => { p.put(Math.min(made.finish + 40, ms / 1000 * 60), 1, 60); p.state.t = ms; }, [p]); expect(r.won).toMatchObject({ team: 'aliens', why: 'beach' });
   });
   it('nobody, where aliens are among themselves', () => { for (const o of [{ solo: true, order: ['me'] }, { order: ['me', 'p'], whoOf: () => 7 }]) { const r = fight({ bots: 2, who: 6, gear: 3, ...o }, () => {}); expect(r.won).toBeUndefined(); expect(r.s.bots.every(b => b.finishMs !== null)).toBe(true); } });
+  it('not the humans while a friend only slides over the line on his back', () => {
+    const first = Math.min(...fight({ bots: 2 }, () => {}).s.bots.map(b => b.finishMs ?? Infinity)), p = person('p', made), at = first - 9000;
+    for (const back of [6000, 12_000]) {                                                          // he gets up and rolls over it, before the aliens or after them
+      let s!: SessionPlus; const r = fight({ bots: 2, order: ['me', 'p'], whoOf: () => 0 }, (q, ms) => {
+        s = q; const t = ms - at; p.put(t < 0 ? made.finish + t / 1000 * 18 : t < 2500 ? made.finish + Math.min(18, t / 1000 * 18) : Math.min(made.finish + 40, made.finish + (t - back) / 1000 * 8), 1, 18, t > -500 && t < 2500 ? RiderFlags.Crashed : 0); p.state.t = ms;
+        if (t > back + 200) { p.state.flags = RiderFlags.Finished; s.finishes('p', at + back); }
+      }, [p]); expect([back, r.won]).toMatchObject([back, { team: back === 6000 ? 'humans' : 'aliens', why: 'beach' }]); expect(r.ms - Math.min(first, at + back)).toBeGreaterThan(450); expect(r.ms - Math.min(first, at + back)).toBeLessThan(800);
+    }
+  });
+  it('the same team where a friend cannot be seen at that moment', () => {
+    const first = Math.min(...fight({ bots: 2 }, () => {}).s.bots.map(b => b.finishMs ?? Infinity)), at = first - 8000, o = { bots: 2, order: ['me', 'p'], whoOf: () => 0 };
+    const run = (from: number, seen: (ms: number) => boolean, word: (ms: number) => boolean) => {
+      const p = person('p', made), s = against(o); let ms = 0, won: GameEvent | undefined; const look = () => { p.put(Math.min(made.finish + 40, made.finish + (ms - at) / 1000 * 20), 1, 20, ms > at ? RiderFlags.Finished : 0); p.state.t = ms; if (word(ms)) s.finishes('p', at); won ??= s.update(ms, still, seen(ms) ? [p] : []).map(e => ({ ...e })).find(e => e.type === 'won'); };
+      for (; ms < from; ms += 50) look(); if (from < Infinity) ms = first + 5000; const back = ms; for (; ms < back + 9000 && !won; ms += 50) look(); return { won, late: ms - Math.max(back, first) };
+    };
+    const away = first - 40_000, back = first + 5000;
+    expect(run(away, ms => ms < away || ms > back + 100, ms => ms > back + 100)).toMatchObject({ won: { team: 'humans' } });                                                              // a locked tablet: the line needs a moment
+    expect(run(away, ms => ms < away, ms => ms > at)).toMatchObject({ won: { team: 'humans' } });                                                                                       // he finished and left while nobody looked here
+    const gone = run(away, ms => ms < away, () => false); expect(gone).toMatchObject({ won: { team: 'aliens' } }); expect(gone.late).toBeLessThan(3300);                                 // he left and never arrived
+    const quiet = (until: number) => { const p = person('p', made), s = against(o); let ms = 0, won: GameEvent | undefined; for (; ms < first + 9000 && !won; ms += 50) { const seen = ms < at - 100 || ms > until; p.put(Math.min(made.finish + 40, made.finish + (ms - at) / 1000 * 20), 1, 20, ms > at ? RiderFlags.Finished : 0); p.state.t = ms; if (seen && ms > at) s.finishes('p', at); won = s.update(ms, still, seen ? [p] : []).map(e => ({ ...e })).find(e => e.type === 'won'); } return { won, late: ms - first }; };
+    expect(quiet(first + 1000)).toMatchObject({ won: { team: 'humans' } }); const never = quiet(Infinity); expect(never).toMatchObject({ won: { team: 'aliens' } }); expect(never.late).toBeLessThan(3300);       // his line was silent around the finish
+    // somebody far behind who goes silent holds nothing up
+    const p = person('p', made), s = against(o); let ms = 0, won: GameEvent | undefined; for (; ms < first + 9000 && !won; ms += 50) { p.put(made.finish * 0.4, 1, 0); p.state.t = ms; won = s.update(ms, still, ms < first - 3000 ? [p] : []).map(e => ({ ...e })).find(e => e.type === 'won'); } expect(won).toMatchObject({ team: 'aliens' }); expect(ms - first).toBeLessThan(700);
+  });
   it('the same team for somebody who looked away while a friend finished: the friend says when that was, and is waited for a moment', () => {
     const first = Math.min(...fight({ bots: 2 }, () => {}).s.bots.map(b => b.finishMs ?? Infinity)), at = first - 8000;
     for (const [word, team] of [[0, 'humans'], [2000, 'humans'], [Infinity, 'aliens']] as const) {
       const p = person('p', made), s = against({ bots: 2, order: ['me', 'p'], whoOf: () => 0 }), back = first + 15_000; let won: GameEvent | undefined, ms = 0;
-      const look = () => { p.put(Math.min(made.finish + 40, made.finish + (ms - at) / 1000 * 20), 1, 20, ms > at ? RiderFlags.Finished : 0); p.state.t = ms; p.finishMs = ms > at && ms > back + word ? at : null; won ??= s.update(ms, still, [p]).map(e => ({ ...e })).find(e => e.type === 'won'); };
+      const look = () => { p.put(Math.min(made.finish + 40, made.finish + (ms - at) / 1000 * 20), 1, 20, ms > at ? RiderFlags.Finished : 0); p.state.t = ms; if (ms > at && ms > back + word) s.finishes('p', at); won ??= s.update(ms, still, [p]).map(e => ({ ...e })).find(e => e.type === 'won'); };
       for (; ms < first - 50_000; ms += 50) look(); for (ms = back; ms < back + 6000 && !won; ms += 50) look();                    // a minute without a picture
       expect([word, won]).toMatchObject([word, { team, why: 'beach' }]); expect(ms - back).toBeLessThan(word === 0 ? 200 : word === Infinity ? 3300 : 2200); if (word === Infinity) expect(ms - back).toBeGreaterThan(2900);
     }

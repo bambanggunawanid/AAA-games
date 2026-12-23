@@ -1,5 +1,6 @@
 /** The renderer: owns the targets and runs the passes of a frame in order. */
 import type { Track, CameraPose } from '../game/types.ts';
+import { type Solid, collectObstacles } from '../game/obstacles.ts';
 import { type Gpu, type ScreenPass, T, U, bind, buffer, dataTexture, generateMips, layout, screenPass, screenPassLater, shadersReady, target, write } from './gpu.ts';
 import { type Files, decodePng, openFiles } from './files.ts';
 import { computeSky, halves, SKY_H, SKY_W, type SkyData } from './atmosphere.ts';
@@ -71,7 +72,7 @@ export interface Engine {
   /** Lamps, groups of people and more things beside the road, known from the start. */
   readonly late: readonly LateFile[];
   /** Everything that stands still, in the order in which things are numbered: riders can run into all of it from the start. */
-  readonly placed: readonly InstanceFile[];
+  readonly placed: readonly InstanceFile[]; /** What of all that a rider can run into. It is always drawn where its model is there. */ readonly solids: readonly Solid[];
   /** The later lists are in the picture now. */
   readonly enriched: boolean;
   resize(width: number, height: number): void;
@@ -110,6 +111,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   /** Smaller pictures where the chip cannot compress them. `keep`: skeletons and motion are asked for by name later. */
   const how = (m: string) => { const person = /^(rider|alien)/.test(m); return { maxTexture: g.pack ? q.maxTexture : Math.min(q.maxTexture, person ? 1024 : 512), keep: person || m === 'gear' || m === 'hover' || m === 'event' || m === 'street', fine: lite && person ? /shirt|skin/ : undefined, shrink: lite }; };
   const sky = computeSky(SUN, { haze: 2 });
+  const first = FIRST.map(m => optional(lib.add(m, how(m)), () => null));
   const more = Promise.all(['dress', 'crowd'].map(async n => (files.has(`world/${n}.json`) ? files.json<LateFile>(`world/${n}.json`).catch(() => null) : null)));
   const [land, instances, control, light, sunvis, tA, tN, aA, aN, cr, bn, cl] = await Promise.all([
     loadLand(files, tr), loadInstances(files), png('world/control.png', 'rgba8unorm', 4), png('world/light.png', 'rgba8unorm', 4), png('world/sunvis.png', 'r8unorm', 1, true),
@@ -119,9 +121,14 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
     optional(picture('tex/cracks.webp').then(i => bank.plain(i, 'rgba8unorm', 'cracks')), flat(0, 0, 0, 0)),
     optional(files.bytes('tex/bluenoise.png').then(decodePng).then(d => dataTexture(g, 'blue noise', d.w, d.h, 'rg8unorm', pair(d.data as Uint8Array, d.ch), 2)), () => dataTexture(g, 'white noise', 128, 128, 'rg8unorm', Uint8Array.from({ length: 128 * 128 * 2 }, () => Math.random() * 256), 2)),
     optional(picture('world/clouds.jpg', 2048).then(i => bank.plain(i, 'rgba8unorm', 'clouds')), flat(0, 0, 0, 0)),
-    ...FIRST.map(m => optional(lib.add(m, how(m)), () => null)),
+    ...first,
   ] as const) as any as [Land, Awaited<ReturnType<typeof loadInstances>>, GPUTexture, GPUTexture, GPUTexture, GPUTexture, GPUTexture, GPUTexture, GPUTexture, GPUTexture, GPUTexture, GPUTexture];
+  // without these there is no ride at all: they get another chance, and then the page says that the coast did not load
+  const got = await Promise.all(first), away = new Set(FIRST.filter((f, i) => !got[i] && modelPath(files, f))), wait_ = (ms: number) => new Promise(ok => setTimeout(ok, ms));
+  for (const f of ['rider_a', 'rider_anim', 'board', 'wagon', 'van', 'pickup']) for (let ms = 1000; away.has(f); ms *= 2) { if (ms > 4000) { clearInterval(tick); throw new Error(`${f} did not arrive`); } await wait_(ms); if (await optional(lib.add(f, how(f)), () => null)) away.delete(f); }
   clearInterval(tick); progress(0.93, 'Laying the road'); lib.flush();
+  /** The rest of the land, placed when its models are there, and what of everything a rider can run into: that is always drawn, however few small things a tablet shows. */
+  const late = (await more).filter(f => f !== null), placed: InstanceFile[] = [instances, ...late], solids = collectObstacles(placed, tr), firm = new Set(solids.map(o => o.id!));
 
   /* ---- shared state ---- */
   const frameLayout = layout(g, 'frame', ['uniform', 'samp', 'samp', 'tex'], 1 | 2 | 4), fu = new Float32Array(FRAME_FLOATS), fb = buffer(g, 'frame', FRAME_FLOATS * 4, U.uniform);
@@ -129,7 +136,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   let sAniso = dev.createSampler({ addressModeU: 'repeat', addressModeV: 'repeat', minFilter: 'linear', magFilter: 'linear', mipmapFilter: 'linear', maxAnisotropy: q.aniso });
   const sLinear = dev.createSampler({ minFilter: 'linear', magFilter: 'linear', mipmapFilter: 'linear' }), sShadow = dev.createSampler({ compare: 'less-equal', minFilter: 'linear', magFilter: 'linear' });
   let frameGroup = bind(g, frameLayout, [fb, sAniso, sLinear, noise], 'frame'), litGroup = frameGroup, groundGroup = frameGroup;
-  const scene = createScene(g, lib, instances, frameLayout, SHADOW_FORMAT, surface);
+  const scene = createScene(g, lib, instances, frameLayout, SHADOW_FORMAT, surface, firm);
   const terrain = createTerrain(g, land, { control, light, tilesA: tA, tilesN: tN }, scene.viewLayout, surface, q.terrain, q.relief);
   const road = createRoad(g, tr, land, { asphaltA: aA, asphaltN: aN, cracks: cr }, surface, scene.viewLayout, terrain.groundLayout, q.relief);
   const skyLut = dataTexture(g, 'sky', SKY_W, SKY_H, 'rgba16float', halves(sky.lut), 8), pano = target(g, 'sky panorama', 1024, 512, 'rgba16float', T.sampled | T.target, 9);
@@ -152,7 +159,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   regroup(); daylight(false);
 
   /* ---- what comes later: characters and gear when somebody wears them, the rest of the land once the title is up ---- */
-  const there = new Set(FIRST), asked = new Set<string>(), late = (await more).filter(f => f !== null), pause = (ms: number) => new Promise(ok => setTimeout(ok, ms));
+  const there = new Set(FIRST.filter(f => !away.has(f))), asked = new Set<string>(), pause = wait_;
   /** True once it is there. What did not arrive may be asked for again after a while; what this build does not have never comes. */
   const fetchModel = async (f: string): Promise<boolean> => {
     if (there.has(f)) return true; asked.add(f); let x = null; try { x = await lib.add(f, how(f)); } catch (e) { console.warn(`${f} stays away:`, String(e)); }
@@ -161,14 +168,14 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const need = (f: string) => { if (there.has(f)) return true; if (!asked.has(f)) { asked.add(f); void fetchModel(f); } return false; };
   let enriching: Promise<void> | null = null; const enrich = () => (enriching ??= enrichOnce());
   async function enrichOnce(): Promise<void> {
-    let miss = LATER.filter(f => modelPath(files, f)); const fetch1 = async () => { const left: string[] = []; for (const f of miss) { if (!await fetchModel(f)) left.push(f); await pause(60); } const news = left.length < miss.length; miss = left; return news; };
+    let miss = [...away, ...LATER.filter(f => modelPath(files, f))]; const fetch1 = async () => { const left: string[] = []; for (const f of miss) { if (!await fetchModel(f)) left.push(f); await pause(60); } const news = left.length < miss.length; miss = left; return news; };
     await fetch1(); if (late.length) await scene.fill(joinInstances(placed)); enriched = true;
     // everybody who can be met on the road, so that no race has to wait for a face
     for (const f of ANYTIME) if (!there.has(f) && !asked.has(f)) { await fetchModel(f); await pause(60); }
     // what a bad connection kept away is tried again now and then
     for (let wait = 15000; miss.length && wait < 400000; wait *= 2) { await pause(wait); if (await fetch1()) await scene.fill(joinInstances(placed)); }
   }
-  let enriched = false; const placed: InstanceFile[] = [instances, ...late];
+  let enriched = false;
 
   /* ---- passes ---- */
   const hdr = g.hdr, args = (...x: Parameters<typeof screenPass> extends [any, ...infer A] ? A : never) => x, make = (q: Quality) => ({ light: args('light', LIGHT, [hdr], ['tex', 'tex', 'tex', 'depth', 'depth-array', 'samp-cmp', 'tex', 'tex', 'tex', 'tex', 'tex', 'tex', 'tex', 'tex-uf', 'tex-uf'], [frameLayout], { constants: { SOFT: q.soft ? 1 : 0, CONTACT: q.contact ? 1 : 0 } }),
@@ -332,7 +339,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
       const tex = target(g, 'still', W, H, 'rgba8unorm', T.target | T.copySrc), row = Math.ceil(W * 4 / 256) * 256, b = dev.createBuffer({ size: row * H, usage: U.copyDst | U.mapRead }), e = dev.createCommandEncoder();
       if (light1) light1.show(e, tex.createView(), frameGroup, true); else { const p = e.beginRenderPass({ colorAttachments: [{ view: tex.createView(), loadOp: 'clear', storeOp: 'store' }] }); stillPass.draw(p, frameGroup, t!.groups.still[0]); p.end(); } e.copyTextureToBuffer({ texture: tex }, { buffer: b, bytesPerRow: row }, [W, H]); g.queue.submit([e.finish()]); await b.mapAsync(1); const s = new Uint8Array(b.getMappedRange()), o = new Uint8ClampedArray(W * H * 4); for (let y = 0; y < H; y++) o.set(s.subarray(y * row, y * row + W * 4), y * W * 4); b.unmap(); b.destroy(); tex.destroy(); return { w: W, h: H, data: o };
     },
-    late, placed, get enriched() { return enriched; }, enrich, get night() { return night; }, set night(on) { if (on !== night) { daylight(on); valid = false; } },
+    late, placed, solids, get enriched() { return enriched; }, enrich, get night() { return night; }, set night(on) { if (on !== night) { daylight(on); valid = false; } },
     lamps(list, count) { const n = Math.min(count, MAX_LAMPS); fu.set(list.subarray(0, n * 12), F.lamps); fu[F.night + 1] = n; },
     project(p) { const c = m4.clip(clean, p); return { x: (c[0] / c[3] * 0.5 + 0.5) * canvas.clientWidth, y: (0.5 - c[1] / c[3] * 0.5) * canvas.clientHeight, visible: c[3] > 0.1 && Math.abs(c[0]) < c[3] * 1.05 && Math.abs(c[1]) < c[3] * 1.05, dist: c[3] }; },
     stats: () => `${W}x${H} at ${Math.round(scale * 100)} % · gpu ${gpuMs.toFixed(1)} ms · cpu ${cpuMs.toFixed(1)} ms · ${terrain.patches} patches · ${scene.count} objects · textures ${(bank.bytes() / 1048576).toFixed(0)} MB · ${g.adapter}`,

@@ -54,7 +54,7 @@ export function createShow(engine: Engine): Show {
       if (lib.models.has('balloon_a')) for (const [i, b] of balloons.entries()) {
         const p: V3 = [b.p[0] + 26 * Math.sin(time * 0.021 + b.seed), b.p[1] + 5 * Math.sin(time * 0.05 + b.seed * 2), b.p[2] + 26 * Math.cos(time * 0.017 + b.seed)], d = far(p, eye); if (d > 4200) continue;
         const body = mat(p, turn(b.seed + time * 0.02, 0.02 * Math.sin(time * 0.4 + b.seed))); put(`balloon${i}`, b.model, body, undefined, undefined, d < 190 ? 0 : 1, d < 260);
-        if (d < 480 && lib.models.has('fan_a')) for (const k of [0, 1]) put(`aloft${i}.${k}`, `fan_${'abcdefgh'[(i * 2 + k) % 8]}`, m4.mul(m4.make(), body, mat([k ? 0.27 : -0.27, 0.03, k ? -0.1 : 0.12], turn(k ? 2.5 : 0.4))), linear(SHIRTS[(i * 3 + k) % 4]), [0, b.seed + k * 0.37, 0, 0], d < 70 ? 1 : 2, false);
+        if (d < 480 && lib.models.has('fan_a')) for (const k of [0, 1]) put(`aloft${i}.${k}`, `fan_${'abcdefgh'[(i * 2 + k) % 8]}`, m4.mul(m4.make(), body, mat([k ? 0.27 : -0.27, 0.03, k ? -0.1 : 0.12], turn(k ? 2.5 : 0.4))), linear(SHIRTS[(i * 3 + k) % 4]), [0, (b.seed * 0.37 + k * 0.41) % 1, 0, 0], d < 70 ? 1 : 2, false);
         const beat = (time * 0.11 + b.seed) % 1, on = smooth(0, 0.02, beat) * smooth(0.34, 0.28, beat), f: V3 = [p[0], p[1] + 2.9, p[2]]; heard.burners.push({ id: `b${i}`, x: f[0], y: f[1], z: f[2], on });
         if (on > 0.01) { G.flame(f, Y, 3.4, 0.42, HOT, 3.5 * on); if (night) { G.orb([p[0], p[1] + 12, p[2]], 9.5, [1, 0.52, 0.2], 0.30 * on); lights.add([p[0], p[1] + 9, p[2]], FIRE, 60 * on, 46); } }
       }

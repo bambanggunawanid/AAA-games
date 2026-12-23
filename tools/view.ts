@@ -34,7 +34,7 @@ async function start() {
     engine: engine as Engine, stage, track, errors,
     async view(v: View) {
       time = v.time ?? time; if (engine.night !== !!v.night) engine.night = !!v.night; if (v.enrich) await engine.enrich(); const n = v.frames ?? 12, dt = 1 / 60, sp = v.speed ?? 0; await g.queue.onSubmittedWorkDone();
-      stage.clear(); const cast: RiderView[] = (v.riders ?? []).map((r, i) => {
+      while (stage.riders?.prepare(50)); stage.clear(); const cast: RiderView[] = (v.riders ?? []).map((r, i) => {
         const st = Object.assign(blankRider(), r), a = track.at(r.s), d = r.d ?? 1.6, vel = r.speed ?? 14, turn = r.turn ?? 0; st.x = a.x + a.rx * d; st.y = a.y + a.ry * d; st.z = a.z + a.rz * d; st.yaw = Math.atan2(a.tx, a.tz) + turn; st.speed = vel; st.vx = a.tx * vel; st.vy = a.ty * vel; st.vz = a.tz * vel;
         return { id: `r${i}`, look: { ...LOOKS[r.look ?? i % LOOKS.length], who: r.who ?? r.body ?? 0, gear: r.gear ?? 0 }, state: st, up: [a.nx, a.ny, a.nz], hero: i === 0 };
       }), cars: CarView[] = (v.cars ?? []).map((c, i) => { const a = track.at(c.s), d = c.d ?? -2; return { id: i, kind: c.kind, tint: c.tint ?? 0xc7a878, x: a.x + a.rx * d, y: a.y + a.ry * d, z: a.z + a.rz * d, yaw: Math.atan2(-a.tx, -a.tz), pitch: Math.asin(-a.grade), roll: -a.bank, s: c.s, d, speed: 12, steer: 0, wheel: 1 }; });

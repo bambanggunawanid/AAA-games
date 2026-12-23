@@ -75,7 +75,7 @@ export interface RiderState extends RiderNetState {
 }
 
 /** Any rider that is not the local player: a remote person or a bot, already sampled for "now". */
-export interface OtherRider { id: string; name: string; state: RiderNetState; bot: boolean; /** Race clock at which a player says to have crossed the line; null or missing until that is known. */ finishMs?: number | null }
+export interface OtherRider { id: string; name: string; state: RiderNetState; bot: boolean }
 
 export interface BotView extends OtherRider {
   skill: number; look: number; finishMs: number | null;

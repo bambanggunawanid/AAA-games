@@ -11,8 +11,8 @@ export interface RiderView { id: string; look: Appearance; state: RiderNetState 
 /** A place in the world and the way it points. */
 export interface Beam { p: V3; d: V3 }
 export interface Riders {
-  /** Measures one character that has arrived but was never drawn, so that nobody waits for it at the start of a race. False when there is none left. */
-  prepare(): boolean;
+  /** Measures characters that have arrived, for about `ms` at a time: those somebody wears, and with `all` the others, too. False when there is nothing left to do. */
+  prepare(ms?: number, all?: boolean): boolean;
   draw(views: RiderView[], dt: number, time: number, eye: V3, ground: (x: number, z: number, s: number) => number): void;
   /** Top of the helmet, the gloves and the wheels that leave marks (the two rear ones, or one of each shoe) of a rider drawn in the last frame. */
   head(id: string): V3 | null; glove(id: string): V3 | null; wheels(id: string): V3[] | null;
@@ -90,7 +90,8 @@ export function packOf(src: Gltf, rig: Rig): Mat4 {
 interface Part { model: string; m: Mat4; prev: Mat4; tick: number; tint: number[]; extra?: number[]; lod: number; shadow: boolean }
 const MIX = { tuck: 0, heel: 0, toe: 0, slide: 0, side: 0, arms: 0, push: 0, air: 0, still: 0, cheer: 0, bump: 0, lean: 0, hand: 0, look: 0, leap: 0, struck: 0, gun: 0, strap: 0, high: 0 };
 
-export function createRiders(s: Shared): Riders | null {
+/** `atOnce`: characters are measured when they are first drawn, for tests and still pictures; otherwise `prepare` does it in small pieces and a stand-in rides until then. */
+export function createRiders(s: Shared, atOnce = false): Riders | null {
   const { lib, scene } = s, a = lib.gltf.get('rider_a'); if (!a?.skins.length) return null;
   // the motion comes in a file of its own and is matched to each body by bone names
   const rigA = makeRig(a), motion = lib.gltf.get('rider_anim'), src = motion?.animations.length && motion.skins.length ? motion : a, own = src === a ? rigA : makeRig(src), names = new Set(src.animations.map(c => c.name)), steps = new Map<string, Steps>();
@@ -100,21 +101,28 @@ export function createRiders(s: Shared): Riders | null {
   const spot = (file: string, node: string, or: V3): V3 => (lib.gltf.get(file)?.nodes.find(n => n.name === node)?.t as V3 | undefined) ?? or, has = (file: string, model: string) => (s.need?.(file) ?? true) && lib.models.has(model);
   const stepsOf = (n: string): Steps | null => { let f = steps.get(n); if (!f) { const c = readClips(src, own, own, n).get(n); if (!c) return null; steps.set(n, f = footsteps(c, own)); } return f; };
 
-  const kits = new Map<string, Kit | null>();
-  function kitFrom(model: string, file: Gltf): Kit | null {
+  const kits = new Map<string, Kit | null>(), making = new Map<string, Generator<void, Kit | null>>();
+  function* kitFrom(model: string, file: Gltf): Generator<void, Kit | null> {
     const rig = makeRig(file), bone = Object.fromEntries(BONES.map(n => [n, rig.at.get(n) ?? -1])); if (BONES.some(n => bone[n] < 0)) { console.warn(`${model} has no skeleton that can ride`); return null; }
     const armBones = new Set(['l', 'r'].flatMap(k => below(rig, rig.at.get(`clavicle_${k}`) ?? bone[`upperarm_${k}`]))), clips = new Map<string, Clip | null>(), rest: World = { p: rig.restP, q: rig.restQ }, on = (j: number, m: Mat4) => m4.mul(m4.make(), m4.invert(m4.make(), m4.trs(m4.make(), posOf(rest, j), rotOf(rest, j), 1)), m); let lamp: Mat4 | null = null, pack: Mat4 | null = null, hold: ReturnType<Kit['hold']> | undefined;
-    const clip = (n: string) => { let c = clips.get(n); if (c === undefined) clips.set(n, c = readClips(src, rig, own, n).get(n) ?? null); return c; }; let top = 0; for (const [P, i, j, k] of corners(file, /^$/)) top = Math.max(top, P[i + 1], P[j + 1], P[k + 1]);
-    return {
-      model, rig, bone, clip, body: makeBody(file, rig), upper: upper(rig, bone.spine_02, bone.spine_01), arm: ['l', 'r'].map(k => below(rig, bone[`upperarm_${k}`])), top: top - rig.restP[bone.head * 3 + 1] + 0.06, arms: Float32Array.from({ length: rig.n }, (_, j) => (armBones.has(j) ? 1 : 0)),
+    const clip = (n: string) => { let c = clips.get(n); if (c === undefined) clips.set(n, c = readClips(src, rig, own, n).get(n) ?? null); return c; }; let top = 0, n = 0; yield; for (const [P, i, j, k] of corners(file, /^$/)) { top = Math.max(top, P[i + 1], P[j + 1], P[k + 1]); if (++n % 4000 === 0) yield; }
+    yield; const body = makeBody(file, rig); yield; const kit: Kit = {
+      model, rig, bone, clip, body, upper: upper(rig, bone.spine_02, bone.spine_01), arm: ['l', 'r'].map(k => below(rig, bone[`upperarm_${k}`])), top: top - rig.restP[bone.head * 3 + 1] + 0.06, arms: Float32Array.from({ length: rig.n }, (_, j) => (armBones.has(j) ? 1 : 0)),
       sole: ['foot_l', 'foot_r'].map(n => { const p = posOf(rest, bone[n]); return on(bone[n], m4.trs(m4.make(), [p[0], 0, p[2]], ONE, 1)); }),
       lamp: () => lamp ??= on(bone.head, m4.trs(m4.make(), browOf(file, rig), ONE, 1)), pack: () => pack ??= on(bone.spine_03, packOf(file, rig)),
       hold() { if (hold !== undefined) return hold; const c = clip('aim'); if (!c) return hold = null; const o = makePose(rig), w = makeWorld(rig); sample(rig, c, 0, true, o); forward(rig, o, w); return hold = { gun: quat.inv(rotOf(w, bone.hand_r)), left: v3.sub(posOf(w, bone.hand_l), v3.add(posOf(w, bone.hand_r), GRIP)), turn: rotOf(w, bone.hand_l) }; },
     };
+    // what else would be measured in the middle of a ride
+    kit.lamp(); yield; kit.pack(); yield; kit.hold(); for (const c of ['sk_glide', 'hv_cruise', 'cruise', 'tuck', 'sk_tuck', 'hv_tuck', 'carve_heel', 'carve_toe', 'sk_carve_l', 'sk_carve_r', 'airbrake']) { yield; const m = real(c); if (clip(m)) stepsOf(m); }
+    return kit;
   }
   /** The body of a character; one that is still on its way is stood in for by one of the first two. */
-  const known = (model: string): Kit | null => { let k = kits.get(model); if (k === undefined) { const f = (s.need?.(model) ?? true) ? lib.gltf.get(model) : undefined; if (!f?.skins.length) return null; kits.set(model, k = kitFrom(model, f)); } return k; };
-  const kitOf = (who: number): Kit => known(characterOf(who).model) ?? (who & 1 ? known('rider_b') : null) ?? known('rider_a')!; if (!known('rider_a')) return null; known('rider_b');
+  const known = (model: string, now = atOnce): Kit | null => {
+    const k = kits.get(model); if (k !== undefined) return k; let it = making.get(model);
+    if (!it) { const f = (s.need?.(model) ?? true) ? lib.gltf.get(model) : undefined; if (!f?.skins.length) return null; making.set(model, it = kitFrom(model, f)); }
+    if (!now) return null; for (;;) { const r = it.next(); if (r.done) { making.delete(model); kits.set(model, r.value); return r.value; } }
+  };
+  const kitOf = (who: number): Kit => known(characterOf(who).model) ?? (who & 1 ? known('rider_b') : null) ?? known('rider_a')!; if (!known('rider_a', true)?.clip('cruise')) return null; known('rider_b', true);
 
   // a whole field stands close together at the start: the light way draws only the own rider at full detail
   const [near0, near1] = s.quality?.lite ? [2.5, 13] : [7, 22];
@@ -308,7 +316,13 @@ export function createRiders(s: Shared): Riders | null {
 
   const actors = new Map<string, Actor>(), get = <T,>(id: string, f: (o: Actor) => T | null): T | null => { const o = actors.get(id); return o ? f(o) : null; };
   return {
-    prepare() { for (const c of CHARACTERS) if (!kits.has(c.model) && lib.gltf.get(c.model)?.skins.length) { known(c.model); return true; } return false; },
+    prepare(ms = 4, all = true) {
+      for (const until = performance.now() + ms; ;) {
+        if (!making.size) { const c = all && CHARACTERS.find(q => !kits.has(q.model) && lib.gltf.get(q.model)?.skins.length); if (c) known(c.model, false); if (!making.size) return false; }
+        const [model, it] = making.entries().next().value!, r = it.next(); if (r.done) { making.delete(model); kits.set(model, r.value); }
+        if (performance.now() >= until) return true;
+      }
+    },
     draw(views, dt, time, eye, ground) {
       tick++; for (const v of views) {
         const who = characterOf(v.look.who).id, gear = gearFor(who, v.look.gear), kit = kitOf(who); let o = actors.get(v.id);

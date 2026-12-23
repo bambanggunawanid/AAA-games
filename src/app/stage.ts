@@ -109,10 +109,10 @@ export function createStage(engine: Engine): Stage {
 
   /* ---- wind wheels turn: once they are in the picture the standing ones make room for moving ones ---- */
   interface Wheel { id: number; model: string; p: V3; q: Quat; k: number; speed: number; reach: number; at: number }
-  let wheels: Wheel[] | null = null;
+  let wheels: Wheel[] = [], placed: readonly string[] | null = null;
   function windy(time: number, eye: V3): void {
-    if (!wheels) {
-      if (!engine.enriched) return; const f = scene.instances.file; wheels = [];
+    if (!engine.enriched) return; if (scene.instances.names !== placed) {                          // once all of the land is there, and again when a file came late
+      placed = scene.instances.names; const f = scene.instances.file; wheels = [];
       for (let i = 0; i < f.count; i++) { const model = f.types[f.type[i]]; if (!model.endsWith('_rotor') || !lib.models.has(model)) continue; const big = model.startsWith('turbine'); wheels.push({ id: i, model, p: [f.pos[i * 3] / 100, f.pos[i * 3 + 1] / 100, f.pos[i * 3 + 2] / 100], q: quat.norm(f.quat.slice(i * 4, i * 4 + 4)), k: f.scale[i] / 1000, speed: big ? 1.15 : 2.6, reach: big ? 9000 : 1500, at: i * 1.7 }); scene.hide(i, true); }
       for (const i of away) scene.hide(i, true);
     }

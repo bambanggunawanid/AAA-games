@@ -8,7 +8,7 @@ import { createEngine, type Engine } from './engine/engine.ts';
 import { createGpu, Unsupported } from './engine/gpu.ts';
 import { qualityFor } from './engine/quality.ts';
 import { createInput } from './game/input.ts';
-import { collectObstacles } from './game/obstacles.ts';
+import type { Solid } from './game/obstacles.ts';
 import { createTrack } from './game/track.ts';
 import type { Track, TrackData } from './game/types.ts';
 import { cleanRoomCode } from './net/index.ts';
@@ -22,11 +22,11 @@ const none = new Float32Array(0);
 const model: UiModel = {
   screen: 'loading', loading: { progress: 0, label: '' }, unsupported: { title: '', text: '' }, canPlayOnline: true, onlineNote: '', name: saved.name, look: saved.look, settings: { ...saved.settings }, best: { ...saved.best },
   hud: { visible: false, speed: 0, clockMs: 0, score: 0, place: 0, of: 0, road: none, roadHeat: none, progress: 0, others: [], section: '', slide: 0, tuck: 0, draft: 0, hint: '', recording: false, tags: [], fight: null, lamp: null },
-  lobby: null, results: null, fastest: [], crash: null, paused: false, mode: 0, time: 0, unlocks: saved.unlocks, rooms: { list: [], busy: false }, touch: mobile, stats: '',
+  lobby: null, results: null, fastest: [], crash: null, paused: false, mode: 0, time: 0, unlocks: saved.unlocks, rooms: { list: [], busy: false }, touch: mobile, lite: false, stats: '',
 };
 let game: Game | null = null, engine: Engine | null = null, failed = false;
 const actions = new Proxy({} as UiActions, { get: (_, key: keyof UiActions) => (...a: unknown[]) => (game?.actions[key] as ((...x: unknown[]) => void) | undefined)?.(...a) });
-const ui = createUi(document.getElementById('ui')!, actions), audio = createAudio(`${BASE}audio/`), input = createInput(window); input.active = false;
+const ui = createUi(document.getElementById('ui')!, actions), audio = createAudio(`${BASE}audio/`), input = createInput(window, undefined, mobile ? 'touch' : 'keys'); input.active = false;
 
 const stop = (title: string, text: string) => { failed = true; model.unsupported = { title, text }; model.screen = 'unsupported'; canvas.classList.remove('on'); game = null; };
 const invited = cleanRoomCode(query.get('room') ?? location.hash.slice(1));
@@ -53,9 +53,9 @@ async function load(): Promise<void> {
   }); void g.lost.then(i => { if (i.reason !== 'destroyed') stop('The picture is gone', 'The graphics card stopped answering. Reload the page to ride on.'); });
   let track!: Track; const quality = qualityFor(saved.settings.quality === 'auto' && saved.light ? 'low' : saved.settings.quality, g.adapter, mobile); if (test) { quality.name = 'fixed'; quality.shadow = Number(query.get('shadow') ?? 1024); quality.scale = Number(query.get('scale') ?? 1); }
   engine = await createEngine(g, canvas, query.get('base') ?? BASE, async f => (track = createTrack(await f.json<TrackData>('world/track.json'))), quality, (p, label) => { model.loading = { progress: p, label }; }, test, saved.step);
-  const stage = createStage(engine), world = engine, all = collectObstacles(world.placed, track), kindOf = world.placed.flatMap(f => f.type.map(t => f.types[t])), early = world.placed[0].count;
+  const stage = createStage(engine), world = engine, all = world.solids, kindOf = world.placed.flatMap(f => f.type.map(t => f.types[t])), early = world.placed[0].count;
   /** Only what is in the picture is solid. The list is made anew when more of the land has arrived. */
-  let names: readonly string[] = [], solid: typeof all = []; const obstacles = () => { const now = world.shared.scene.instances.names; if (now !== names) { names = now; const there = new Set(now); solid = all.filter(o => there.has(kindOf[o.id!]) && (world.enriched || o.id! < early)); } return solid; };
+  let names: readonly string[] = [], solid: Solid[] = []; const obstacles = () => { const now = world.shared.scene.instances.names; if (now !== names) { names = now; const there = new Set(now); solid = all.filter(o => there.has(kindOf[o.id!]) && (world.enriched || o.id! < early)); } return solid; };
   const made = createGame({ canvas, ui, audio, input, model, store, mobile }); if (failed) return; size(); made.enter({ engine, stage, track, get obstacles() { return obstacles(); } }, invited);
   gaps.sort((a, b) => a - b); if (gaps.length > 40) engine.tune({ screen: gaps[Math.floor(gaps.length * 0.25)] });                          // while loading the screen showed how fast it is
   game = made; canvas.classList.add('on');

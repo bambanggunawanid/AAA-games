@@ -84,6 +84,7 @@ export interface UiModel {
   unlocks: { rockets: boolean; aliens: boolean };    // rocket crates in normal races; the two aliens as riders
   rooms: { list: OpenRoom[]; busy: boolean; matching?: boolean };       // open rooms for the friends screen; matching: a quick match waits for the list
   touch: boolean;                // draw touch controls
+  lite: boolean;                 // the picture is drawn the light way, made for tablets: no upscaling, no sharpening
   stats: string;                 // small text when settings.showStats
 }
 

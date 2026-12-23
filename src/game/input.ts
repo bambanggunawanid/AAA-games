@@ -38,13 +38,13 @@ const DEAD = 0.12;
 
 const typing = (e: Event) => { const t = e.target as HTMLElement | null; return !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName ?? '')); };
 
-export function createInput(target: EventTarget, pads: () => ArrayLike<Gamepad | null> = () => globalThis.navigator?.getGamepads?.() ?? []): Input {
+export function createInput(target: EventTarget, pads: () => ArrayLike<Gamepad | null> = () => globalThis.navigator?.getGamepads?.() ?? [], first: Device = 'keys'): Input {
   const controls: Controls = { steer: 0, tuck: false, brake: false, slide: false, skill: false, shove: false, fire: false }, finger: Controls = { ...controls };
   const held: Record<Key, Set<string>> = { left: new Set(), right: new Set(), up: new Set(), down: new Set(), slide: new Set(), skill: new Set(), shove: new Set(), fire: new Set() };
   const hit = new Set<Key>(), given: Command[] = [], out: Command[] = [], padWas = new Set<number>();
   /** The button that chose something in a menu is still down: it is not the slide yet. */
   let stale = false;
-  let device: Device = 'keys', active = true, steer = 0, pad: Gamepad | null = null;
+  let device: Device = first, active = true, steer = 0, pad: Gamepad | null = null;
 
   const release = () => { for (const k of Object.values(held)) k.clear(); hit.clear(); };
   function down(e: Event): void {
@@ -59,7 +59,7 @@ export function createInput(target: EventTarget, pads: () => ArrayLike<Gamepad |
     }
     const print = /^[a-z]$/i.test(k.key) || k.key.length > 1 ? k.key.toLowerCase() : k.code.replace(/^Key/, '').toLowerCase();
     const c = COMMANDS[print];
-    if (c && !k.repeat) { given.push(c); device = 'keys'; }
+    if (c && !k.repeat) { given.push(c); if (e.isTrusted) device = 'keys'; }          // the pause button on the glass sends its key by script
   }
   function up(e: Event): void {
     const k = e as KeyboardEvent, ride = RIDE[k.code];
