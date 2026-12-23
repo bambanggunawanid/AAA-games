@@ -37,6 +37,9 @@ def pack_rows(pattern, rows, sign, size, gap=0.009):
 
 
 # ------------------------------------------------------------------------------------------------ the draped original
+LAP = dict(front=0.62, back=0.30, reach=0.23)                                        # share of thigh motion at the hem of the shirt, height over which it fades
+
+
 class Draped:
     """High-resolution garment with smooth fields that can be sampled at any pattern coordinate."""
 
@@ -60,8 +63,8 @@ class Draped:
         if part == "jeans": self._tuck_in()
 
     def _weights(self, z, names):
-        """Skin weights that vary along the cloth. The shirt hangs from pelvis, spine, clavicles and upper arms only: no thigh and no forearm
-        ever pulls at it; where thighs would come through, the trousers give way instead (_tuck_in)."""
+        """Skin weights that vary along the cloth. The shirt hangs from pelvis, spine, clavicles and upper arms, no forearm ever
+        pulls at it, and its skirt takes a wide, smooth share of the thighs. What would still come through is taken away below (_tuck_in)."""
         W = z["W"].astype(float).copy(); ix = {n: i for i, n in enumerate(names)}; G = self.G; y = self.uvw[:, 1]
         def give(src, dst, part=1.0):
             for a in src:
@@ -88,7 +91,11 @@ class Draped:
             m = w[:, q].sum(1) * k; w[:, q] *= (1 - k)[:, None]; w[:, keep] += m; m = w[:, ix[f"upperarm_{o}"]] * on(f"sleeve_{s}"); w[:, ix[f"upperarm_{o}"]] -= m; w[:, keep] += m
         k = body * smoothstep(-(L - 0.17), -(L - 0.03), y); hem = np.zeros(len(names)); hem[ix["pelvis"]] = 0.88; hem[ix["spine_01"]] = 0.12
         w = w * (1 - k)[:, None] + hem * k[:, None]
-        w = R.smooth(w, self.e, it(0.055), 0.7); return w / w.sum(1, keepdims=True)
+        # the lap: a smooth, wide field that lets the skirt of the shirt ride up on the thighs, most in front, least behind
+        x = self.uvw[:, 0] / self.info["chest"]; front, back = on("front"), on("back"); amount = LAP["front"] * front + LAP["back"] * (back & ~front); amount = R.smooth(amount, self.e, it(0.07), 0.7)
+        lap = amount * smoothstep(-(L - LAP["reach"]), -L, y) * body; left = smoothstep(-0.36, 0.36, x); w *= (1 - lap)[:, None]
+        w[:, ix["thigh_l"]] += lap * left; w[:, ix["thigh_r"]] += lap * (1 - left)
+        w = R.smooth(w, self.e, it(0.050), 0.7); return w / w.sum(1, keepdims=True)
 
     def _tuck_in(self):
         """Trousers under the shirt: laid close to the skin near the hem of the shirt and left out altogether further up, where nobody sees them.
