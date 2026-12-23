@@ -225,7 +225,8 @@ html { font-size: clamp(13px, 7px + 1vh, 40px); }
   /* five steps, so that two riders can be compared without a number */
   i { position: relative; height: .3rem; --five: linear-gradient(90deg, #000 calc(100% - .16rem), transparent 0) 0 0 / 20% 100%; mask: var(--five); background: linear-gradient(90deg, #fff calc(var(--v) * 100%), rgb(255 255 255 / .28) 0); }
 }
-.dk .settings > .scroll { max-width: max(50vw, 33rem); .choice .set { flex-wrap: wrap; row-gap: 0; } }
+.dk .settings > .scroll { max-width: max(57vw, 37rem); .choice .set { flex-wrap: wrap; row-gap: 0; } }
+.dk .about { max-width: 34rem; margin: -.35rem 0 .45rem; padding-left: 8.4rem; font-size: 1rem; line-height: 1.35; opacity: .86; text-wrap: pretty; }
 
 .dk .friends {
   display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(20rem, 1fr) minmax(0, 27rem); column-gap: 3rem;
@@ -505,7 +506,7 @@ html { font-size: clamp(13px, 7px + 1vh, 40px); }
     > *, > .scroll { max-width: none; }
     > .scroll { align-self: stretch; margin-right: calc(-1 * var(--right)); padding-right: var(--right); }
     .field { display: grid; grid-template-columns: 1fr auto; min-height: 0; padding: .28rem 0; }
-    .label { grid-area: 1 / 1; width: auto; } .said { display: block; grid-area: 1 / 2; margin: 0; }
+    .label { grid-area: 1 / 1; width: auto; } .said { display: block; grid-area: 1 / 2; margin: 0; } .about { padding-left: 0; margin-top: 0; }
     .set, .track, .write { grid-column: 1 / -1; width: auto; }
     .swatches .set { justify-content: space-between; i { width: 1.75rem; height: 1.75rem; } label { padding: .42rem .2rem; } }
     .pictures .set { justify-content: space-between; margin: 0 -.2rem; label { flex: 1; padding: .55rem .35rem; } svg { width: 100%; } }

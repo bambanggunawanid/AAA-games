@@ -69,6 +69,16 @@ export function choose(act: UiActions, back: () => void): View {
   };
 }
 
+/** One line under the row says what a choice means. */
+const PICTURES: Record<Settings['quality'], string> = {
+  auto: 'Picks what this device can draw smoothly.', low: 'For tablets, phones and older laptops.', medium: 'Soft shadows, thick grass, haze in the light.',
+  high: 'Adds light that bounces, reflections in water, glass and paint, shadows from your lamp, leaves and dust in the air.',
+  ultra: 'Everything on: shadows from four lamps, depth in gravel and soil, the thickest grass, the finest sea. For strong graphics cards.',
+}, SCALES: Record<Settings['upscaling'], string> = {
+  auto: 'The idea of DLSS for every graphics card: draws fewer pixels when it must and rebuilds the rest from earlier frames.', native: 'Draws every pixel.',
+  quality: 'Draws two thirds of the width and height and rebuilds the rest.', balanced: 'Draws a little more than half of the width and height and rebuilds the rest.', performance: 'Draws half of the width and height and rebuilds the rest. The fastest.',
+};
+
 export function settings(act: UiActions, back: () => void): View {
   const set = <K extends keyof Settings>(key: K) => (v: Settings[K]) => act.settings({ [key]: v });
   const rows = {
@@ -86,16 +96,17 @@ export function settings(act: UiActions, back: () => void): View {
     effects: percent('Effects', set('effects')),
     music: percent('Music', set('music')),
   };
+  const about = h('p', { class: 'about' }), tell = text(about), how = h('p', { class: 'about' }), tellHow = text(how), showHow = shown(how);
   const crisp = shown(rows.sharpness.el), full = choice<boolean>('Full screen', [[false, 'Off'], [true, 'On']], () => act.fullscreen());
   full.show(!!document.fullscreenEnabled);
   const el = view('settings', h('h1', null, 'Settings'),
-    h('div', { class: 'scroll' }, rows.quality.el, rows.upscaling.el, rows.sharpness.el, rows.smooth.el, full.el, rows.motionBlur.el, rows.fov.el, rows.shake.el, rows.showStats.el,
+    h('div', { class: 'scroll' }, rows.quality.el, about, rows.upscaling.el, how, rows.sharpness.el, rows.smooth.el, full.el, rows.motionBlur.el, rows.fov.el, rows.shake.el, rows.showStats.el,
       h('hr'), rows.units.el, rows.assist.el, h('hr'), rows.master.el, rows.effects.el, rows.music.el),
     item('Back', back, { back: true }).el);
   return {
     el, back,
     update({ settings: s, lite }) {
-      rows.quality.update(s.quality); const heavy = !lite && s.quality !== 'low'; rows.upscaling.show(heavy); crisp(heavy);          // the light way of drawing has neither
+      rows.quality.update(s.quality); const heavy = !lite && s.quality !== 'low'; rows.upscaling.show(heavy); showHow(heavy); crisp(heavy); tell(PICTURES[s.quality]); tellHow(SCALES[s.upscaling]);          // the light way of drawing has neither
        rows.upscaling.update(s.upscaling); rows.sharpness.update(s.sharpness); rows.smooth.update(s.smooth); rows.motionBlur.update(s.motionBlur); rows.fov.update(s.fov); rows.shake.update(s.shake); rows.showStats.update(s.showStats);
       rows.units.update(s.units); rows.assist.update(s.assist); rows.master.update(s.master); rows.effects.update(s.effects); rows.music.update(s.music);
       full.update(!!document.fullscreenElement);
