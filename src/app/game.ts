@@ -346,7 +346,7 @@ export function createGame(p: Parts): Game {
       if (saved.settings.quality === 'auto' && w.engine.struggling) { const now_ = w.engine.quality, next = ({ ultra: 'high', high: 'medium', medium: 'low' } as const)[now_.name as 'high'], q = next && qualityFor(next, '', p.mobile);
         if (q && q.lite === now_.lite) w.engine.setQuality(q); else if (q && !saved.light) { saved.light = true; store.save(); ui.toast('Reload the page for a lighter, smoother picture'); } }
       if (w.engine.quality.lite && w.engine.step !== saved.step && ride && ride.clock > 25000) { saved.step = w.engine.step; store.save(); }
-      if (ride) rideStep(ride, dt, input.controls, commands); else { time += dt; if ((idle += dt) > 1.2) { idle = 0; w.stage.riders?.prepare(); } if (m.screen === 'rider') studio(dt); else if (m.screen === 'lobby') waiting(dt); else filmStep(dt); }
+      if (ride) rideStep(ride, dt, input.controls, commands); else { time += dt; if ((idle += dt) > 1.2) { idle = 0; if (!w.stage.riders?.prepare()) firm(); } if (m.screen === 'rider') studio(dt); else if (m.screen === 'lobby') waiting(dt); else filmStep(dt); }
       fade = Math.min(1, fade + dt / (cut ? 0.6 : 0.45)); if ((soundT += dt) > 0) { hear(soundT); soundT = 0; }
       m.touch = input.device === 'touch' || (p.mobile && input.device !== 'pad'); m.stats = m.settings.showStats ? `${dt ? Math.round(1 / Math.max(last = last ? last * 0.95 + dt * 0.05 : dt, 1e-4)) : 0} fps, ${w.engine.stats()}` : '';
     },

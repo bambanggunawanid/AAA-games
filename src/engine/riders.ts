@@ -73,6 +73,9 @@ export function browOf(src: Gltf, rig: Rig): V3 {
   };
   let best: V3 = [0, low + 0.12, rig.restP[j + 2] + 0.1], most = -1;
   for (let y = top - 0.01; y > low + 0.03; y -= 0.004) { const r = [-0.014, 0.001, 0.014].map(x => hit(x, y)), n = Math.min(...r.map(q => q[1])), z = Math.max(...r.map(q => q[0])); if (z < -8 || r.some(q => q[0] < z - 0.012)) continue; if (n > most) { most = n; best = [0, y, z - 0.004]; } if (n > 0.86) break; }
+  // goggles pushed up on the brow: the lamp sits on the helmet right above them
+  let low1 = 9, high1 = -9; for (const p of src.meshes[src.nodes.find(n => n.mesh >= 0 && /_LOD0$/.test(n.name))?.mesh ?? 0]?.prims ?? []) if (/glass/.test(src.materials[p.material]?.name ?? '')) { const P = p.attrs.POSITION.data; for (let i = 0; i < P.length; i += 3) if (Math.abs(P[i]) < 0.03 && P[i + 2] > best[2] - 0.01) { low1 = Math.min(low1, P[i + 1]); high1 = Math.max(high1, P[i + 1]); } }
+  if (low1 < best[1] + 0.02 && high1 > best[1] - 0.02) for (let y = high1 + 0.018; y > high1; y -= 0.004) { const z = hit(0.001, y)[0]; if (z > -8) return [0, y, z - 0.012]; }
   return best;
 }
 /** Launcher lying across the back, barrel over the left shoulder, its flat side to the shirt. */

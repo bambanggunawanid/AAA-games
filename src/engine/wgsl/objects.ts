@@ -128,7 +128,7 @@ fn fadeOut(f: f32, frag: vec4f) -> bool { let n = ign(frag.xy, frame.lens.z); re
 
 export const CULL = /* wgsl */`${INSTANCES}
 struct Kind { sphere: vec4f, lod: vec4f, n: u32, flags: u32, shadow: f32, pad: f32 }   // lod: distances where levels 0, 1, 2 end, and where the object vanishes
-struct Cull { planes: array<vec4f, 6>, cascades: array<mat4x4f, 4>, eye: vec4f, reach: vec4f, opts: vec4f }   // eye.w = distance scale; reach = 1 where a cascade is drawn this frame; opts.x = share of small things
+struct Cull { planes: array<vec4f, 6>, cascades: array<mat4x4f, 4>, eye: vec4f, reach: vec4f, opts: vec4f }   // eye.w = distance scale; reach = 1 where a cascade is drawn this frame; opts.x = share of small things, opts.y = 1 where already the second shadow box takes the next coarser level
 @group(0) @binding(0) var<uniform> cull: Cull;
 @group(0) @binding(1) var<storage, read> insts: array<Inst>;
 @group(0) @binding(2) var<storage, read> kinds: array<Kind>;
@@ -154,7 +154,7 @@ fn push(slot: u32, v: u32) { let n = atomicAdd(&counts[slot], 1u); list[base[slo
     if (cull.reach[s] == 0.0) { continue; }
     let q = cull.cascades[s] * vec4f(c, 1.0); let m = r * k.shadow * vec2f(length(vec3f(cull.cascades[s][0].x, cull.cascades[s][1].x, cull.cascades[s][2].x)), length(vec3f(cull.cascades[s][0].y, cull.cascades[s][1].y, cull.cascades[s][2].y)));
     if (any(abs(q.xy) > 1.0 + m) || q.z > 1.05) { continue; }
-    push(slot + 4u + s * 4u + min(l + select(0u, 1u, s > 1u), k.n - 1u), i);
+    push(slot + 4u + s * 4u + min(l + select(0u, 1u, s + u32(cull.opts.y) > 1u), k.n - 1u), i);
   }
 }`;
 

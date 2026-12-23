@@ -67,7 +67,7 @@ ${BLENDED}
   // sun glitter: chance that a facet mirrors the sun into the eye
   let H = normalize(S + V); let z = vec2f(-H.x, -H.z) / H.y - m; let prob = exp(-0.5 * (z.x * z.x / s2.x + z.y * z.y / s2.y)) / (2.0 * PI * sqrt(s2.x * s2.y));
   let fs_ = 0.02 + 0.98 * pow(1.0 - sat(dot(V, H)), 5.0); let hy = H.y * H.y; var vis = 1.0; let uvN = x / NEAR + 0.5; if (isNear(x)) { vis = textureSampleLevel(sunvisTex, sLinear, uvN, 0.0).r; }
-  let nl = max(dot(n, S), 0.01); let glitter = E * vis * min(fs_ * prob / ((1.0 + lambda(nl, var_) + lambda(nv, var_)) * nv * hy * hy * 4.0), 60.0) * step(0.0, dot(vec3f(0.0, 1.0, 0.0), S));
+  let nl = max(dot(n, S), 0.01); let glitter = E * vis * mix(1.0, 0.10, frame.night.x) * min(fs_ * prob / ((1.0 + lambda(nl, var_) + lambda(nv, var_)) * nv * hy * hy * 4.0), 60.0) * step(0.0, dot(vec3f(0.0, 1.0, 0.0), S));
 
   // sky in the waves; steep views see the facets that lean towards the eye
   let F = 0.02 + 0.98 * pow(1.0 - nv, 5.0 * exp(-2.69 * sig)) / (1.0 + 22.7 * pow(sig, 1.5)); let nr = normalize(n + vec3f(V.x, 0.0, V.z) * sig * 0.9 * (1.0 - nv)); var R = reflect(-V, nr); R.y = max(R.y, 0.015 + sig * 0.25); R = normalize(R);

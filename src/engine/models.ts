@@ -6,9 +6,10 @@ import { type V3, octahedral } from './math.ts';
 import { MODEL } from './wgsl/gbuffer.ts';
 
 export const MATERIAL_SLOTS: Slot[] = ['uniform', 'tex', 'tex', 'tex'];
-export interface Material { name: string; group: GPUBindGroup; cutout: boolean; twoSided: boolean; glass: boolean; rock: boolean; foliage: boolean; order: number }
+export interface Material { name: string; group: GPUBindGroup; cutout: boolean; twoSided: boolean; glass: boolean; rock: boolean; foliage: boolean; /** Neither leaves in the wind nor cheering people: its vertices need nothing of the material. */ still: boolean; order: number }
 export interface Prim { first: number; count: number; base: number; mat: Material }
-export interface Lod { prims: Prim[]; tris: number }
+/** `casts`: what throws the shadow. Parts that need no picture for that are one draw, whatever they are made of. */
+export interface Lod { prims: Prim[]; casts: Prim[]; tris: number }
 export interface Model { name: string; file: string; lods: Lod[]; center: V3; radius: number; min: V3; max: V3; pivot: V3; node: number }
 
 export interface Library {
@@ -63,7 +64,7 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
     const id = s === 'foliage' ? MODEL.foliage : s === 'cloth' || s === 'crowd' ? MODEL.cloth : s === 'skin' ? MODEL.skin : s === 'paint' ? MODEL.paint : MODEL.standard, foliage = s === 'foliage';
     const u = buffer(g, `mat ${mm.name}`, new Float32Array([...mm.color.slice(0, 4), mm.rough, foliage ? 1 : mm.metal, mm.normalScale, id, ...(s === 'glow' ? [Number(mm.extras.dk_glow ?? 5), mm.extras.dk_night ? 1 : 0, 0] : [(mm.emissive[0] * 0.2126 + mm.emissive[1] * 0.7152 + mm.emissive[2] * 0.0722) / 0.7, 0, mm.extras.dk_ao || mm.name === 'bark' ? 1 : 0]),          // the last: vertex colour B holds the shade of corners and crowns
       mm.tint ? 1 : 0, mm.cutout ? 0.5 : 0, s === 'rock' ? 1 : 0, mm.normal < 0 ? 1 : 0, s === 'crowd' ? -1 : Number(mm.extras.dk_flutter ?? (s === 'cloth' ? 1 : 0))]), U.uniform);
-    return { name: mm.name, group: bind(g, ml, [u, a, n, o], `${file}/${mm.name}`), cutout: mm.cutout, twoSided: mm.twoSided || foliage, glass: s === 'glass', rock: s === 'rock', foliage, order: mm.cutout ? 2 : 1 };
+    return { name: mm.name, group: bind(g, ml, [u, a, n, o], `${file}/${mm.name}`), cutout: mm.cutout, twoSided: mm.twoSided || foliage, glass: s === 'glass', rock: s === 'rock', foliage, still: !foliage && s !== 'crowd', order: mm.cutout ? 2 : 1 };
   }
 
   return {
@@ -77,7 +78,9 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
       for (const [at, node] of src.nodes.entries()) {
         if (node.mesh < 0) continue;
         const m = /^(.+?)_LOD(\d)$/.exec(node.name), name = m ? m[1] : `${file}/${node.name}`, lod = m ? +m[2] : 0, prims: Prim[] = [], min: V3 = [1e9, 1e9, 1e9], max: V3 = [-1e9, -1e9, -1e9]; let tris = 0;
-        for (const p of src.meshes[node.mesh].prims) {
+        // solid parts first, glass last, all counted from the same vertex: then neighbours can be drawn together
+        const parts = src.meshes[node.mesh].prims.map(p => ({ p, mat: p.material >= 0 ? mats[p.material] : (fallback ?? mats[0]) })), rank = (m: Material) => (m.glass ? 3 : m.order); parts.sort((a, b) => rank(a.mat) - rank(b.mat)); const from = nv;
+        for (const { p, mat } of parts) {
           const P = p.attrs.POSITION.data as Float32Array, count = P.length / 3, N = p.attrs.NORMAL && toFloat(p.attrs.NORMAL), Tn = p.attrs.TANGENT && toFloat(p.attrs.TANGENT), UV = p.attrs.TEXCOORD_0 && toFloat(p.attrs.TEXCOORD_0), C = p.attrs.COLOR_0, CF = C && toFloat(C), buf = new ArrayBuffer(count * STRIDE), d = new DataView(buf);
           for (let i = 0; i < count; i++) {
             const q = i * STRIDE; for (let a = 0; a < 3; a++) { const x = P[i * 3 + a]; d.setFloat32(q + a * 4, x, true); if (x < min[a]) min[a] = x; if (x > max[a]) max[a] = x; }
@@ -93,13 +96,13 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
             for (let a = 0; a < 4; a++) { sk[i * 8 + a] = J[i * 4 + a]; const w = Math.round(W[i * 4 + a] / (sum || 1) * 255); sk[i * 8 + 4 + a] = w; left -= w; if (W[i * 4 + a] > W[i * 4 + big]) big = a; }
             sk[i * 8 + 4 + big] += left;
           }
-          prims.push({ first: ni, count: p.indices.length, base: nv, mat: p.material >= 0 ? mats[p.material] : (fallback ?? mats[0]) });
-          V.add.push(new Uint8Array(buf)); K.add.push(sk); I.add.push(new Uint8Array(p.indices.buffer, p.indices.byteOffset, p.indices.byteLength)); nv += count; ni += p.indices.length; tris += p.indices.length / 3; await breathe();
+          prims.push({ first: ni, count: p.indices.length, base: from, mat }); const off = nv - from, index = off ? Uint32Array.from(p.indices, i => i + off) : p.indices;
+          V.add.push(new Uint8Array(buf)); K.add.push(sk); I.add.push(new Uint8Array(index.buffer, index.byteOffset, index.byteLength)); nv += count; ni += p.indices.length; tris += p.indices.length / 3; await breathe();
         }
-        prims.sort((a, b) => a.mat.order - b.mat.order);
+        const casts = casters(prims); prims.sort((a, b) => a.mat.order - b.mat.order);
         let model = made.get(name);
         if (!model) made.set(name, model = { name, file, lods: [], center: [0, 0, 0], radius: 0, min, max, pivot: pivotOf(src.nodes, at), node: at });
-        model.lods[lod] = { prims, tris };
+        model.lods[lod] = { prims, casts, tris };
         if (lod === 0 || !model.radius) { model.min = min; model.max = max; model.center = [0, 1, 2].map(a => (min[a] + max[a]) / 2) as V3; model.radius = Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2; }
       }
       for (const m of made.values()) models.set(m.name, m); for (const m of made.values()) for (let l = 0; l < m.lods.length; l++) m.lods[l] ??= m.lods.find(Boolean)!;
@@ -109,6 +112,13 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
       if (!dirty) return; dirty = false; settle(V); settle(K); settle(I);
     },
   };
+}
+
+/** The parts as a shadow sees them: neighbours in the index buffer become one as long as neither pictures nor movement tell them apart. */
+export function casters(prims: readonly Prim[]): Prim[] {
+  const out: Prim[] = [];
+  for (const p of prims) { if (p.mat.glass) continue; const l = out[out.length - 1]; if (l && !l.mat.cutout && !p.mat.cutout && l.mat.still && p.mat.still && l.base === p.base && l.first + l.count === p.first) l.count += p.count; else out.push({ ...p }); }
+  return out;
 }
 
 /** Translation of a node in model space (plain LOD meshes have none, wheels and trucks sit at their pivots). */

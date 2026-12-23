@@ -39,7 +39,7 @@ export interface Scene {
   begin(): void; add(d: DynDraw): void; addSkinned(d: SkinDraw): void;
   prepare(enc: GPUCommandEncoder, planes: Float32Array, cascades: Mat4[], active: boolean[], eye: V3, lodScale: number, density?: number, ahead?: V3): void;
   /** For tests: what the GPU wanted to draw although the survey had left it out, triangles per view, and how many draws there would be without the survey. */
-  check(): Promise<{ missing: string[]; tris: number[]; all: number }>;
+  check(): Promise<{ missing: string[]; tris: number[]; all: number; /** Draw calls of the survey by model, camera and shadows apart. */ by: Map<string, [number, number]> }>;
   /** Draw calls for things that stand still, all views together. */
   readonly calls: number;
   setView(slot: number, m: Mat4, opts?: number[]): void;
@@ -106,14 +106,14 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
   const items: Item[][] = [[], [], [], [], []], draws: number[] = [], glass: Item[] = [], facts: Fact[] = [];
   for (let k = 0; k < used.length; k++) {
     yield; const name = used[k], m = models[k], [, r, sh] = RANGES.find(([re]) => re.test(name))!, L = Math.min(4, m.lods.length), lod = [1e9, 1e9, 1e9, r[r.length - 1]]; for (let i = 0; i < L - 1; i++) lod[i] = r[Math.min(i, r.length - 2)];
-    const small = m.radius < 1 && /^(rock|pebbles)/.test(name), groups = new Map<number, Item[]>(); let all = 0;
-    kf.set([...m.center, m.radius, ...lod], k * 12); ku[k * 12 + 8] = L; ku[k * 12 + 9] = (small && name === 'pebbles_a' ? 0 : 1) | (/^(shrub|pebbles|rock_[a-f]$|agave|pampas|iceplant|ceanothus|manzanita|fern|reeds|weed|branch|leaf|driftwood|fan_)/.test(name) ? 2 : 0); kf[k * 12 + 10] = sh;
+    const small = m.radius < 1 && /^(rock|pebbles)/.test(name), flat = (small && name === 'pebbles_a') || (look_.lite && /^(weed|leaf_litter|branch_litter|iceplant|pebbles)/.test(name)), groups = new Map<number, Item[]>(); let all = 0;
+    kf.set([...m.center, m.radius, ...lod], k * 12); ku[k * 12 + 8] = L; ku[k * 12 + 9] = (flat ? 0 : 1) | (/^(shrub|pebbles|rock_[a-f]$|agave|pampas|iceplant|ceanothus|manzanita|fern|reeds|weed|branch|leaf|driftwood|fan_)/.test(name) ? 2 : 0); kf[k * 12 + 10] = sh;
     for (let v = 0; v < 5; v++) for (let l = 0; l < 4; l++) {
       const s = k * 20 + v * 4 + l; base[s] = total; if (l >= L) continue; total += per[k];
-      for (const prim of m.lods[l].prims) { const it = { slot: s, prim, at: base[s] * 4, index: draws.length / 4 }; if (prim.mat.glass) { if (v === 0) glass.push(it); else continue; } else { items[v].push(it); const key = s % 20 + 20 * prim.mat.order, at = groups.get(key); if (at) at.push(it); else groups.set(key, [it]); } draws.push(prim.count, prim.first, prim.base, s); }
-      if (!v || !(small && name === 'pebbles_a')) all |= 1 << (v * 4 + l);
+      for (const prim of v ? m.lods[l].casts : m.lods[l].prims) { const it = { slot: s, prim, at: base[s] * 4, index: draws.length / 4 }; if (prim.mat.glass) glass.push(it); else { items[v].push(it); const key = s % 20 + 20 * prim.mat.order, at = groups.get(key); if (at) at.push(it); else groups.set(key, [it]); } draws.push(prim.count, prim.first, prim.base, s); }
+      if (!v || !flat) all |= 1 << (v * 4 + l);
     }
-    facts.push({ ...squares(own[k], f, m.radius + Math.hypot(m.center[0], m.center[1], m.center[2])), reach: m.radius, off: Math.hypot(m.center[0], m.center[1], m.center[2]), lod, levels: L, casts: !(small && name === 'pebbles_a'), stretch: sh, groups, bits: 0, all });
+    facts.push({ ...squares(own[k], f, m.radius + Math.hypot(m.center[0], m.center[1], m.center[2])), reach: m.radius, off: Math.hypot(m.center[0], m.center[1], m.center[2]), lod, levels: L, casts: !flat, stretch: sh, groups, bits: 0, all });
   }
   const list = buffer(g, 'visible', Math.max(4, total * 4), U.storage | U.vertex), counts = buffer(g, 'counts', slots * 4, U.storage), args = buffer(g, 'args', Math.max(20, draws.length / 4 * 20), U.storage | U.indirect | U.copySrc), zero = new Uint32Array(slots);
   const cg = cullPass.bind([cub, instBuf, buffer(g, 'kinds', new Uint8Array(kinds), U.storage), buffer(g, 'bases', base, U.storage), counts, list]), ag = argPass.bind([buffer(g, 'draws', new Uint32Array(draws.length ? draws : [0, 0, 0, 0]), U.storage), counts, args]);
@@ -125,7 +125,7 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
 
   // moving things
   const dyn = new Float32Array(MAX_DYN * 32), dynBuf = buffer(g, 'moving', dyn.byteLength, U.storage), jt = new Float32Array(MAX_JOINTS * 4), jointBuf = buffer(g, 'joints', jt.byteLength, U.storage);
-  let nd = 0, nj = 0; const dynItems: { prim: Item['prim']; at: number; shadow: boolean; skin: boolean; c: V3; r: number }[] = [], look = new Float32Array(24);
+  let nd = 0, nj = 0; const dynItems: { prim: Item['prim']; at: number; /** For shadows, or for the eye. */ cast: boolean; skin: boolean; c: V3; r: number }[] = [], look = new Float32Array(24);
   const viewLayout = layout(g, 'view', VIEW_SLOTS, 1 | 2), views = Array.from({ length: CASCADES + 1 }, (_, i) => { const b = buffer(g, `view ${i}`, 80, U.uniform); return { b, d: new Float32Array(20), group: bind(g, viewLayout, [b, S.instBuf, dynBuf, jointBuf], `view ${i}`) }; });
 
   const module = shader(g, 'objects', OBJECTS), [pl, plLit] = [frameLayout, look_.layout].map(l => g.device.createPipelineLayout({ bindGroupLayouts: [l, viewLayout, lib.layout] })), cache = new Map<string, GPURenderPipeline>();
@@ -159,7 +159,7 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
   const boxed = (boxes: Float32Array[], x: number, y: number, z: number, r: number): number => {
     let hit = 0; for (let c = 0; c < boxes.length; c++) { const m = boxes[c], w = sizes[c], room = 1.45 + r * w; if (Math.abs(m[0] * x + m[4] * y + m[8] * z + m[12]) <= room && Math.abs(m[1] * x + m[5] * y + m[9] * z + m[13]) <= room) hit |= 1 << c; } return hit;
   };
-  const asShadow = (F: Fact, levels: number, hit: number): number => { let bits = 0; for (let c = 0; c < 4; c++) if (hit & 1 << c) for (let l = 0; l < F.levels; l++) if (levels & 1 << l) bits |= 1 << (4 + c * 4 + Math.min(l + (c > 1 ? 1 : 0), F.levels - 1)); return bits; };
+  const asShadow = (F: Fact, levels: number, hit: number): number => { let bits = 0; for (let c = 0; c < 4; c++) if (hit & 1 << c) for (let l = 0; l < F.levels; l++) if (levels & 1 << l) bits |= 1 << (4 + c * 4 + Math.min(l + (c + (look_.lite ? 1 : 0) > 1 ? 1 : 0), F.levels - 1)); return bits; };
   function look1(k: number, eye: V3, scale: number, boxes: Float32Array[]): void {
     const F = S.facts[k], f = S.sizes, C = F.cells; let bits = 0;
     for (let c = 0; c < C.length; c += 8) {
@@ -193,7 +193,7 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
   const drawDyn = (p: GPURenderPassEncoder, shadow: boolean, box?: Float32Array) => {
     p.setVertexBuffer(0, lib.vertices()); p.setIndexBuffer(lib.indices(), 'uint32');
     for (const it of dynItems) {
-      if ((shadow && !it.shadow) || it.prim.mat.glass || !inside(it.c, it.r, box)) continue; const kind = it.skin ? 'skin' : 'dyn'; p.setPipeline(pipe(kind, it.prim.mat, shadow)); if (it.skin) p.setVertexBuffer(1, lib.skins());
+      if (it.cast !== shadow || it.prim.mat.glass || !inside(it.c, it.r, box)) continue; const kind = it.skin ? 'skin' : 'dyn'; p.setPipeline(pipe(kind, it.prim.mat, shadow)); if (it.skin) p.setVertexBuffer(1, lib.skins());
       p.setBindGroup(2, it.prim.mat.group); p.drawIndexed(it.prim.count, 1, it.prim.first, it.prim.base, it.at);
     }
   };
@@ -214,11 +214,12 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
       const m = lib.models.get(d.model); if (!m || nd >= MAX_DYN) return; const o = nd * 32;
       putMatrix(o, d.m); putMatrix(o + 12, d.prev); dyn.set(d.tint ?? [1, 1, 1], o + 24); dyn[o + 27] = 1; dyn.set(d.extra ?? [0, 0, 0, 0], o + 28);
       const c: V3 = [0, 1, 2].map(a => d.m[a] * m.center[0] + d.m[a + 4] * m.center[1] + d.m[a + 8] * m.center[2] + d.m[a + 12]) as V3, r = m.radius * 1.05;
-      for (const prim of m.lods[Math.min(d.lod ?? 0, m.lods.length - 1)].prims) dynItems.push({ prim, at: nd, shadow: d.shadow !== false, skin: false, c, r }); nd++;
+      const L = m.lods[Math.min(d.lod ?? 0, m.lods.length - 1)]; for (const prim of L.prims) dynItems.push({ prim, at: nd, cast: false, skin: false, c, r }); if (d.shadow !== false) for (const prim of L.casts) dynItems.push({ prim, at: nd, cast: true, skin: false, c, r }); nd++;
     },
     addSkinned(d) {
       const m = lib.models.get(d.model), k = d.joints.length / 4; if (!m || nj + k * 2 > MAX_JOINTS) return; jt.set(d.joints, nj * 4); jt.set(d.prev, (nj + k) * 4);
-      for (const prim of m.lods[Math.min(d.lod, m.lods.length - 1)].prims) { if (nd >= MAX_DYN) break; const o = nd * 32; dyn.set(d.tints(prim.mat.name), o + 24); dyn[o + 27] = 1; dyn.set([d.flutter, nj, k, 0], o + 28); dynItems.push({ prim, at: nd, shadow: d.shadow !== false, skin: true, c: d.center, r: 1.5 }); nd++; }
+      const L = m.lods[Math.min(d.lod, m.lods.length - 1)]; if (d.shadow !== false && nd < MAX_DYN) for (const prim of L.casts) dynItems.push({ prim, at: nd, cast: true, skin: true, c: d.center, r: 1.5 });
+      for (const prim of L.prims) { if (nd >= MAX_DYN) break; const o = nd * 32; dyn.set(d.tints(prim.mat.name), o + 24); dyn[o + 27] = 1; dyn.set([d.flutter, nj, k, 0], o + 28); dynItems.push({ prim, at: nd, cast: false, skin: true, c: d.center, r: 1.5 }); nd++; }
       nj += k * 2;
     },
     setView(slot, m, opts) { const v = views[slot]; v.d.set(m); if (opts) v.d.set(opts, 16); write(g, v.b, 0, v.d); },
@@ -226,7 +227,7 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
     prepare(enc, planes, cascades, active, eye, lodScale, density = 1, ahead = [0, 0, 1]) {
       look.set(planes.subarray(0, 24)); survey(eye, ahead, lodScale, cascades.slice(0, look_.lite ? 2 : CASCADES));
       if (nd) write(g, dynBuf, 0, dyn, nd * 128); if (nj) write(g, jointBuf, 0, jt, nj * 16);
-      cu.set(planes.subarray(0, 24)); cascades.forEach((c, i) => cu.set(c, 24 + i * 16)); cu.set([...eye, lodScale], 88); cu.set(active.map(a => (a ? 1 : 0)), 92); cu[96] = density; write(g, cub, 0, cu); write(g, S.counts, 0, S.zero);
+      cu.set(planes.subarray(0, 24)); cascades.forEach((c, i) => cu.set(c, 24 + i * 16)); cu.set([...eye, lodScale], 88); cu.set(active.map(a => (a ? 1 : 0)), 92); cu[96] = density; cu[97] = look_.lite ? 1 : 0; write(g, cub, 0, cu); write(g, S.counts, 0, S.zero);
       if (!S.n) return; const p = enc.beginComputePass({ label: 'cull' }); p.setPipeline(cullPass.pipeline); p.setBindGroup(0, S.cg); p.dispatchWorkgroups(Math.ceil(S.n / 64)); p.setPipeline(argPass.pipeline); p.setBindGroup(0, S.ag); p.dispatchWorkgroups(Math.ceil(S.draws / 64)); p.end();
     },
     draw(p) { drawDyn(p, false); if (wanted[0].length) p.executeBundles(wanted[0]); }, get calls() { return calls; },
@@ -238,13 +239,13 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
     },
     setFrame(fg, lit = fg) { if (fg === frameGroup && lit === litGroup) return; frameGroup = fg; litGroup = lit; forget(); },
     async check() {
-      const b = g.device.createBuffer({ size: S.args.size, usage: U.copyDst | U.mapRead }), e = g.device.createCommandEncoder(); e.copyBufferToBuffer(S.args, 0, b, 0, S.args.size); g.queue.submit([e.finish()]); await b.mapAsync(1); const a = new Uint32Array(b.getMappedRange()).slice(); b.destroy(); const missing: string[] = [], tris = [0, 0, 0, 0, 0]; let all = 0;
-      S.items.forEach((its, v) => { for (const it of its) { all++; const n = a[it.index * 5 + 1]; tris[v] += a[it.index * 5] / 3 * n; if (n && !(S.facts[Math.floor(it.slot / 20)].bits & 1 << it.slot % 20)) missing.push(`view ${v} ${S.used[Math.floor(it.slot / 20)]} level ${it.slot % 4}: ${n}`); } }); return { missing, tris, all };
+      const b = g.device.createBuffer({ size: S.args.size, usage: U.copyDst | U.mapRead }), e = g.device.createCommandEncoder(); e.copyBufferToBuffer(S.args, 0, b, 0, S.args.size); g.queue.submit([e.finish()]); await b.mapAsync(1); const a = new Uint32Array(b.getMappedRange()).slice(); b.destroy(); const missing: string[] = [], tris = [0, 0, 0, 0, 0], by = new Map<string, [number, number]>(); let all = 0;
+      S.items.forEach((its, v) => { for (const it of its) { all++; const n = a[it.index * 5 + 1], k = Math.floor(it.slot / 20), asked = S.facts[k].bits & 1 << it.slot % 20, name = S.used[k]; tris[v] += a[it.index * 5] / 3 * n; if (asked) { const c = by.get(name) ?? [0, 0]; c[v ? 1 : 0]++; by.set(name, c); } else if (n) missing.push(`view ${v} ${name} level ${it.slot % 4}: ${n}`); } }); return { missing, tris, all, by };
     },
     async tally() {
       const b = g.device.createBuffer({ size: S.args.size, usage: U.copyDst | U.mapRead }), e = g.device.createCommandEncoder(); e.copyBufferToBuffer(S.args, 0, b, 0, S.args.size); g.queue.submit([e.finish()]); await b.mapAsync(1); const a = new Uint32Array(b.getMappedRange()).slice(); b.destroy(); const out: { view: number; model: string; lod: number; n: number; tris: number }[] = [];
       S.items.forEach((its, v) => { const by = new Map<number, { n: number; tris: number }>(); for (const it of its) { const c = a[it.index * 5], n = a[it.index * 5 + 1], o = by.get(it.slot) ?? { n: 0, tris: 0 }; o.n = Math.max(o.n, n); o.tris += c / 3 * n; by.set(it.slot, o); } for (const [slot, o] of by) if (o.n) out.push({ view: v, model: S.used[Math.floor(slot / 20)], lod: slot % 4, n: o.n, tris: o.tris }); });
-      for (const it of dynItems) out.push({ view: 0, model: 'moving', lod: 0, n: 1, tris: it.prim.count / 3 }); return out;
+      for (const it of dynItems) if (!it.cast) out.push({ view: 0, model: 'moving', lod: 0, n: 1, tris: it.prim.count / 3 }); return out;
     },
   };
 }

@@ -3,6 +3,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ANYTIME, FIRST, LATER } from '../../src/engine/engine.ts';
+import { casters, type Material, type Prim } from '../../src/engine/models.ts';
 import { joinInstances, type InstanceFile } from '../../src/engine/scene.ts';
 import { patch } from '../../src/engine/surface.ts';
 import { GROUND } from '../../src/engine/wgsl/gbuffer.ts';
@@ -21,6 +22,16 @@ describe('lists of standing things', () => {
   it('go on from list to list with the same names', () => {
     const a = list(['oak', 'cone'], [0, 1, 1]), b = list(['cone', 'fan', 'oak'], [1, 0, 2]), j = joinInstances([a, b]); expect(j.count).toBe(6); expect(j.type.map(t => j.types[t])).toEqual(['oak', 'cone', 'cone', 'fan', 'cone', 'oak']); expect(j.pos.slice(9)).toEqual(b.pos); expect([j.quat.length, j.scale.length, j.tint.length]).toEqual([24, 6, 6]);
     expect(a.type).toEqual([0, 1, 1]); expect(joinInstances([]).count).toBe(0);
+  });
+});
+describe('what throws a shadow', () => {
+  const mat = (o: Partial<Material> = {}) => ({ name: 'm', cutout: false, twoSided: false, glass: false, rock: false, foliage: false, still: true, order: 1, ...o }) as Material, prim = (first: number, count: number, m: Material, base = 0): Prim => ({ first, count, base, mat: m });
+  it('is drawn in one go where no picture and no movement is needed', () => {
+    const a = mat(), b = mat({ name: 'b' }), leaf = mat({ cutout: true, foliage: true, still: false }), glass = mat({ glass: true }), fan = mat({ still: false });
+    expect(casters([prim(0, 30, a), prim(30, 12, b), prim(42, 6, a)]).map(p => [p.first, p.count])).toEqual([[0, 48]]);
+    expect(casters([prim(0, 30, a), prim(30, 12, b), prim(42, 9, leaf), prim(51, 3, leaf), prim(54, 6, glass)]).map(p => [p.first, p.count, p.mat])).toEqual([[0, 42, a], [42, 9, leaf], [51, 3, leaf]]);
+    expect(casters([prim(0, 30, a), prim(36, 12, b)]).length).toBe(2); expect(casters([prim(0, 30, a), prim(30, 12, b, 7)]).length).toBe(2); expect(casters([prim(0, 3, fan), prim(3, 3, a)]).length).toBe(2);       // a gap, another vertex, people who cheer
+    const list = [prim(0, 30, a), prim(30, 12, b)]; casters(list); expect(list[0].count).toBe(30);
   });
 });
 describe('the light way', () => {
