@@ -58,15 +58,21 @@ fn sunShadow(p: vec3f, n: vec3f, d: f32, noise: vec2f) -> f32 {
   let texel = frame.texel[c]; let nl = sat(dot(n, frame.sun.xyz)); let q = shadowPos(c, p + n * texel * (0.9 + 1.8 * (1.0 - nl)) + frame.sun.xyz * texel * 0.5);
   if (any(q.xy < vec2f(0.0)) || any(q.xy > vec2f(1.0))) { return 1.0; }
   let size = f32(textureDimensions(shadowMap).x); let uvPerMetre = 1.0 / (texel * size); let a = noise.x * 6.2832; let rot = mat2x2f(cos(a), sin(a), -sin(a), cos(a));
-  // how far away is what blocks the sun? The half shadow grows with it.
-  var radius = texel * 1.4;
+  // How far away is what blocks the sun? The half shadow grows with it. The probes start at the point itself and spread out, and
+  // only what lies inside the cone of the sun's disc counts: an arm close by blocks a finger's width, an oak across the road half a metre.
+  let range = frame.misc.x; var radius = texel * 1.4; var bias = texel * 0.9;                  // metres between the near and far side of a shadow box
   if (SOFT) {
-    let search = clamp(0.55, texel * 2.0, 1.6) * uvPerMetre; var sum = 0.0; var cnt = 0.0; let depthRange = frame.misc.x;   // metres between the near and far side of a shadow box
-    for (var i = 0; i < 6; i++) { let z = textureLoad(shadowMap, vec2i(clamp((q.xy + rot * DISC[i * 2 + 1] * search), vec2f(0.0), vec2f(0.9999)) * size), c, 0); if (z < q.z - texel * 1.5 / frame.misc.x) { sum += z; cnt += 1.0; } }
-    if (cnt == 0.0) { return 1.0; }
-    radius = clamp((q.z - sum / cnt) * depthRange * 0.016, texel * 1.2, 1.4);
+    let widest = clamp(0.55, texel * 2.0, 1.6); var sum = 0.0; var cnt = 0.0; var hits = 0.0; var closest = 1e3;
+    for (var i = 0; i < 9; i++) {
+      let e = f32(i) / 8.0; let off = e * e * widest * (0.8 + 0.4 * noise.y); let an = f32(i) * 2.399963; let tap = rot * vec2f(cos(an), sin(an)) * off;
+      let gap = (q.z - textureLoad(shadowMap, vec2i(clamp(q.xy + tap * uvPerMetre, vec2f(0.0), vec2f(0.9999)) * size), c, 0)) * range;
+      if (gap > texel * 1.5) { hits += 1.0; if (off < gap * 0.02 + texel * 1.5) { sum += gap; cnt += 1.0; closest = min(closest, gap); } }
+    }
+    if (hits == 0.0) { return 1.0; }
+    // a wide filter on slanting ground must not take the ground itself for a blocker
+    if (cnt > 0.0) { radius = clamp(sum / cnt * 0.016, texel * 1.2, 1.4); bias += 0.08 * closest; }
   }
-  var s = 0.0; for (var i = 0; i < 12; i++) { s += textureSampleCompareLevel(shadowMap, sShadow, q.xy + rot * DISC[i] * radius * uvPerMetre, c, q.z - texel * 0.9 / frame.misc.x); }
+  var s = 0.0; for (var i = 0; i < 12; i++) { s += textureSampleCompareLevel(shadowMap, sShadow, q.xy + rot * DISC[i] * radius * uvPerMetre, c, q.z - bias / range); }
   return s / 12.0;
 }
 // short march through the depth buffer: grounds feet, wheels and stones
