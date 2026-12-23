@@ -177,6 +177,8 @@ export const BLUR = /* wgsl */`${FRAME}${MATHS}
 @group(1) @binding(4) var<uniform> o: vec4f;                 // shutter as a share of the frame step, focus distance, aperture, samples
 ${POSITION}
 fn coc(z: f32) -> f32 { return clamp(o.z * abs(z - o.y) / max(z, 0.1), 0.0, 1.0) * 0.012; }
+fn most(v: vec2f, aspect: f32) -> vec2f { return v * o.x * min(1.0, 0.055 / max(length(v * o.x / vec2f(1.0, aspect)), 1e-5)); }
+fn reach(dist: f32, l: f32) -> f32 { return 1.0 - smoothstep(0.40, 0.60, dist / (l + 1.0)); }
 @fragment fn fs(i: FS) -> @location(0) vec4f {
   let c = textureSampleLevel(src, sLinear, i.uv, 0.0).rgb; let n = blue(vec2u(i.pos.xy)); let px = vec2i(i.uv * frame.res.xy); let z = viewDist(textureLoad(gDepth, px, 0)); let aspect = frame.outRes.y * frame.outRes.z;
   if (o.z > 0.0) { // lens blur for title and finish shots
@@ -188,13 +190,18 @@ fn coc(z: f32) -> f32 { return clamp(o.z * abs(z - o.y) / max(z, 0.1), 0.0, 1.0)
     for (var k = 0; k < 32; k++) { let f = f32(k) + 0.5; let r = sqrt(f / 32.0) * reach; let a = f * 2.399963 + rot; let q = i.uv + vec2f(cos(a) * aspect, sin(a)) * r; let zq = viewDist(textureLoad(gDepth, vec2i(clamp(q, vec2f(0.0), vec2f(0.9999)) * frame.res.xy), 0)); let rq = select(coc(zq), min(coc(zq), r0), zq > z); let k2 = smoothstep(0.0, 0.0018, rq - r + 0.0009); s += textureSampleLevel(src, sLinear, q, 0.0).rgb * k2; w += k2; }
     return vec4f(s / w, 1.0);
   }
-  var vm = textureLoad(tiles, clamp(vec2i(i.uv * frame.res.xy / 16.0 + (n - 0.5) * 0.9), vec2i(0), vec2i(textureDimensions(tiles)) - 1), 0).rg * o.x; let len = length(vm * frame.outRes.xy); if (len < 0.8) { return vec4f(c, 1.0); }
-  vm *= min(1.0, 0.055 / max(length(vm / vec2f(1.0, aspect)), 1e-5)); let vc = textureLoad(vel, px, 0).rg * o.x; let lc = length(vc * frame.outRes.xy); let N = i32(o.w); var s = c * 1.0; var w = 1.0;
+  // the strongest motion nearby and the motion of this place, both no longer than the blur may be
+  let vm = most(textureLoad(tiles, clamp(vec2i(i.uv * frame.res.xy / 16.0 + (n - 0.5) * 0.9), vec2i(0), vec2i(textureDimensions(tiles)) - 1), 0).rg, aspect); if (length(vm * frame.outRes.xy) < 0.8) { return vec4f(c, 1.0); }
+  // edges are smooth in the picture but not in the depth: on them the thing in front counts
+  var at = px; var near_ = textureLoad(gDepth, px, 0); for (var k = 0; k < 4; k++) { let e = 1 - 2 * (k & 1); let p = clamp(px + select(vec2i(0, e), vec2i(e, 0), k < 2), vec2i(0), vec2i(frame.res.xy) - 1); let d = textureLoad(gDepth, p, 0); if (d > near_) { near_ = d; at = p; } }
+  let z1 = viewDist(near_); let vc = most(textureLoad(vel, at, 0).rg, aspect); let lc = length(vc * frame.outRes.xy); let N = i32(o.w); var s = c * 1e-3; var w = 1e-3;
   for (var k = 0; k < N; k++) {
-    let t = (f32(k) + n.y) / f32(N) - 0.5; let useOwn = (k & 1) == 1 && lc > 0.5; let q = i.uv + select(vm, vc, useOwn) * t; if (any(q < vec2f(0.0)) || any(q > vec2f(1.0))) { continue; }
-    let qp = vec2i(q * frame.res.xy); let zq = viewDist(textureLoad(gDepth, qp, 0)); let lq = length(textureLoad(vel, qp, 0).rg * o.x * frame.outRes.xy); let dist = abs(t) * len;
-    let front = sat(1.0 - (zq - z) / (0.04 * z + 0.05)); let back = sat(1.0 - (z - zq) / (0.04 * z + 0.05)); let k2 = front * sat(1.5 - dist / max(lq, 0.01) * 0.5 * 2.0 * 0.5) + back * sat(1.5 - dist / max(lc, 0.01) * 0.5) ;
-    let wq = max(k2, 0.0) + sat(0.95 - dist / max(lq, 0.01)) * sat(0.95 - dist / max(lc, 0.01)) * 2.0; s += textureSampleLevel(src, sLinear, q, 0.0).rgb * wq; w += wq;
+    let d = select(vm, vc, (k & 1) == 1 && lc > 0.5) * ((f32(k) + n.y) / f32(N) - 0.5); let q = i.uv + d; if (any(q < vec2f(0.0)) || any(q > vec2f(1.0))) { continue; }
+    let qp = vec2i(q * frame.res.xy); let zq = viewDist(textureLoad(gDepth, qp, 0)); let dist = length(d * frame.outRes.xy); let front = sat(1.0 - (zq - z1) / (0.04 * z1 + 0.05)); let back = sat(1.0 - (z1 - zq) / (0.04 * z1 + 0.05));
+    // while the shutter is open, does the thing over there sweep across this place, or does this one move away and show what is there? If neither, this place stays
+    // what it is, and the share of the samples that hit decides: a blurred edge fades out evenly. What hides behind something that stands still is not known and not counted
+    let away = reach(dist, lc); let hit = max(front * reach(dist, length(most(textureLoad(vel, qp, 0).rg, aspect) * frame.outRes.xy)), back * away); let rest = (1.0 - hit) * (1.0 - away);
+    s += textureSampleLevel(src, sLinear, q, 0.0).rgb * hit + c * rest; w += hit + rest;
   }
   return vec4f(s / w, 1.0);
 }`;
