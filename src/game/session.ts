@@ -258,11 +258,11 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
   }
 
   /** Solo only: the rivals' clock leans a little toward the nearest rival, never more than three percent. Aliens wait for whoever fell behind the first of them, up to
-   *  twelve percent: without them there is no fight. */
+   *  a fifth: without them there is no fight. */
   function keepClose(): void {
     let gap = Infinity;
     for (let i = 0; i < near.length; i++) { const g = live.s - near[i].s; if (aliens ? g < gap && !(near[i].flags & RiderFlags.Gone) : Math.abs(g) < Math.abs(gap)) gap = g; }
-    const goal = near.length && finished === null ? 1 + (aliens && gap < 0 ? 0.12 : 0.03) * clamp(gap / 45, -1, 1) : 1;
+    const goal = near.length && finished === null ? 1 + (aliens && gap < 0 ? 0.2 : 0.03) * clamp(gap / 45, -1, 1) : 1;
     q.rate += (goal - q.rate) * 0.05;
   }
 

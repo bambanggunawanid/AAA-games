@@ -5,7 +5,12 @@ import type { Appearance, OpenRoom, PlayerView, RaceSettings } from '../net/type
 export type Screen = 'loading' | 'unsupported' | 'title' | 'rider' | 'settings' | 'friends' | 'lobby' | 'ride' | 'results';
 export type QualityName = 'auto' | 'low' | 'medium' | 'high' | 'ultra';
 
+/** How many of the pixels are drawn; the others are rebuilt from earlier frames. auto: as many as the frame time allows; native 100 %, quality 67 %, balanced 58 %, performance 50 % of each side. */
+export type Upscaling = 'auto' | 'native' | 'quality' | 'balanced' | 'performance';
+
 export interface Settings {
+  upscaling: Upscaling; sharpness: number;      // sharpness 0..1
+  smooth: 30 | 60 | 120;                        // frames a second to aim for
   quality: QualityName; motionBlur: number; fov: number; units: 'mph' | 'kmh';
   master: number; effects: number; music: number; assist: number; shake: number; showStats: boolean;
 }

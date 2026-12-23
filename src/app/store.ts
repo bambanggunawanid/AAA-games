@@ -7,13 +7,13 @@ import { LOOKS, NICKNAMES } from './looks.ts';
 export interface Saved { name: string; look: Appearance; settings: Settings; best: { timeMs: number | null; score: number }; learned: Record<string, number>; rides: number; unlocks: { rockets: boolean; aliens: boolean };
   /** This device draws better the light way; and the step of it that ran smoothly last time. */ light: boolean; step: number }
 const KEY = 'duskline.1';
-const RANGE: Partial<Record<keyof Settings, [number, number]>> = { motionBlur: [0, 1], fov: [50, 90], master: [0, 1], effects: [0, 1], music: [0, 1], assist: [0, 1], shake: [0, 1] };
+const RANGE: Partial<Record<keyof Settings, [number, number]>> = { motionBlur: [0, 1], fov: [50, 90], master: [0, 1], effects: [0, 1], music: [0, 1], assist: [0, 1], shake: [0, 1], sharpness: [0, 1] };
 
 function defaults(): Saved {
   const pick = <T,>(a: readonly T[]) => a[Math.floor(Math.random() * a.length)], lang = globalThis.navigator?.language ?? 'en-US';
   return {
     name: pick(NICKNAMES), look: { ...pick(LOOKS) }, best: { timeMs: null, score: 0 }, learned: {}, rides: 0, unlocks: { rockets: false, aliens: false }, light: false, step: 1,
-    settings: { quality: 'auto', motionBlur: 0.7, fov: 60, units: /-(US|GB|LR)$/.test(lang) || lang === 'en' ? 'mph' : 'kmh', master: 0.8, effects: 1, music: 0.5, assist: 0.35, shake: 0.5, showStats: false },
+    settings: { quality: 'auto', upscaling: 'auto', sharpness: 0.5, smooth: 60, motionBlur: 0.7, fov: 60, units: /-(US|GB|LR)$/.test(lang) || lang === 'en' ? 'mph' : 'kmh', master: 0.8, effects: 1, music: 0.5, assist: 0.35, shake: 0.5, showStats: false },
   };
 }
 /** Takes over what fits the present shape, so a file from an older version never breaks anything. */
@@ -28,7 +28,7 @@ function merge(o: Saved, raw: any): Saved {
   o.look.gear = gearFor(o.look.who, o.look.gear); o.look.board &= 3;
   for (const k of Object.keys(o.settings) as (keyof Settings)[]) {
     const v = raw.settings?.[k], r = RANGE[k]; if (typeof v !== typeof o.settings[k]) continue;
-    if (r) { if (Number.isFinite(v)) (o.settings as any)[k] = Math.min(r[1], Math.max(r[0], v)); } else if (k === 'quality' ? /^(auto|low|medium|high|ultra)$/.test(v) : k === 'units' ? /^(mph|kmh)$/.test(v) : true) (o.settings as any)[k] = v;
+    if (r) { if (Number.isFinite(v)) (o.settings as any)[k] = Math.min(r[1], Math.max(r[0], v)); } else if (k === 'quality' ? /^(auto|low|medium|high|ultra)$/.test(v) : k === 'units' ? /^(mph|kmh)$/.test(v) : k === 'upscaling' ? /^(auto|native|quality|balanced|performance)$/.test(v) : k === 'smooth' ? v === 30 || v === 60 || v === 120 : true) (o.settings as any)[k] = v;
   }
   // from before there was a light way of drawing: tablets and phones start again with the picture that suits them
   if (raw.light === undefined && globalThis.matchMedia?.('(pointer: coarse)').matches) o.settings.quality = 'auto';

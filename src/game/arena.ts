@@ -17,7 +17,7 @@ export const FIGHT = {
   lockNear: 12, lockFar: 150, lockIn: Math.tan(12 * Math.PI / 180), lockKeep: Math.tan(16 * Math.PI / 180), lockTime: 0.45,
   aside: 2.2, asideTime: 0.4,                                  // a swerve like that shakes a rocket off
   zapFirst: 2, zapEvery: 6, zapFar: 60,
-  volley_MS: 10_000, volleyJitter_MS: 5000, volleyFrom_MS: 9000, boltNear: 10, boltFar: 75, boltHit: 0.9,
+  volley_MS: 13_000, volleyJitter_MS: 6500, volleyFrom_MS: 9000, boltNear: 10, boltFar: 75, boltHit: 0.9,
   again: 3, spared: 0.5,                                       // a second hit within `again` throws him, one within `spared` belongs to the first
   quake: 10, wellNear: 2, wellFar: 70, well: 3.5,
   sure_MS: 500,                                                // how long a result waits for news from the others
@@ -54,7 +54,7 @@ export function createArena({ track, ground, opt, rider, bots, near, lineOf, lea
 
   const view = { energy: 0, skill: null as { id: typeof ability; left: number } | null, ammo: 0, drone: 0, fuel: q.fuel, hurt: 0, lock: null as { id: string; hold: number } | null,
     crates: [] as CrateView[], shots: [] as ShotView[], strikes: [] as StrikeView[], ufo: null as { x: number; y: number; z: number; yaw: number } | null, won: null as ArenaView['won'] };
-  let energy = 0, run: { id: typeof ability; t0: number; ms: number } | null = null, ammo = 0, drone = 0, zapIn = 0, hurt = 0, aim = '', hold = 0, streak = 0, elbowT = 0, fireT = 0, hitT = 99, ghosted = 0, over = false;
+  let energy = 0, run: { id: typeof ability; t0: number; ms: number } | null = null, ammo = aliens ? FIGHT.rockets : 0, drone = 0, zapIn = 0, hurt = 0, aim = '', hold = 0, streak = 0, elbowT = 0, fireT = 0, hitT = 99, ghosted = 0, over = false;
   const inbox: [string, RiderAction][] = [];
   let actions: Omit<RiderAction, 'n'>[] = [], people: readonly OtherRider[] = [], ago = 0, now = 0, tick = 0, beamed = false;
   const taken = new Set<number>(), emptied = new Set<number>(), shots: Shot[] = [], pulls: { from: string; until: number; felt: boolean }[] = [], told = new Set<string>(), crossed = new Map<string, { s: number; t: number; at: number }>();
@@ -426,7 +426,7 @@ export function createArena({ track, ground, opt, rider, bots, near, lineOf, lea
       judge();
     },
     reset(): void {
-      energy = 0; run = null; ammo = 0; drone = 0; hurt = 0; aim = ''; hold = 0; streak = 0; elbowT = 0; fireT = 0; hitT = 99; actions = []; beamed = false; view.won = null;
+      energy = 0; run = null; ammo = aliens ? FIGHT.rockets : 0; drone = 0; hurt = 0; aim = ''; hold = 0; streak = 0; elbowT = 0; fireT = 0; hitT = 99; actions = []; beamed = false; view.won = null;
       taken.clear(); emptied.clear(); shots.length = 0; pulls.length = 0; told.clear(); crossed.clear(); trail.fill(NaN); room = []; given = null; inbox.length = 0; mine.length = 0; judge(); slip.fill(0);
     },
   };

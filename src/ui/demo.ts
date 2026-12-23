@@ -47,7 +47,7 @@ const m: UiModel = {
   loading: { progress: Number(q.get('p') ?? 0), label: 'Laying the road' }, unsupported: { title: '', text: '' },
   canPlayOnline: !has('note'), onlineNote: has('note') ? 'Playing together needs the Duskline server. This copy runs without one, so you can ride alone against rivals.' : '',
   name: 'Robin', look: { ...usualLook(who), gear: gearFor(who, num('gear', usualLook(who).gear)) },
-  settings: { quality: 'auto', motionBlur: .6, fov: 62, units: 'mph', master: .8, effects: 1, music: .45, assist: .35, shake: .5, showStats: has('stats') },
+  settings: { quality: 'auto', upscaling: 'auto', sharpness: .5, smooth: 60, motionBlur: .6, fov: 62, units: 'mph', master: .8, effects: 1, music: .45, assist: .35, shake: .5, showStats: has('stats') },
   best: { timeMs: has('new') ? null : 161380, score: 12480 },
   hud: {
     visible: true, speed: 21.9, clockMs: 72340, score: 4260, place: 2, of: Math.max(6, count), road, roadHeat: heat, progress: .4,

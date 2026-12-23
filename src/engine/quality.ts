@@ -9,12 +9,15 @@ export interface Quality {
   lite: boolean;
   /** Share of the small things of the land that is drawn; blur of the picture's edges at speed in the light way. */
   density: number; rush: number;
+  /** What High and Ultra add (docs/RICHER.md); 0 = off. Slices of light that bounces between things in the picture; steps of a search for reflections in it;
+   *  lamps that throw shadows at night; motes, leaves, spray and fireflies around the camera; steps of depth in gravel, soil and rock close by. */
+  bounce: number; mirror: number; lampShadows: number; air: number; relief: number;
 }
 const P: Record<'low' | 'medium' | 'high' | 'ultra', Quality> = {
-  low: { name: 'low', lite: true, density: 0.6, rush: 1, scale: 1, minScale: 0.5, shadow: 1024, splits: [8, 34, 34, 34], soft: false, contact: false, aoSlices: 1, aoSteps: 3, volumeSteps: 8, volumeDiv: 6, blurSamples: 6, grass: 0.4, grassFar: 60, lod: 0.45, aniso: 4, maxTexture: 1024, terrain: 1.35, maxPixels: 1.3e6 },
-  medium: { name: 'medium', lite: false, density: 1, rush: 0, scale: 0.75, minScale: 0.5, shadow: 1536, splits: [7, 24, 75, 190], soft: true, contact: true, aoSlices: 1, aoSteps: 5, volumeSteps: 12, volumeDiv: 4, blurSamples: 8, grass: 0.7, grassFar: 130, lod: 0.8, aniso: 8, maxTexture: 2048, terrain: 1.9, maxPixels: 2.2e6 },
-  high: { name: 'high', lite: false, density: 1, rush: 0, scale: 1, minScale: 0.6, shadow: 2048, splits: [6.5, 22, 75, 240], soft: true, contact: true, aoSlices: 2, aoSteps: 5, volumeSteps: 16, volumeDiv: 3, blurSamples: 10, grass: 1, grassFar: 200, lod: 1, aniso: 8, maxTexture: 2048, terrain: 2.1, maxPixels: 3.8e6 },
-  ultra: { name: 'ultra', lite: false, density: 1, rush: 0, scale: 1, minScale: 0.75, shadow: 3072, splits: [6.5, 22, 80, 300], soft: true, contact: true, aoSlices: 3, aoSteps: 6, volumeSteps: 24, volumeDiv: 2, blurSamples: 16, grass: 1.35, grassFar: 280, lod: 1.5, aniso: 16, maxTexture: 4096, terrain: 2.6, maxPixels: 8.5e6 },
+  low: { name: 'low', lite: true, bounce: 0, mirror: 0, lampShadows: 0, air: 60, relief: 0, density: 0.6, rush: 1, scale: 1, minScale: 0.5, shadow: 1024, splits: [8, 34, 34, 34], soft: false, contact: false, aoSlices: 1, aoSteps: 3, volumeSteps: 8, volumeDiv: 6, blurSamples: 6, grass: 0.4, grassFar: 60, lod: 0.45, aniso: 4, maxTexture: 1024, terrain: 1.35, maxPixels: 1.3e6 },
+  medium: { name: 'medium', lite: false, bounce: 0, mirror: 0, lampShadows: 0, air: 160, relief: 0, density: 1, rush: 0, scale: 0.75, minScale: 0.5, shadow: 1536, splits: [7, 24, 75, 190], soft: true, contact: true, aoSlices: 1, aoSteps: 5, volumeSteps: 12, volumeDiv: 4, blurSamples: 8, grass: 0.7, grassFar: 130, lod: 0.8, aniso: 8, maxTexture: 2048, terrain: 1.9, maxPixels: 2.2e6 },
+  high: { name: 'high', lite: false, bounce: 1, mirror: 12, lampShadows: 1, air: 500, relief: 0, density: 1, rush: 0, scale: 1, minScale: 0.6, shadow: 2048, splits: [6.5, 22, 75, 240], soft: true, contact: true, aoSlices: 2, aoSteps: 5, volumeSteps: 16, volumeDiv: 3, blurSamples: 10, grass: 1, grassFar: 200, lod: 1, aniso: 8, maxTexture: 2048, terrain: 2.1, maxPixels: 3.8e6 },
+  ultra: { name: 'ultra', lite: false, bounce: 2, mirror: 28, lampShadows: 4, air: 1600, relief: 12, density: 1, rush: 0, scale: 1, minScale: 0.75, shadow: 3072, splits: [6.5, 22, 80, 300], soft: true, contact: true, aoSlices: 3, aoSteps: 6, volumeSteps: 24, volumeDiv: 2, blurSamples: 16, grass: 1.35, grassFar: 280, lod: 1.5, aniso: 16, maxTexture: 4096, terrain: 2.6, maxPixels: 8.5e6 },
 };
 /** The light way moves between these by itself, from old tablets to new ones. */
 export const STEPS: readonly Pick<Quality, 'lod' | 'grass' | 'grassFar' | 'density' | 'maxPixels' | 'rush'>[] = [
