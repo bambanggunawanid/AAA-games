@@ -14,7 +14,8 @@ export interface Model { name: string; file: string; lods: Lod[]; center: V3; ra
 export interface Library {
   models: Map<string, Model>;                     // "oak_a", "wagon", "wagon/wheel_fl" ...
   gltf: Map<string, Gltf>;                        // by file name without extension, kept for skins and animations
-  add(file: string, o?: { maxTexture?: number; keep?: boolean }): Promise<Gltf | null>;
+  /** `fine`: the materials that deserve `maxTexture`, all others and every roughness picture get half of it. */
+  add(file: string, o?: { maxTexture?: number; keep?: boolean; fine?: RegExp }): Promise<Gltf | null>;
   /** Uploads what has been added since the last call. */
   flush(): void;
   vertices(): GPUBuffer; skins(): GPUBuffer; indices(): GPUBuffer;
@@ -46,10 +47,10 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
     for (const x of h.add) { g.queue.writeBuffer(h.buf, h.used, x.buffer as ArrayBuffer, x.byteOffset, x.length); h.used += x.length; } h.add = [];
   }
 
-  async function material(m: GMaterial | undefined, src: Gltf, file: string, max: number, shared: Map<string, Promise<GPUTexture>>): Promise<Material> {
+  async function material(m: GMaterial | undefined, src: Gltf, file: string, max: number, shared: Map<string, Promise<GPUTexture>>, fine?: RegExp): Promise<Material> {
     const load = (i: number, kind: TexKind, none: GPUTexture) => {                       // materials of one file may share an image
       if (i < 0) return none; const key = `${i} ${kind}`; let t = shared.get(key);
-      if (!t) shared.set(key, t = src.images[i]().then(im => { const o = tex.upload(im, kind, `${file}/${m!.name}/${kind}`, max); im.close(); return o; })); return t;
+      if (!t) shared.set(key, t = src.images[i]().then(im => { const o = tex.upload(im, kind, `${file}/${m!.name}/${kind}`, fine && (kind === 'data' || !fine.test(m!.name)) ? max / 2 : max); im.close(); return o; })); return t;
     };
     const mm: GMaterial = m ?? { name: 'default', shader: 'standard', tint: false, color: [0.6, 0.6, 0.6, 1], rough: 0.8, metal: 0, emissive: [0, 0, 0], cutout: false, twoSided: false, normalScale: 1, base: -1, normal: -1, orm: -1, emit: -1, extras: {} };
     const white = tex.solid(255, 255, 255), flat = tex.solid(128, 128, 255), s = mm.shader;
@@ -64,7 +65,7 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
     async add(file, o = {}) {
       const path = [`models/${file}.glb`, `models/${file}.gltf`].find(p => files.has(p)); if (!path) return null;
       let src: Gltf; try { src = await parseGltf(files, path); } catch (e) { console.warn(`model ${file} left out: ${(e as Error).message}`); return null; }
-      const seen = new Map<string, Promise<GPUTexture>>(), mats = await Promise.all(src.materials.map(m => material(m, src, file, o.maxTexture ?? 4096, seen))), fallback = src.materials.length ? null : await material(undefined, src, file, 64, seen);
+      const seen = new Map<string, Promise<GPUTexture>>(), mats = await Promise.all(src.materials.map(m => material(m, src, file, o.maxTexture ?? 4096, seen, o.fine))), fallback = src.materials.length ? null : await material(undefined, src, file, 64, seen);
       src.nodes.forEach((node, at) => {
         if (node.mesh < 0) return;
         const m = /^(.+?)_LOD(\d)$/.exec(node.name), name = m ? m[1] : `${file}/${node.name}`, lod = m ? +m[2] : 0, prims: Prim[] = [], min: V3 = [1e9, 1e9, 1e9], max: V3 = [-1e9, -1e9, -1e9]; let tris = 0;
@@ -94,7 +95,7 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
         if (lod === 0 || !model.radius) { model.min = min; model.max = max; model.center = [0, 1, 2].map(a => (min[a] + max[a]) / 2) as V3; model.radius = Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2; }
       });
       for (const m of models.values()) for (let l = 0; l < m.lods.length; l++) m.lods[l] ??= m.lods.find(Boolean)!;
-      dirty = true; if (o.keep) gltf.set(file, src); return src;
+      dirty = true; if (o.keep) gltf.set(file, src.skins.length || src.animations.length ? src : { ...src, meshes: [], images: [] }); return src;          // of things without bones only the names and places are asked for later
     },
     flush() {
       if (!dirty) return; dirty = false; settle(V); settle(K); settle(I);

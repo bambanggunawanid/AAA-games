@@ -99,7 +99,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const tiles = (s: string) => Promise.all(TILES.map(n => picture(`tex/${n}_${s}`, 512)));
   const flat = (r: number, gg: number, b: number, a = 255) => () => bank.solid(r, gg, b, a);
   /** Smaller pictures where the chip cannot compress them. `keep`: skeletons and motion are asked for by name later. */
-  const how = (m: string) => { const person = /^(rider|alien)/.test(m); return { maxTexture: g.pack ? q.maxTexture : Math.min(q.maxTexture, person ? 1024 : 512), keep: person }; };
+  const how = (m: string) => { const person = /^(rider|alien)/.test(m); return { maxTexture: g.pack ? q.maxTexture : Math.min(q.maxTexture, person ? 1024 : 512), keep: person || m === 'gear' || m === 'hover' || m === 'event' || m === 'street', fine: lite && person ? /shirt|skin/ : undefined }; };
   const MODELS = ['rider_a', 'rider_b', 'rider_anim', 'board', 'wagon', 'van', 'pickup', 'oak_a', 'oak_b', 'oak_c', 'cypress_a', 'cypress_b', 'shrubs', 'grass', 'rocks', 'seastacks', 'props', 'bridge', 'arch', 'village', 'gull'];
   const sky = computeSky(SUN, { haze: 2 });
   const more = Promise.all(['dress', 'crowd'].map(async n => (files.has(`world/${n}.json`) ? files.json<LateFile>(`world/${n}.json`).catch(() => null) : null)));

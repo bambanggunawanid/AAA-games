@@ -98,9 +98,9 @@ fn stars(dir: vec3f) -> vec3f {
   let a = abs(dir); var uv = dir.yz / a.x; var side = 1.0 + step(0.0, dir.x); if (a.y > a.x && a.y > a.z) { uv = dir.xz / a.y; side = 3.0; } else if (a.z > a.x) { uv = dir.xy / a.z; side = 4.0 + step(0.0, dir.z); }
   let px = frame.lens.y * 2.0 * frame.res.w; var o = vec3f(0.0);
   for (var k = 0; k < 2; k++) {
-    let n = select(46.0, 120.0, k == 1); let g = uv * n + side * 71.0; let i = floor(g); let h = hash22(i + 0.5); let m = hash21(i * 1.7 + 3.1); let at = (h * 0.7 + 0.15 - fract(g)) / n; let d = length(at) / max(px * 0.85, 0.0008);
+    let n = select(46.0, 120.0, k == 1); let g = uv * n + side * 71.0; let i = floor(g); let h = hash22(i + 0.5); let m = hash21(i * 1.7 + 3.1); let at = (h * 0.7 + 0.15 - fract(g)) / n; let d = length(at) / max(px * 0.75, 0.0007);
     // few bright ones, many faint ones, as counted in the real sky
-    let there = select(0.10, 0.30, k == 1); if (m > there) { continue; } let bright = min(pow(m / there, -0.67) * select(0.22, 0.075, k == 1), 2.6); let blink = 0.78 + 0.22 * sin(frame.sun.w * (2.0 + 5.0 * h.x) + h.y * 40.0); o += mix(vec3f(1.0, 0.86, 0.70), vec3f(0.72, 0.84, 1.0), h.x) * bright * blink * exp(-d * d * 1.6);
+    let there = select(0.045, 0.07, k == 1); if (m > there) { continue; } let bright = min(pow(m / there, -0.67) * select(0.17, 0.045, k == 1), 2.2); let blink = 0.78 + 0.22 * sin(frame.sun.w * (2.0 + 5.0 * h.x) + h.y * 40.0); o += mix(vec3f(1.0, 0.86, 0.70), vec3f(0.72, 0.84, 1.0), h.x) * bright * blink * exp(-d * d * 1.6);
   }
   let band = normalize(vec3f(0.42, 0.55, -0.72)); let w = dot(dir, band); let milk = exp(-w * w * 26.0) * (0.35 + 0.9 * vnoise(dir.xz * 9.0 + dir.y * 5.0) * vnoise(dir.xy * 21.0 + 7.0));
   return (o * 0.55 + vec3f(0.040, 0.046, 0.066) * milk) * smoothstep(0.0, 0.22, dir.y);

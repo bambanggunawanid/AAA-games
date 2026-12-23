@@ -107,7 +107,9 @@ export function createRiders(s: Shared): Riders | null {
   const known = (model: string): Kit | null => { let k = kits.get(model); if (k === undefined) { const f = (s.need?.(model) ?? true) ? lib.gltf.get(model) : undefined; if (!f?.skins.length) return null; kits.set(model, k = kitFrom(model, f)); } return k; };
   const kitOf = (who: number): Kit => known(characterOf(who).model) ?? (who & 1 ? known('rider_b') : null) ?? known('rider_a')!; if (!known('rider_a')) return null; known('rider_b');
 
-  const level = (v: RiderView, eye: V3): [number, number] => { const d = v3.len(v3.sub([v.state.x, v.state.y, v.state.z], eye)); return [d, v.hero || d < 7 ? 0 : d < 22 ? 1 : 2]; };
+  // a whole field stands close together at the start: the light way draws only the own rider at full detail
+  const [near0, near1] = s.quality.lite ? [2.5, 13] : [7, 22];
+  const level = (v: RiderView, eye: V3): [number, number] => { const d = v3.len(v3.sub([v.state.x, v.state.y, v.state.z], eye)); return [d, v.hero || d < near0 ? 0 : d < near1 ? 1 : 2]; };
   const aiming = new Set<string>(); let tick = 0;
 
   class Actor {
