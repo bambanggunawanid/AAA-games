@@ -28,9 +28,10 @@ struct VO { @builtin(position) pos: vec4f, @location(0) wp: vec3f, @location(1) 
 fn stripe(d: f32, centre: f32, half: f32, aa: f32) -> f32 { let w = max(aa, 1e-4); return sat((half - abs(d - centre)) / w + 0.5) * min(1.0, 2.0 * half / w); }
 @fragment fn fs(i: VO) -> GOut {
   let d = i.uv.x; let s = i.uv.y; let e = i.e.x; let hw = i.e.y; let gx = dpdx(i.wp); let gy = dpdy(i.wp);
-  let ddx = dpdx(i.uv); let ddy = dpdy(i.uv); let aa = abs(ddx.x) + abs(ddy.x); let dist = distance(i.wp, frame.cam.xyz);
+  let rawx = dpdx(i.uv); let rawy = dpdy(i.uv); let aa = abs(rawx.x) + abs(rawy.x); let dist = distance(i.wp, frame.cam.xyz);
   let nz = vnoise(vec2f(d * 0.8, s * 0.23)); let nb = fbm2(vec2f(d * 0.35 + 9.0, s * 0.045)); let nf = vnoise(vec2f(d * 7.0, s * 5.0));
   // asphalt, two offset copies to hide the tile
+  let ddx = rawx * exp2(frame.wind.w); let ddy = rawy * exp2(frame.wind.w);
   let u1 = i.uv / 3.0; let u2 = vec2f(-u1.x, u1.y) * 0.871 + vec2f(0.37, 0.21);
   let a1 = textureSampleGrad(asphaltA, sAniso, u1, ddx / 3.0, ddy / 3.0); let a2 = textureSampleGrad(asphaltA, sAniso, u2, vec2f(-ddx.x, ddx.y) * 0.2903, vec2f(-ddy.x, ddy.y) * 0.2903);
   let n1 = textureSampleGrad(asphaltN, sAniso, u1, ddx / 3.0, ddy / 3.0).xyz; let n2 = textureSampleGrad(asphaltN, sAniso, u2, vec2f(-ddx.x, ddx.y) * 0.2903, vec2f(-ddy.x, ddy.y) * 0.2903).xyz;
@@ -58,7 +59,7 @@ fn stripe(d: f32, centre: f32, half: f32, aa: f32) -> f32 { let w = max(aa, 1e-4
   let n0 = normalize(i.n); let b = cross(n0, i.t);
   var n = normalize(n0 * 1.0 + (b * -xy.x + i.t * xy.y) * 0.9);
   if (e < -0.45 || i.uv.x > 1e8) { return gOut(col, ao, n, rough, vec4f(0.0, 0.0, M_STANDARD, 0.0), i.pos, i.prev); }
-  let grav = tile(5, i.uv, ddx, ddy); let dust = smoothstep(-0.45, 0.0, e + ragged * 0.8) * (0.35 + 0.5 * nf);
+  let grav = tile(5, i.uv, rawx, rawy); let dust = smoothstep(-0.45, 0.0, e + ragged * 0.8) * (0.35 + 0.5 * nf);
   let t = smoothstep(-0.05, 0.05, e + ragged * 0.55 + (grav.a.a - a.a) * 0.10 - 0.02);
   let gravN = normalize(n0 + (b * -(grav.n.x * 2.0 - 1.0) + i.t * (grav.n.y * 2.0 - 1.0)) * 1.0);
   col = mix(mix(col, vec3f(0.24, 0.175, 0.115), dust * 0.45), grav.a.rgb * mix(0.8, 1.05, nz), t); rough = mix(rough, grav.n.z, t); n = normalize(mix(n, gravN, t)); var occ = mix(ao, 0.6 + 0.4 * grav.a.a, t);

@@ -31,7 +31,7 @@ async function start() {
     return { x: eye[0], y: eye[1], z: eye[2], tx: to[0], ty: to[1], tz: to[2], roll: v.roll ?? 0, fov: v.fov ?? 0.95, focus: v.focus ?? 6, aperture: v.aperture ?? 0 };
   };
   const dk = {
-    engine: engine as Engine, track, errors,
+    engine: engine as Engine, stage, track, errors,
     async view(v: View) {
       time = v.time ?? time; if (engine.night !== !!v.night) engine.night = !!v.night; if (v.enrich) await engine.enrich(); const n = v.frames ?? 12, dt = 1 / 60, sp = v.speed ?? 0; await g.queue.onSubmittedWorkDone();
       stage.clear(); const cast: RiderView[] = (v.riders ?? []).map((r, i) => {

@@ -21,7 +21,7 @@ struct Frame {
   jitter: vec4f,     // sub-pixel offset in uv, previous one
   splits: vec4f,     // far distance of each shadow cascade
   texel: vec4f,      // metres per shadow texel
-  wind: vec4f,       // direction x z, strength, gust time
+  wind: vec4f,       // direction x z, strength, how many levels finer textures are read, because later pictures add up (0 or less)
   lens: vec4f,       // tan(fov/2) x y, frame number, exposure
   haze: vec4f,       // dust density, height falloff, dust reach, mie g
   misc: vec4f,       // metres across a shadow box, ao strength, speed 0..1, debug view

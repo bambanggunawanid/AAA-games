@@ -102,6 +102,8 @@ export function patch(code: string): string {
   return Tile(a, textureSampleGrad(tilesN, sAniso, uv * k, layer, gx * k, gy * k).xyz);
 }\n`).replaceAll('w[k] < 0.03', 'w[k] < 0.11')
     .replace(/fn tileFree\([\s\S]*?\n\}\n/, 'fn tileFree(layer: i32, uv: vec2f, gx: vec2f, gy: vec2f, mixer: f32) -> Tile { return tile(layer, uv, gx, gy); }\n');
+  // no history, no finer textures
+  c = c.replace(/textureSampleBias\((\w+), sAniso, i\.uv, frame\.wind\.w\)/g, 'textureSample($1, sAniso, i.uv)').replaceAll(' + frame.wind.w)', ')').replaceAll(' * exp2(frame.wind.w)', '');
   const surface = c.includes(GBUFFER); if (surface) c = c.replace(GBUFFER, code.includes(GROUND) ? LIT_GROUND : LIT_OBJECT);
   if (c.includes(BLENDED)) c = c.replace(BLENDED, (surface ? '' : ENCODE) + LITE_BLENDED);
   return c;

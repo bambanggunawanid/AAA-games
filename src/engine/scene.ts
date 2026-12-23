@@ -51,8 +51,10 @@ export interface Scene {
   /** Group 0 for the recorded draws, shadows and pictures; call when one of them is made anew. */
   setFrame(group: GPUBindGroup, lit?: GPUBindGroup): void;
   readonly count: number;
-  /** Replaces everything that stands still. */
-  fill(file: InstanceFile): void;
+  /** Replaces everything that stands still, prepared in small steps between the pictures. */
+  fill(file: InstanceFile): Promise<void>;
+  /** Compiles what may be needed later. */
+  warm(): Promise<void>;
   /** Takes one standing thing out of the picture or puts it back; `index` counts through the whole list. */
   hide(index: number, away: boolean): void;
   /** Triangles the last frame drew for the camera and the four shadow maps, by model. For tuning only. */
@@ -89,8 +91,8 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
   /** What the survey needs to know about a kind of thing: who they are, how far they are seen, and which draws belong to each view and level. */
   interface Fact { members: Uint32Array; /** Squares of 80 m that hold some of them: middle, radius, smallest and largest scale, first and last member. */ cells: Float32Array; reach: number; off: number; lod: number[]; levels: number; casts: boolean; stretch: number; groups: Map<number, Item[]>; bits: number; all: number }
   /** Lays out everything that stands still. Called again when more of the land has been loaded. */
-  function place(file: InstanceFile) {
-  file = onWheels(file, lib);
+  function* place(file: InstanceFile) {
+  file = onWheels(file, lib); yield;
   const used = [...new Set(file.type)].map(t => file.types[t]).filter(n => lib.models.has(n)), index = new Map(used.map((n, i) => [n, i])), models = used.map(n => lib.models.get(n)!);
   const keep: number[] = []; for (let i = 0; i < file.count; i++) if (index.has(file.types[file.type[i]])) keep.push(i);
   const n = keep.length, data = new ArrayBuffer(Math.max(1, n) * 48), f = new Float32Array(data), u = new Uint32Array(data), per = new Uint32Array(Math.max(1, used.length)), rnd = rng(11);
@@ -99,13 +101,13 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
     f[o] = file.pos[i * 3] / 100; f[o + 1] = file.pos[i * 3 + 1] / 100; f[o + 2] = file.pos[i * 3 + 2] / 100; f[o + 3] = file.scale[i] / 1000;
     const q = quat.norm([file.quat[i * 4], file.quat[i * 4 + 1], file.quat[i * 4 + 2], file.quat[i * 4 + 3]]); f.set(q, o + 4); u[o + 8] = file.tint[i] ?? 0xffffff; u[o + 9] = t; f[o + 10] = rnd(); f[o + 11] = /^(oak|cypress|shrub|agave|pine|euca|palm|pampas|ceanothus|manzanita|fern|reeds|weed|bunting|flag)/.test(used[t]) ? 1 : 0;
   });
-  const instBuf = buffer(g, 'instances', new Uint8Array(data), U.storage), own: number[][] = used.map(() => []); keep.forEach((i, k) => own[index.get(file.types[file.type[i]])!].push(k));
+  yield; const instBuf = buffer(g, 'instances', new Uint8Array(data), U.storage), own: number[][] = used.map(() => []); keep.forEach((i, k) => own[index.get(file.types[file.type[i]])!].push(k));
 
   // lists: kind x (camera + cascades) x lod
   const kinds = new ArrayBuffer(Math.max(1, used.length) * 48), kf = new Float32Array(kinds), ku = new Uint32Array(kinds), slots = Math.max(1, used.length) * 20, base = new Uint32Array(slots); let total = 0;
   const items: Item[][] = [[], [], [], [], []], draws: number[] = [], glass: Item[] = [], facts: Fact[] = [];
-  used.forEach((name, k) => {
-    const m = models[k], [, r, sh] = RANGES.find(([re]) => re.test(name))!, L = Math.min(4, m.lods.length), lod = [1e9, 1e9, 1e9, r[r.length - 1]]; for (let i = 0; i < L - 1; i++) lod[i] = r[Math.min(i, r.length - 2)];
+  for (let k = 0; k < used.length; k++) {
+    if (k % 6 === 5) yield; const name = used[k], m = models[k], [, r, sh] = RANGES.find(([re]) => re.test(name))!, L = Math.min(4, m.lods.length), lod = [1e9, 1e9, 1e9, r[r.length - 1]]; for (let i = 0; i < L - 1; i++) lod[i] = r[Math.min(i, r.length - 2)];
     const small = m.radius < 1 && /^(rock|pebbles)/.test(name), groups = new Map<number, Item[]>(); let all = 0;
     kf.set([...m.center, m.radius, ...lod], k * 12); ku[k * 12 + 8] = L; ku[k * 12 + 9] = (small && name === 'pebbles_a' ? 0 : 1) | (/^(shrub|pebbles|rock_[a-f]$|agave|pampas|iceplant|ceanothus|manzanita|fern|reeds|weed|branch|leaf|driftwood|fan_)/.test(name) ? 2 : 0); kf[k * 12 + 10] = sh;
     for (let v = 0; v < 5; v++) for (let l = 0; l < 4; l++) {
@@ -114,12 +116,13 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
       if (!v || !(small && name === 'pebbles_a')) all |= 1 << (v * 4 + l);
     }
     facts.push({ ...squares(own[k], f, m.radius + Math.hypot(m.center[0], m.center[1], m.center[2])), reach: m.radius, off: Math.hypot(m.center[0], m.center[1], m.center[2]), lod, levels: L, casts: !(small && name === 'pebbles_a'), stretch: sh, groups, bits: 0, all });
-  });
+  }
   const list = buffer(g, 'visible', Math.max(4, total * 4), U.storage | U.vertex), counts = buffer(g, 'counts', slots * 4, U.storage), args = buffer(g, 'args', Math.max(20, draws.length / 4 * 20), U.storage | U.indirect | U.copySrc), zero = new Uint32Array(slots);
   const cg = cullPass.bind([cub, instBuf, buffer(g, 'kinds', new Uint8Array(kinds), U.storage), buffer(g, 'bases', base, U.storage), counts, list]), ag = argPass.bind([buffer(g, 'draws', new Uint32Array(draws.length ? draws : [0, 0, 0, 0]), U.storage), counts, args]);
   return { file, used, n, instBuf, items, facts, glass, list, counts, args, zero, cg, ag, fresh: true, slot: new Map(keep.map((i, k) => [i, k])), sizes: f, draws: draws.length / 4, gone: [instBuf, list, counts, args] };
   }
-  let S = place(file);
+  type Placed = ReturnType<typeof place> extends Generator<unknown, infer R> ? R : never; const atOnce = (it: ReturnType<typeof place>): Placed => { for (;;) { const r = it.next(); if (r.done) return r.value; } };
+  let S = atOnce(place(file));
 
   // moving things
   const dyn = new Float32Array(MAX_DYN * 32), dynBuf = buffer(g, 'moving', dyn.byteLength, U.storage), jt = new Float32Array(MAX_JOINTS * 4), jointBuf = buffer(g, 'joints', jt.byteLength, U.storage);
@@ -129,20 +132,30 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
   const module = shader(g, 'objects', OBJECTS), [pl, plLit] = [frameLayout, look_.layout].map(l => g.device.createPipelineLayout({ bindGroupLayouts: [l, viewLayout, lib.layout] })), cache = new Map<string, GPURenderPipeline>();
   const idLayout: GPUVertexBufferLayout = { arrayStride: 4, stepMode: 'instance', attributes: [{ shaderLocation: 5, offset: 0, format: 'uint32' }] };
   const pipe = (kind: 'inst' | 'dyn' | 'skin', m: Material, shadow: boolean) => {
-    const key = `${kind}${shadow ? 's' : 'g'}${m.cutout ? 'c' : ''}${m.twoSided ? '2' : ''}${m.rock ? 'r' : ''}`; let p = cache.get(key);
-    if (!p) cache.set(key, p = g.device.createRenderPipeline({
+    const key = named(kind, m, shadow); let p = cache.get(key); if (!p) cache.set(key, p = g.device.createRenderPipeline(recipe(kind, m, shadow))); return p;
+  };
+  type Look = Pick<Material, 'cutout' | 'twoSided' | 'rock'>; const named = (kind: string, m: Look, shadow: boolean) => `${kind}${shadow ? 's' : 'g'}${m.cutout ? 'c' : ''}${m.twoSided && !shadow ? '2' : ''}${m.rock && !shadow ? 'r' : ''}`;
+  const recipe = (kind: 'inst' | 'dyn' | 'skin', m: Look, shadow: boolean): GPURenderPipelineDescriptor => {
+    const key = named(kind, m, shadow); return {
       label: `objects ${key}`, layout: shadow ? pl : plLit, ...(shadow ? {} : look_.samples(m.cutout)), vertex: { module, entryPoint: `vs_${kind}${shadow ? '_s' : ''}`, buffers: [VERTEX_LAYOUT, ...(kind === 'inst' ? [idLayout] : kind === 'skin' ? [SKIN_LAYOUT] : [])] },
       fragment: shadow ? (m.cutout ? { module, entryPoint: 'fs_s', targets: [] } : undefined) : { module, entryPoint: 'fs', targets: look_.opaque, constants: { CUT: m.cutout ? 1 : 0, ROCK: m.rock ? 1 : 0 } },
       primitive: { topology: 'triangle-list', cullMode: m.twoSided || shadow ? 'none' : 'back' },
       depthStencil: shadow ? { format: shadowFormat, depthCompare: 'less', depthWriteEnabled: true, depthBias: 1, depthBiasSlopeScale: 1.5 } : { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: true },
-    }));
-    return p;
+    };
+  };
+  /** Every kind of surface there can be, compiled beside the running pictures, so that the first car, rider or rock of its kind does not hold up the ride. */
+  const warm = async (): Promise<void> => {
+    for (const kind of ['inst', 'dyn', 'skin'] as const) for (const shadow of [false, true]) for (const cutout of [false, true]) for (const twoSided of shadow ? [false] : [false, true]) for (const rock of shadow || kind !== 'inst' ? [false] : [false, true]) {
+      const m = { cutout, twoSided, rock }, key = named(kind, m, shadow); if (cache.has(key)) continue; try { const p = await g.device.createRenderPipelineAsync(recipe(kind, m, shadow)); if (!cache.has(key)) cache.set(key, p); } catch { return; }
+    }
   };
   /** The GPU decides about every single thing that stands still, but asking it about hundreds of empty draws costs time, most of all on tablets.
    *  So a rolling survey finds out which kinds can show up at which level in which view at all, a few kinds each frame, with room for what
    *  the camera does until their next turn. Their draw calls are recorded once, one bundle for each kind, view and level. */
   const bundles = new Map<number, GPURenderBundle>(), wanted: GPURenderBundle[][] = [[], [], [], [], []]; let recordedAt = -1, stale = true, turnAt = 0, from: V3 = [1e9, 0, 0], facing: V3 = [0, 0, 1], zoom = 1, calls = 0;
-  const forget = () => { bundles.clear(); stale = true; };
+  const forget = () => { bundles.clear(); stale = true; ahead_ = 0; };
+  /** Records a few of the draws nobody has asked for yet, picture by picture, so that a bend that shows much that is new costs no more than any other. */
+  let ahead_ = 0; const record = () => { let n = 0; for (; ahead_ < S.facts.length && n < 4; ahead_++) for (const [key, its] of S.facts[ahead_].groups) if ((!look_.lite || key % 20 < 12) && !bundles.has(ahead_ * 64 + key)) { bundle(ahead_, key, its); n++; } };
   const bundle = (k: number, key: number, its: Item[]): GPURenderBundle => {
     const id = k * 64 + key; let done = bundles.get(id); if (done) return done; const v = Math.floor(key % 20 / 4);
     const b = g.device.createRenderBundleEncoder(v ? { colorFormats: [], depthStencilFormat: shadowFormat } : { colorFormats: look_.formats, depthStencilFormat: DEPTH, sampleCount: look_.samples().multisample?.count });
@@ -177,7 +190,7 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
     const jump = S.fresh || Math.abs(scale / zoom - 1) > 0.05 || Math.hypot(eye[0] - from[0], eye[1] - from[1], eye[2] - from[2]) > ROOM * 0.85 || ahead[0] * facing[0] + ahead[1] * facing[1] + ahead[2] * facing[2] < Math.cos(TURN);
     if (jump) { for (let k = 0; k < n; k++) look1(k, eye, scale, boxes); turnAt = 0; from = next_.eye = [...eye]; facing = next_.ahead = [...ahead]; zoom = scale; S.fresh = false; }
     else for (let i = Math.ceil(n / 5); i > 0; i--) { look1(turnAt, eye, scale, boxes); if (++turnAt >= n) { turnAt = 0; from = next_.eye; facing = next_.ahead; next_ = { eye: [...eye], ahead: [...ahead] }; break; } }
-    if (!stale && recordedAt === lib.version) return; if (recordedAt !== lib.version) { bundles.clear(); recordedAt = lib.version; } stale = false; calls = 0;
+    if (!stale && recordedAt === lib.version) return record(); if (recordedAt !== lib.version) { forget(); recordedAt = lib.version; } stale = false; calls = 0;
     // solid before cut-out, near levels before far ones
     for (let v = 0; v < 5; v++) { const out = wanted[v]; out.length = 0; for (let order = 0; order < 3; order++) for (let l = 0; l < 4; l++) { const key = order * 20 + v * 4 + l, bit = 1 << (v * 4 + l); for (let k = 0; k < n; k++) { const F = S.facts[k]; if (!(F.bits & bit)) continue; const its = F.groups.get(key); if (its) { out.push(bundle(k, key, its)); calls += its.length; } } } }
   }
@@ -201,8 +214,10 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
   return {
     viewLayout, get instances() { return { file: S.file, buffer: S.instBuf, names: S.used }; }, get count() { return S.n; },
     hide(i, away) { const k = S.slot.get(i); if (k !== undefined) g.queue.writeBuffer(S.instBuf, k * 48 + 12, new Float32Array([away ? 0 : S.sizes[k * 12 + 3]])); },
-    fill(f) {
-      const old = S; S = place(f); views.forEach((v, i) => { v.group = bind(g, viewLayout, [v.b, S.instBuf, dynBuf, jointBuf], `view ${i}`); }); forget(); S.fresh = true;
+    warm,
+    async fill(f) {
+      const it = place(f); let next: Placed | null = null; while (!next) { const from = performance.now(); do { const r = it.next(); if (r.done) next = r.value; } while (!next && performance.now() - from < 4); if (!next) await new Promise(ok => setTimeout(ok, 12)); }
+      const old = S; S = next; views.forEach((v, i) => { v.group = bind(g, viewLayout, [v.b, S.instBuf, dynBuf, jointBuf], `view ${i}`); }); forget(); S.fresh = true;
       void g.queue.onSubmittedWorkDone().then(() => { for (const b of old.gone) b.destroy(); });
     },
     begin() { nd = 0; nj = 0; dynItems.length = 0; },

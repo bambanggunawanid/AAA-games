@@ -22,6 +22,8 @@ export interface Library {
   /** Grows whenever these buffers are replaced by larger ones: whoever has recorded draws must record them again. */
   readonly version: number;
   layout: GPUBindGroupLayout;
+  /** Set once the ride can begin: from then on what is still to come is unpacked in small pieces and sent to the card one picture at a time. */
+  gentle: boolean;
 }
 
 const STRIDE = 32;
@@ -37,7 +39,9 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
   /** One big buffer each for corners, joints and triangles. It keeps some room, so that models which come later are only appended. */
   interface Heap { buf: GPUBuffer | null; used: number; add: Uint8Array[]; room: number; label: string; usage: number }
   const heap = (label: string, usage: number, room: number): Heap => ({ buf: null, used: 0, add: [], room, label, usage: usage | U.copyDst | U.copySrc }), V = heap('vertices', U.vertex, 24 << 20), K = heap('skin weights', U.vertex, 6 << 20), I = heap('indices', U.index, 10 << 20);
-  let nv = 0, ni = 0, dirty = false, version = 0;
+  let nv = 0, ni = 0, dirty = false, version = 0, gentle = false, line: Promise<void> = Promise.resolve(), since = 0;
+  const pause = (ms: number) => new Promise<void>(ok => setTimeout(ok, ms)), turn = () => (gentle ? (line = line.then(() => pause(20))) : line);          // one upload every other picture
+  const breathe = async () => { if (gentle && performance.now() - since > 4) { await pause(10); since = performance.now(); } };
   function settle(h: Heap): void {
     const more = h.add.reduce((n, x) => n + x.length, 0); if (!more) return;
     if (!h.buf || h.used + more > h.buf.size) {
@@ -50,7 +54,7 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
   async function material(m: GMaterial | undefined, src: Gltf, file: string, max: number, shared: Map<string, Promise<GPUTexture>>, fine?: RegExp): Promise<Material> {
     const load = (i: number, kind: TexKind, none: GPUTexture) => {                       // materials of one file may share an image
       if (i < 0) return none; const key = `${i} ${kind}`; let t = shared.get(key);
-      if (!t) shared.set(key, t = src.images[i]().then(im => { const o = tex.upload(im, kind, `${file}/${m!.name}/${kind}`, fine && (kind === 'data' || !fine.test(m!.name)) ? max / 2 : max); im.close(); return o; })); return t;
+      if (!t) shared.set(key, t = src.images[i]().then(async im => { await turn(); const o = tex.upload(im, kind, `${file}/${m!.name}/${kind}`, fine && (kind === 'data' || !fine.test(m!.name)) ? max / 2 : max); im.close(); return o; })); return t;
     };
     const mm: GMaterial = m ?? { name: 'default', shader: 'standard', tint: false, color: [0.6, 0.6, 0.6, 1], rough: 0.8, metal: 0, emissive: [0, 0, 0], cutout: false, twoSided: false, normalScale: 1, base: -1, normal: -1, orm: -1, emit: -1, extras: {} };
     const white = tex.solid(255, 255, 255), flat = tex.solid(128, 128, 255), s = mm.shader;
@@ -61,18 +65,19 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
   }
 
   return {
-    models, gltf, layout: ml, vertices: () => V.buf!, skins: () => K.buf!, indices: () => I.buf!, get version() { return version; },
+    get gentle() { return gentle; }, set gentle(on) { gentle = on; }, models, gltf, layout: ml, vertices: () => V.buf!, skins: () => K.buf!, indices: () => I.buf!, get version() { return version; },
     async add(file, o = {}) {
       const path = [`models/${file}.glb`, `models/${file}.gltf`].find(p => files.has(p)); if (!path) return null;
       let src: Gltf; try { src = await parseGltf(files, path); } catch (e) { console.warn(`model ${file} left out: ${(e as Error).message}`); return null; }
       const seen = new Map<string, Promise<GPUTexture>>(), mats = await Promise.all(src.materials.map(m => material(m, src, file, o.maxTexture ?? 4096, seen, o.fine))), fallback = src.materials.length ? null : await material(undefined, src, file, 64, seen);
-      src.nodes.forEach((node, at) => {
-        if (node.mesh < 0) return;
+      const ready: (() => void)[] = []; since = performance.now();                                          // names are given at the end, all together: nobody may draw half a model
+      for (const [at, node] of src.nodes.entries()) {
+        if (node.mesh < 0) continue;
         const m = /^(.+?)_LOD(\d)$/.exec(node.name), name = m ? m[1] : `${file}/${node.name}`, lod = m ? +m[2] : 0, prims: Prim[] = [], min: V3 = [1e9, 1e9, 1e9], max: V3 = [-1e9, -1e9, -1e9]; let tris = 0;
         for (const p of src.meshes[node.mesh].prims) {
           const P = p.attrs.POSITION.data as Float32Array, count = P.length / 3, N = p.attrs.NORMAL && toFloat(p.attrs.NORMAL), Tn = p.attrs.TANGENT && toFloat(p.attrs.TANGENT), UV = p.attrs.TEXCOORD_0 && toFloat(p.attrs.TEXCOORD_0), C = p.attrs.COLOR_0, CF = C && toFloat(C), buf = new ArrayBuffer(count * STRIDE), d = new DataView(buf);
           for (let i = 0; i < count; i++) {
-            const q = i * STRIDE; for (let a = 0; a < 3; a++) { const x = P[i * 3 + a]; d.setFloat32(q + a * 4, x, true); if (x < min[a]) min[a] = x; if (x > max[a]) max[a] = x; }
+            if (i % 2048 === 2047) await breathe(); const q = i * STRIDE; for (let a = 0; a < 3; a++) { const x = P[i * 3 + a]; d.setFloat32(q + a * 4, x, true); if (x < min[a]) min[a] = x; if (x > max[a]) max[a] = x; }
             const e = N ? octahedral([N[i * 3], N[i * 3 + 1], N[i * 3 + 2]]) : [0, 1]; d.setInt16(q + 12, Math.round(e[0] * 32767), true); d.setInt16(q + 14, Math.round(e[1] * 32767), true);
             const t = Tn ? [Tn[i * 4], Tn[i * 4 + 1], Tn[i * 4 + 2], Tn[i * 4 + 3]] : [1, 0, 0, 1], u10 = (x: number) => Math.round((Math.min(1, Math.max(-1, x)) * 0.5 + 0.5) * 1023);
             d.setUint32(q + 16, (u10(t[0]) | (u10(t[1]) << 10) | (u10(t[2]) << 20) | ((t[3] < 0 ? 0 : 3) << 30)) >>> 0, true);
@@ -89,11 +94,14 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
           V.add.push(new Uint8Array(buf)); K.add.push(sk); I.add.push(new Uint8Array(p.indices.buffer, p.indices.byteOffset, p.indices.byteLength)); nv += count; ni += p.indices.length; tris += p.indices.length / 3;
         }
         prims.sort((a, b) => a.mat.order - b.mat.order);
+        await breathe(); ready.push(() => {
         let model = models.get(name);
         if (!model) models.set(name, model = { name, file, lods: [], center: [0, 0, 0], radius: 0, min, max, pivot: pivotOf(src.nodes, at), node: at });
         model.lods[lod] = { prims, tris };
         if (lod === 0 || !model.radius) { model.min = min; model.max = max; model.center = [0, 1, 2].map(a => (min[a] + max[a]) / 2) as V3; model.radius = Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2; }
-      });
+        });
+      }
+      for (const f of ready) f();
       for (const m of models.values()) for (let l = 0; l < m.lods.length; l++) m.lods[l] ??= m.lods.find(Boolean)!;
       dirty = true; if (o.keep) gltf.set(file, src.skins.length || src.animations.length ? src : { ...src, meshes: [], images: [] }); return src;          // of things without bones only the names and places are asked for later
     },
