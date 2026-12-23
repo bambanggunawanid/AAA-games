@@ -1,15 +1,17 @@
 /** One run down the road: the local rider in fixed steps, rivals and cars as functions of the race clock, contact between them, points. */
 import { RiderFlags, type RiderNetState } from '../net/types.ts';
-import type { ArenaView, BotView, CarView, Controls, GameEvent, Ground, Obstacle, OtherRider, RiderState, Session, SessionOptions, Track } from './types.ts';
+import type { BotView, CarView, Controls, GameEvent, Ground, Obstacle, OtherRider, RiderState, Session, SessionOptions, Track } from './types.ts';
 import { clamp, clamp01, lerp, smooth, wrap } from './math.ts';
+import { createArena, type Presses } from './arena.ts';
 import { createBots, newNetState } from './bots.ts';
 import { createHazards } from './obstacles.ts';
 import { BODY } from './outline.ts';
 import { blankRider, createRider } from './rider.ts';
+import { characterOf, gearFor } from './roster.ts';
 import { gridSpot, parkSpot } from './spots.ts';
 import { asRoad } from './track.ts';
 import { CAR, createTraffic } from './traffic.ts';
-import { DT, STEP_MS, T } from './tuning.ts';
+import { DT, STEP_MS, T, tuneOf } from './tuning.ts';
 
 /** 'section' events also carry the bonus for having ridden the section before without a mistake, 0 if there was one. */
 export type SectionEvent = Extract<GameEvent, { type: 'section' }> & { points: number };
@@ -21,6 +23,8 @@ export interface SessionPlus extends Session {
   expectedFinish(i: number): number;
   /** Rival clock (ms) at which rival i passes s. */
   rivalClockAt(i: number, s: number): number;
+  /** Fills the skill as so many style points would, for tests and tools. */
+  charge(points: number): void;
 }
 
 /** What is known about each other rider over time: who is ahead, how long we sat in the slipstream, last contact. */
@@ -28,23 +32,28 @@ interface Rel { lead: number; shelter: number; paid: number; hit: number; done: 
 const newRel = (): Rel => ({ lead: 0, shelter: 0, paid: -1e9, hit: -1e9, done: -1 });
 
 const BODIES = 0.72, EDGE = 0.24;                              // two riders touch at this distance; clipped by less than this it is the side of a car, not its front
+const UNTOUCHED = RiderFlags.Crashed | RiderFlags.Struck | RiderFlags.Ghost | RiderFlags.Gone, PRESSES = ['skill', 'shove', 'fire'] as const;
 const IDLE: Controls = { steer: 0, tuck: false, brake: false, slide: false };
 
 export function createSession(given: Track, ground: Ground, obstacles: Obstacle[], opt: SessionOptions): SessionPlus {
   const track = asRoad(given);
-  const rivals = createBots(track, opt.seed, opt.bots), traffic = createTraffic(track, opt.seed, opt.traffic), bots = rivals.views;
+  const rivals = createBots(track, opt.seed, opt.bots, opt.mode === 1), traffic = createTraffic(track, opt.seed, opt.traffic), bots = rivals.views;
   // rivals hold the front of the grid, people line up behind them: no client needs to know how many people there are
   const slot = bots.length + Math.max(0, opt.gridIndex), startMs = Math.max(0, opt.lateMs ?? 0);
 
-  const events: GameEvent[] = [], emit = (e: GameEvent) => { events.push(e); };
+  const aliens = opt.mode === 1, events: GameEvent[] = [], emit = (e: GameEvent) => { events.push(e); };
   const q = {
     clock: 0, score: 0, top: 0, chain: 0, chainT: -1e9, started: false, clean: true, section: -1,
-    rival: 0, rivalWas: 0, rate: 1, honk: 0,
+    rate: 1, honk: 0,
   };
+  /** The rivals' own clocks at the last two steps: the race clock, minus what hits cost them, plus what solo play leans. */
+  const own = new Float64Array(bots.length), ownWas = new Float64Array(bots.length), lean = new Float64Array(bots.length);
   let finished: number | null = null;
   let n = Number.NaN;                                          // steps done: the live state belongs to n * STEP_MS
 
   const slide = { metres: 0, link: 1 };
+  /** Points for riding well. They also charge the skill. */
+  const style = (points: number) => { q.score += points; arena.charge(points); };
   const rider = createRider(track, ground, createHazards(obstacles), clamp01(opt.assist), {
     emit(e) {
       if (e.type === 'crash') { q.clean = false; q.chain = 0; }
@@ -56,20 +65,31 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
       q.chain = clean && now - q.chainT < 1800 ? Math.min(4, q.chain + 1) : 0; q.chainT = now;
       const worth = (feet < 100 ? feet : 100 + (feet - 100) * 0.35) * (1.9 + 1.3 * clamp01((angle * 57.3 - 18) / 46)) * (1 + 0.5 * q.chain);
       const points = clean ? Math.round(worth / 5) * 5 : 0;
-      q.score += points; emit({ type: 'slide_end', metres, points, clean });
+      style(points); emit({ type: 'slide_end', metres, points, clean });
     },
     air(seconds) {
       const points = seconds < 0.25 ? 0 : Math.round(seconds * 16) * 10;
-      q.score += points; emit({ type: 'air', seconds, points });
+      style(points); emit({ type: 'air', seconds, points });
     },
-  });
+  }, tuneOf(characterOf(opt.who ?? 0).stats, gearFor(opt.who ?? 0, opt.gear ?? 0)));
   const live = rider.st, prev = blankRider(), out = blankRider(), tumble = { cause: 'bend' as const, time: 0, speed: 0, x: 0, y: 0, z: 0, spin: 0 };
   const near: RiderNetState[] = bots.map(newNetState), rel: Rel[] = bots.map(newRel), others = new Map<string, Rel>();
   const cars = Array.from({ length: traffic.count }, () => ({ ahead: 0, gap: 9, due: -1, horn: -1e9 }));
   const car = { id: 0, kind: 'wagon', tint: 0, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, s: 0, d: 0, speed: 0, steer: 0, wheel: 0 } as CarView;
   const spot = { s: 0, d: 0 }, metal = { x: 0, y: 0, z: 0, r: Math.hypot(CAR.halfLength, CAR.halfWidth), h: 1.7, kind: 'prop' as const, box: { hx: CAR.halfWidth, hz: CAR.halfLength, ux: 1, uz: 0 } };
 
+  const arena = createArena({
+    track, ground, opt, rider, bots, near, lineOf: i => rivals.finishMs(i), lean: i => lean[i], emit, score(points) { q.score += points; },
+    clear(s, d, v, now, seconds) {
+      for (let i = 0; i < cars.length; i++) { const at = traffic.where(i, now); if (at < s - 6 || at > s + 6 + (v + 16) * seconds || !traffic.pose(i, now, car)) continue; if (Math.abs(d - car.d) < 1.65 && car.s - s < 4.5 + (v + car.speed) * seconds) return false; }
+      return true;
+    },
+  });
+  const press: Presses = { skill: false, shove: false, fire: false }, down: Presses = { ...press };
+  let used = false;
+
   function toGrid(): void {
+    if (used) arena.reset(); used = true; press.skill = press.shove = press.fire = false;
     const g = gridSpot(track, slot);
     rider.place(g.s, g.d, 0);
     q.started = false; q.score = 0; q.top = 0; q.chain = 0; q.chainT = -1e9; q.clean = true; q.section = track.sectionAt(g.s).index; finished = null; slide.metres = 0; slide.link = 1;
@@ -81,21 +101,24 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
 
   /** First call, or the clock was set back for a new start. */
   function sync(clock: number): void {
-    n = Math.floor(clock / STEP_MS); q.rival = q.rivalWas = n * STEP_MS; q.rate = 1;
+    n = Math.floor(clock / STEP_MS); own.fill(n * STEP_MS); ownWas.fill(n * STEP_MS); lean.fill(0); q.rate = 1;
     for (const b of bots) b.finishMs = null;
     toGrid();
   }
 
   function advance(controls: Controls, people: readonly OtherRider[], clock: number): void {
     const now = (n + 1) * STEP_MS, was = live.s, ago = (now - clock) / 1000;
-    q.rivalWas = q.rival;
-    q.rival = opt.solo && now > 0 ? q.rival + STEP_MS * q.rate : now;          // online nothing may add up: the clock itself
     for (let i = 0; i < bots.length; i++) {
-      rivals.at(i, q.rival, near[i]);
-      if (bots[i].finishMs === null && q.rival >= rivals.finishMs(i)) bots[i].finishMs = now - (q.rival - rivals.finishMs(i)) / q.rate;
+      const f = arena.fates[i], hit = f.hits.length > 0, line = rivals.finishMs(i);
+      if (opt.solo && now > 0) lean[i] += STEP_MS * (q.rate - 1) * (hit ? f.pace(now) : 1);                 // online nothing may add up: the clock itself
+      const at = (hit ? f.own(now) : now) + lean[i]; ownWas[i] = own[i]; own[i] = at + arena.slip[i];
+      rivals.at(i, at, near[i]); arena.mark(i, now, near[i]); bots[i].hp = f.hp(now);
+      if (bots[i].finishMs === null && at >= line) bots[i].finishMs = hit ? f.when(line - lean[i]) : now - (at - line) / q.rate;
     }
     if (now <= startMs) return;
     if (!q.started) { q.started = true; rider.start(); }
+
+    arena.before(press, controls.steer, people, ago, now, finished); press.skill = press.shove = press.fire = false;
 
     // slipstream
     const fx = Math.sin(live.yaw), fz = Math.cos(live.yaw);
@@ -115,7 +138,7 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
       for (let i = 0; i < people.length; i++) { const p = people[i]; if (p.bot) continue; const r = relOf(p.id); bump(p.state, r, ago, now, 0.5); if (racing) passing(p.state, r, p.id, p.name, now); }
     }
     for (let i = 0; i < people.length; i++) if (!people[i].bot && people[i].state.flags & RiderFlags.Finished) { const r = relOf(people[i].id); if (r.done < 0) r.done = now; }
-    roadUsers(now);
+    roadUsers(now); arena.after(was, finished);
     if (opt.solo && n % 12 === 0) keepClose();
 
     // sections and the line
@@ -151,7 +174,7 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
    *  `share` is how much of the way apart falls on this rider. */
   function bump(o: RiderNetState, r: Rel, ago: number, now: number, share: number): void {
     let nx = live.x - o.x - o.vx * ago, nz = live.z - o.z - o.vz * ago; const d2 = nx * nx + nz * nz;
-    if (d2 > BODIES * BODIES || d2 < 1e-6 || o.flags & RiderFlags.Crashed || rider.q.safe > 0) return;
+    if (d2 > BODIES * BODIES || d2 < 1e-6 || o.flags & UNTOUCHED || rider.q.safe > 0 || rider.q.ghost > 0 || Math.abs(live.y - o.y) > 1.5) return;
     const d = Math.sqrt(d2), b = rider.q; nx /= d; nz /= d;
     const fx = Math.sin(b.yaw), fz = Math.cos(b.yaw), front = nx * fx + nz * fz, right = nz * fx - nx * fz, out = right >= 0 ? 1 : -1;
     const mine = -(live.vx * nx + live.vz * nz), close = Math.max(0, mine + o.vx * nx + o.vz * nz), fresh = now - r.hit > 500; r.hit = now;
@@ -169,12 +192,12 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
     const gap = live.s - o.s, lead = gap > 2.2 ? 1 : gap < -2.2 ? -1 : r.lead;
     if (lead === r.lead) return;
     const first = r.lead === 0; r.lead = lead;
-    if (first || now < startMs + 4000 || o.flags & RiderFlags.Finished) return;
+    if (first || now < startMs + 4000 || o.flags & (RiderFlags.Finished | RiderFlags.Gone)) return;
     if (lead < 0) { emit({ type: 'overtaken', id, name }); return; }
     const pays = now - r.paid > 9000, points = pays ? 100 : 0;
     if (pays) r.paid = now;
-    q.score += points; emit({ type: 'overtake', id, name, points });
-    if (r.shelter > 0.8 && pays) { q.score += 60; emit({ type: 'draft', points: 60 }); }
+    style(points); emit({ type: 'overtake', id, name, points });
+    if (r.shelter > 0.8 && pays) { style(60); emit({ type: 'draft', points: 60 }); }
     r.shelter = 0;
   }
 
@@ -192,7 +215,7 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
       const c = cars[i];
       if (c.due > 0 && now >= c.due) {                         // paid out once it is clear the rider is still standing
         c.due = -1;
-        if (!live.crash) { const points = Math.round(lerp(170, 120, clamp01(c.gap / 1.4)) / 10) * 10; q.score += points; emit({ type: 'close_pass', gap: Math.max(0, c.gap), points, carId: i + 1 }); }
+        if (!live.crash) { const points = Math.round(lerp(170, 120, clamp01(c.gap / 1.4)) / 10) * 10; style(points); emit({ type: 'close_pass', gap: Math.max(0, c.gap), points, carId: i + 1 }); }
       }
       const s = traffic.where(i, now);
       if (s < 0 || unseen(i, now)) { c.ahead = 0; continue; }
@@ -202,9 +225,9 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
       const sy = Math.sin(car.yaw), cy = Math.cos(car.yaw), dx = live.x - car.x, dz = live.z - car.z;
       const front = dx * sy + dz * cy, side = dz * sy - dx * cy;                 // rider in the car's frame: ahead of it, to its right
       const ahead = front > 0 ? 1 : -1;
-      if (c.ahead === 1 && ahead === -1) { c.gap = Math.abs(side) - CAR.halfWidth - 0.3; if (c.gap < 1.4) c.due = now + 350; }
+      if (c.ahead === 1 && ahead === -1) { c.gap = Math.abs(side) - CAR.halfWidth - 0.3; if (c.gap < 1.4 && rider.q.ghost <= 0) c.due = now + 350; }
       c.ahead = ahead;
-      if (rider.q.safe > 0) continue;
+      if (rider.q.safe > 0 || rider.q.ghost > 0 || (rider.q.leapT >= 0 && live.y - car.y > 1.7)) continue;
       metal.x = car.x; metal.y = live.y; metal.z = car.z; metal.box.ux = cy; metal.box.uz = -sy;
       const outline = rider.posture(), m = outline.meet(metal, live.y); if (!m) continue;
       // normal of the touched face, in the world; clipped by a hand's width it is the side, not the front
@@ -234,11 +257,12 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
     return false;
   }
 
-  /** Solo only: the rivals' clock leans a little toward the nearest rival, never more than three percent. */
+  /** Solo only: the rivals' clock leans a little toward the nearest rival, never more than three percent. Aliens wait for whoever fell behind the first of them, up to
+   *  twelve percent: without them there is no fight. */
   function keepClose(): void {
     let gap = Infinity;
-    for (let i = 0; i < near.length; i++) { const g = live.s - near[i].s; if (Math.abs(g) < Math.abs(gap)) gap = g; }
-    const goal = near.length && finished === null ? 1 + 0.03 * clamp(gap / 45, -1, 1) : 1;
+    for (let i = 0; i < near.length; i++) { const g = live.s - near[i].s; if (aliens ? g < gap && !(near[i].flags & RiderFlags.Gone) : Math.abs(g) < Math.abs(gap)) gap = g; }
+    const goal = near.length && finished === null ? 1 + (aliens && gap < 0 ? 0.12 : 0.03) * clamp(gap / 45, -1, 1) : 1;
     q.rate += (goal - q.rate) * 0.05;
   }
 
@@ -249,22 +273,32 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
     if (live.crash) { Object.assign(tumble, live.crash); tumble.time = Math.max(0, tumble.time - (1 - f) * DT); out.crash = tumble; }
   }
 
-  const arena: ArenaView = { energy: 0, skill: null, ammo: 0, drone: 0, fuel: -1, hurt: 0, lock: null, crates: [], shots: [], strikes: [], ufo: null, won: null };
+  /** Others as they are drawn, for shots on their way. */
+  let drawn: readonly OtherRider[] = [];
+  function where(id: string): RiderNetState | null {
+    if (id === 'me') return out;
+    for (const b of bots) if (b.id === id) return b.state;
+    for (const p of drawn) if (p.id === id) return p.state;
+    return null;
+  }
 
   const session: SessionPlus = {
-    arena, receive() {}, takeActions: () => [], takeKnocks: () => [], setKnocks() {},
+    arena: arena.view, receive: arena.receive, takeActions: arena.takeActions, takeKnocks: arena.takeKnocks, setKnocks: arena.setKnocks,
     get rider() { return out; }, bots, cars: traffic.cars, slide,
     get clock() { return q.clock; }, get finished() { return finished; }, get topSpeed() { return q.top; },
     update(clock, controls, people) {
       events.length = 0;
       if (!(clock > q.clock - 250) || Number.isNaN(n)) sync(clock);
-      q.clock = clock;
+      q.clock = clock; drawn = people;
+      for (const k of PRESSES) { const on = controls[k] === true; if (on && !down[k]) press[k] = true; down[k] = on; }             // kept until the next step takes it
       const goal = Math.ceil(clock / STEP_MS - 1e-6);
       // after a long pause (hidden tab) the rider goes on from where he was instead of riding blind
-      if (goal - n > 120) { q.rival = opt.solo ? q.rival + (goal - 1 - n) * STEP_MS * q.rate : (goal - 1) * STEP_MS; n = goal - 1; }
+      if (goal - n > 120) { if (opt.solo) for (let i = 0; i < lean.length; i++) lean[i] += (goal - 1 - n) * STEP_MS * (q.rate - 1); n = goal - 1; }
       while (n < goal) { if (n === goal - 1) copy(prev, live); advance(controls, people, clock); n++; }
       const f = clamp01(1 - (n * STEP_MS - clock) / STEP_MS);
-      show(f); rivals.sample(lerp(q.rivalWas, q.rival, f)); traffic.sample(clock, unseen);
+      show(f); traffic.sample(clock, unseen);
+      for (let i = 0; i < bots.length; i++) { rivals.at(i, lerp(ownWas[i], own[i], f), bots[i].state); arena.mark(i, clock, bots[i].state); }
+      arena.show(clock, out.s, where);
       return events;
     },
     respawn(restart = false) {
@@ -275,12 +309,12 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
       const mine = finished ?? Infinity;
       let place = 1, of = 1;
       const count = (done: number | null, s: number) => { of++; if ((done ?? Infinity) < mine || (done === null && finished === null && s > out.s)) place++; };
-      for (let i = 0; i < bots.length; i++) count(bots[i].finishMs, bots[i].state.s);
+      for (let i = 0; i < bots.length; i++) count(bots[i].finishMs, bots[i].state.flags & RiderFlags.Gone ? -1 : bots[i].state.s);
       for (let i = 0; i < people.length; i++) if (!people[i].bot) { const r = others.get(people[i].id); count(r && r.done >= 0 ? r.done : null, people[i].state.s); }
       return { place, of };
     },
-    expectedFinish: i => bots[i].finishMs ?? q.clock + (rivals.finishMs(i) - q.rival),
-    rivalClockAt: (i, s) => rivals.clockAt(i, s),
+    expectedFinish: i => bots[i].finishMs ?? arena.fates[i].when(rivals.finishMs(i) - lean[i]),
+    rivalClockAt: (i, s) => rivals.clockAt(i, s), charge: arena.charge,
   };
   return session;
 }

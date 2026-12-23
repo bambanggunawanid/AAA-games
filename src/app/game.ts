@@ -73,7 +73,7 @@ export function createGame(p: Parts): Game {
   };
   const nameOf = (id: string) => (id === 'me' || id === net.selfId ? saved.name : net.players.get(id)?.name ?? ride?.session.bots.find(b => b.id === id)?.name ?? 'Somebody');
   const spotOf = (id: string): { x: number; y: number; z: number } | null => { if (!ride) return null; if (id === 'me' || id === net.selfId) return ride.session.rider; if (id === 'ufo') return ride.session.arena.ufo; const st = ride.session.bots.find(b => b.id === id)?.state ?? ride.people.get(id)?.state; return st ? { x: st.x, y: st.y + 1, z: st.z } : null; };
-  const ear = createEar(sound); let lamp = true, night = false, searching = false;
+  const ear = createEar(sound); let lamp = true, night = false, searching = false, guarded = false;
   /** Day or night, whatever is on the screen: the ride decides, then the room, then what was ridden last. Clothes are chosen by daylight. */
   function sky(): void { const n = ride ? ride.time === 1 : m.screen === 'lobby' ? net.race.settings.time === 1 : m.screen === 'rider' ? false : m.time === 1; if (n === night) return; night = n; w.engine.night = n; cut = true; fade = 0; }
   const shining = (st: RiderNetState, on = true): RiderNetState => { if (night && on && !(st.flags & RiderFlags.Gone)) st.flags |= RiderFlags.Lamp; return st; };
@@ -164,7 +164,7 @@ export function createGame(p: Parts): Game {
   }
 
   function happened(e: GameEvent, r: Ride): void {
-    const rider = r.session.rider; w.stage.happened(e); if (tell(e, { ui, cue: sound, rumble: (a, b, ms) => input.rumble(a, b, ms), name: nameOf, where: spotOf })) return;
+    const rider = r.session.rider; w.stage.happened(e); if (tell(e, { ui, cue: sound, rumble: (a, b, ms) => input.rumble(a, b, ms), name: nameOf, where: spotOf, droneLost: () => guarded && r.session.arena.drone === 0, alien: id => isAlien(lookOf(id).who) })) return;
     switch (e.type) {
       case 'push': sound('push'); break;
       case 'glove': sound('glove', e); input.rumble(0.1, 0.35, 90); break;
@@ -208,7 +208,7 @@ export function createGame(p: Parts): Game {
     if (s.rider.crash && (act.slide || commands.includes('confirm'))) s.respawn();
     if (!stop) for (const e of s.update(r.clock, act, r.list)) if (!r.shown || e.type === 'reset' || e.type === 'won') happened(e, r);
     const rider = s.rider, a = s.arena, done = s.takeActions(), hits = s.takeKnocks(); shining(rider, lamp); for (const b of s.bots) shining(b.state);
-    if (r.online) { for (const x of done) net.act(x); for (const x of hits) net.knock(x); if (net.race.id === r.id) s.setKnocks(net.race.knocks); } w.stage.aim('me', a.ammo > 0 && a.lock !== null && !rider.crash); if (!stop) ear.listen(a, rider); for (const p of w.stage.heard.bursts) sound('firework', { x: p[0], y: p[1], z: p[2] });
+    if (r.online) { for (const x of done) net.act(x); for (const x of hits) net.knock(x); if (net.race.id === r.id) s.setKnocks(net.race.knocks); } guarded = a.drone > 0; w.stage.aim('me', a.ammo > 0 && a.lock !== null && !rider.crash); if (!stop) ear.listen(a, rider); for (const p of w.stage.heard.bursts) sound('firework', { x: p[0], y: p[1], z: p[2] });
     if (!rider.crash) r.crash = null; m.crash = r.shown ? null : r.crash; r.road.update(rider);
     if (r.online) net.sendState(rider);
 
@@ -322,7 +322,7 @@ export function createGame(p: Parts): Game {
       now = at; dt = clamp(dt, 0, 0.1); frameDt = dt; const commands = input.update(dt);
       for (const c of commands) {
         if (c === 'mute') mute(); else if (c === 'clip') { if (clip.on || (ride && !ride.shown)) film1(); }
-        else if (!ride || ride.shown) continue; else if ((c as string) === 'lamp') torch();
+        else if (!ride || ride.shown) continue; else if (c === 'lamp') torch();
         else if (c === 'pause') { m.paused = !m.paused; input.active = !m.paused; } else if (c === 'hud') hudOn = !hudOn; else if (c === 'restart' && !m.paused) { if (ride.online) ride.session.respawn(); else solo(true); }
       }
       if (inRoom) followRace(); sky();

@@ -110,3 +110,22 @@ export function ride(track: Road, ground: Ground, obstacles: Obstacle[], o: Part
 }
 export const clockText = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
 export const describe1 = (r: Report) => `${r.name.padEnd(9)} ${clockText(r.time)}  top ${r.top.toFixed(1)} m/s  slid ${r.slideMetres.toFixed(0)} m  off road ${r.offs}x  score ${r.score}  place ${r.place}  crashes ${r.crashes.length}${r.crashes.length ? ' ' + r.crashes.map(c => `${c.cause}@${c.s}(${c.speed})`).join(' ') : ''}`;
+
+/** What a player adds in a fight: picks up crates, keeps off marked spots, swerves when bolts come, fires when locked, uses the skill when it is ready. */
+export function createFighter(track: Road, k: Skill, seed = 1, o: { dodge?: boolean; shoot?: boolean; skill?: boolean } = {}) {
+  const drive = createDriver(track, k, seed), seen = new Map<string, { t: number; side: number }>(); let flip = false;
+  return (s: SessionPlus, clock: number): Controls => {
+    const c = drive(s, clock), r = s.rider, a = s.arena; let lean = 0, away = 0; flip = !flip;
+    const crate = a.crates.find(q => q.s > r.s + 3 && q.s < r.s + 45); if (crate) { const e = track.project(crate.x, crate.z, crate.s).d - r.d; if (Math.abs(e) > 0.3) lean = Math.sign(e) * 0.12; }
+    if (o.dodge !== false) {
+      for (const q of a.strikes) {
+        const p = track.project(q.x, q.z, r.s + 10), far = p.s - r.s; if (far < 0 || far > 24 || Math.abs(p.d - r.d) > q.r + 0.7) continue;
+        lean = (p.d > 1.3 ? -1 : 1) * 0.45;
+      }
+      for (const q of a.shots) if (q.kind === 'plasma' && q.to === 'me' && !seen.has(q.id)) seen.set(q.id, { t: clock, side: r.d > 1.5 ? -1 : 1 });
+      for (const [, w] of seen) if (clock - w.t > 180 && clock - w.t < 560) away = w.side;
+    }
+    c.steer = away && !c.slide ? away * 0.9 : clamp(c.steer + (c.slide ? 0 : lean), -1, 1); c.fire = o.shoot !== false && flip && (a.lock?.hold ?? 0) >= 1; c.skill = o.skill !== false && flip && a.energy >= 1;
+    return c;
+  };
+}

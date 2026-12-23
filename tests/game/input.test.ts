@@ -5,6 +5,7 @@ import { rampSteer } from '../../src/game/keys.ts';
 const key = (t: EventTarget, type: 'keydown' | 'keyup', code: string, k = code, o: object = {}) => {
   const e = new Event(type, { cancelable: true }); Object.assign(e, { code, key: k, repeat: false, ctrlKey: false, metaKey: false, altKey: false, ...o }); t.dispatchEvent(e); return e;
 };
+const none = { skill: false, shove: false, fire: false };
 const setup = () => { const t = new EventTarget(), pad = { connected: true, axes: [0, 0], buttons: Array.from({ length: 17 }, () => ({ value: 0, pressed: false })) }; const pads: unknown[] = [];
   return { t, pad, plug: () => pads.push(pad), input: createInput(t, () => pads as Gamepad[]) }; };
 
@@ -15,8 +16,8 @@ describe('keyboard', () => {
   });
   it('merges arrows, letters and space into controls', () => {
     const { t, input } = setup(); key(t, 'keydown', 'ArrowRight'); key(t, 'keydown', 'KeyW', 'w'); const e = key(t, 'keydown', 'Space', ' '); expect(e.defaultPrevented).toBe(true);
-    for (let i = 0; i < 8; i++) input.update(1 / 60); expect(input.controls).toEqual({ steer: 1, tuck: true, brake: false, slide: true });
-    key(t, 'keyup', 'ArrowRight'); key(t, 'keyup', 'KeyW', 'w'); key(t, 'keyup', 'Space', ' '); for (let i = 0; i < 8; i++) input.update(1 / 60); expect(input.controls).toEqual({ steer: 0, tuck: false, brake: false, slide: false });
+    for (let i = 0; i < 8; i++) input.update(1 / 60); expect(input.controls).toEqual({ steer: 1, tuck: true, brake: false, slide: true, ...none });
+    key(t, 'keyup', 'ArrowRight'); key(t, 'keyup', 'KeyW', 'w'); key(t, 'keyup', 'Space', ' '); for (let i = 0; i < 8; i++) input.update(1 / 60); expect(input.controls).toEqual({ steer: 0, tuck: false, brake: false, slide: false, ...none });
   });
   it('does not lose a tap that is shorter than a frame', () => { const { t, input } = setup(); key(t, 'keydown', 'Space', ' '); key(t, 'keyup', 'Space', ' '); input.update(1 / 60); expect(input.controls.slide).toBe(true); input.update(1 / 60); expect(input.controls.slide).toBe(false); });
   it('gives every command once, also on other layouts, and leaves shortcuts and text fields alone', () => {
@@ -33,14 +34,30 @@ describe('keyboard', () => {
 describe('gamepad and touch', () => {
   it('reads stick, triggers and buttons', () => {
     const { pad, plug, input } = setup(); plug(); pad.axes[0] = 0.08; input.update(0.016); expect(input.controls.steer).toBe(0);
-    pad.axes[0] = -1; pad.buttons[7].value = 0.8; pad.buttons[0] = { value: 1, pressed: true }; expect([...input.update(0.016)]).toEqual(['confirm']); expect(input.controls).toEqual({ steer: -1, tuck: true, brake: false, slide: true }); expect(input.device).toBe('pad'); expect(input.update(0.016).length).toBe(0);
+    pad.axes[0] = -1; pad.buttons[7].value = 0.8; pad.buttons[0] = { value: 1, pressed: true }; expect([...input.update(0.016)]).toEqual(['confirm']); expect(input.controls).toEqual({ steer: -1, tuck: true, brake: false, slide: true, ...none }); expect(input.device).toBe('pad'); expect(input.update(0.016).length).toBe(0);
     pad.axes[0] = 0.5; input.update(0.016); expect(input.controls.steer).toBeGreaterThan(0.2); expect(input.controls.steer).toBeLessThan(0.45);
   });
-  it('takes touch values from outside', () => { const { input } = setup(); input.touch({ steer: 0.4, slide: true }); input.update(0.016); expect(input.controls).toEqual({ steer: 0.4, tuck: false, brake: false, slide: true }); expect(input.device).toBe('touch'); input.touch(null); input.update(0.016); expect(input.controls.steer).toBe(0); });
+  it('takes touch values from outside', () => { const { input } = setup(); input.touch({ steer: 0.4, slide: true }); input.update(0.016); expect(input.controls).toEqual({ steer: 0.4, tuck: false, brake: false, slide: true, ...none }); expect(input.device).toBe('touch'); input.touch(null); input.update(0.016); expect(input.controls.steer).toBe(0); });
 });
 
 it('does not slide with the press that chose "Ride on" in the menu', () => {
   const { pad, plug, input } = setup(); plug(); const press = (on: boolean) => { pad.buttons[0] = { value: on ? 1 : 0, pressed: on }; }; input.update(1 / 60);
   input.active = false; press(true); input.update(1 / 60); input.active = true; input.update(1 / 60); expect(input.controls.slide).toBe(false);
   press(false); input.update(1 / 60); press(true); input.update(1 / 60); expect(input.controls.slide).toBe(true);
+});
+
+describe('skill, shove, rocket and lamp', () => {
+  it('fire once per press on the keyboard, however long the key is held and however short the tap', () => {
+    const { t, input } = setup(); for (const [code, deed] of [['KeyE', 'skill'], ['KeyK', 'skill'], ['KeyQ', 'shove'], ['KeyJ', 'shove'], ['KeyX', 'fire'], ['KeyL', 'fire']] as const) {
+      key(t, 'keydown', code); key(t, 'keydown', code, code, { repeat: true }); input.update(1 / 60); expect(input.controls).toMatchObject({ ...none, [deed]: true }); input.update(1 / 60); expect(input.controls).toMatchObject(none); key(t, 'keyup', code);
+      key(t, 'keydown', code); key(t, 'keyup', code); input.update(1 / 60); expect(input.controls[deed]).toBe(true); input.update(1 / 60); expect(input.controls[deed]).toBe(false);
+    }
+    key(t, 'keydown', 'KeyT', 't'); expect([...input.update(1 / 60)]).toEqual(['lamp']);
+  });
+  it('do the same on the gamepad and under a thumb, and nothing in a menu', () => {
+    const { pad, plug, input } = setup(); plug(); for (const [i, deed] of [[1, 'skill'], [2, 'shove'], [4, 'fire']] as const) { pad.buttons[i] = { value: 1, pressed: true }; input.update(1 / 60); expect(input.controls).toMatchObject({ ...none, [deed]: true }); input.update(1 / 60); expect(input.controls).toMatchObject(none); pad.buttons[i] = { value: 0, pressed: false }; input.update(1 / 60); }
+    pad.buttons[11] = { value: 1, pressed: true }; expect([...input.update(1 / 60)]).toEqual(['lamp']); expect(input.update(1 / 60).length).toBe(0);
+    input.touch({ fire: true }); input.touch({ fire: true }); input.update(1 / 60); expect(input.controls.fire).toBe(true); input.update(1 / 60); expect(input.controls.fire).toBe(false); input.touch({ skill: true }); input.touch(null); input.update(1 / 60); expect(input.controls).toMatchObject({ ...none, skill: true });
+    input.active = false; input.touch({ shove: true }); input.update(1 / 60); input.active = true; input.update(1 / 60); expect(input.controls).toMatchObject(none);
+  });
 });

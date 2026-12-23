@@ -1,8 +1,8 @@
 /** How wide a rider is: the outline of what is drawn, seen from above, and how it meets circles, boxes and straight faces. */
 import type { Solid } from './obstacles.ts';
 
-/** Half sizes of the board with a finger's breadth to spare; body; an arm; how far an arm reaches when the glove is down or both are spread. */
-export const BOARD_L = 0.52, BOARD_W = 0.145, BODY = 0.3, ARM = 0.1, ARM_OUT = 0.52, TORSO = 0.24, TORSO_OUT = 0.35;
+/** Body; an arm; how far an arm reaches when the glove is down or both are spread. */
+export const BODY = 0.3, ARM = 0.1, ARM_OUT = 0.52, TORSO = 0.24, TORSO_OUT = 0.35;
 /** Things this much higher than the road also meet a body that leans over. */
 export const HIGH = 0.95;
 const ELBOW = 0.6;
@@ -17,7 +17,8 @@ export interface Posture {
 export interface Touch { depth: number; nx: number; nz: number; px: number; pz: number; part: Limb }        // normal points to the rider, p = where they touch
 export const enum Limb { Body, Board, Arm, Glove, Torso }
 
-export function createOutline() {
+/** BOARD_L, BOARD_W: half sizes of the board, or of the ground that two shoes cover. */
+export function createOutline(BOARD_L = 0.52, BOARD_W = 0.145) {
   let x = 0, z = 0, fx = 0, fz = 1, bx = 0, bz = 1, lean = 0, arms = 0, glove = 0;
   const t: Touch = { depth: 0, nx: 0, nz: 0, px: 0, pz: 0, part: Limb.Body };
 

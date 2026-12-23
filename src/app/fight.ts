@@ -10,6 +10,8 @@ type Spot = { x: number; y: number; z: number };
 interface Help {
   ui: GameUi; cue: GameAudio['cue']; rumble(strong: number, weak: number, ms: number): void;
   name(id: string): string; where(id: string): Spot | null;
+  /** The drone was still there a moment ago. */
+  droneLost(): boolean; alien(id: string): boolean;
 }
 const BLAST: Record<Extract<GameEvent, { type: 'blast' }>['kind'], Cue | null> = { rocket: 'explosion', plasma: 'plasma_hit', zap: 'plasma_hit', board: 'board_blast', quake: null };
 const CRATE = { rocket: ['Rockets', '+3'], drone: ['Drone', 'It guards you and shoots back'], energy: ['Energy', ''] } as const;
@@ -30,15 +32,14 @@ export function tell(e: GameEvent, h: Help): boolean {
       const own = me(e.by), points = own && e.points ? `+${e.points}` : '';
       if (e.out) { h.cue('board_blast', h.where(e.id) ?? undefined); if (own) h.ui.flash(`${e.name} is out`, points, { tone: 'good', ms: 1700 }); else h.ui.toast(`${h.name(e.by)} took ${e.name} out`); }
       else if (own) h.ui.flash(e.how === 'shove' ? `Shoved ${e.name}` : `Hit ${e.name}`, points, { tone: 'good', ms: 1100 });
-      if (isAlienName(e.name)) h.cue('alien', h.where(e.id) ?? undefined); return true;
+      if (h.alien(e.id)) h.cue('alien', h.where(e.id) ?? undefined); return true;
     }
     case 'hurt': h.cue('hurt'); h.rumble(0.9, 0.7, 260); return true;
-    case 'blocked': h.cue('blocked'); h.ui.flash(e.how === 'rocket' ? 'Rocket stopped' : 'Blocked', 'The drone took it', { tone: 'good', ms: 1000 }); return true;
+    case 'blocked': { const shield = h.droneLost(); h.cue('blocked'); if (shield || e.how === 'rocket') h.ui.flash(e.how === 'rocket' ? (shield ? 'Rocket stopped' : 'Rocket dodged') : 'Blocked', shield ? 'The drone took it' : '', { tone: 'good', ms: 1000 }); return true; }
     case 'ufo': h.cue('ufo_arrive', h.where('ufo') ?? undefined); if (e.on) h.ui.flash('The mothership', 'Keep off the marked spots', { tone: 'bad', ms: 2200 }); return true;
     default: return false;
   }
 }
-const isAlienName = (n: string) => /^(Zix|Brugg|Qu|Xo|Vor|Kra|Zor|Mox)/i.test(n);
 
 /** Shots and marked spots are heard when they first appear. */
 export function createEar(cue: GameAudio['cue']) {

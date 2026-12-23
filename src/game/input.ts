@@ -3,7 +3,7 @@ import type { Controls } from './types.ts';
 import { clamp } from './math.ts';
 import { rampSteer } from './keys.ts';
 
-export type Command = 'restart' | 'clip' | 'hud' | 'pause' | 'mute' | 'confirm';
+export type Command = 'restart' | 'clip' | 'hud' | 'pause' | 'mute' | 'confirm' | 'lamp';
 export type Device = 'keys' | 'pad' | 'touch';
 
 export interface Input {
@@ -23,21 +23,24 @@ export interface Input {
   dispose(): void;
 }
 
-type Key = 'left' | 'right' | 'up' | 'down' | 'slide';
+type Deed = 'skill' | 'shove' | 'fire';
+type Key = 'left' | 'right' | 'up' | 'down' | 'slide' | Deed;
 /** Riding keys by their place on the keyboard, so W A S D works on every layout. */
 const RIDE: Record<string, Key> = {
   ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', Space: 'slide',
+  KeyE: 'skill', KeyK: 'skill', KeyQ: 'shove', KeyJ: 'shove', KeyX: 'fire', KeyL: 'fire',
 };
 /** Commands by what is printed on the key. */
-const COMMANDS: Record<string, Command> = { r: 'restart', c: 'clip', h: 'hud', m: 'mute', p: 'pause', escape: 'pause', enter: 'confirm' };
-const PAD_COMMANDS: [number, Command][] = [[9, 'pause'], [8, 'restart'], [3, 'clip'], [0, 'confirm']];
+const COMMANDS: Record<string, Command> = { r: 'restart', c: 'clip', h: 'hud', m: 'mute', p: 'pause', t: 'lamp', escape: 'pause', enter: 'confirm' };
+const PAD_COMMANDS: [number, Command][] = [[9, 'pause'], [8, 'restart'], [3, 'clip'], [11, 'lamp'], [0, 'confirm']];
+const PAD_DEEDS: [number, Deed][] = [[1, 'skill'], [2, 'shove'], [4, 'fire']], DEEDS: readonly Deed[] = ['skill', 'shove', 'fire'];
 const DEAD = 0.12;
 
 const typing = (e: Event) => { const t = e.target as HTMLElement | null; return !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName ?? '')); };
 
 export function createInput(target: EventTarget, pads: () => ArrayLike<Gamepad | null> = () => globalThis.navigator?.getGamepads?.() ?? []): Input {
-  const controls: Controls = { steer: 0, tuck: false, brake: false, slide: false }, finger: Controls = { ...controls };
-  const held: Record<Key, Set<string>> = { left: new Set(), right: new Set(), up: new Set(), down: new Set(), slide: new Set() };
+  const controls: Controls = { steer: 0, tuck: false, brake: false, slide: false, skill: false, shove: false, fire: false }, finger: Controls = { ...controls };
+  const held: Record<Key, Set<string>> = { left: new Set(), right: new Set(), up: new Set(), down: new Set(), slide: new Set(), skill: new Set(), shove: new Set(), fire: new Set() };
   const hit = new Set<Key>(), given: Command[] = [], out: Command[] = [], padWas = new Set<number>();
   /** The button that chose something in a menu is still down: it is not the slide yet. */
   let stale = false;
@@ -74,6 +77,7 @@ export function createInput(target: EventTarget, pads: () => ArrayLike<Gamepad |
     if (!pad) { padWas.clear(); return null; }
     const press = (i: number, from = 0.5) => (pad!.buttons[i]?.value ?? 0) > from || (pad!.buttons[i]?.pressed ?? false);
     for (const [i, c] of PAD_COMMANDS) if (press(i)) { if (!padWas.has(i)) { padWas.add(i); given.push(c); device = 'pad'; } } else padWas.delete(i);
+    for (const [i, d] of PAD_DEEDS) if (press(i)) { if (!padWas.has(i)) { padWas.add(i); if (active) hit.add(d); device = 'pad'; } } else padWas.delete(i);
     if (!press(0)) stale = false;
     const x = pad.axes[0] ?? 0, a = Math.max(0, Math.abs(x) - DEAD) / (1 - DEAD - 0.04);
     const stick = press(14) ? -1 : press(15) ? 1 : Math.sign(x) * Math.min(1, 0.6 * a + 0.4 * a * a * a);          // fine around the middle
@@ -96,12 +100,14 @@ export function createInput(target: EventTarget, pads: () => ArrayLike<Gamepad |
       controls.tuck = active && (on('up') || !!p?.tuck || finger.tuck);
       controls.brake = active && (on('down') || !!p?.brake || finger.brake);
       controls.slide = active && (on('slide') || !!p?.slide || finger.slide);
+      for (const d of DEEDS) controls[d] = active && hit.has(d);                // once per press, however long it is held
       hit.clear();
       out.length = 0; out.push(...given); given.length = 0;
       return out;
     },
     touch(c) {
       finger.steer = c?.steer ?? 0; finger.tuck = c?.tuck ?? false; finger.brake = c?.brake ?? false; finger.slide = c?.slide ?? false;
+      for (const d of DEEDS) { const on = c?.[d] ?? false; if (on && !finger[d] && active) hit.add(d); finger[d] = on; }
       if (c) device = 'touch';
     },
     rumble(strong, weak, ms) {

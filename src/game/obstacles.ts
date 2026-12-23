@@ -79,6 +79,8 @@ const REACH = 16;
 const LOW = 0.26, LOW_BUSH = 0.5;
 /** Nothing solid comes closer to the asphalt than this: what looks clear must be clear. */
 const CLEAR = 0.25;
+/** How far long and heavy things reach into the ground. */
+const FOOT = 3;
 
 /** Everything a rider can hit, from the placed models beside the road. Several lists count as one: Solid.id and the id of 'knock' events go on from list to list. */
 export function collectObstacles(lists: InstanceData | readonly InstanceData[], track: Track): Solid[];
@@ -117,6 +119,7 @@ function collect(list: InstanceData, types: readonly string[], track: Track, fir
       if (over - Math.hypot(hx, hz) > REACH) continue;
       for (let n = 0; n < 12 && [[1, 1], [1, -1], [-1, 1], [-1, -1], [1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => beyond(wx + a * hx * ux - b * hz * uz, wz + a * hx * uz + b * hz * ux, at.s) < CLEAR); n++) { hx *= 0.85; hz *= 0.85; }
       o.box = { hx, hz, ux, uz }; o.r = Math.hypot(hx, hz);
+      if (Math.max(px, pz) > 2.5) { o.y -= FOOT; o.h += FOOT; }                 // a house on a slope has foundations, nobody rides under it
       if (over > CLEAR && hx > 0.02) out.push(o);
     }
   }

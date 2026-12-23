@@ -8,6 +8,8 @@ import { gridSpot, parkSpot } from './spots.ts';
 import { newSample, type Road } from './track.ts';
 import { G, T } from './tuning.ts';
 
+/** Aliens, on hoverboards. */
+const THEIRS = ['Quill', 'Xolo', 'Vorn', 'Krax', 'Zorba', 'Moxi', 'Quonk', 'Vortle', 'Kraab', 'Zorn', 'Moxo'], LIVES = 3;
 const NAMES = ['Mara', 'Teo', 'Juno', 'Kai', 'Ines', 'Rafa', 'Wren', 'Otis', 'Lena', 'Dario', 'Bea', 'Milo', 'Sol', 'Zoe'];
 const DT = 1 / 40, KEEP = 2, RATE = 40 / KEEP;                    // simulated at 40 Hz, stored at 20
 const RAD = Math.PI / 180;
@@ -39,19 +41,20 @@ export interface Bots {
 
 export const newNetState = (): RiderNetState => ({ t: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, board: 0, lean: 0, crouch: 0, slide: 0, steer: 0, s: 0, flags: 0, score: 0 });
 
-export function createBots(track: Road, seed: number, count: number): Bots {
+export function createBots(track: Road, seed: number, count: number, aliens = false): Bots {
   const n = clamp(Math.round(count), 0, MAX_BOTS), rnd = random(seed ^ 0x2b0775);
-  const names = NAMES.slice();
+  const names = (aliens ? THEIRS : NAMES).slice();
   for (let i = names.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [names[i], names[j]] = [names[j], names[i]]; }
   const views: BotView[] = [];
   const pilots: Pilot[] = [];
   for (let i = 0; i < n; i++) {
     // Nico is the one to beat on the first day; the others are spread up to the last one, who hardly wastes a metre
-    const skill = i === 0 ? 0.2 : n === 2 ? 0.85 : lerp(0.48, 1, (i - 1) / (n - 2)) + (i < n - 1 ? (rnd() - 0.5) * 0.06 : 0);
-    views.push({ id: `bot${i}`, name: i === 0 ? 'Nico' : names[i - 1], bot: true, skill, look: i, who: 0, gear: 0, hp: 0, maxHp: 0, finishMs: null, state: newNetState() });
+    const skill = aliens ? lerp(0, 0.45, n > 1 ? i / (n - 1) : 0.5) : i === 0 ? 0.2 : n === 2 ? 0.85 : lerp(0.48, 1, (i - 1) / (n - 2)) + (i < n - 1 ? (rnd() - 0.5) * 0.06 : 0);
+    views.push({ id: `bot${i}`, name: aliens ? names[i] : i === 0 ? 'Nico' : names[i - 1], bot: true, skill, look: i, who: aliens ? 6 + i % 2 : 0, gear: aliens ? 3 : 0, hp: aliens ? LIVES : 0, maxHp: aliens ? LIVES : 0, finishMs: null, state: newNetState() });
     pilots.push(pilot(track, seed + 977 * i, skill, n - 1 - i));             // the quickest stand in front, so nobody has to climb over the others
   }
   const runs = n ? race(track, pilots) : [];
+  if (aliens) for (const r of runs) hover(r);
 
   function at(i: number, ms: number, o: RiderNetState): RiderNetState {
     const { data: a, n: len } = runs[i], p = clamp(ms / 1000 * RATE, 0, len - 1), k = Math.min(p | 0, len - 2), f = p - k, h = 1 / RATE;
@@ -94,6 +97,11 @@ function pilot(track: Road, seed: number, skill: number, slot: number): Pilot {
     s: at.s, d: at.d, v: 0, dv: 0, crouch: 0, arms: 0, stride: -1, pushes: 4, phase: 0, slideT: 0, goal: 0, ang: 0, angV: 0, dir: 1, aside: 0, calm: 0,
     wobble: 0, wide: 0, lean: 0, steer: 0, draft: 0, stop: { s: 0, d: 0 }, finish: 0, acc: 0,
   };
+}
+
+/** The same run on a hoverboard: no foot and no glove on the road, and a wide drift where a longboard stands across. */
+function hover({ data: a, n }: Run): void {
+  for (let o = 0; o < n * C.size; o += C.size) { a[o + C.flags] &= ~(RiderFlags.Pushing | RiderFlags.HandDown); a[o + C.board] *= 0.62; }
 }
 
 /** Everybody's run, step by step. Each rider is a point on the road (s, d) with the same forces as the player. */
