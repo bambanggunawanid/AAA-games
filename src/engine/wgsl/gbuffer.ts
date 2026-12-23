@@ -47,6 +47,8 @@ fn tileFree(layer: i32, uv: vec2f, gx: vec2f, gy: vec2f, mixer: f32) -> Tile {
   return Tile(mix(a.a, b.a, m), mix(a.n, vec3f(bn, b.n.z), m));
 }
 
+// tufts with gaps between them, sharp enough to read as plants and not as dunes
+fn tufts(p: vec2f) -> f32 { return smoothstep(0.37, 0.60, vnoise(p) * 0.62 + vnoise(p * vec2f(2.13, 1.93) + 17.0) * 0.38); }
 fn cover(wp: vec3f, base: vec3f, dist: f32, edge: f32, gx: vec3f, gy: vec3f) -> Cover {
   let uvN = wp.xz / NEAR + 0.5; let inside = max(abs(wp.x), abs(wp.z)) < NEAR * 0.5 - 2.0;
   let big = fbm2(wp.xz / 90.0); let mid = fbm2(wp.xz / 13.0 + 40.0); let fine = vnoise(wp.xz * 0.9);
@@ -80,16 +82,21 @@ fn cover(wp: vec3f, base: vec3f, dist: f32, edge: f32, gx: vec3f, gy: vec3f) -> 
   sumW = max(sumW, 1e-4); sumA /= sumW; sumN /= sumW; grass /= sumW;
   var o: Cover; var col = sumA.rgb;
   // seen from afar the blades, not the thatch, make the colour; they vary from bleached to rust over the hills
-  let straw = mix(vec3f(0.315, 0.232, 0.118), vec3f(0.455, 0.362, 0.208), big) * mix(0.80, 1.14, mid);
+  col = mix(col * vec3f(0.93, 1.10, 1.15), col, sat(w[3] + l.b));
+  let straw = mix(vec3f(0.300, 0.250, 0.126), vec3f(0.430, 0.372, 0.208), big) * mix(0.80, 1.14, mid);
   let far = smoothstep(25.0, 130.0, dist);
   col = mix(col, straw, grass * far * 0.85);
   col = mix(col, vec3f(0.105, 0.11, 0.055), w[1] / (w[0] + w[1] + 0.3) * far * 0.45);
   col *= mix(0.80, 1.18, big) * mix(0.9, 1.1, mid); col = mix(vec3f(luma(col)), col, 0.86);
-  // standing grass has clumps, gaps and shade between the stems; each size is left out before it would flicker
-  let px = dist * frame.lens.y * 2.0 * frame.res.w / max(0.22, abs(dot(base, normalize(frame.cam.xyz - wp)))); let stand = max(grass, 0.6 * sat(w[1])) * smoothstep(6.0, 22.0, dist) * (1.0 - w[3]);
+  // standing grass has clumps, gaps and shade between the stems. Their size follows the distance, so that they are always a few pixels wide
+  let stand = max(grass, 0.6 * sat(w[1])) * smoothstep(5.0, 20.0, dist) * (1.0 - sat(w[3]));
   if (stand > 0.02) {
-    let a = (vnoise(wp.xz * 0.37 + 9.0) - 0.5) * (1.0 - smoothstep(0.5, 1.3, px)); let b = (vnoise(wp.xz * vec2f(1.25, 1.05) + 31.0) - 0.5) * (1.0 - smoothstep(0.16, 0.42, px)); let f = (vnoise(wp.xz * 3.3 + 57.0) - 0.5) * (1.0 - smoothstep(0.06, 0.16, px));
-    let v = a * 0.9 + b * 1.15 + f * 0.8; col *= 1.0 + stand * clamp(v, -0.62, 0.55);
+    let px = dist * frame.lens.y * 2.0 * frame.res.w / sqrt(max(0.1, abs(dot(base, normalize(frame.cam.xyz - wp)))));
+    let o = clamp(log2(px * 4.5 / 0.24), 0.0, 3.6); let c0 = 0.24 * exp2(floor(o)); let v = mix(tufts(wp.xz / c0), tufts(wp.xz / (c0 * 2.0)), fract(o)); let seen = stand * (1.0 - smoothstep(0.55, 1.5, px));
+    col *= mix(vec3f(1.0), mix(vec3f(0.55, 0.52, 0.50), vec3f(1.20, 1.18, 1.13), v), seen);
+    // low grey-green bushes and forbs in drifts, and the narrow trails that cattle tread along the contours
+    let forb = smoothstep(0.53, 0.62, fbm2(wp.xz / 6.5 + 23.0) + (v - 0.5) * 0.10) * (1.0 - smoothstep(0.9, 2.6, px)); col = mix(col, vec3f(0.150, 0.146, 0.082), forb * stand * 0.42);
+    let y = wp.y / 1.7 + (mid - 0.5) * 1.5 + (vnoise(wp.xz * 0.21) - 0.5) * 0.8; let line = 1.0 - smoothstep(0.05, 0.17, abs(fract(y) - 0.5)); col *= 1.0 - 0.30 * line * stand * smoothstep(0.045, 0.12, slope) * smoothstep(0.35, 0.6, vnoise(wp.xz / 19.0 + 3.0)) * (1.0 - smoothstep(0.16, 0.5, px));
   }
   col = mix(col, col * vec3f(0.72, 0.95, 0.55), l.a * 0.6 * (1.0 - w[3]));
   let xy = (sumN.xy * 2.0 - 1.0) * mix(0.25, 1.0, near);

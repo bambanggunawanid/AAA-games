@@ -14,7 +14,7 @@ import { BLEND, SHOULDER } from './land.ts';
 
 /** Name, share of the plants, room in the list relative to the others. Order matters to the shader. */
 const SPECIES = ['grass_tall_a', 'grass_tall_b', 'grass_oat_a', 'grass_short_a', 'flower_poppy', 'flower_mustard', 'flower_lupine', 'thistle_dry'], ROOM = [1, 0.8, 0.8, 0.9, 0.35, 0.35, 0.3, 0.3];
-const LODS = 3, LISTS = SPECIES.length * (LODS + 1), RINGS = 5, SIDE = 112;           // the fourth list of a species throws shadows
+const LODS = 3, LISTS = SPECIES.length * (LODS + 1), RINGS = 5, SIDE = 160;           // the fourth list of a species throws shadows
 
 const PLANT = /* wgsl */`${FRAME}${MATHS}
 struct Plant { pos: vec3f, scale: f32, rot: vec2f, tint: u32, lean: u32 }
@@ -43,7 +43,7 @@ fn put(list: u32, p: Plant) { let n = atomicAdd(&counts[list], 1u); if (n < opt.
   let drift = vnoise(x / 9.0 + 70.0) + (h2.y - 0.5) * 0.55; var kind = 0u; if (drift > 0.42) { kind = 1u; } if (drift > 0.68) { kind = 2u; } if (verge < 0.75 + (h.x - 0.5) * 0.6 || density < 0.32) { kind = 3u; }
   let bloom = vnoise(x / 21.0 + 5.0); let which = vnoise(x / 34.0 + 30.0); let spot = hash21(vec2f(c) * 3.1 + 7.0);
   if (bloom > 0.66 && spot < (bloom - 0.62) * 2.1) { kind = select(select(5u, 6u, which > 0.58), 4u, which < 0.42); } else if (spot > 0.985) { kind = 7u; }
-  let size = mix(0.72, 1.28, h.y) * mix(0.78, 1.16, big) * mix(0.62, 1.0, verge) * (1.0 + 0.30 * f32(max(ring - 1, 0)) ) * (0.35 + 0.65 * keep);
+  let size = mix(0.72, 1.28, h.y) * mix(0.78, 1.16, big) * mix(0.62, 1.0, verge) * (1.0 + 0.20 * f32(max(ring - 1, 0)) ) * (0.35 + 0.65 * keep);
   let p = vec3f(x.x, y - 0.035, x.y); let r = size * 1.0; let dist = distance(p, frame.cam.xyz);
   let straw = mix(0.80, 1.18, big) * mix(0.88, 1.12, mid_) * mix(0.88, 1.12, h2.y); let warm = mix(vec3f(1.05, 0.94, 0.80), vec3f(0.98, 1.0, 1.02), h.x); let green = mix(vec3f(1.0), vec3f(0.74, 1.0, 0.60), l.a * 0.7 * f32(kind < 4u));
   let tint = sat3(straw * warm * green * 0.5); let turn = h.x * 6.2832; let o = octEncode(n);

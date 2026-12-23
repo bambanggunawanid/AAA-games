@@ -17,23 +17,38 @@ const F = { Pushing: 1, Crashed: 2, Airborne: 4, HandDown: 8, Finished: 16, Brak
 const lin = (c: number): number[] => [c >> 16 & 255, c >> 8 & 255, c & 255].map(x => { x /= 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; });
 const LOOP = new Set(['idle', 'cruise', 'tuck', 'push', 'cheer', 'airbrake', 'carve_heel', 'carve_toe', 'slide_heel', 'slide_toe']);
 
+/** Ankles of both feet through each clip: position and orientation, left then right, 14 numbers a sample. */
+interface Steps { n: number; data: Float32Array }
+function footsteps(clips: Map<string, Clip>, rig: Rig): Map<string, Steps> {
+  const out = new Map<string, Steps>(), o = makePose(rig), w = makeWorld(rig), feet = ['foot_l', 'foot_r'].map(n => rig.at.get(n) ?? 0);
+  for (const [name, c] of clips) { const n = Math.max(2, Math.round(c.duration * 30) + 1), data = new Float32Array(n * 14); for (let i = 0; i < n; i++) { sample(rig, c, c.duration * i / (n - 1), false, o); forward(rig, o, w); feet.forEach((f, k) => { data.set([...posOf(w, f), ...rotOf(w, f)], i * 14 + k * 7); }); } out.set(name, { n, data }); }
+  return out;
+}
+
 export function createRiders(s: Shared): Riders | null {
   const { lib, scene } = s, a = lib.gltf.get('rider_a'); if (!a?.skins.length) return null;
   // the motion comes in a file of its own and is matched to each body by bone names
-  const rigA = makeRig(a), b = lib.gltf.get('rider_b'), motion = lib.gltf.get('rider_anim'), src = motion?.animations.length && motion.skins.length ? motion : a, own = src === a ? rigA : makeRig(src), kits = [{ rig: rigA, clips: readClips(src, rigA, own), model: 'rider_a' }]; if (b?.skins.length) { const r = makeRig(b); kits.push({ rig: r, clips: readClips(src, r, own), model: 'rider_b' }); }
+  const rigA = makeRig(a), b = lib.gltf.get('rider_b'), motion = lib.gltf.get('rider_anim'), src = motion?.animations.length && motion.skins.length ? motion : a, own = src === a ? rigA : makeRig(src), steps = footsteps(readClips(src, own, own), own), kits = [{ rig: rigA, clips: readClips(src, rigA, own), model: 'rider_a' }]; if (b?.skins.length) { const r = makeRig(b); kits.push({ rig: r, clips: readClips(src, r, own), model: 'rider_b' }); }
   const piv = (n: string): V3 => lib.models.get(`board/${n}`)?.pivot ?? [0, 0, 0], mountNode = lib.gltf.get('board')?.nodes.find(n => n.name === 'mount'), DECK = mountNode?.t[1] ?? 0.118, WHEEL = 0.036;
 
   class Actor {
     kit; rig: Rig; clips: Map<string, Clip>; pose: Pose; tmp: Pose; w: World; rows: Float32Array; was: Float32Array; seen = 0; fresh = true;
     // eased weights
     tuck = 0; heel = 0; toe = 0; slide = 0; side = 0; arms = 0; push = 0; air = 0; still = 0; cheer = 0; bump = 0; lean = 0; crashT = -1; stride = 0; clock = Math.random() * 10; spin = 0; look = 0; hand = 0;
+    /** Where the ankles belong now, blended in the frame of the deck so that they never drift. */
+    feet = new Float32Array(14); drop: number;
     parts = new Map<string, { m: Mat4; prev: Mat4 }>(); head: V3 = [0, 0, 0]; glove: V3 | null = null; rear: V3[] = []; loose: { p: V3; v: V3; q: Quat; w: V3 } | null = null; root = m4.make(); bone: Record<string, number>;
     constructor(body: number) {
       this.kit = kits[Math.min(body, kits.length - 1)]; this.rig = this.kit.rig; this.clips = this.kit.clips; this.pose = makePose(this.rig); this.tmp = makePose(this.rig); this.w = makeWorld(this.rig); this.rows = new Float32Array(this.rig.n * 12); this.was = this.rows.slice();
+      this.drop = this.rig.restP[(this.rig.at.get('foot_l') ?? 0) * 3 + 1] - own.restP[(own.at.get('foot_l') ?? 0) * 3 + 1];
       this.bone = Object.fromEntries(['pelvis', 'spine_01', 'spine_02', 'spine_03', 'neck_01', 'head', 'thigh_l', 'calf_l', 'foot_l', 'thigh_r', 'calf_r', 'foot_r', 'upperarm_l', 'lowerarm_l', 'hand_l', 'upperarm_r', 'lowerarm_r', 'hand_r'].map(n => [n, this.rig.at.get(n) ?? -1]));
     }
     part(name: string) { let e = this.parts.get(name); if (!e) this.parts.set(name, e = { m: m4.make(), prev: m4.make() }); else { const k = e.prev; e.prev = e.m; e.m = k; } return e; }
-    mixIn(name: string, w: number, t = this.clock) { if (w < 0.002) return; const c = this.clips.get(name); if (!c) return; sample(this.rig, c, t, LOOP.has(name), this.tmp); blend(this.pose, this.tmp, Math.min(1, w)); }
+    mixIn(name: string, w: number, t = this.clock) { if (w < 0.002) return; const c = this.clips.get(name); if (!c) return; sample(this.rig, c, t, LOOP.has(name), this.tmp); blend(this.pose, this.tmp, Math.min(1, w)); this.step(name, Math.min(1, w), t); }
+    step(name: string, w: number, t: number) {
+      const f = steps.get(name), c = this.clips.get(name); if (!f || !c) return; const u = LOOP.has(name) ? ((t % c.duration) + c.duration) % c.duration : clamp(t, 0, c.duration), x = u / c.duration * (f.n - 1), i = Math.min(x | 0, f.n - 2), k = x - i, o = this.feet;
+      for (let a = 0; a < 14; a += 7) { let d = 0; for (let b = 3; b < 7; b++) d += f.data[i * 14 + a + b] * o[a + b]; const g = d < 0 ? -1 : 1; for (let b = 0; b < 7; b++) { const v = f.data[i * 14 + a + b] * (1 - k) + f.data[(i + 1) * 14 + a + b] * k; o[a + b] += ((b > 2 ? v * g : v) - o[a + b]) * w; } }
+    }
 
     /** Where the front of a bone points now; everybody faces +Z at rest. */
     facing(j: number): V3 { const o = j * 4, r = this.rig.restQ; return v3.norm(quat.rot(rotOf(this.w, j), quat.rot(quat.inv([r[o], r[o + 1], r[o + 2], r[o + 3]]), [0, 0, 1]))); }
@@ -51,29 +66,29 @@ export function createRiders(s: Shared): Riders | null {
       if (!crashed) { this.crashT = -1; this.loose = null; } else this.crashT = st.crash?.time ?? this.crashT + dt;
 
       /* the pose */
-      sample(this.rig, this.clips.get('cruise') ?? [...this.clips.values()][0], this.clock, true, this.pose);
+      sample(this.rig, this.clips.get('cruise') ?? [...this.clips.values()][0], this.clock, true, this.pose); this.step('cruise', 1, this.clock);
       if (crashed) { this.mixIn('bail', smooth(0, 0.12, this.crashT), this.crashT); }
       else {
         this.mixIn('tuck', this.tuck * (1 - this.arms) * (1 - 0.75 * this.slide)); this.mixIn('carve_heel', this.heel * (1 - 0.45 * this.tuck)); this.mixIn('carve_toe', this.toe * (1 - 0.45 * this.tuck)); this.mixIn('airbrake', this.arms * free);
         this.mixIn('slide_heel', this.slide * smooth(-0.6, 0.6, this.side)); this.mixIn('slide_toe', this.slide * smooth(0.6, -0.6, this.side)); this.mixIn('airbrake', this.air * 0.3); this.mixIn('push', this.push, this.stride * (this.clips.get('push')?.duration ?? 0.9)); this.mixIn('idle', this.still); this.mixIn('cheer', this.cheer);
       }
-      forward(this.rig, this.pose, this.w); const B = this.bone, planted = crashed ? 0 : 1 - this.still, fl = posOf(this.w, B.foot_l), fr = posOf(this.w, B.foot_r), ql = rotOf(this.w, B.foot_l), qr = rotOf(this.w, B.foot_r);
+      forward(this.rig, this.pose, this.w); const B = this.bone, foot = (k: number): V3 => [this.feet[k], this.feet[k + 1] + this.drop, this.feet[k + 2]], turned = (k: number) => quat.norm([this.feet[k + 3], this.feet[k + 4], this.feet[k + 5], this.feet[k + 6]]), toeSlide = this.slide * smooth(0.6, -0.6, this.side), heelSlide = this.slide - toeSlide;
 
       if (!crashed) {
         // legs take up the road: the hips sink and rise while the feet stay where they are
-        const shake = Math.sin(time * 61 + this.rig.n) * 0.0016 * sat(speed / 20), dip = clamp(-0.075 * this.bump - 0.05 * this.air + 0.03 * Math.sin(this.clock * 1.9) * 0.3, -0.13, 0.06) + shake; const a = this.rig.parent[B.pelvis], sink = quat.rot(quat.inv(a < 0 ? this.rig.baseQ : rotOf(this.w, a)), [0, dip, 0]); for (let i = 0; i < 3; i++) this.pose.t[B.pelvis * 3 + i] += sink[i];
+        const shake = Math.sin(time * 61 + this.rig.n) * 0.0016 * sat(speed / 20), dip = clamp(-0.075 * this.bump - 0.05 * this.air + 0.03 * Math.sin(this.clock * 1.9) * 0.3, -0.13, 0.06 * (1 - this.hand)) + shake; const a = this.rig.parent[B.pelvis], sink = quat.rot(quat.inv(a < 0 ? this.rig.baseQ : rotOf(this.w, a)), [0, dip, 0]); for (let i = 0; i < 3; i++) this.pose.t[B.pelvis * 3 + i] += sink[i];
         const chest = this.facing(B.spine_02); turn(this.rig, this.pose, this.w, B.spine_02, quat.axis(v3.norm(v3.cross([0, 1, 0], chest)), this.bump * 0.05)); forward(this.rig, this.pose, this.w);
         // eyes stay on the road ahead whatever the board does
         this.look = go(this.look, -this.lean * 0.34, 5); const face = this.facing(B.head);
-        const turnBy = wrapPi(-st.board + this.look), aim = v3.norm([Math.sin(turnBy), -0.10 + 0.05 * this.tuck, Math.cos(turnBy)]); let d = quat.between(v3.norm(face), aim); const ang = 2 * Math.acos(clamp(Math.abs(d[3]), 0, 1)), lim = ang > 1.05 ? 1.05 / ang : 1, w = lim * 0.92 * (1 - this.cheer * 0.6) * (1 - this.still * 0.5);
+        const turnBy = wrapPi(-st.board + this.look), aim = v3.norm([Math.sin(turnBy), -0.10 + 0.05 * this.tuck, Math.cos(turnBy)]); let d = quat.between(v3.norm(face), aim); const ang = 2 * Math.acos(clamp(Math.abs(d[3]), 0, 1)), most = 1.05 - 0.55 * toeSlide - 0.2 * heelSlide, lim = ang > most ? most / ang : 1, w = lim * (0.92 - 0.47 * toeSlide - 0.2 * heelSlide) * (1 - this.cheer * 0.6) * (1 - this.still * 0.5);
         if (d[3] < 0) d = [-d[0], -d[1], -d[2], -d[3]]; const part = (k: number) => quat.norm([d[0] * k, d[1] * k, d[2] * k, 1 + (d[3] - 1) * k]); turn(this.rig, this.pose, this.w, B.neck_01, part(w * 0.4)); forward(this.rig, this.pose, this.w); turn(this.rig, this.pose, this.w, B.head, part(w * 0.6)); forward(this.rig, this.pose, this.w);
-        if (planted > 0.01) { const tl = v3.mix(posOf(this.w, B.foot_l), fl, planted), tr = v3.mix(posOf(this.w, B.foot_r), fr, planted); reach(this.rig, this.pose, this.w, B.thigh_l, B.calf_l, B.foot_l, tl, ql); reach(this.rig, this.pose, this.w, B.thigh_r, B.calf_r, B.foot_r, tr, qr); forward(this.rig, this.pose, this.w); }
+        reach(this.rig, this.pose, this.w, B.thigh_l, B.calf_l, B.foot_l, foot(0), turned(0)); reach(this.rig, this.pose, this.w, B.thigh_r, B.calf_r, B.foot_r, foot(7), turned(7)); forward(this.rig, this.pose, this.w);
       }
 
       /* the deck tips into the turn, the trucks steer, the body leans a little beyond its pose */
       const tip = clamp(this.lean, -1, 1) * 0.17 * (1 - 0.55 * this.slide), steer = clamp(this.lean, -1, 1) * 0.15 * (1 - this.slide), wob = (st.wobble ?? 0) * Math.sin(time * 38) * 0.05;
       const tilt = m4.mul(m4.make(), base, m4.trs(m4.make(), [0, DECK * 0.55, 0], quat.axis([0, 0, 1], tip + wob), 1)), body = m4.mul(m4.make(), tilt, m4.trs(m4.make(), [0, DECK * 0.45, 0], quat.axis([0, 0, 1], this.lean * 0.10 * (1 - this.slide * 0.7)), 1));
-      if (crashed) m4.trs(body, v3.mad(at, up, DECK * Math.max(0, 1 - this.crashT * 3)), quat.mul(quat.axis([0, 1, 0], st.yaw + (st.crash?.spin ?? 0) * Math.min(1.2, this.crashT)), [0, 0, 0, 1]), 1);
+      if (crashed) m4.trs(body, v3.mad(at, up, DECK), quat.mul(quat.axis([0, 1, 0], st.yaw + (st.crash?.spin ?? 0) * Math.min(1.2, this.crashT)), [0, 0, 0, 1]), 1);
       this.root.set(body);
       // a glove on the road, at the height of the road under it
       this.glove = null; if (this.hand > 0.02 && !crashed) {
