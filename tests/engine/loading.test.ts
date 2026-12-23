@@ -3,7 +3,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ANYTIME, FIRST, LATER } from '../../src/engine/engine.ts';
-import { casters, type Material, type Prim } from '../../src/engine/models.ts';
+import { casters, modelPath, type Material, type Prim } from '../../src/engine/models.ts';
 import { joinInstances, type InstanceFile } from '../../src/engine/scene.ts';
 import { patch } from '../../src/engine/surface.ts';
 import { GROUND } from '../../src/engine/wgsl/gbuffer.ts';
@@ -15,6 +15,9 @@ describe('model files', () => {
   it.skipIf(!existsSync(dir))('are each fetched at some time, none twice', () => {
     const all = [...FIRST, ...LATER, ...ANYTIME]; expect(new Set(all).size).toBe(all.length); expect(readdirSync(dir).filter(f => f.endsWith('.glb')).map(f => f.slice(0, -4)).filter(f => !all.includes(f))).toEqual([]);
     for (const c of CHARACTERS) expect(all).toContain(c.model);
+  });
+  it('are found as .glb and, on hosted pages, as .gltf', () => {
+    const at = (...there: string[]) => modelPath({ has: p => there.includes(p) }, 'crowd'); expect(at('models/crowd.glb')).toBe('models/crowd.glb'); expect(at('models/crowd.gltf')).toBe('models/crowd.gltf'); expect(at('models/street.glb')).toBeUndefined();
   });
 });
 describe('lists of standing things', () => {

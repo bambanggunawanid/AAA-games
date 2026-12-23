@@ -12,6 +12,9 @@ export interface Prim { first: number; count: number; base: number; mat: Materia
 export interface Lod { prims: Prim[]; casts: Prim[]; tris: number }
 export interface Model { name: string; file: string; lods: Lod[]; center: V3; radius: number; min: V3; max: V3; pivot: V3; node: number }
 
+/** Where a model file lies in this build: hosted pages carry them as .gltf with their pictures beside them. */
+export const modelPath = (files: Pick<Files, 'has'>, file: string): string | undefined => [`models/${file}.glb`, `models/${file}.gltf`].find(p => files.has(p));
+
 export interface Library {
   models: Map<string, Model>;                     // "oak_a", "wagon", "wagon/wheel_fl" ...
   gltf: Map<string, Gltf>;                        // by file name without extension, kept for skins and animations
@@ -74,7 +77,7 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
   return {
     get gentle() { return gentle; }, set gentle(on) { gentle = on; }, models, gltf, layout: ml, vertices: () => V.buf!, skins: () => K.buf!, indices: () => I.buf!, get version() { return version; },
     async add(file, o = {}) {
-      const path = [`models/${file}.glb`, `models/${file}.gltf`].find(p => files.has(p)); if (!path) return null;
+      const path = modelPath(files, file); if (!path) return null;
       let src: Gltf; try { src = await parseGltf(files, path); } catch (e) { console.warn(`model ${file} left out: ${(e as Error).message}`); return null; }
       const seen = new Map<string, Promise<GPUTexture>>(), one = (m: GMaterial) => material(m, src, file, o.maxTexture ?? 4096, seen, o.fine, o.shrink), mats: Material[] = []; if (o.shrink || gentle) for (const m of src.materials) mats.push(await one(m)); else mats.push(...await Promise.all(src.materials.map(one))); const fallback = src.materials.length ? null : await material(undefined, src, file, 64, seen);
       // nobody sees a model before all of it is there

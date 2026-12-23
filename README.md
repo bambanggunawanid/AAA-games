@@ -20,6 +20,10 @@ npm run play        # builds the game and starts the room server on http://local
 Open the address in a current Chrome, Edge or Safari, on a computer, tablet or phone. **Ride** starts at sunset or at night, as a race
 against three rivals or against the aliens. **Ride with friends** opens a room, finds an open one or joins by link.
 
+Tablets and phones get a light way of drawing that follows their speed. On a computer, **Settings** has pictures from Low to Ultra and
+**Smart upscaling**: only a part of the pixels is drawn and the rest is rebuilt from earlier pictures, on any graphics card, by itself as the
+frame rate you **aim for** needs it, or fixed at Quality, Balanced or Performance.
+
 | | keyboard | gamepad | touch |
 |---|---|---|---|
 | steer | left and right, or A and D | left stick | drag the left thumb |
@@ -65,7 +69,7 @@ Rivals, aliens, cars and crates follow from the race's seed and clock, so everyb
 
 | folder | what |
 |---|---|
-| `src/engine` | the renderer: GPU-culled instances drawn from render bundles, a quadtree terrain, a deferred pass with cascaded shadows, contact shadows, ambient occlusion, light shafts, temporal anti-aliasing and upscaling, motion blur, bloom and film grading, an ocean, grass scattered on the GPU, skinned riders whose hands, knees and elbows know the body; and a second, light way of drawing for tablets and phones: one pass, lit as it is drawn, textures packed into ASTC on the GPU, detail that follows the frame rate |
+| `src/engine` | the renderer: GPU-culled instances drawn from render bundles, a quadtree terrain, a deferred pass with cascaded shadows, contact shadows, ambient occlusion, light shafts, temporal anti-aliasing and upscaling with a controller that keeps the ride smooth, motion blur, bloom and film grading, an ocean, grass scattered on the GPU, skinned riders whose hands, knees and elbows know the body; and a second, light way of drawing for tablets and phones: one pass, lit as it is drawn, textures packed into ASTC on the GPU, detail that follows the frame rate |
 | `src/game` | track, rider physics at 120 steps a second, contact with everything that stands beside the road, gear, skills and fights, rivals, traffic, camera, input; no DOM and no GPU, so it runs in tests |
 | `src/net`, `server` | rooms, clock agreement, smoothing of other riders, and the small WebSocket server |
 | `src/audio`, `src/ui`, `src/app` | synthesised sound and music, the interface, and the game around it all |
@@ -76,6 +80,7 @@ Rivals, aliens, cars and crates follow from the race's seed and clock, so everyb
 npm run dev          # development server
 npm test             # tests of simulation, networking, sound and interface
 npm run shot         # still pictures from the renderer, headless
+node tools/upscaling.mjs toy out && node tools/upscaling.mjs judge out     # how close the rebuilt picture comes to the truth
 node tools/play.mjs title ride:20 finish results --out shots   # plays the real game headless and takes pictures (--night 1, --mode 1, --q low, --who 3 --gear 1)
 ```
 

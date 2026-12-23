@@ -10,7 +10,7 @@ import { AO, AO_BLUR, BLUR, DOWN, FINAL, TEMPORAL, TILE_MAX, TILE_NEAR, UP, VOLU
 import { type Land, loadLand } from './land.ts';
 import { type Terrain, createTerrain } from './terrain.ts';
 import { type Road, createRoad } from './road.ts';
-import { type Library, createLibrary } from './models.ts';
+import { type Library, createLibrary, modelPath } from './models.ts';
 import { CASCADES, type InstanceFile, type Scene, createScene, joinInstances, loadInstances } from './scene.ts';
 import { textureBank } from './textures.ts';
 import { createOcean } from './ocean.ts';
@@ -155,12 +155,12 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   /** True once it is there. What did not arrive may be asked for again after a while; what this build does not have never comes. */
   const fetchModel = async (f: string): Promise<boolean> => {
     if (there.has(f)) return true; asked.add(f); let x = null; try { x = await lib.add(f, how(f)); } catch (e) { console.warn(`${f} stays away:`, String(e)); }
-    if (x) { lib.flush(); there.add(f); return true; } if (files.has(`models/${f}.glb`)) setTimeout(() => asked.delete(f), 15000); return false;
+    if (x) { lib.flush(); there.add(f); return true; } if (modelPath(files, f)) setTimeout(() => asked.delete(f), 15000); return false;
   };
   const need = (f: string) => { if (there.has(f)) return true; if (!asked.has(f)) { asked.add(f); void fetchModel(f); } return false; };
   let enriching: Promise<void> | null = null; const enrich = () => (enriching ??= enrichOnce());
   async function enrichOnce(): Promise<void> {
-    let miss = LATER.filter(f => files.has(`models/${f}.glb`)); const fetch1 = async () => { const left: string[] = []; for (const f of miss) { if (!await fetchModel(f)) left.push(f); await pause(60); } const news = left.length < miss.length; miss = left; return news; };
+    let miss = LATER.filter(f => modelPath(files, f)); const fetch1 = async () => { const left: string[] = []; for (const f of miss) { if (!await fetchModel(f)) left.push(f); await pause(60); } const news = left.length < miss.length; miss = left; return news; };
     await fetch1(); if (late.length) await scene.fill(joinInstances(placed)); enriched = true;
     // everybody who can be met on the road, so that no race has to wait for a face
     for (const f of ANYTIME) if (!there.has(f) && !asked.has(f)) { await fetchModel(f); await pause(60); }
