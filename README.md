@@ -5,10 +5,13 @@ on longboards, wheel shoes and jet boards, and against aliens on hoverboards.
 It runs in the browser on **WebGPU**, without a game engine: the renderer, the simulation, the sound and the online layer
 are written for this game, and every model and texture is made by the **Blender** scripts in `art/`.
 
-![Leaning into a bend above the sea](docs/pictures/bend.jpg)
+![Pip on wheel shoes beside a station wagon, the sun low between the oaks](docs/pictures/ride.jpg)
 
-| ![The pack in a tuck under the oaks](docs/pictures/oaks.jpg) | ![Across the finish line, arms open to the sun](docs/pictures/finish.jpg) |
+| ![Against the aliens: the launcher on the shoulder, the mothership's marks on the road](docs/pictures/aliens.jpg) | ![By night: head lamps, an oncoming car, fireflies in the grass](docs/pictures/night.jpg) |
 |---|---|
+| ![The last metres under the bunting, crowds on both sides](docs/pictures/finish.jpg) | ![The sea below the old pier](docs/pictures/sea.jpg) |
+
+All of them come from the game itself, on Ultra (the aliens on High).
 
 ## Play
 
