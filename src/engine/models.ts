@@ -56,7 +56,8 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
     const white = tex.solid(255, 255, 255), flat = tex.solid(128, 128, 255), s = mm.shader;
     const [a, n, o] = await Promise.all([load(mm.base, mm.cutout ? 'color-cut' : 'color', white), load(mm.normal, 'normal', flat), load(mm.orm, 'data', white)]);
     const id = s === 'foliage' ? MODEL.foliage : s === 'cloth' || s === 'crowd' ? MODEL.cloth : s === 'skin' ? MODEL.skin : s === 'paint' ? MODEL.paint : MODEL.standard, foliage = s === 'foliage';
-    const u = buffer(g, `mat ${mm.name}`, new Float32Array([...mm.color.slice(0, 4), mm.rough, foliage ? 1 : mm.metal, mm.normalScale, id, ...(s === 'glow' ? [Number(mm.extras.dk_glow ?? 5), mm.extras.dk_night ? 1 : 0, 0] : [(mm.emissive[0] * 0.2126 + mm.emissive[1] * 0.7152 + mm.emissive[2] * 0.0722) / 0.7, 0, 0]), mm.tint ? 1 : 0, mm.cutout ? 0.5 : 0, s === 'rock' ? 1 : 0, mm.normal < 0 ? 1 : 0, s === 'crowd' ? -1 : Number(mm.extras.dk_flutter ?? (s === 'cloth' ? 1 : 0))]), U.uniform);
+    const u = buffer(g, `mat ${mm.name}`, new Float32Array([...mm.color.slice(0, 4), mm.rough, foliage ? 1 : mm.metal, mm.normalScale, id, ...(s === 'glow' ? [Number(mm.extras.dk_glow ?? 5), mm.extras.dk_night ? 1 : 0, 0] : [(mm.emissive[0] * 0.2126 + mm.emissive[1] * 0.7152 + mm.emissive[2] * 0.0722) / 0.7, 0, mm.extras.dk_ao || mm.name === 'bark' ? 1 : 0]),          // the last: vertex colour B holds the shade of corners and crowns
+      mm.tint ? 1 : 0, mm.cutout ? 0.5 : 0, s === 'rock' ? 1 : 0, mm.normal < 0 ? 1 : 0, s === 'crowd' ? -1 : Number(mm.extras.dk_flutter ?? (s === 'cloth' ? 1 : 0))]), U.uniform);
     return { name: mm.name, group: bind(g, ml, [u, a, n, o], `${file}/${mm.name}`), cutout: mm.cutout, twoSided: mm.twoSided || foliage, glass: s === 'glass', rock: s === 'rock', foliage, order: mm.cutout ? 2 : 1 };
   }
 

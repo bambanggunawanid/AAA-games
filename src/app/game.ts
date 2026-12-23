@@ -45,7 +45,7 @@ interface Ride {
   people: Map<string, OtherRider>; /** Finishers, kept in the results also when they have left. */ done: Map<string, ResultRow>; list: OtherRider[]; rows: ResultRow[]; rowsAt: number;
 }
 const FEET = 3.2808, IDLE: Controls = { steer: 0, tuck: false, brake: false, slide: false }, EMOTES = ['waves', 'cheers', 'points down the road', 'laughs'];
-const RIVALS = 3, ALIENS = 5, LATE = 60000, LAST_CALL = 150000, FULL = 16;
+const RIVALS = 3, LATE = 60000, LAST_CALL = 150000, FULL = 16;
 
 export function createGame(p: Parts): Game {
   const { ui, audio, input, model: m, store } = p, saved = store.data, net = createMultiplayer({ lead: true, stragglersMs: LAST_CALL }), coach = createCoach(saved.learned, store.save), times = createTimes(() => { m.fastest = times.top; }), calm = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
@@ -94,7 +94,7 @@ export function createGame(p: Parts): Game {
     if (saved.rides++ === 0 || saved.rides % 10 === 0) store.save();
   }
   const solo = (again = false, mode: 0 | 1 = m.mode, light: 0 | 1 = m.time): void => {
-    const plain = { id: 'solo', online: false, mode, time: light, skills: true, rockets: mode === 1 || saved.unlocks.rockets, bots: mode ? ALIENS : RIVALS, traffic: 1, grid: 0 } as const;
+    const plain = { id: 'solo', online: false, mode, time: light, skills: true, rockets: mode === 1 || saved.unlocks.rockets, bots: mode ? saved.duel : RIVALS, traffic: 1, grid: 0 } as const;
     // the same road, rivals and cars after a restart, so that a line can be practised
     if (again && ride && !ride.online) begin({ ...plain, mode: ride.mode, time: ride.time, rockets: ride.rockets, bots: ride.bots, seed: ride.seed, clock: -1400, intro: 0 });
     else begin({ ...plain, seed: Math.floor(Math.random() * 2 ** 32), clock: -4200, intro: 2900 });
@@ -179,6 +179,7 @@ export function createGame(p: Parts): Game {
       case 'knock': sound(e.what === 'bush' || e.what === 'bale' ? 'bush' : 'cone', e); input.rumble(0.35, 0.5, 90); break;
       case 'won': {
         r.won = e.team; const mine = e.team === teamOf(saved.look.who); sound(mine ? 'win' : 'defeat'); ui.flash(mine ? (e.why === 'wiped' ? 'The road is yours' : 'You beat them to the beach') : 'They win this one', e.team === 'humans' ? 'The aliens go home' : 'The beach belongs to the aliens', { tone: mine ? 'good' : 'bad', ms: 3000 });
+        if (!r.online) { saved.duel = clamp(saved.duel + (mine ? 1 : -1), 3, 7); store.save(); }
         if (mine) { if (!saved.unlocks.rockets) { saved.unlocks.rockets = true; r.unlocked.push('Rocket launcher in every race'); } if (!saved.unlocks.aliens) { saved.unlocks.aliens = true; r.unlocked.push('Zix and Brugg as riders'); } if (r.unlocked.length) { sound('unlock'); store.save(); m.unlocks = { ...saved.unlocks }; } w.stage.fireworks(10); } break;
       }
       case 'rail': sound('rail', { gain: e.strength, x: e.x, y: e.y, z: e.z }); input.rumble(e.strength, 0.5, 160); break;

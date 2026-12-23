@@ -110,7 +110,7 @@ fn fadeOut(f: f32, frag: vec4f) -> bool { let n = ign(frag.xy, frame.lens.z); re
   if (!foliage) { n *= side; }                                       // leaves keep the soft normals of the crown on both sides
   let t = normalize(i.t.xyz - n * dot(n, i.t.xyz)); let b = cross(n, t) * i.t.w;
   let tn = tangentNormal(xy); if (mat.noNormal < 0.5) { n = normalize(t * tn.x + b * tn.y + n * tn.z); }
-  var rough = clamp(orm.g * mat.rough, 0.045, 1.0); var ao = orm.r * mix(1.0, i.c.b, select(0.0, 1.0, foliage || mat.model == 2.0 || mat.model == 3.0));
+  var rough = clamp(orm.g * mat.rough, 0.045, 1.0); var ao = orm.r * mix(1.0, i.c.b, select(0.0, 1.0, foliage || mat.model == 2.0 || mat.model == 3.0 || mat.emit.z > 0.5));
   if (ROCK) {                                                        // grain below the resolution of the bake
     let w = pow(abs(n), vec3f(4.0)); let k = 2.6; let near = 1.0 - smoothstep(10.0, 45.0, distance(i.wp, frame.cam.xyz));
     let g = (vnoise(i.lp.zy * 38.0) * w.x + vnoise(i.lp.xz * 38.0) * w.y + vnoise(i.lp.xy * 38.0) * w.z) / (w.x + w.y + w.z);
