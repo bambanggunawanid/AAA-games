@@ -1,8 +1,8 @@
 """Renders everything and writes the compressed files: public/assets/audio/*.ogg (Opus), *.mp3 (for browsers that read no Opus) and audio.json.
 
-    DK_TAKES=<cache folder> /opt/blenv/bin/python art/audio/export.py <folder for the wav masters> [ride title short cues encode]
+    DK_TAKES=<cache folder> /opt/blenv/bin/python art/audio/export.py <folder for the wav masters> [ride title short cues fight hums encode]
 
-Without names everything is made.  DK_TAKES keeps the single recordings, so that a new mix takes seconds and not minutes.
+Without names everything is made; with names only these are made, and with "encode" their files are written too.  DK_TAKES keeps the single recordings, so that a new mix takes seconds and not minutes.
 
 Every file starts with a click that tells the player how late its decoder is, so three stems stay together in every browser.
 After it a loop file holds a little of its end before the start and a little of its start after the end: the loop points lie inside the sound."""
@@ -16,7 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); OUT = os.path.join(HERE, "../
 CLICK, LEAD, ROLL, GAP = 0.05, 0.2, 0.3, 0.12
 START = LEAD + ROLL
 #         name           Opus kbit/s, MP3 kbit/s, MP3 rate
-RATES = {"ride-beat": (62, 44, 24000), "ride-guitars": (36, 29, 16000), "ride-lead": (38, 27, 16000), "title": (56, 41, 24000), "short": (56, 41, 24000), "cues": (46, 32, 32000)}
+RATES = {"ride-beat": (62, 44, 24000), "ride-guitars": (36, 29, 16000), "ride-lead": (38, 27, 16000), "title": (56, 41, 24000), "short": (56, 41, 24000), "cues": (46, 32, 32000), "fight": (46, 34, 32000), "hums": (44, 34, 24000)}
 
 
 def click(seconds):
@@ -86,6 +86,23 @@ def cues(folder):
     return {"file": "cues", "takes": takes}
 
 
+@stage
+def fight(folder):
+    import fight as m
+    x, takes = sheet(m.build(), 1)
+    write_wav(f"{folder}/fight.wav", x)
+    return {"file": "fight", "takes": takes, "rate": 32000}
+
+
+@stage
+def hums(folder):
+    """Every loop with a little of its end in front and of its start behind; the noted place is the loop itself."""
+    import hums as m
+    k = int(ROLL * SR); x, takes = sheet({n: [np.concatenate([y[-k:], y, y[:k]])] for n, (y,) in m.build().items()}, 1)
+    write_wav(f"{folder}/hums.wav", x)
+    return {"file": "hums", "takes": {n: [[round(at + ROLL, 5), round(len_ - 2 * ROLL, 5)]] for n, ((at, len_),) in takes.items()}, "rate": 24000}
+
+
 def main(folder, wanted):
     os.makedirs(OUT, exist_ok=True); os.makedirs(folder, exist_ok=True)
     note = lambda k: os.path.join(folder, k + ".json")
@@ -93,8 +110,11 @@ def main(folder, wanted):
         if k in STAGES:
             with open(note(k), "w") as f: json.dump(STAGES[k](folder), f)
     if wanted and "encode" not in wanted: return
-    for name in RATES: encode(f"{folder}/{name}.wav", name)
-    with open(f"{OUT}/audio.json", "w") as f: json.dump({"click": CLICK, **{k: json.load(open(note(k))) for k in STAGES}}, f, separators=(",", ":"))
+    fresh = [k for k in wanted if k in STAGES] or list(STAGES)                 # what is not made anew keeps its files and its entry
+    for name in RATES:
+        if name.split("-")[0] in fresh: encode(f"{folder}/{name}.wav", name)
+    index = f"{OUT}/audio.json"; old = json.load(open(index)) if len(fresh) < len(STAGES) else {}
+    with open(index, "w") as f: json.dump({**old, "click": CLICK, **{k: json.load(open(note(k))) for k in fresh}}, f, separators=(",", ":"))
     files = sorted(os.listdir(OUT)); total = sum(os.path.getsize(f"{OUT}/{f}") for f in files)
     for f in files: print(f"{f:22s} {os.path.getsize(f'{OUT}/{f}') / 1000:8.1f} kB")
     print(f"together {total / 1e6:.2f} MB")

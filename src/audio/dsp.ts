@@ -8,10 +8,10 @@ const each = (n: number, names: string[], prefix: string) => Array.from({ length
 
 /** Parameter order of each kernel: the worklet declares them as AudioParams, the kernel reads them by index. */
 export const RIDE = ['rate', 'speed', 'asphalt', 'gravel', 'grass', 'concrete', 'rough', 'contact', 'slide', 'angle', 'lean', 'glove',
-  'wind', 'windHz', 'buffet', 'windPan', 'flap'];
+  'wind', 'windHz', 'buffet', 'windPan', 'flap', 'skate'];          // skate 0..1: wheel shoes instead of a board
 export const MOVERS = ['rate', ...each(CAR_VOICES, ['gain', 'pan', 'doppler', 'dist', 'speed', 'kind', 'horn'], 'c'),
   ...each(RIDER_VOICES, ['gain', 'pan', 'doppler', 'dist', 'speed', 'slide'], 'r')];
-export const PLACE = ['rate', 'speed', 'sea', 'trees', 'field'];
+export const PLACE = ['rate', 'speed', 'sea', 'trees', 'field', 'night'];
 
 /** Fills `out` (one array per channel, first `n` samples) from the parameter values `p`. */
 export type Voice = (out: Float32Array[], n: number, p: ArrayLike<number>) => void;
@@ -159,7 +159,7 @@ export function kernels(sr: number, cars: number, riders: number, ratio = 1): Ke
   /* ------------------------------------------------------------------ the board on the road, and the wind */
   const ride = (seed: number): Voice => {
     const r = new Rand(seed), N = 128, WHEELBASE = 0.74;
-    const smooth = smoother([0, .05, .03, .03, .03, .03, .1, .008, .014, .05, .06, .03, .12, .12, .15, .08, .1], 8, .05);
+    const smooth = smoother([0, .05, .03, .03, .03, .03, .1, .008, .014, .05, .06, .03, .12, .12, .15, .08, .1, .05], 8, .05);
 
     // One set per side.  Deck, trucks and stones differ a little between them, as on a real board.
     const side = [0, 1].map(e => {
@@ -169,6 +169,7 @@ export function kernels(sr: number, cars: number, riders: number, ratio = 1): Ke
         patch: new Svf(), macro: new Svf(), grit: new Svf(), scrub: new Svf(), swish: new Svf(), pebble: [new Svf(), new Svf(), new Svf()],
         clack: new Svf().set(1500 * k, 0.7), tick: new Svf().set(3900 * k, 0.8), slow: 0, far: 0, load: 0, crunch: new Drift(r), tuft: new Drift(r), patchy: new Drift(r),
         deck: new Modes([112, 171, 238, 322, 418, 610, 960, 1730].map(f => f * k), [4, 5.5, 6.5, 7, 7.5, 5, 6, 5], [1.1, 1.1, 1, .9, .75, .34, .2, .1]),
+        frame: new Modes([655, 1010, 1590, 2480].map(f => f * k), [7, 8, 8, 6], [1, .9, .7, .4]),                    // the metal frame below a shoe
         soil: new Modes([58 * k, 92 * k, 141 * k], [2.2, 2.4, 2.6], [1.2, 1, .5]),
         force: new Float64Array(N), click: new Float64Array(N),
         // urethane at this end of the axles
@@ -185,14 +186,14 @@ export function kernels(sr: number, cars: number, riders: number, ratio = 1): Ke
 
     // Knocks: cracks and joints, front axle first, rear axle a wheelbase later.  `kT` counts down to the hit and then on below zero.
     const K = 16, kOn = new Uint8Array(K), kT = new Float64Array(K), kA = new Float64Array(K), kS = new Float64Array(K), kL = new Float64Array(K);
-    let crack = 4, joint = 3;
+    let crack = 4, joint = 3, base = WHEELBASE;
     const knock = (wait: number, amp: number, skew: number, len: number) => {
       const i = kOn.indexOf(0);
       if (i >= 0) { kOn[i] = 1; kT[i] = wait; kA[i] = amp; kS[i] = skew; kL[i] = len; }
     };
     const edge = (wait: number, v: number, amp: number) => {
       const len = clamp(0.02 / v, 0.0008, 0.005) * sr, skew = r.n(), rear = 0.75 + 0.35 * r.u();
-      knock(wait, amp, skew, len); knock(wait + WHEELBASE / v * sr, amp * rear, skew, len);
+      knock(wait, amp, skew, len); knock(wait + base / v * sr, amp * rear, skew, len);
     };
 
     const spread = [1, 1.33, 1.17, 1.62];
@@ -206,6 +207,7 @@ export function kernels(sr: number, cars: number, riders: number, ratio = 1): Ke
       if (idle > 0.5) { for (const o of out) o.fill(0, 0, n); return; }                                // standing still costs nothing
       const roll = v / 20, turn = vv / 0.226;                                                         // 72 mm wheels
       const asphalt = q[2], gravel = q[3], grass = q[4], concrete = q[5], hard = asphalt + concrete, angle = clamp(abs(q[9]), 0, 1.6);
+      const skate = q[17]; base = WHEELBASE - 0.5 * skate;
 
       /* knocks into the deck */
       const travel = v * T;
@@ -237,8 +239,8 @@ export function kernels(sr: number, cars: number, riders: number, ratio = 1): Ke
         if (slide > was + 0.02 && was < 0.3) chirp = max(chirp, min(1, (slide - was) * 12));
         was += (slide - was) * (1 - exp(-T / 0.12)); chirp *= exp(-T / 0.09);
         const cross = clamp(v * (0.3 + 0.7 * sin(angle)) / 14, 0, 1.7);                                // sliding speed of the contact patch
-        f0 = (300 + 23 * min(v, 30)) * (0.82 + 0.32 * sin(angle)) * (1 + 0.6 * chirp) * (1 + 0.15 * concrete);
-        const howl = hard * ramp(slide, 0.12, 0.85) * clamp(cross * 1.6, 0, 1) * (1 + 0.8 * chirp + 0.4 * concrete) * 1.05;
+        f0 = (300 + 23 * min(v, 30)) * (0.82 + 0.32 * sin(angle)) * (1 + 0.6 * chirp) * (1 + 0.15 * concrete) * (1 + 0.35 * skate);
+        const howl = hard * ramp(slide, 0.12, 0.85) * clamp(cross * 1.6, 0, 1) * (1 + 0.8 * chirp + 0.4 * concrete) * 1.05 * (1 - 0.45 * skate);
         const breath = (asphalt * (0.4 + 0.6 * slide) + concrete * 0.55 + gravel * 1.2 + grass * 0.35) * slide * pow(cross + 0.02, 0.8) * 0.4;
         dgh = (howl - gh) / n; dgs = (breath - gs) / n; belt = 0.62 + 0.55 * cross;
         dHop = (34 + 3.1 * v) / sr;
@@ -252,20 +254,20 @@ export function kernels(sr: number, cars: number, riders: number, ratio = 1): Ke
       for (let e = 0; e < 2; e++) {
         const S = side[e], o = out[e], R = S.rand, sign = e ? 1 : -1;
         const patchy = 1 + 0.16 * S.patchy.step(0.1 + v / 9, n), load1 = contact * (1 + 0.3 * sign * lean) * (1 - 0.4 * slide), dl = (load1 - S.load) / n;
-        const spacing = (asphalt * 0.0126 + concrete * 0.0066 + gravel * 0.021 + grass * 0.03 + 1e-4) * S.k, rate = vv / spacing;
-        const per = sr / rate, irregular = 0.72 + 0.15 * gravel, loud = 1.55 * pow(roll, 0.7);
+        const spacing = (asphalt * 0.0126 + concrete * 0.0066 + gravel * 0.021 + grass * 0.03 + 1e-4) * S.k * (1 - 0.3 * skate), rate = vv / spacing;
+        const per = sr / rate, irregular = 0.72 + 0.15 * gravel, loud = 1.55 * pow(roll, 0.7) * (1 - 0.15 * skate);
         const stone = (asphalt * 0.62 + concrete * 0.4) * loud * sqrt(per) * 0.26 * patchy;
         S.patch.set(rate * 1.15, 0.95); const soft = 1 - exp(-TAU * rate * 1.9 / sr);
         S.macro.set(18 + vv * 6, 0.6); S.grit.set(3600 * S.k + 55 * v, 1.3); S.scrub.set(1300 + 40 * v, 0.7);
-        const rumble = (asphalt * (0.62 + 0.6 * q[6]) + concrete * 0.42 + gravel * 1.7 + grass * 0.4) * loud * patchy;
-        const gritP = 1 - 2 * min(0.45, vv * (1.6 + 5 * q[6]) * hard / sr), gritA = (asphalt + concrete * 0.3) * loud * 2.6;
+        const rumble = (asphalt * (0.62 + 0.6 * q[6]) + concrete * 0.42 + gravel * 1.7 + grass * 0.4) * loud * patchy * (1 - 0.55 * skate);
+        const gritP = 1 - 2 * min(0.45, vv * (1.6 + 5 * q[6]) * hard / sr), gritA = (asphalt + concrete * 0.3) * loud * 2.6 * (1 + 0.45 * skate);
         const scrub = lean * lean * loud * 0.07 * hard, airy = 0.009 * loud * hard;
         const crunch = 1 + 0.55 * S.crunch.step(6, n), pebbleP = 1 - 2 * min(0.4, vv * 62 / sr), pebbles = gravel * pow(roll, 0.7) * 6 * max(crunch, 0.15);
         const tuft = max(0.1, 1 + 0.55 * S.tuft.step(2 + v * 0.5, n)), swish = grass * pow(roll, 1.1) * 0.13 * tuft, thud = grass * pow(roll, .7) * 2.6 * tuft;
         if (gravel > 0.001) { S.pebble[0].set(620 * S.k, 1.6); S.pebble[1].set(1500 * S.k, 1.8); S.pebble[2].set(3500 * S.k, 1.5); }
         if (grass > 0.001) S.swish.set(2300 * S.k + 40 * v, 0.6);
-        const wear = 0.26 * asphalt + 0.6 * concrete + 0.1 * gravel, whirr = (0.02 * asphalt + 0.05 * concrete) * loud;
-        const i0 = turn * S.spin[0] / sr * 256, i1 = turn * S.spin[1] / sr * 256, wood = hard + gravel * 0.75 + grass * 0.12;
+        const wear = 0.26 * asphalt + 0.6 * concrete + 0.1 * gravel, whirr = (0.02 * asphalt + 0.05 * concrete) * loud * (1 + 2 * skate);
+        const i0 = turn * S.spin[0] / sr * 256, i1 = turn * S.spin[1] / sr * 256, wood = (hard + gravel * 0.75 + grass * 0.12) * (1 - 0.82 * skate), frame = skate * (hard + gravel * 0.7 + grass * 0.1);
         const r0 = S.rub[0], r1 = S.rub[1];
         let h0 = 0, h1 = 0, dh0 = 0, dh1 = 0, N0 = 0, N1 = 0;
         if (sliding) {
@@ -310,6 +312,7 @@ export function kernels(sr: number, cars: number, riders: number, ratio = 1): Ke
             body += (grab - 0.7) * b * 0.8;
           }
           let x = S.deck.run(body) * wood + (far * 0.8 + top);
+          if (frame > 1e-3) x += S.frame.run(body + top * 0.5) * frame;
           if (grass > 0.001) x += S.swish.bp(noise) * swish + S.soil.run(body * thud);
           o[i] = x * ld;
         }
@@ -469,7 +472,7 @@ export function kernels(sr: number, cars: number, riders: number, ratio = 1): Ke
 
   /* ------------------------------------------------------------------ the place: surf, grass and leaves in the wind, crickets */
   const place = (seed: number): Voice => {
-    const r = new Rand(seed + 301), smooth = smoother([0, .1, .5, .5, .5]);
+    const r = new Rand(seed + 301), smooth = smoother([0, .1, .5, .5, .5, .5]);
     const wave = [0, 1, 2].map(i => ({
       rand: new Rand(seed * 19 + i + 60), age: 0.6 - i * 3.1, build: 1.5, amp: .8, from: -0.4 + 0.4 * i, to: 0.3 - 0.3 * i, size: 1, soft: 0.2, again: 0.9, more: 0.5, churn: new Drift(r),
       low: new Svf(), boom: new Svf(), body: [new Svf(), new Svf()], fizz: [new Svf(), new Svf()], g: new Float64Array(5),
@@ -481,12 +484,12 @@ export function kernels(sr: number, cars: number, riders: number, ratio = 1): Ke
       rate: i < 4 ? 1.9 + 1.1 * r.u() : 0, pulse: i < 4 ? 33 + 8 * r.u() : 44 + 7 * r.u(), beats: 3 + (r.u() * 2 | 0), t: r.u(), ph: 0, gl: 0, gr: 0, on: 1 }));
 
     return varispeed((out, n, p) => {
-      const q = smooth(p, n), v = q[1], sea = clamp(q[2], 0, 1), trees = clamp(q[3], 0, 1), field = clamp(q[4], 0, 1), L = out[0], R = out[1], T = n / sr;
+      const q = smooth(p, n), v = q[1], sea = clamp(q[2], 0, 1), trees = clamp(q[3], 0, 1), field = clamp(q[4], 0, 1), night = clamp(q[5], 0, 1), L = out[0], R = out[1], T = n / sr;
       L.fill(0, 0, n); R.fill(0, 0, n);
       const g0 = gust.step(0.12, n), g1 = lull.step(0.45, n);
 
       if (sea > 0.003) {
-        const near = pow(sea, 1.35) * DENSE, clear = 0.3 + 0.7 * sea;
+        const near = pow(sea, 1.35) * DENSE * (1 + 0.35 * night), clear = min(1.1, 0.3 + 0.7 * sea + 0.2 * night);      // still air carries further
         for (const W of wave) {
           W.age += T;
           if (W.age < 0) continue;
@@ -513,7 +516,7 @@ export function kernels(sr: number, cars: number, riders: number, ratio = 1): Ke
       }
 
       for (let e = 0; e < 2; e++) {
-        const E = ear[e], o = out[e], rnd = E.rand, lift = 0.42 * g0 + 0.22 * g1 + 0.18 * E.gust.step(0.6, n), g = exp(lift);
+        const E = ear[e], o = out[e], rnd = E.rand, lift = 0.42 * g0 + 0.22 * g1 + 0.18 * E.gust.step(0.6, n), g = exp(lift) * (1 - 0.4 * night);
         const wash = pow(sea, 1.35) * 0.2 * DENSE * (1 + 0.25 * E.breath.step(0.2, n)), grass = field * 0.034 * g * DENSE, leaves = trees * 0.06 * g * DENSE;
         if (wash + grass + leaves < 1e-5 && E.ga + E.gb + E.gc < 1e-5) continue;
         E.grass.set(2500 * exp(0.3 * lift), 0.6); E.leaf.set(1250 * exp(0.35 * lift), 0.5); E.stalk.set(4700, 1.3);
@@ -524,7 +527,7 @@ export function kernels(sr: number, cars: number, riders: number, ratio = 1): Ke
         }
       }
 
-      const song = max(trees, field) * 0.04;
+      const song = (max(trees, field) + 1.2 * night) * 0.04;
       if (song > 1e-4) for (const B of bug) {
         B.x -= v * T;
         if (B.x < -26) { B.x += 60 + 30 * r.u(); B.z = (r.u() < 0.5 ? -1 : 1) * (2.5 + 9 * r.u()); B.on = r.u() < 0.8 ? 1 : 0; }

@@ -50,9 +50,9 @@ export function approach(l: Listener, s: Source, out: { time: number; gap: numbe
 /** Gives the nearest sources a voice and lets each keep it: voice i plays list[slot[i]], or nothing when slot[i] < 0.
  *  A voice is only handed on after it has been silent for `rest` seconds, so nothing jumps. */
 export function allocator(voices: number, reach: number, rest = 0.2) {
-  const ids: (string | null)[] = Array(voices).fill(null), slot = new Int32Array(voices).fill(-1), idle = new Float64Array(voices).fill(1e9);
+  const ids: (string | number | null)[] = Array(voices).fill(null), slot = new Int32Array(voices).fill(-1), idle = new Float64Array(voices).fill(1e9);
   const near: number[] = Array(voices).fill(-1);
-  type Spot = { id: string; x: number; y: number; z: number };
+  type Spot = { id: string | number; x: number; y: number; z: number };
   const d2 = (s: Spot, l: Listener) => { const x = s.x - l.x, y = s.y - l.y, z = s.z - l.z; return x * x + y * y + z * z; };
   return (list: readonly Spot[], l: Listener, dt: number): Int32Array => {
     let count = 0;

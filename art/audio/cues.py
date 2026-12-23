@@ -305,18 +305,22 @@ def loudest(x, ms=100):
     return -0.691 + 10 * np.log10(p.max() + 1e-12)
 
 
-def build():
-    """Every take, cleaned and levelled: {name: [mono arrays]}."""
+def levelled(table, deep):
+    """Every take of a table, cleaned and levelled: {name: [mono arrays]}.  `deep` = names that keep their lowest octave."""
     out = {}
-    for name, (count, make, loud) in table().items():
+    for name, (count, make, loud) in table.items():
         takes = []
         for i in range(count):
-            x = eq(make(i), ("hp", 24 if name in ("pass", "crash", "rail") else 55, .7)); x = x * db(loud - loudest(x))
+            x = eq(make(i), ("hp", 24 if name in deep else 55, .7)); x = x * db(loud - loudest(x))
             x = limit(x, -1.5, .05)
             end = np.flatnonzero(np.abs(x) > db(-66)); x = x[: min(len(x), end[-1] + 960)]
             takes.append(fade(x, 0.0005, min(.03, len(x) / SR / 4)))
         out[name] = takes
     return out
+
+
+def build():
+    return levelled(table(), ("pass", "crash", "rail"))
 
 
 if __name__ == "__main__":

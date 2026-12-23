@@ -26,24 +26,39 @@ export const timeRate = (slowmo: number) => clamp(Math.pow(clamp(slowmo, 0.05, 1
 
 /** Values for the ride kernel, in the order of RIDE (dsp.ts). */
 export function rideValues(f: AudioFrame, tempo: number, glove: number, out: Float32Array): Float32Array {
-  const v = clamp(f.speed, 0, 45), c = clamp(f.crouch, 0, 1), d = clamp(f.draft, 0, 1), s = f.surface;
+  const v = clamp(f.speed, 0, 45), c = clamp(f.crouch, 0, 1), d = clamp(f.draft, 0, 1), s = f.surface, floats = f.gear === 3;          // a hoverboard touches nothing
   out[0] = tempo; out[1] = v;
   out[2] = +(s === 'asphalt'); out[3] = +(s === 'gravel'); out[4] = +(s === 'grass'); out[5] = +(s === 'concrete');
-  out[6] = clamp(f.roughness, 0, 1); out[7] = f.grounded && !f.crashed ? 1 : 0;
-  out[8] = f.crashed || !f.grounded ? 0 : clamp(f.slide, 0, 1); out[9] = f.slideAngle; out[10] = clamp(f.lean, -1, 1); out[11] = glove;
+  out[6] = clamp(f.roughness, 0, 1); out[7] = f.grounded && !f.crashed && !floats ? 1 : 0;
+  out[8] = f.crashed || !f.grounded || floats ? 0 : clamp(f.slide, 0, 1); out[9] = f.slideAngle; out[10] = clamp(f.lean, -1, 1); out[11] = glove;
   out[12] = windLevel(v, c, d); out[13] = windHz(v, c, d);
   out[14] = clamp(v / FULL_SPEED * (1 - 0.45 * c) + d * 0.5 * ramp(v, 8, 20), 0, 1.3);
   out[15] = windSide(f.listener);
   out[16] = f.crashed ? 0 : 0.12 * (v / FULL_SPEED) ** 2 * (1 - 0.6 * c) * (1 - 0.7 * d) * ramp(v, 5, 12);
+  out[17] = f.gear === 1 ? 1 : 0;
   return out;
 }
 
 /** Values for the place kernel, in the order of PLACE. */
 export function placeValues(f: AudioFrame, tempo: number, out: Float32Array): Float32Array {
   const sea = clamp(f.sea, 0, 1), trees = clamp(f.trees, 0, 1);
-  out[0] = tempo; out[1] = f.speed; out[2] = sea; out[3] = trees; out[4] = (1 - 0.7 * trees) * (1 - 0.6 * sea);
+  out[0] = tempo; out[1] = f.speed; out[2] = sea; out[3] = trees; out[4] = (1 - 0.7 * trees) * (1 - 0.6 * sea); out[5] = clamp(f.night ?? 0, 0, 1);
   return out;
 }
+
+export interface GearMix { hover: number; hoverRate: number; hoverAir: number; jet: number; jetRate: number }
+
+/** The player's own hoverboard and jets.  The hum rises with speed and leans into a drift; jets breathe quietly until they burn. */
+export function gearMix(f: AudioFrame, out: GearMix): GearMix {
+  const v = clamp(f.speed / FULL_SPEED, 0, 1.3), slide = clamp(f.slide, 0, 1), jet = clamp(f.jet ?? 0, 0, 1);
+  out.hover = f.gear === 3 && !f.crashed ? (0.5 + 0.5 * v + 0.35 * slide) * (f.grounded ? 1 : 0.7) : 0;
+  out.hoverRate = 0.82 + 0.42 * v - 0.10 * slide + 0.05 * Math.abs(clamp(f.lean, -1, 1)); out.hoverAir = 900 + 3200 * v + 2500 * slide;
+  out.jet = f.gear === 2 && !f.crashed ? 0.06 + 0.94 * Math.pow(jet, 0.8) : 0; out.jetRate = 0.72 + 0.36 * jet;
+  return out;
+}
+
+/** How loud a group of n people is, 1 = the bank at the finish, and how much louder it gets when a rider comes by. */
+export const crowdLevel = (n: number, thrill: number) => Math.min(1.25, Math.pow(Math.max(n, 0) / 40, 0.55)) * (0.42 + 0.58 * clamp(thrill, 0, 1));
 
 export interface MusicMix { drums: number; guitar: number; lead: number; cutoff: number; level: number }
 

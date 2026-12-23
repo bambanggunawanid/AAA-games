@@ -30,7 +30,7 @@ export async function createLoops(ctx: BaseAudioContext, desk: Desk): Promise<Sy
   const howl = await ride({ speed: V, asphalt: 1, slide: .8, angle: .7 }, 4), scrape = await ride({ speed: V, glove: 1, contact: 0 }, 2), wind = await ride({ wind: .55, windHz: 860, buffet: .7, contact: 0 }, 6, [2, 3]);
   const cars = await Promise.all([0, 1, 2].map(kind => bake(ctx, K.movers(5), 2, [0, 0], MOVERS, { c0gain: 1, c0pan: 0, c0doppler: 1, c0dist: 4, c0speed: 14, c0kind: kind }, 3)));
   const other = await bake(ctx, K.movers(6), 2, [0, 0], MOVERS, { r0gain: 1, r0doppler: 1, r0dist: 3, r0speed: V }, 3), otherSlide = await bake(ctx, K.movers(7), 2, [0, 0], MOVERS, { r0gain: 1, r0doppler: 1, r0dist: 3, r0speed: V, r0slide: .8 }, 3);
-  const land = await Promise.all(['sea', 'trees', 'field'].map(k => bake(ctx, K.place(4), 2, [0, 1], PLACE, { [k]: 1 }, 12)));
+  const land = await Promise.all(['sea', 'trees', 'field', 'night'].map(k => bake(ctx, K.place(4), 2, [0, 1], PLACE, { [k]: 1 }, 12)));
 
   const strip = (buffer: AudioBuffer | null, to: AudioNode, hz = 20000, placed = false) => {
     const src = ctx.createBufferSource(), air = ctx.createBiquadFilter(), gain = ctx.createGain(), pan = ctx.createStereoPanner();
@@ -45,7 +45,7 @@ export async function createLoops(ctx: BaseAudioContext, desk: Desk): Promise<Sy
   const horns = traffic.map(() => { const g = ctx.createGain(), f = [415, 523].map(hz => { const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = hz; o.connect(g); o.start(); return o; }); g.gain.value = 0; g.connect(desk.movers); return { f, gain: fader(ctx, g.gain, .015) }; });
   return {
     ride(v) {
-      const at = Math.max(v[1], 0), roll = at / V, bend = v[0] * Math.min(2, .45 + .55 * roll), loud = Math.pow(roll, .85) * v[7];
+      const at = Math.max(v[1], 0), roll = at / V, bend = v[0] * Math.min(2, .45 + .55 * roll) * (1 + .3 * v[17]), loud = Math.pow(roll, .85) * v[7] * (1 - .2 * v[17]);
       roads.forEach((s, i) => { s.gain(v[2 + i] * loud); s.rate(bend); });
       slide.gain(Math.pow(v[8], 1.3) * Math.min(1.3, roll)); slide.rate(v[0] * (.72 + .28 * Math.min(1.8, roll)) * (.9 + .15 * Math.sin(Math.min(1.5, Math.abs(v[9]))))); slide.air(1500 + 14000 * v[8]);
       puck.gain(v[11] * Math.min(1, roll)); puck.rate(v[0] * (.7 + .3 * roll));
