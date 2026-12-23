@@ -154,15 +154,24 @@ fn cloudShade(p: vec2f, d: f32) -> f32 {
   let t = airExtinction(frame.cam.y, p.y, d); c = c * t + airLight(dir) * (1.0 - t);
   return vec4f(c * vol.a + vol.rgb, 1.0);
 }
-fn clouds(dir: vec3f, sky: vec3f) -> vec3f {
-  if (dir.y < -0.01) { return sky; }
-  let k = textureSampleLevel(cloudTex, sLinear, cloudUv(dir), 0.0); let cs = dot(dir, frame.sun.xyz); let halo = 0.55 + 2.4 * pow(sat(cs), 9.0) + 0.35 * sat(-cs);
+// The painted clouds, with frayed edges and small billows that a panorama has no pixels for: sunlight, sky light, cover.
+fn cloudAt(dir: vec3f) -> vec3f {
+  if (dir.y < -0.01) { return vec3f(0.0); }
+  let uv = cloudUv(dir); if (textureSampleLevel(cloudTex, sLinear, uv, 4.0).b < 0.004) { return vec3f(0.0); }
+  let q = vec2f(uv.x * 6.2832, asin(dir.y) * 2.3) * 24.0;
+  let warp = (vec2f(vnoise(q), vnoise(q + 40.0)) - 0.5) * vec2f(0.0030, 0.0110) + (vec2f(vnoise(q * 3.1 + 7.0), vnoise(q * 3.1 + 71.0)) - 0.5) * vec2f(0.0013, 0.0050);
+  let k = textureSampleLevel(cloudTex, sLinear, uv + warp, 0.0); if (k.b < 0.01) { return vec3f(0.0); }
+  let s = frame.sun.xyz; let to = normalize(vec2f(sin(atan2(s.x, -s.z) - atan2(dir.x, -dir.z)), (asin(s.y) - asin(dir.y)) * 2.0) + 1e-3) * 0.16; let p = q * 1.9;
+  let n = vnoise(p) * 0.50 + vnoise(p * 2.3 + 11.0) * 0.30 + vnoise(p * 5.2 + 23.0) * 0.20; let o = vnoise(p + to * 1.6) * 0.50 + vnoise((p + to) * 2.3 + 11.0) * 0.30;
+  let cut = n * 0.58; let a = smoothstep(0.0, 1.0, (k.b - cut) / (1.0 - cut) * 1.15); let relief = 1.0 + clamp((n - vnoise(p * 5.2 + 23.0) * 0.20 - o) * 1.7, -0.32, 0.42);
+  return vec3f(k.r * relief, k.g * (0.75 + 0.25 * relief), 0.0) / max(k.b, 0.35) + vec3f(0.0, 0.0, a);
+}
+fn clouds(dir: vec3f, sky: vec3f, k: vec3f) -> vec3f {
+  let cs = dot(dir, frame.sun.xyz); let halo = 0.55 + 2.4 * pow(sat(cs), 9.0) + 0.35 * sat(-cs);
   let lit = mix(frame.sunE.rgb, vec3f(luma(frame.sunE.rgb)), 0.28) * k.r * halo * 0.46 + frame.sh[0].rgb * k.g * 1.55; let far = exp(-max(0.0, 0.10 - dir.y) * 16.0);
   return mix(sky, mix(airLight(dir), lit, 0.35 + 0.65 * far), k.b);
 }
-fn skyBehind(dir: vec3f) -> vec3f {
-  let s = skyRadiance(dir); let k = textureSampleLevel(cloudTex, sLinear, cloudUv(dir), 0.0).b * step(0.0, dir.y); return clouds(dir, s + sunDisc(dir) * (1.0 - 0.9 * k));
-}
+fn skyBehind(dir: vec3f) -> vec3f { let k = cloudAt(dir); return clouds(dir, skyRadiance(dir) + sunDisc(dir) * (1.0 - 0.9 * k.b), k); }
 `;
 
 /** Sky, clouds and a plain ground half as a latitude-longitude panorama for reflections. */
