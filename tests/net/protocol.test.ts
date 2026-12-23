@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { cleanName, cleanRoomCode, makeRoomCode } from '../../src/net/index.ts';
 import {
-  MAX_PRESENCE, PROTOCOL, RIDER_NUMBERS, cleanSettings, decodeLook, decodePresence, encodeLook, encodeRace, encodeRider, packRider, unpackRider, wrapAngle,
-} from '../../src/net/protocol.ts';
+  MAX_PRESENCE, PROTOCOL, RIDER_NUMBERS, cleanSettings, decodeLook, decodePresence, encodeLook, encodeRace, encodeRider, packRider, unpackRider, wrapAngle, USUAL } from '../../src/net/protocol.ts';
 import type { RiderNetState } from '../../src/net/types.ts';
 import { LOOK, blank, prng } from './sim.ts';
 
@@ -89,7 +88,7 @@ describe('presence', () => {
     const rider = encodeRider({ ...blank(), t: 1.7e6, x: -2047.99, y: 412.22, z: -2047.99, vx: -33.33, vy: -11.11, vz: -33.33, yaw: -3.14, board: -1.57, s: 4289.99, score: 1e7, flags: 127, lean: -1, crouch: 1, slide: 1, steer: -1 });
     const p = {
       v: PROTOCOL, t: 259200000.1, j: 99, n: '\u{1F6F9}'.repeat(16), l: encodeLook(LOOK), s: 'finished', h: 12,
-      r: encodeRace({ phase: 'racing', id: 'abcdef', seed: 0xffffffff, at: 259199999.9, settings: { bots: 15, traffic: 2 }, entrants: ids }),
+      r: encodeRace({ phase: 'racing', id: 'abcdef', seed: 0xffffffff, at: 259199999.9, settings: { mode: 1, bots: 15, traffic: 2, skills: true, rockets: true, open: true }, entrants: ids }),
       f: ['abcdef', 183456], m: [100, 1, 2, 3, 4], e: ids.slice(0, 5).flatMap((i) => [i, -259200000.1]), p: packRider(rider, rider.map((v) => v - 9999)),
     };
     const bytes = new TextEncoder().encode(JSON.stringify(p)).length;
@@ -110,8 +109,8 @@ describe('presence', () => {
   it('ignores other versions and keeps settings in range', { timeout: QUICK }, () => {
     expect(decodePresence({ v: PROTOCOL + 1, t: 1 }, 'me')).toBeNull();
     expect(decodePresence({ v: PROTOCOL }, 'me')).toBeNull();
-    expect(cleanSettings({ bots: 999, traffic: 7 as never }, { bots: 1, traffic: 1 })).toEqual({ bots: 15, traffic: 2 });
-    expect(cleanSettings({ bots: '4' as never }, { bots: 1, traffic: 0 })).toEqual({ bots: 1, traffic: 0 });
+    expect(cleanSettings({ bots: 999, traffic: 7 as never, mode: 9 as never }, { ...USUAL, bots: 1 })).toEqual({ ...USUAL, mode: 1, bots: 15, traffic: 2 });
+    expect(cleanSettings({ bots: '4' as never, open: 1 as never }, { ...USUAL, bots: 1, traffic: 0 })).toEqual({ ...USUAL, bots: 1, traffic: 0 });
     expect(decodeLook(encodeLook(LOOK))).toEqual(LOOK);
   });
 });

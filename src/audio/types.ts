@@ -18,7 +18,14 @@ export interface AudioFrame {
   sea: number;                // 0..1 how close and open the ocean is
   trees: number;              // 0..1 canopy around the listener
   cars: (Mover & { kind: 'wagon' | 'pickup' | 'van' })[];
-  riders: (Mover & { slide: number; speed: number })[];      // others
+  riders: (Mover & { slide: number; speed: number; gear?: 0 | 1 | 2 | 3 })[];      // others; gear: 0 board, 1 wheel shoes, 2 jet board, 3 hoverboard
+  gear?: 0 | 1 | 2 | 3;       // what this player rides, default 0
+  jet?: number;               // 0..1 thrust of the own jets
+  crowds?: { x: number; y: number; z: number; n: number }[];      // groups of cheering people within 150 m, n = how many
+  drones?: Mover[];           // drones nearby, the own one included
+  planes?: Mover[];           // propeller planes within 900 m
+  burners?: { id: string; x: number; y: number; z: number; on: number }[];          // hot air balloons, on: 0..1 flame
+  ufo?: { x: number; y: number; z: number } | null;
   listener: { x: number; y: number; z: number; vx: number; vy: number; vz: number; fx: number; fy: number; fz: number };
   slowmo: number;             // 1 normal .. 0.2 slow motion
   inRide: boolean;            // false on the title and in menus: quieter, music forward
@@ -26,7 +33,10 @@ export interface AudioFrame {
 
 export type Cue =
   | 'count' | 'go' | 'push' | 'glove' | 'crash' | 'bump' | 'rail' | 'crack' | 'close_pass' | 'overtake' | 'overtaken'
-  | 'finish' | 'win' | 'ui_move' | 'ui_ok' | 'ui_back' | 'join' | 'leave' | 'horn' | 'gull' | 'cheer';
+  | 'finish' | 'win' | 'ui_move' | 'ui_ok' | 'ui_back' | 'join' | 'leave' | 'horn' | 'gull' | 'cheer'
+  | 'rocket' | 'explosion' | 'board_blast' | 'plasma' | 'plasma_hit' | 'zap' | 'lock' | 'pickup' | 'shove' | 'hurt' | 'blocked' | 'denied' | 'ready' | 'unlock'
+  | 'skill_wind' | 'skill_glue' | 'skill_quake' | 'skill_dash' | 'skill_bullet' | 'skill_leap' | 'skill_blink' | 'skill_well'
+  | 'ufo_arrive' | 'beam_warn' | 'beam_fire' | 'alien' | 'defeat';
 
 export interface GameAudio {
   /** Call from a click or key press. Safe to call twice. */

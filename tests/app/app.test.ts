@@ -19,7 +19,7 @@ describe('what is remembered', () => {
   it('keeps the better time when two tabs are open', () => { const a = openStore(), b = openStore(); a.data.best.timeMs = 199000; a.save(); vi.runAllTimers(); b.data.settings.master = 0.3; b.save(); vi.runAllTimers(); expect(openStore().data.best.timeMs).toBe(199000); });
   it('survives nonsense', () => {
     for (const bad of ['{', 'null', '[]', '7', JSON.stringify({ name: 4, look: { shirt: -1, body: 9, board: 77 }, settings: { quality: 'max', fov: 1e9, master: 'loud', units: 'knots' }, best: { timeMs: 5 }, learned: { slide: 'x' } })]) {
-      kept['duskline.1'] = bad; const { data } = openStore(); expect(typeof data.name).toBe('string'); expect(data.settings.quality).toBe('auto'); expect(data.settings.fov).toBeLessThanOrEqual(90); expect(['mph', 'kmh']).toContain(data.settings.units); expect(data.best.timeMs).toBeNull(); expect(data.look.body).toBeLessThanOrEqual(1); expect(data.look.board).toBeLessThanOrEqual(3); expect(data.learned.slide).toBeUndefined();
+      kept['duskline.1'] = bad; const { data } = openStore(); expect(typeof data.name).toBe('string'); expect(data.settings.quality).toBe('auto'); expect(data.settings.fov).toBeLessThanOrEqual(90); expect(['mph', 'kmh']).toContain(data.settings.units); expect(data.best.timeMs).toBeNull(); expect(data.look.who).toBeLessThanOrEqual(1); expect(data.look.board).toBeLessThanOrEqual(3); expect(data.learned.slide).toBeUndefined();
     }
   });
   it('works where storage is closed', () => { vi.stubGlobal('localStorage', { getItem() { throw new Error('closed'); }, setItem() { throw new Error('closed'); } }); const s = openStore(); s.save(); expect(() => vi.runAllTimers()).not.toThrow(); });

@@ -1,16 +1,17 @@
 /** What is remembered between visits. Storage may be closed (private windows, embedded pages), then it lasts for this visit. */
 import type { Appearance } from '../net/types.ts';
 import type { Settings } from '../ui/types.ts';
+import { CHARACTERS, gearFor, isAlien } from '../game/roster.ts';
 import { LOOKS, NICKNAMES } from './looks.ts';
 
-export interface Saved { name: string; look: Appearance; settings: Settings; best: { timeMs: number | null; score: number }; learned: Record<string, number>; rides: number }
+export interface Saved { name: string; look: Appearance; settings: Settings; best: { timeMs: number | null; score: number }; learned: Record<string, number>; rides: number; unlocks: { rockets: boolean; aliens: boolean } }
 const KEY = 'duskline.1';
 const RANGE: Partial<Record<keyof Settings, [number, number]>> = { motionBlur: [0, 1], fov: [50, 90], master: [0, 1], effects: [0, 1], music: [0, 1], assist: [0, 1], shake: [0, 1] };
 
 function defaults(): Saved {
   const pick = <T,>(a: readonly T[]) => a[Math.floor(Math.random() * a.length)], lang = globalThis.navigator?.language ?? 'en-US';
   return {
-    name: pick(NICKNAMES), look: { ...pick(LOOKS) }, best: { timeMs: null, score: 0 }, learned: {}, rides: 0,
+    name: pick(NICKNAMES), look: { ...pick(LOOKS) }, best: { timeMs: null, score: 0 }, learned: {}, rides: 0, unlocks: { rockets: false, aliens: false },
     settings: { quality: 'auto', motionBlur: 0.7, fov: 60, units: /-(US|GB|LR)$/.test(lang) || lang === 'en' ? 'mph' : 'kmh', master: 0.8, effects: 1, music: 0.5, assist: 0.35, shake: 0.5, showStats: false },
   };
 }
@@ -19,7 +20,10 @@ function merge(o: Saved, raw: any): Saved {
   if (typeof raw !== 'object' || !raw) return o;
   if (typeof raw.name === 'string' && raw.name.trim()) o.name = raw.name.slice(0, 16);
   for (const k of Object.keys(o.look) as (keyof Appearance)[]) if (Number.isInteger(raw.look?.[k]) && raw.look[k] >= 0 && raw.look[k] <= 0xffffff) (o.look as any)[k] = raw.look[k];
-  o.look.body = o.look.body ? 1 : 0; o.look.board &= 3;
+  o.unlocks = { rockets: raw.unlocks?.rockets === true, aliens: raw.unlocks?.aliens === true };
+  if (raw.look?.who === undefined && raw.look?.body === 1) o.look.who = 1;                  // from before there were characters
+  if (o.look.who >= CHARACTERS.length || (isAlien(o.look.who) && !o.unlocks.aliens)) o.look.who = 0;
+  o.look.gear = gearFor(o.look.who, o.look.gear); o.look.board &= 3;
   for (const k of Object.keys(o.settings) as (keyof Settings)[]) {
     const v = raw.settings?.[k], r = RANGE[k]; if (typeof v !== typeof o.settings[k]) continue;
     if (r) { if (Number.isFinite(v)) (o.settings as any)[k] = Math.min(r[1], Math.max(r[0], v)); } else if (k === 'quality' ? /^(auto|low|medium|high|ultra)$/.test(v) : k === 'units' ? /^(mph|kmh)$/.test(v) : true) (o.settings as any)[k] = v;

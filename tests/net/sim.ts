@@ -80,7 +80,7 @@ export function createWorld(seed = 1): World {
   };
 }
 
-export const LOOK: Appearance = { body: 0, shirt: 0xeeddcc, pants: 0x334455, helmet: 0xdd5522, shoes: 0x886644, skin: 0xcc9966, hair: 0x332211, board: 1, wheels: 0xff6633 };
+export const LOOK: Appearance = { who: 0, gear: 0, shirt: 0xeeddcc, pants: 0x334455, helmet: 0xdd5522, shoes: 0x886644, skin: 0xcc9966, hair: 0x332211, board: 1, wheels: 0xff6633 };
 
 export interface Person {
   name: string; mp: Multiplayer; env: NetEnv; line: HubClient;

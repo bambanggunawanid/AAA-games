@@ -16,6 +16,7 @@ import { createSession, type SessionPlus } from '../game/session.ts';
 import { asRoad } from '../game/track.ts';
 import type { CameraPose, CarView, Controls, GameEvent, Obstacle, OtherRider, RiderState, Track } from '../game/types.ts';
 import { TrackFlag } from '../game/types.ts';
+import { USUAL } from '../net/protocol.ts';
 import { cleanName, cleanRoomCode, createMultiplayer, makeRoomCode, onlineAvailability } from '../net/index.ts';
 import { RiderFlags, type Appearance, type Multiplayer, type RiderNetState } from '../net/types.ts';
 import type { GameUi, ResultRow, Settings, UiActions, UiModel } from '../ui/types.ts';
@@ -90,9 +91,9 @@ export function createGame(p: Parts): Game {
   }
   const address = (room: string) => { if (net.kind === 'artifact') return; try { const u = new URL(location.href); if (room) u.searchParams.set('room', room); else u.searchParams.delete('room'); history.replaceState(null, '', u); } catch { /* embedded pages keep their address */ } };
   async function enterRoom(code: string): Promise<void> {
-    if (joining) return; joining = true; notice = ''; m.lobby = { code, link: '', status: 'connecting', kind: 'server', players: [], isHost: false, selfReady: false, settings: { bots: 3, traffic: 1 }, canStart: false, notice: '' }; if (!isIn('friends')) open('friends');
+    if (joining) return; joining = true; notice = ''; m.lobby = { code, link: '', status: 'connecting', kind: 'server', players: [], isHost: false, selfReady: false, settings: { ...USUAL }, canStart: false, notice: '' }; if (!isIn('friends')) open('friends');
     try { await net.join(code, { name: saved.name, look: saved.look }); inRoom = true; skipped = ''; address(net.room); lobbyModel(); toLobby(); sound('join'); }
-    catch (e) { m.lobby = null; m.onlineNote = ''; if ((e as Error).name !== 'AbortError') { ui.toast((e as Error).message || 'The room did not open'); if (isIn('friends')) m.lobby = { code: '', link: '', status: 'offline', kind: 'server', players: [], isHost: false, selfReady: false, settings: { bots: 3, traffic: 1 }, canStart: false, notice: (e as Error).message }; } }
+    catch (e) { m.lobby = null; m.onlineNote = ''; if ((e as Error).name !== 'AbortError') { ui.toast((e as Error).message || 'The room did not open'); if (isIn('friends')) m.lobby = { code: '', link: '', status: 'offline', kind: 'server', players: [], isHost: false, selfReady: false, settings: { ...USUAL }, canStart: false, notice: (e as Error).message }; } }
     joining = false;
   }
   function toLobby(): void { ride = null; m.results = null; m.crash = null; music('title'); cut = true; fade = 0; w.stage.clear(); open('lobby'); }
@@ -136,7 +137,7 @@ export function createGame(p: Parts): Game {
     out.sort((a, b) => (a.timeMs ?? 1e12) - (b.timeMs ?? 1e12)); out.forEach((x, i) => { x.place = i + 1; }); return out;
   }
   function showResults(): void {
-    const r = ride!; r.shown = true; r.closed = r.session.finished === null; r.rows = rows(r); m.results = { rows: r.rows, timeMs: r.session.finished, best: r.best, topSpeed: r.session.topSpeed, score: r.session.rider.score, online: r.online, isHost: net.isHost };
+    const r = ride!; r.shown = true; r.closed = r.session.finished === null; r.rows = rows(r); m.results = { rows: r.rows, timeMs: r.session.finished, best: r.best, topSpeed: r.session.topSpeed, score: r.session.rider.score, online: r.online, isHost: net.isHost, mode: 0, won: null, team: 'humans', unlocked: [] };
     music('results'); m.crash = null; open('results'); if (r.session.finished === null) void times.open();
   }
 
@@ -267,6 +268,7 @@ export function createGame(p: Parts): Game {
       if (s === 'title' && inRoom) return; if (s !== 'friends') { if (joining) void net.leave(); if (!inRoom) m.lobby = null; }                  // going elsewhere calls off a room that is still opening
       if (s === 'friends') void online(); if (s === 'rider') { cut = true; fade = 0; w.stage.clear(); } else if (m.screen === 'rider') { cut = true; fade = 0; w.stage.clear(); film?.skip(); } open(s);
     },
+    findRooms() {}, quickMatch() {},
     createRoom: () => void enterRoom(makeRoomCode()), joinRoom: code => { const c = cleanRoomCode(code); if (c) void enterRoom(c); else ui.toast('That does not look like a room code'); }, leaveRoom() { leaveRoom(); toTitle(); open('friends'); },
     ready: on => net.setReady(on), start: () => net.startRace(), raceSettings: s => net.setSettings(s),
     again() { if (!ride?.online) solo(true); else if (!net.isHost) return; else if (net.race.phase === 'results') net.startRace(); else ui.toast('Wait until everybody is down'); },

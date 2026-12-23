@@ -48,7 +48,7 @@ export function createBots(track: Road, seed: number, count: number): Bots {
   for (let i = 0; i < n; i++) {
     // Nico is the one to beat on the first day; the others are spread up to the last one, who hardly wastes a metre
     const skill = i === 0 ? 0.2 : n === 2 ? 0.85 : lerp(0.48, 1, (i - 1) / (n - 2)) + (i < n - 1 ? (rnd() - 0.5) * 0.06 : 0);
-    views.push({ id: `bot${i}`, name: i === 0 ? 'Nico' : names[i - 1], bot: true, skill, look: i, finishMs: null, state: newNetState() });
+    views.push({ id: `bot${i}`, name: i === 0 ? 'Nico' : names[i - 1], bot: true, skill, look: i, who: 0, gear: 0, hp: 0, maxHp: 0, finishMs: null, state: newNetState() });
     pilots.push(pilot(track, seed + 977 * i, skill, n - 1 - i));             // the quickest stand in front, so nobody has to climb over the others
   }
   const runs = n ? race(track, pilots) : [];

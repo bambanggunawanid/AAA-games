@@ -10,7 +10,7 @@
  *    p  rider: 16 whole numbers for the newest state, then 16 differences to the one sent before it */
 import type { Appearance, PlayerStatus, RacePhase, RaceSettings, RiderNetState } from './types.ts';
 
-export const PROTOCOL = 1;
+export const PROTOCOL = 2;
 export const MAX_PLAYERS = 16;
 export const MAX_PRESENCE = 3500;                      // bytes of JSON, fits the tightest transport
 export const MAX_BOTS = 15, MAX_TERM = 1e6, EMOTE_RING = 4;
@@ -59,7 +59,7 @@ export function cleanName(raw: unknown): string {
 /* ---------- look ---------- */
 
 const LOOK: readonly [keyof Appearance, number, number][] = [
-  ['body', 1, 0], ['shirt', 0xffffff, 0xe8dcc4], ['pants', 0xffffff, 0x3c4a63], ['helmet', 0xffffff, 0xd9552b],
+  ['who', 63, 0], ['gear', 3, 0], ['shirt', 0xffffff, 0xe8dcc4], ['pants', 0xffffff, 0x3c4a63], ['helmet', 0xffffff, 0xd9552b],
   ['shoes', 0xffffff, 0x8a6a4c], ['skin', 0xffffff, 0xc98f6b], ['hair', 0xffffff, 0x3a2a1e], ['board', 63, 0], ['wheels', 0xffffff, 0xe0602a],
 ];
 export const encodeLook = (look: Appearance): number[] => LOOK.map(([k, hi, usual]) => int(look?.[k], 0, hi, usual));
@@ -77,7 +77,7 @@ const FIELDS: readonly [keyof RiderNetState, number, number, number][] = [
   ['vx', 100, -90, 90], ['vy', 100, -90, 90], ['vz', 100, -90, 90],
   ['yaw', 1000, -4, 4], ['board', 1000, -4, 4],
   ['lean', 1000, -1, 1], ['crouch', 1000, 0, 1], ['slide', 100, 0, 1], ['steer', 100, -1, 1],
-  ['s', 100, -1e3, 1e5], ['flags', 1, 0, 127], ['score', 1, 0, 1e7],
+  ['s', 100, -1e3, 1e5], ['flags', 1, 0, 16383], ['score', 1, 0, 1e7],
 ];
 export const RIDER_NUMBERS = FIELDS.length;
 
@@ -105,11 +105,13 @@ export function unpackRider(raw: unknown): RiderNetState[] {
 /* ---------- race ---------- */
 
 export const cleanSettings = (s: Partial<RaceSettings> | undefined, base: RaceSettings): RaceSettings => ({
-  bots: int(s?.bots, 0, MAX_BOTS, base.bots), traffic: int(s?.traffic, 0, 2, base.traffic) as RaceSettings['traffic'],
+  mode: int(s?.mode, 0, 1, base.mode) as RaceSettings['mode'], bots: int(s?.bots, 0, MAX_BOTS, base.bots), traffic: int(s?.traffic, 0, 2, base.traffic) as RaceSettings['traffic'],
+  skills: typeof s?.skills === 'boolean' ? s.skills : base.skills, rockets: typeof s?.rockets === 'boolean' ? s.rockets : base.rockets, open: typeof s?.open === 'boolean' ? s.open : base.open,
 });
+export const USUAL: RaceSettings = { mode: 0, bots: 3, traffic: 1, skills: true, rockets: false, open: false };
 
 export const encodeRace = (r: RaceWire): Record<string, unknown> =>
-  ({ p: r.phase, i: r.id, s: r.seed, a: round1(r.at), b: r.settings.bots, c: r.settings.traffic, e: r.entrants });
+  ({ p: r.phase, i: r.id, s: r.seed, a: round1(r.at), b: r.settings.bots, c: r.settings.traffic, m: r.settings.mode, k: r.settings.skills, w: r.settings.rockets, o: r.settings.open, e: r.entrants });
 
 function decodeRace(raw: unknown): RaceWire | null {
   if (typeof raw !== 'object' || raw === null) return null;
@@ -119,7 +121,7 @@ function decodeRace(raw: unknown): RaceWire | null {
   if (!idle && (!isRaceId(r.i) || !Number.isFinite(r.a))) return null;
   return {
     phase, id: idle ? '' : r.i as string, seed: int(r.s, 0, 0xffffffff), at: idle ? 0 : r.a as number,
-    settings: cleanSettings({ bots: r.b as number, traffic: r.c as RaceSettings['traffic'] }, { bots: 0, traffic: 1 }),
+    settings: cleanSettings({ bots: r.b as number, traffic: r.c as RaceSettings['traffic'], mode: r.m as RaceSettings['mode'], skills: r.k as boolean, rockets: r.w as boolean, open: r.o as boolean }, { ...USUAL, bots: 0 }),
     entrants: idle || !Array.isArray(r.e) ? [] : [...new Set(r.e.slice(0, MAX_PLAYERS).filter(isId))],
   };
 }

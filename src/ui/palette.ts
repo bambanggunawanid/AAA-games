@@ -18,7 +18,7 @@ export const palette: Record<ColorPart, readonly Swatch[]> = {
 
 /** The rider of the art direction: cream shirt, washed jeans, suede shoes, orange wheels. */
 export const defaultLook: Appearance = {
-  body: 0, shirt: 0xeee4d0, pants: 0x4c6084, helmet: 0x2a2928, shoes: 0x8b5c37, skin: 0xd5a580, hair: 0x3f2d22, board: 0, wheels: 0xe4562a,
+  who: 0, gear: 0, shirt: 0xeee4d0, pants: 0x4c6084, helmet: 0x2a2928, shoes: 0x8b5c37, skin: 0xd5a580, hair: 0x3f2d22, board: 0, wheels: 0xe4562a,
 };
 
 /** Index of the closest swatch, so a look from an older version or another player still marks something. */

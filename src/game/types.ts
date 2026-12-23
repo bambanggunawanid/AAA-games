@@ -1,6 +1,7 @@
 /** Contracts of the simulation.  Everything in src/game is pure TypeScript without DOM or GPU, so it also runs in Node tests.
  *  World frame: see docs/CONTRACTS.md (Y up, metres, right = tangent x up, d > 0 is the rider's right). */
-import type { RiderNetState } from '../net/types.ts';
+import type { Knock, RiderAction, RiderNetState } from '../net/types.ts';
+import type { GearId, SkillId } from './roster.ts';
 import type { Surface } from '../audio/types.ts';
 
 /* ---------- track ---------- */
@@ -50,9 +51,12 @@ export interface Controls {
   tuck: boolean;                               // up: tuck, or push off when slow
   brake: boolean;                              // down: stand up, arms wide
   slide: boolean;                              // space
+  skill?: boolean;                             // the character's own skill
+  shove?: boolean;                             // elbow whoever rides beside
+  fire?: boolean;                              // launch a rocket
 }
 
-export type CrashCause = 'bend' | 'offroad' | 'rock' | 'tree' | 'pole' | 'rail' | 'car' | 'rider' | 'highside' | 'cliff';
+export type CrashCause = 'bend' | 'offroad' | 'rock' | 'tree' | 'pole' | 'rail' | 'car' | 'rider' | 'highside' | 'cliff' | 'shove' | 'rocket' | 'plasma' | 'beam' | 'barrier';
 
 export interface RiderState extends RiderNetState {
   speed: number;                               // m/s along the travel direction
@@ -73,7 +77,11 @@ export interface RiderState extends RiderNetState {
 /** Any rider that is not the local player: a remote person or a bot, already sampled for "now". */
 export interface OtherRider { id: string; name: string; state: RiderNetState; bot: boolean }
 
-export interface BotView extends OtherRider { skill: number; look: number; finishMs: number | null }
+export interface BotView extends OtherRider {
+  skill: number; look: number; finishMs: number | null;
+  who: number; gear: GearId;                   // character and what it rides
+  hp: number; maxHp: number;                   // hits left before the board blows up; maxHp 0 = cannot be put out
+}
 
 export interface CarView {
   id: number; kind: 'wagon' | 'pickup' | 'van'; tint: number;
@@ -100,7 +108,45 @@ export type GameEvent =
   | { type: 'horn'; carId: number }
   | { type: 'crash'; cause: CrashCause; title: string; hint: string }
   | { type: 'reset' }
-  | { type: 'finish'; timeMs: number; points: number };
+  | { type: 'finish'; timeMs: number; points: number }
+  // skills, crates and fighting; ids: 'me' for this player, otherwise a player or 'bot<i>'
+  | { type: 'skill'; id: string; skill: SkillId; x: number; y: number; z: number }
+  | { type: 'ready' }                                                                 // the skill has charged
+  | { type: 'denied'; why: 'energy' | 'ammo' | 'busy' }                                // pressed, but not now
+  | { type: 'pickup'; kind: CrateKind; x: number; y: number; z: number }
+  | { type: 'locked'; id: string; name: string }                                       // the launcher has found somebody
+  | { type: 'fire'; id: string; target: string }
+  | { type: 'shove'; id: string; target: string; side: -1 | 1; hit: boolean }
+  | { type: 'blast'; x: number; y: number; z: number; size: number; kind: 'rocket' | 'plasma' | 'zap' | 'board' | 'quake' }     // something bursts: picture and sound
+  | { type: 'struck'; id: string; name: string; by: string; how: 'rocket' | 'zap' | 'shove' | 'quake'; points: number; out: boolean }   // somebody else was hit; out = blown off the road for good
+  | { type: 'hurt'; how: 'rocket' | 'plasma' | 'shove' | 'quake' | 'beam' | 'well'; by: string }      // this player was hit
+  | { type: 'blocked'; how: 'rocket' | 'plasma' | 'zap'; by: string }                  // the drone took it, or it went through thin air
+  | { type: 'ufo'; on: boolean }                                                       // the mothership shows up or leaves
+  | { type: 'won'; team: 'humans' | 'aliens'; why: 'beach' | 'wiped' };                // the fight is decided
+
+/* ---------- skills and fighting: what there is to draw ---------- */
+
+export type CrateKind = 'rocket' | 'drone' | 'energy';
+export interface CrateView { id: number; kind: CrateKind; x: number; y: number; z: number; s: number }          // y = middle of the floating crate; taken ones are not listed
+export interface ShotView { id: string; kind: 'rocket' | 'plasma' | 'zap'; x: number; y: number; z: number; vx: number; vy: number; vz: number; from: string; to: string }
+/** A round spot on the road that the mothership is about to burn (warn runs 0..1, then fire 0..1). */
+export interface StrikeView { x: number; y: number; z: number; r: number; warn: number; fire: number }
+export interface ArenaView {
+  /** 0..1, the skill can be used at 1. */
+  readonly energy: number;
+  /** The running skill and the share of its time that is left, or null. */
+  readonly skill: { id: SkillId; left: number } | null;
+  readonly ammo: number;                       // rockets on the shoulder, 0..6
+  readonly drone: number;                      // 0..1 share of the drone's time left, 0 = none
+  readonly fuel: number;                       // jet board 0..1, -1 without jets
+  readonly hurt: number;                       // 0..1 right after a hit, fades
+  readonly lock: { id: string; hold: number } | null;            // hold runs 0..1, 1 = locked
+  readonly crates: readonly CrateView[];       // those within 220 m
+  readonly shots: readonly ShotView[];
+  readonly strikes: readonly StrikeView[];
+  readonly ufo: { x: number; y: number; z: number; yaw: number } | null;
+  readonly won: 'humans' | 'aliens' | null;
+}
 
 export interface SessionOptions {
   seed: number; bots: number; traffic: 0 | 1 | 2;
@@ -108,6 +154,12 @@ export interface SessionOptions {
   assist: number;                              // 0..1 steering help
   solo: boolean;                               // solo play may adapt rivals a little, online must not
   lateMs?: number;                             // joined this long after the start
+  mode?: 0 | 1;                                // 1 = against the aliens
+  who?: number; gear?: GearId;                 // the local rider, default 0 on a longboard
+  skills?: boolean; rockets?: boolean;
+  self?: string;                               // id of the local rider among `order`, default 'me'
+  order?: readonly string[];                   // everybody on the grid, so that all clients agree on who an alien aims at
+  whoOf?(id: string): number;                  // character of another player
 }
 
 /** One run down the road for the local player, plus everything that is a pure function of seed and race clock (bots, traffic). */
@@ -123,6 +175,16 @@ export interface Session {
   update(clock: number, controls: Controls, others: readonly OtherRider[]): GameEvent[];
   /** Back on the board: `restart` from the start line, otherwise near where the crash happened. */
   respawn(restart?: boolean): void;
+  /** Skills, crates and fighting. Always there, empty when nothing of it is on. */
+  readonly arena: ArenaView;
+  /** Something another player did, as it came in. */
+  receive(from: string, a: RiderAction): void;
+  /** What this rider did since the last call, for the others. */
+  takeActions(): Omit<RiderAction, 'n'>[];
+  /** Rivals this client saw struck since the last call, for the others. */
+  takeKnocks(): Knock[];
+  /** What the room knows about struck rivals; merged with what this client saw itself. */
+  setKnocks(list: readonly Knock[]): void;
   /** Position in the field (1 = first) and size of the field. */
   place(others: readonly OtherRider[]): { place: number; of: number };
 }

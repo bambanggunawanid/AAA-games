@@ -123,7 +123,7 @@ export function createRiders(s: Shared): Riders | null {
   const actors = new Map<string, Actor>(); let tick = 0;
   return {
     draw(views, dt, time, eye, ground) {
-      tick++; for (const v of views) { let o = actors.get(v.id); if (!o || o.kit !== kits[Math.min(v.look.body, kits.length - 1)]) actors.set(v.id, o = new Actor(v.look.body)); if (o.seen < tick - 1) o.fresh = true; o.seen = tick; o.update(v, dt, time, ground); o.submit(v, eye); }
+      tick++; for (const v of views) { let o = actors.get(v.id); if (!o || o.kit !== kits[Math.min(v.look.who, 1, kits.length - 1)]) actors.set(v.id, o = new Actor(Math.min(v.look.who, 1))); if (o.seen < tick - 1) o.fresh = true; o.seen = tick; o.update(v, dt, time, ground); o.submit(v, eye); }
       for (const [id, o] of actors) if (o.seen < tick - 600) actors.delete(id);
     },
     head: id => actors.get(id)?.head ?? null, glove: id => actors.get(id)?.glove ?? null, wheels: id => actors.get(id)?.rear ?? null, jump(id) { const o = actors.get(id); if (o) o.fresh = true; }, settle() { tick += 2; },

@@ -1,7 +1,8 @@
 /** Outfits for rivals and for people who have not chosen one yet, picked so that a pack can be told apart from behind. */
+import { usualLook } from '../game/roster.ts';
 import type { Appearance } from '../net/types.ts';
 
-const look = (body: 0 | 1, shirt: number, pants: number, helmet: number, shoes: number, skin: number, hair: number, board: number, wheels: number): Appearance => ({ body, shirt, pants, helmet, shoes, skin, hair, board, wheels });
+const look = (who: 0 | 1, shirt: number, pants: number, helmet: number, shoes: number, skin: number, hair: number, board: number, wheels: number): Appearance => ({ who, gear: 0, shirt, pants, helmet, shoes, skin, hair, board, wheels });
 
 export const LOOKS: readonly Appearance[] = [
   look(0, 0xeee4d0, 0x4c6084, 0x2a2928, 0x8b5c37, 0xd5a580, 0x3f2d22, 0, 0xe4562a),
@@ -20,3 +21,5 @@ export function rivalLook(i: number, worn: Iterable<number> = []): Appearance {
   const taken = new Set(worn), rest = LOOKS.slice(1), free = rest.filter(l => !taken.has(l.shirt)), list = free.length ? free : rest; return list[i % list.length];
 }
 export const NICKNAMES = ['Pelican', 'Breeze', 'Coyote', 'Juniper', 'Marlin', 'Poppy', 'Cedar', 'Drift', 'Clover', 'Banks', 'Dune', 'Heron', 'Rook', 'Sage', 'Tern', 'Wilder'];
+/** What an alien wears: the outfit of its kind. */
+export const alienLook = (who: number): Appearance => usualLook(who);

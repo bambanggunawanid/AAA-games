@@ -63,7 +63,7 @@ export function rider(act: UiActions): View {
   const who = field('Name', { max: 16, clean: cleanName, typed: t => { name = t; clearTimeout(waiting); waiting = window.setTimeout(send, 350); } });
   who.input.addEventListener('blur', () => { if (waiting) send(); });
 
-  const body = choice<0 | 1>('Body', [[0, 'A'], [1, 'B']], v => wear({ body: v }));
+  const body = choice<0 | 1>('Body', [[0, 'A'], [1, 'B']], v => wear({ who: v }));
   const part = (label: string, key: ColorPart) => {
     const s = swatches(label, palette[key], c => wear({ [key]: c }), key === 'wheels' ? 'wheels' : '');
     return { el: s.el, update: () => s.update(now![key]) };
@@ -78,7 +78,7 @@ export function rider(act: UiActions): View {
     update(m) {
       now = m.look;
       if (!waiting && document.activeElement !== who.input && name !== m.name) who.input.value = name = m.name;
-      body.update(now.body);
+      body.update(now.who ? 1 : 0);
       for (const p of parts) p.update();
       wheels.update();
       board.update(now.board);

@@ -13,7 +13,7 @@ export interface Place { gain?: number; x?: number; y?: number; z?: number }
 interface Way { gain: number; near: number; far: number; vary: number; rest: number; ui?: boolean }
 const way = (gain: number, vary = 0.03, rest = 0.05, near = 3, far = 90): Way => ({ gain, vary, rest, near, far });
 const menu = (gain: number, vary = 0, rest = 0.03): Way => ({ gain, vary, rest, near: 3, far: 90, ui: true });
-const WAYS: Record<Shot, Way> = {
+const WAYS: Partial<Record<Shot, Way>> = {
   count: menu(1), go: menu(1), finish: menu(0.8, 0, 1), win: menu(0.8, 0, 1), ui_move: menu(1, 0.02), ui_ok: menu(1, 0.01), ui_back: menu(1, 0.01), join: menu(1, 0, 0.2), leave: menu(1, 0, 0.2),
   push: way(1, 0.06), glove: way(0.8, 0.06, 0.12), crash: way(1.6, 0.03, 0.6), bump: way(1, 0.05, 0.08), rail: way(1, 0.05, 0.15), crack: way(1, 0.05), close_pass: way(1, 0.05, 0.15),
   overtake: way(1, 0.02, 0.25), overtaken: way(1, 0.02, 0.25), horn: way(1, 0, 0.5, 6, 260), cheer: way(1, 0.03, 0.8, 8, 160), pass: way(1, 0.08, 0.05, 3, 60),

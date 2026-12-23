@@ -1,6 +1,6 @@
 /** Contract between the app and the interface layer (DOM and CSS on top of the canvas).
  *  The app calls `render(model)` every frame; the interface updates only what changed and reports clicks through `actions`. */
-import type { Appearance, PlayerView, RaceSettings } from '../net/types.ts';
+import type { Appearance, OpenRoom, PlayerView, RaceSettings } from '../net/types.ts';
 
 export type Screen = 'loading' | 'unsupported' | 'title' | 'rider' | 'settings' | 'friends' | 'lobby' | 'ride' | 'results';
 export type QualityName = 'auto' | 'low' | 'medium' | 'high' | 'ultra';
@@ -25,10 +25,24 @@ export interface HudModel {
   slide: number; tuck: number; draft: number;
   hint: string;                  // one short teaching line at the bottom, '' = none
   recording: boolean;
-  tags: { id: string; name: string; x: number; y: number; dist: number; color: number }[];  // name tags, screen px
+  tags: { id: string; name: string; x: number; y: number; dist: number; color: number; alien?: boolean }[];  // name tags, screen px
+  fight: FightHud | null;
 }
 
-export interface ResultRow { id: string; name: string; timeMs: number | null; place: number; score: number; self: boolean; bot: boolean; color: number; note: string }
+/** Skill, weapons and foes; `HudModel.fight` is null in a plain race without skills. */
+export interface FightHud {
+  energy: number;                // 0..1, ready at 1
+  skill: string; active: number; // name of the character's skill; share of its time left while it runs, else 0
+  ammo: number;                  // rockets on the shoulder, 0 hides the launcher
+  drone: number;                 // 0..1 share of the drone's time left, 0 = none
+  fuel: number;                  // jet board 0..1, -1 = no jets
+  hurt: number;                  // 0..1, fades: red edge of the picture
+  lock: { x: number; y: number; hold: number; name: string } | null;       // screen px of the target; hold runs to 1 = locked
+  foes: { id: string; name: string; hp: number; max: number; color: number; ahead: boolean }[];   // the aliens; hp 0 = out
+  warn: boolean;                 // the mothership takes aim at this stretch of road
+}
+
+export interface ResultRow { id: string; name: string; timeMs: number | null; place: number; score: number; self: boolean; bot: boolean; color: number; note: string; alien?: boolean }
 
 export interface LobbyModel {
   code: string; link: string;    // what to send to a friend
@@ -47,19 +61,29 @@ export interface UiModel {
   best: { timeMs: number | null; score: number };
   hud: HudModel;
   lobby: LobbyModel | null;
-  results: { rows: ResultRow[]; timeMs: number | null; best: boolean; topSpeed: number; score: number; online: boolean; isHost: boolean } | null;
+  results: {
+    rows: ResultRow[]; timeMs: number | null; best: boolean; topSpeed: number; score: number; online: boolean; isHost: boolean;
+    mode: 0 | 1; won: 'humans' | 'aliens' | null;    // who won the fight, null in a plain race
+    team: 'humans' | 'aliens';                       // the side this player rode for
+    unlocked: string[];                              // what this ride has unlocked, one line each, shown once
+  } | null;
   /** Fastest rides of everybody on this copy of the game, fastest first; empty where nobody keeps them. */
   fastest: readonly { id: string; name: string; ms: number; color: number; self: boolean }[];
   crash: { title: string; hint: string } | null;     // shown in the middle while lying on the road
   paused: boolean;
+  mode: 0 | 1;                   // what 'Again' and the last ride were
+  unlocks: { rockets: boolean; aliens: boolean };    // rocket crates in normal races; the two aliens as riders
+  rooms: { list: OpenRoom[]; busy: boolean };        // open rooms for the friends screen
   touch: boolean;                // draw touch controls
   stats: string;                 // small text when settings.showStats
 }
 
 export interface UiActions {
-  ride(): void;                                       // solo
+  ride(mode?: 0 | 1): void;                           // solo: 0 a race (default), 1 against the aliens
   open(s: 'title' | 'rider' | 'settings' | 'friends'): void;
-  createRoom(): void; joinRoom(code: string): void; leaveRoom(): void;
+  createRoom(mode?: 0 | 1, open?: boolean): void; joinRoom(code: string): void; leaveRoom(): void;
+  findRooms(): void;                                  // refresh `rooms`
+  quickMatch(): void;                                 // into the fullest open room, or a new open one
   ready(on: boolean): void; start(): void; raceSettings(s: Partial<RaceSettings>): void;
   again(): void; room(): void; quit(): void; resume(): void; restart(): void;
   profile(name: string, look: Appearance): void;
@@ -68,7 +92,7 @@ export interface UiActions {
   clip(): void; mute(): void; fullscreen(): void;
   move(): void; confirm(): void; back(): void;        // for the interface sounds
   /** Touch controls: the current values whenever they change. */
-  touch(c: { steer: number; tuck: boolean; brake: boolean; slide: boolean }): void;
+  touch(c: { steer: number; tuck: boolean; brake: boolean; slide: boolean; skill?: boolean; shove?: boolean; fire?: boolean }): void;
 }
 
 export interface GameUi {

@@ -1,6 +1,6 @@
 /** One run down the road: the local rider in fixed steps, rivals and cars as functions of the race clock, contact between them, points. */
 import { RiderFlags, type RiderNetState } from '../net/types.ts';
-import type { BotView, CarView, Controls, GameEvent, Ground, Obstacle, OtherRider, RiderState, Session, SessionOptions, Track } from './types.ts';
+import type { ArenaView, BotView, CarView, Controls, GameEvent, Ground, Obstacle, OtherRider, RiderState, Session, SessionOptions, Track } from './types.ts';
 import { clamp, clamp01, lerp, smooth, wrap } from './math.ts';
 import { createBots, newNetState } from './bots.ts';
 import { createHazards } from './obstacles.ts';
@@ -246,7 +246,10 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
     if (live.crash) { Object.assign(tumble, live.crash); tumble.time = Math.max(0, tumble.time - (1 - f) * DT); out.crash = tumble; }
   }
 
+  const arena: ArenaView = { energy: 0, skill: null, ammo: 0, drone: 0, fuel: -1, hurt: 0, lock: null, crates: [], shots: [], strikes: [], ufo: null, won: null };
+
   const session: SessionPlus = {
+    arena, receive() {}, takeActions: () => [], takeKnocks: () => [], setKnocks() {},
     get rider() { return out; }, bots, cars: traffic.cars, slide,
     get clock() { return q.clock; }, get finished() { return finished; }, get topSpeed() { return q.top; },
     update(clock, controls, people) {

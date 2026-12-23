@@ -16,7 +16,7 @@ import { randomId, type NetLink, type PeerChange } from './link.ts';
 import { createPlayback, type Playback } from './playback.ts';
 import {
   EMOTE_RING, MAX_PLAYERS, MAX_TERM, NAMELESS, PROTOCOL, cleanName, cleanSettings, decodeLook, decodePresence, encodeLook,
-  encodeRace, encodeRider, foreignVersion, int, isId, packRider, round1, type PeerPresence, type RaceWire,
+  encodeRace, encodeRider, foreignVersion, int, isId, packRider, round1, type PeerPresence, type RaceWire, USUAL,
 } from './protocol.ts';
 import type {
   Appearance, Multiplayer, MultiplayerEvents, PlayerStatus, PlayerView, Profile, RaceSettings, RaceView, RiderNetState, Transport,
@@ -60,7 +60,7 @@ type Race = Omit<RaceWire, 'at'>;
 
 const sameLook = (a: Appearance, b: Appearance) => (Object.keys(a) as (keyof Appearance)[]).every((k) => a[k] === b[k]);
 const sameRace = (a: Race, b: Race) => a.phase === b.phase && a.id === b.id && a.seed === b.seed
-  && a.settings.bots === b.settings.bots && a.settings.traffic === b.settings.traffic
+  && (Object.keys(a.settings) as (keyof RaceSettings)[]).every((k) => a.settings[k] === b.settings[k])
   && a.entrants.length === b.entrants.length && a.entrants.every((id, i) => id === b.entrants[i]);
 
 export function createMultiplayer(opts: MultiplayerOptions, find: () => Promise<Transport>): Multiplayer {
@@ -71,7 +71,7 @@ export function createMultiplayer(opts: MultiplayerOptions, find: () => Promise<
   /* ---------- events: collected while the state changes, told when it is consistent again ---------- */
 
   const listeners: { [K in keyof MultiplayerEvents]: Set<MultiplayerEvents[K]> } = {
-    status: new Set(), players: new Set(), joined: new Set(), left: new Set(), race: new Set(), finish: new Set(), emote: new Set(), notice: new Set(),
+    status: new Set(), players: new Set(), joined: new Set(), left: new Set(), race: new Set(), finish: new Set(), emote: new Set(), action: new Set(), notice: new Set(),
   };
   const news: (() => void)[] = [];
   let telling = false;
@@ -97,10 +97,10 @@ export function createMultiplayer(opts: MultiplayerOptions, find: () => Promise<
   let me: Profile = { name: NAMELESS, look: decodeLook(null) };
   let join = 1, ready = false, finishMs: number | null = null;
   let term = 0, topTerm = 0, hostId = '', vacant = 0;    // my own claim, highest claim seen, who I follow, since when nobody claims
-  let race = idle(cleanSettings(opts.settings, { bots: 3, traffic: 1 }));
+  let race = idle(cleanSettings(opts.settings, USUAL));
   let startAt = 0, started = false, firstFinish = 0, allDone = 0, idleSince = 0, raceSince = -Infinity;
   let timed = false;                                     // startAt rests on a round trip to a host, not on a guess
-  let raceView: RaceView = { ...race, startAt: 0 };
+  let raceView: RaceView = { ...race, startAt: 0, knocks: [] };
   let players: ReadonlyMap<string, PlayerView> = new Map();
   const peers = new Map<string, Peer>();
   let greeted = false;                                   // false until the people already here are listed
@@ -249,7 +249,7 @@ export function createMultiplayer(opts: MultiplayerOptions, find: () => Promise<
     const phase = race.phase === 'countdown' || race.phase === 'racing' ? (started ? 'racing' : 'countdown') : race.phase;
     const same = sameRace({ ...race, phase }, raceView);
     if (same && Math.abs(startAt - raceView.startAt) < 0.05) return;
-    raceView = { ...race, phase, startAt, settings: { ...race.settings }, entrants: [...race.entrants] };
+    raceView = { ...race, phase, startAt, settings: { ...race.settings }, entrants: [...race.entrants], knocks: [] };
     if (!same) tell('race', raceView);
   }
 
@@ -388,7 +388,7 @@ export function createMultiplayer(opts: MultiplayerOptions, find: () => Promise<
     published = echoesAt = reunionUntil = -Infinity; echoes = [];
     cancelGo?.(); cancelGo = null;
     sentRider = packed = null; emoteCount = 0; emoteRing = [];
-    setRace(idle(race.settings)); startAt = 0; raceSince = syncUntil = -Infinity; raceView = { ...race, startAt: 0 };
+    setRace(idle(race.settings)); startAt = 0; raceSince = syncUntil = -Infinity; raceView = { ...race, startAt: 0, knocks: [] };
     setStatus('offline');
     flush();
     await old?.close();
@@ -409,6 +409,7 @@ export function createMultiplayer(opts: MultiplayerOptions, find: () => Promise<
     get isHost() { return isHost(); },
     get players() { return players; },
     get race() { return raceView; },
+    act() {}, knock() {}, openRooms: async () => [],
 
     async join(code, profile) {
       const clean = cleanRoomCode(code);
@@ -441,7 +442,7 @@ export function createMultiplayer(opts: MultiplayerOptions, find: () => Promise<
     setSettings(s) {
       if (!isHost() || race.phase === 'countdown' || race.phase === 'racing') return;
       const settings = cleanSettings(s, race.settings);
-      if (settings.bots !== race.settings.bots || settings.traffic !== race.settings.traffic) { setRace({ ...race, settings }); tick(); }
+      if ((Object.keys(settings) as (keyof RaceSettings)[]).some((k) => settings[k] !== race.settings[k])) { setRace({ ...race, settings }); tick(); }
     },
     startRace() {
       if (!isHost() || race.phase === 'countdown' || race.phase === 'racing') return;

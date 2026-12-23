@@ -47,15 +47,16 @@ const m: UiModel = {
     others: NAMES.slice(0, Math.max(6, count)).map((name, i) => ({ id: String(i), name, progress: .44 - i * .037, color: color(i), self: i === 1 })),
     section: 'Gull bends', slide: 0, tuck: 0, draft: has('draft') ? 1 : 0, hint: has('hint') ? q.get('hint') || 'Hold space before the bend to slide off speed' : '', recording: has('rec'),
     tags: has('notags') ? [] : [{ id: '0', name: 'Mira', x: 0, y: 0, dist: 14, color: color(0) }, { id: '2', name: 'Sun-bleached Sam', x: 0, y: 0, dist: 46, color: color(2) }],
+    fight: null,
   },
   lobby: solo ? null : {
     code: 'amber-gull-42', link: 'https://duskline.example/ride/?room=amber-gull-42', status: (q.get('status') ?? 'online') as 'online', kind: 'server', players, isHost: !has('guest'), selfReady: false,
-    settings: { bots: 3, traffic: 1 }, canStart: !has('wait'), notice: '',
+    settings: { mode: 0, bots: 3, traffic: 1, skills: true, rockets: false, open: false }, canStart: !has('wait'), notice: '',
   },
-  results: { rows, timeMs: has('dnf') ? null : 165513, best: has('best'), topSpeed: 27.3, score: 11587, online: !solo, isHost: !has('guest') },
+  results: { rows, timeMs: has('dnf') ? null : 165513, best: has('best'), topSpeed: 27.3, score: 11587, online: !solo, isHost: !has('guest'), mode: 0, won: null, team: 'humans', unlocked: [] },
   fastest: has('nofast') ? [] : rows.slice(0, 6).map((r, i) => ({ id: r.id, name: r.name, ms: 158200 + i * 2210, color: r.color, self: i === 5 })),
   crash: has('crash') ? { title: 'Too fast for the bend', hint: 'Hold space sooner' } : null,
-  paused: has('paused'), touch: has('touch'), stats: '60 fps, 8.2 ms, 1920 x 1080',
+  paused: has('paused'), mode: 0, unlocks: { rockets: false, aliens: false }, rooms: { list: [], busy: false }, touch: has('touch'), stats: '60 fps, 8.2 ms, 1920 x 1080',
 };
 if (has('paused') && solo) m.lobby = null;
 
@@ -63,6 +64,7 @@ const log: string[] = [], note = (what: string) => { log.push(what); };
 const go = (screen: Screen) => { m.screen = screen; m.paused = false; };
 const ui = createUi(document.querySelector<HTMLElement>('#ui')!, {
   ride() { note('ride'); m.lobby = null; go('ride'); start(); }, open(s) { note(`open ${s}`); go(s); },
+  findRooms() { note('findRooms'); }, quickMatch() { note('quickMatch'); },
   createRoom() { note('createRoom'); go('lobby'); }, joinRoom(code) { note(`joinRoom ${code}`); m.lobby!.code = code; go('lobby'); }, leaveRoom() { note('leaveRoom'); go('friends'); },
   ready(on) { note(`ready ${on}`); m.lobby!.selfReady = on; players[0].status = on ? 'ready' : 'lobby'; }, start() { note('start'); go('ride'); start(); },
   raceSettings(s) { note(`race ${JSON.stringify(s)}`); Object.assign(m.lobby!.settings, s); },
