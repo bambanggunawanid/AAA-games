@@ -10,7 +10,7 @@ try:
 except ImportError:
     Image = None
 
-SHADERS = {"standard", "foliage", "glass", "paint", "skin", "cloth", "rock"}
+SHADERS = {"standard", "foliage", "glass", "paint", "skin", "cloth", "rock", "glow", "crowd"}
 
 
 def read(path):

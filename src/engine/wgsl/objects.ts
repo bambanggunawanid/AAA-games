@@ -65,6 +65,8 @@ fn placed(i: VI, id: u32, time: f32) -> vec3f {
 fn row3(a: vec4f, b: vec4f, c: vec4f, p: vec4f) -> vec3f { return vec3f(dot(a, p), dot(b, p), dot(c, p)); }
 @vertex fn vs_dyn(i: VI, @builtin(instance_index) id: u32) -> VO {
   let o = dyns[id]; var l = i.p; var lq = i.p;
+  // people who are carried along wave like those at the roadside
+  if (mat.flutter < 0.0) { let who = Inst(vec3f(o.m0.w, o.m1.w, o.m2.w), 1.0, vec4f(0.0, 0.0, 0.0, 1.0), 0u, 0u, o.extra.y, 0.0); l = cheer(i.p, i.c, who, frame.sun.w); lq = cheer(i.p, i.c, who, frame.sunE.w); }
   if (o.extra.x > 1.5) { l.x += ripple(i, frame.sun.w, o); lq.x += ripple(i, frame.sunE.w, o); } else if (o.extra.x > 0.0) { l.y += wing(i, frame.sun.w, o); lq.y += wing(i, frame.sunE.w, o); }
   let p = row3(o.m0, o.m1, o.m2, vec4f(l, 1.0)); let t = i.t.xyz * 2.0 - 1.0;
   return VO(view.viewProj * vec4f(p, 1.0), i.uv + o.extra.zw, row3(o.m0, o.m1, o.m2, vec4f(octDecode(i.n), 0.0)), vec4f(row3(o.m0, o.m1, o.m2, vec4f(t, 0.0)), i.t.w * 2.0 - 1.0), i.c,
