@@ -148,7 +148,7 @@ fn firefly(id: u32, t: f32) -> Bit {
 fn moth(id: u32, t: f32) -> Bit {
   let h = rnd3(id, 1u); let g = rnd3(id, 5u); var o: Bit; o.seen = false; let n = u32(frame.night.y); if (n == 0u) { return o; }
   // lamps on posts and walls shine down; whatever a rider or a car carries does not
-  let i = (id % min(n, 8u)) * 3u; let a = frame.lamps[i]; let b = frame.lamps[i + 2u]; if (b.y > -0.5 || !isNear(a.xz) || a.y - hNear(a.xz, 0) < 2.0) { return o; }
+  let i = (id % min(n, 8u)) * 3u; let a = frame.lamps[i]; let b = frame.lamps[i + 2u]; if (a.w <= 0.0 || b.y > -0.5 || !isNear(a.xz) || a.y - hNear(a.xz, 0) < 2.0) { return o; }          // reach 0: a place in the list that is empty just now
   let s = t * (1.6 + 1.6 * g.x) * select(-1.0, 1.0, g.y > 0.5) + h.x * 40.0; let r = 0.16 + 0.75 * h.y * h.y + 0.16 * sin(s * 1.9 + g.z * 9.0); o.at = a.xyz + vec3f(cos(s) * r, -0.12 - 0.55 * h.z + 0.18 * sin(s * 1.37 + g.x * 20.0) + 0.05 * sin(s * 5.3), sin(s * 1.06) * r);
   let d = distance(o.at, frame.cam.xyz); let beat = 0.35 + 0.65 * abs(sin(t * (31.0 + 9.0 * g.y) + h.x * 9.0)); o.size = 0.010 + 0.007 * g.z; let c = frame.lamps[i + 1u].rgb * (1.0 / (dot(o.at - a.xyz, o.at - a.xyz) + 0.35)) * 0.16 * vec3f(0.90, 0.82, 0.68);
   let k = smoothstep(42.0, 26.0, d) * smoothstep(1.2, 2.2, d); o.c = vec4f(c * k, 0.8 * k); o.thin = beat * 0.7; o.soft = 0.03; o.seen = k > 0.01; return o;

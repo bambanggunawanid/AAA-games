@@ -20,9 +20,17 @@ npm run play        # builds the game and starts the room server on http://local
 Open the address in a current Chrome, Edge or Safari, on a computer, tablet or phone. **Ride** starts at sunset or at night, as a race
 against three rivals or against the aliens. **Ride with friends** opens a room, finds an open one or joins by link.
 
-Tablets and phones get a light way of drawing that follows their speed. On a computer, **Settings** has pictures from Low to Ultra and
-**Smart upscaling**: only a part of the pixels is drawn and the rest is rebuilt from earlier pictures, on any graphics card, by itself as the
-frame rate you **aim for** needs it, or fixed at Quality, Balanced or Performance.
+Tablets and phones get a light way of drawing that follows their speed. On a computer, **Settings** has pictures from Low to Ultra:
+
+| | |
+|---|---|
+| Low | the light way of the tablets |
+| Medium | soft shadows, thick grass, haze in the light |
+| High | adds light that bounces between things, cars, cliffs and lamps mirrored in water, glass and paint, shadows from your head lamp, leaves, dust, spray and fireflies in the air |
+| Ultra | everything on: shadows from four lamps, depth in gravel and soil, the thickest grass, the finest sea, the longest view |
+
+**Smart upscaling** does the job of DLSS on every graphics card: only a part of the pixels is drawn and the rest is rebuilt from earlier frames, by itself
+as the frame rate you **aim for** needs it, or fixed at Quality, Balanced or Performance. (DLSS itself is a driver feature that web pages cannot switch on.)
 
 | | keyboard | gamepad | touch |
 |---|---|---|---|
@@ -69,7 +77,7 @@ Rivals, aliens, cars and crates follow from the race's seed and clock, so everyb
 
 | folder | what |
 |---|---|
-| `src/engine` | the renderer: GPU-culled instances drawn from render bundles, a quadtree terrain, a deferred pass with cascaded shadows, contact shadows, ambient occlusion, light shafts, temporal anti-aliasing and upscaling with a controller that keeps the ride smooth, motion blur, bloom and film grading, an ocean, grass scattered on the GPU, skinned riders whose hands, knees and elbows know the body; and a second, light way of drawing for tablets and phones: one pass, lit as it is drawn, textures packed into ASTC on the GPU, detail that follows the frame rate |
+| `src/engine` | the renderer: GPU-culled instances drawn from render bundles, a quadtree terrain, a deferred pass with cascaded shadows, contact shadows, ambient occlusion, light that bounces once, reflections found in the picture, lamps with shadow maps of their own, light shafts, temporal anti-aliasing and upscaling with a controller that keeps the ride smooth, motion blur, bloom and film grading, an ocean, grass scattered on the GPU, skinned riders whose hands, knees and elbows know the body; and a second, light way of drawing for tablets and phones: one pass, lit as it is drawn, textures packed into ASTC on the GPU, detail that follows the frame rate |
 | `src/game` | track, rider physics at 120 steps a second, contact with everything that stands beside the road, gear, skills and fights, rivals, traffic, camera, input; no DOM and no GPU, so it runs in tests |
 | `src/net`, `server` | rooms, clock agreement, smoothing of other riders, and the small WebSocket server |
 | `src/audio`, `src/ui`, `src/app` | synthesised sound and music, the interface, and the game around it all |
