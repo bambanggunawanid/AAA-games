@@ -90,8 +90,8 @@ export function createStage(engine: Engine): Stage {
       if (l) { const glare = Math.max(0, v3.dot(l.d, v3.norm(v3.sub(eye, l.p)))) ** 8; if (d < 160 || v.hero) lights.add(l.p, [1, 0.94, 0.84], v.hero ? 44 : 30, 78, l.d, 29); G.orb(l.p, 0.06 + 0.5 * glare, [1, 0.94, 0.84], 1.5 + 8 * glare); if (d < 90 && !v.hero) G.cone(l.p, l.d, 9, 1.7, [1, 0.94, 0.84], 0.035); }
     }
     if (st.flags & RiderFlags.Jet) for (const j of more?.jets(v.id) ?? []) {
-      // seen from behind, along the flame, all its light lies in one place: then it is shorter and fainter, or it would hide the rider
-      const face = Math.max(0, v3.dot(j.d, v3.norm(v3.sub(eye, j.p)))) ** 2, k = (1 - 0.88 * face) * (engine.night ? 1 : 0.55), L = 1 - 0.68 * face; G.flame(j.p, j.d, 1.1 * L, 0.085, [0.45, 0.65, 1], 5 * k); G.flame(j.p, j.d, 1.8 * L, 0.11, [1, 0.5, 0.16], 2.2 * k); G.orb(j.p, 0.2, [1, 0.62, 0.3], 0.9 * k); lights.add(v3.mad(j.p, j.d, 0.55), [1, 0.58, 0.28], engine.night ? 0.36 : 0.07, 8); }
+      // seen from behind, along the flame, only the glow of the nozzle remains: all the light of the flame in one place would hide the rider
+      const face = Math.max(0, v3.dot(j.d, v3.norm(v3.sub(eye, j.p)))) ** 2, day = engine.night ? 1 : 0.6, k = day * smooth(0.72, 0.3, face); G.flame(j.p, j.d, 1.1, 0.085, [0.45, 0.65, 1], 5 * k); G.flame(j.p, j.d, 1.8, 0.11, [1, 0.5, 0.16], 2.2 * k); G.orb(j.p, 0.26, [1, 0.62, 0.3], day * 1.1); G.orb(j.p, 0.1, [0.6, 0.75, 1], day * 2); lights.add(v3.mad(j.p, j.d, 0.55), [1, 0.58, 0.28], engine.night ? 0.36 : 0.07, 8); }
     const h = more?.hover(v.id); if (h) { const c = v.look.who === 7 ? [1, 0.46, 0.14] : [0.5, 0.3, 1]; for (const p of h) G.orb(p, 0.30, c, engine.night ? 0.42 : 0.22); if (d < 120 && h[0]) lights.add(h[0], c, engine.night ? 0.42 : 0.13, 6); }
   }
 

@@ -73,8 +73,8 @@ fn lampLight(p: vec3f, n: vec3f, v: vec3f, albedo: vec3f, rough: f32, metal: f32
   for (var i = 0; i < count; i++) {
     let a = frame.lamps[i * 3]; let to = a.xyz - p; let d2 = dot(to, to); let r2 = a.w * a.w; if (d2 >= r2) { continue; }
     let c = frame.lamps[i * 3 + 1]; let b = frame.lamps[i * 3 + 2]; let l = to / sqrt(d2 + 1e-6); let turned = dot(-l, b.xyz);
-    // a beam with a soft edge, and the little that every housing spills to the sides
-    let k = sq(1.0 - sq(d2 / r2)) / (d2 + 0.35) * (sq(smoothstep(c.w, b.w, turned)) + select(0.0, 0.022 * smoothstep(-0.35, 0.8, turned), c.w > -1.0)); if (k < 2e-5) { continue; }
+    // a beam with a soft edge, and the little that every housing spills to the sides; none of it burns whoever wears the lamp
+    let k = sq(1.0 - sq(d2 / r2)) / (d2 + 1.0) * (sq(smoothstep(c.w, b.w, turned)) + select(0.0, 0.022 * smoothstep(-0.35, 0.8, turned) * min(1.0, d2 * 0.3), c.w > -1.0)); if (k < 2e-5) { continue; }
     let nl = dot(n, l); let through = trans * 0.45 * sat(0.5 - nl); let h = normalize(l + v); let r = max(rough, 0.12); let e = r * r; let nh = sat(dot(n, h)); let g = nh * nh * (e * e - 1.0) + 1.0;
     o += c.rgb * k * (albedo * (1.0 - metal) * (sat((nl + 0.12) / 1.12) + through) + mix(vec3f(0.04), albedo, metal) * sat(nl) * e * e / (g * g * (0.3 + 0.7 * r) * 1.3 + 1e-4)) / PI;
   }
