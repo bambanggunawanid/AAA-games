@@ -6,12 +6,39 @@ import { SHADOW } from './light.ts';
 export const AO = /* wgsl */`${FRAME}${MATHS}
 @group(1) @binding(0) var gDepth: texture_depth_2d;
 @group(1) @binding(1) var gNormal: texture_2d<f32>;
-override SLICES = 2; override STEPS = 5;
+@group(1) @binding(2) var gVel: texture_2d<f32>;
+@group(1) @binding(3) var last: texture_2d<f32>;
+override SLICES = 2; override STEPS = 5; override BOUNCE = 0;
 ${POSITION}
 fn vpos(px: vec2f) -> vec3f { let q = clamp(px, vec2f(0.0), frame.res.xy - 1.0); let z = viewDist(textureLoad(gDepth, vec2i(q), 0)); let ndc = (floor(q) + 0.5) * frame.res.zw * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0); return vec3f(ndc * frame.lens.xy, -1.0) * vec3f(z, z, z); }
+// Light that bounces once: what the last picture shows along the horizon, weighted with the share of the view it fills. Where it stands far enough away not to be
+// counted as occlusion it takes the place of the sky or ground that the lighting assumes there, so shade under trees and walls gets deeper and sunlit things glow onto their neighbours.
+fn arc(h: f32, g: f32) -> f32 { return cos(g) + 2.0 * h * sin(g) - cos(2.0 * h - g); }
+fn gather(px: vec2f, P: vec3f, V: vec3f, N: vec3f, z: f32, close: f32, noise: vec2f) -> vec3f {
+  let reach = 6.0 + 0.30 * z; let pr = clamp(reach / z / frame.lens.y * frame.res.y * 0.5, 8.0, 0.36 * frame.res.y); var sum = vec3f(0.0);
+  for (var s = 0; s < BOUNCE; s++) {
+    let a = (f32(s) + noise.x) * PI / f32(max(BOUNCE, 1)); let dir = vec2f(cos(a), sin(a)); let dv = vec3f(dir.x, -dir.y, 0.0); let ortho = dv - V * dot(dv, V); let ax = normalize(cross(dv, V)); let pn = N - ax * dot(N, ax); let pl = max(length(pn), 1e-4);
+    let g = sign(dot(ortho, pn)) * acos(clamp(dot(pn, V) / pl, -1.0, 1.0));
+    for (var side = 0; side < 2; side++) { let sg = f32(side) * 2.0 - 1.0; var edge = PI * 0.5;          // angle from the normal to the horizon so far
+      for (var k = 0; k < 7; k++) {
+        let t = (f32(k) + noise.y * 0.9 + 0.1) / 7.0; let at = px + dir * sg * max(t * t * pr, f32(k) * 1.5 + 1.5); if (any(at < vec2f(0.0)) || any(at >= frame.res.xy)) { break; }
+        let q = vpos(at) - P; let l = length(q); if (l > reach * 1.5) { continue; }
+        let c = mix(dot(q, V) / max(l, 1e-4), -1.0, sat(l / reach * 1.6 - 1.0)); let e = sg * (sg * acos(clamp(c, -1.0, 1.0)) - g); if (e >= edge) { continue; }
+        let from_ = edge; edge = max(e, -PI * 0.5); let w = pl * 0.25 * (arc(g + sg * from_, g) - arc(g + sg * edge, g)); if (w < 0.002) { continue; }
+        // only the side of things that the picture shows is known: it must face this point
+        let nq = octDecode(textureLoad(gNormal, vec2i(at), 0).xy * 2.0 - 1.0); let face = sat(dot((frame.view * vec4f(nq, 0.0)).xyz, -q) / max(l, 1e-4) * 5.0); let uv = (floor(at) + 0.5) * frame.res.zw;
+        let was = uv - textureLoad(gVel, vec2i(at), 0).xy; if (face <= 0.0 || any(was < vec2f(0.0)) || any(was > vec2f(1.0))) { continue; }
+        var L = textureSampleLevel(last, sLinear, was, 0.0).rgb; L *= min(1.0, 2.5 / max(max(L.r, max(L.g, L.b)), 1e-3));
+        let y = dot(frame.view[1].xyz, q) / max(l, 1e-4); let usual = mix(frame.ground.rgb, frame.sh[0].rgb + frame.sh[1].rgb * y, smoothstep(-0.25, 0.25, y)) * sat(l / close * 1.25 - 0.25);
+        sum += w * face * (L - usual * 0.58);
+      }
+    }
+  }
+  return sum / f32(max(BOUNCE, 1));
+}
 @fragment fn fs(i: FS) -> @location(0) vec4f {
   let o = vec2f(f32(u32(frame.lens.z) & 1u), f32((u32(frame.lens.z) >> 1u) & 1u)); let px = floor(i.pos.xy) * 2.0 + o; let depth = textureLoad(gDepth, vec2i(min(px, frame.res.xy - 1.0)), 0);
-  if (depth == 0.0) { return vec4f(1.0, 60000.0, 0.0, 0.0); }
+  if (depth == 0.0) { return select(vec4f(1.0, 60000.0, 0.0, 0.0), vec4f(0.0, 0.0, 0.0, 1.0), BOUNCE > 0); }
   let P = vpos(px); let z = -P.z; let V = normalize(-P); let nw = octDecode(textureLoad(gNormal, vec2i(min(px, frame.res.xy - 1.0)), 0).xy * 2.0 - 1.0); let N = normalize((frame.view * vec4f(nw, 0.0)).xyz);
   let radius = 0.75 + z * 0.02; let pr = clamp(radius / z / frame.lens.y * frame.res.y * 0.5, 3.0, 110.0); let noise = blue(vec2u(i.pos.xy)); var sum = 0.0;
   for (var s = 0; s < SLICES; s++) {
@@ -23,7 +50,9 @@ fn vpos(px: vec2f) -> vec3f { let q = clamp(px, vec2f(0.0), frame.res.xy - 1.0);
     var h0 = -acos(clamp(hc.x, -1.0, 1.0)); var h1 = acos(clamp(hc.y, -1.0, 1.0)); h0 = g + max(h0 - g, -PI * 0.5); h1 = g + min(h1 - g, PI * 0.5);
     sum += pl * 0.25 * ((cos(g) + 2.0 * h0 * sin(g) - cos(2.0 * h0 - g)) + (cos(g) + 2.0 * h1 * sin(g) - cos(2.0 * h1 - g)));
   }
-  let v = sat(sum / f32(SLICES)); return vec4f(mix(1.0, pow(v, 1.25), frame.misc.y), z, 0.0, 0.0);
+  let v = sat(sum / f32(SLICES)); let open = mix(1.0, pow(v, 1.25), frame.misc.y);
+  if (BOUNCE > 0) { var c = vec3f(0.0); if (frame.lens.z >= 1.0) { c = gather(px, P, V, N, z, radius, fract(noise + vec2f(0.5, 0.25))); } return vec4f(c, open); }
+  return vec4f(open, z, 0.0, 0.0);
 }`;
 
 /** 4 x 4 depth-aware average that removes the rotation noise. */
@@ -33,6 +62,17 @@ export const AO_BLUR = /* wgsl */`
   let p = vec2i(i.pos.xy); let m = vec2i(textureDimensions(src)) - 1; let c = textureLoad(src, p, 0).rg; var s = 0.0; var w = 0.0;
   for (var y = -2; y < 2; y++) { for (var x = -2; x < 2; x++) { let q = textureLoad(src, clamp(p + vec2i(x, y), vec2i(0), m), 0).rg; let k = max(0.0, 1.0 - abs(q.g - c.g) / (0.06 * c.g + 0.02)) + 1e-4; s += q.r * k; w += k; } }
   return vec4f(s / w, c.g, 0.0, 0.0);
+}`;
+
+/** The same for occlusion with bounced light (rgb: light, a: occlusion); the distance comes from the depth buffer. */
+export const BOUNCE_BLUR = /* wgsl */`${FRAME}
+@group(1) @binding(0) var src: texture_2d<f32>;
+@group(1) @binding(1) var gDepth: texture_depth_2d;
+fn far(p: vec2i) -> f32 { let f = u32(frame.lens.z); return frame.cam.w / max(textureLoad(gDepth, min(p * 2 + vec2i(i32(f & 1u), i32((f >> 1u) & 1u)), vec2i(frame.res.xy) - 1), 0), 1e-7); }
+@fragment fn fs(i: FS) -> @location(0) vec4f {
+  let p = vec2i(i.pos.xy); let m = vec2i(textureDimensions(src)) - 1; let c = far(p); var s = vec4f(0.0); var w = 0.0;
+  for (var y = -2; y < 2; y++) { for (var x = -2; x < 2; x++) { let q = clamp(p + vec2i(x, y), vec2i(0), m); let k = max(0.0, 1.0 - abs(far(q) - c) / (0.06 * c + 0.02)) + 1e-4; s += textureLoad(src, q, 0) * k; w += k; } }
+  return s / w;
 }`;
 
 /** Sunlight scattered by dust along the first stretch of the view ray. Out: light added, light that remains. */

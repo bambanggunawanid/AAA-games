@@ -1,11 +1,13 @@
 /** WGSL shared by all passes: the frame uniform (group 0) and small maths. `FRAME_FLOATS` and `F` must match the struct. */
 
 export const MAX_LAMPS = 24;
-export const FRAME_FLOATS = 256 + MAX_LAMPS * 12;
+/** Lamps at the head of the list that can throw shadows (see spots.ts); as many as there are parts in the last layer of the shadow map. */
+export const MAX_SPOTS = 4;
+export const FRAME_FLOATS = 256 + MAX_LAMPS * 12 + MAX_SPOTS * 20;
 /** Float offsets into the frame uniform. */
 export const F = {
   viewProj: 0, invViewProj: 16, cleanViewProj: 32, prevViewProj: 48, view: 64, shadow: 80, cam: 144, prevCam: 148, sun: 152, sunE: 156,
-  res: 160, out: 164, jitter: 168, splits: 172, texel: 176, wind: 180, lens: 184, haze: 188, misc: 192, sh: 196, ground: 232, fogBeta: 236, hero: 240, night: 244, lamps: 256,
+  res: 160, out: 164, jitter: 168, splits: 172, texel: 176, wind: 180, lens: 184, haze: 188, misc: 192, sh: 196, ground: 232, fogBeta: 236, hero: 240, night: 244, lamps: 256, spotView: 256 + MAX_LAMPS * 12, spot: 256 + MAX_LAMPS * 12 + MAX_SPOTS * 16,
 } as const;
 
 export const FRAME = /* wgsl */`
@@ -29,9 +31,11 @@ struct Frame {
   ground: vec4f,     // light bounced off sunlit ground
   fogBeta: vec4f,    // extinction of clear air per metre
   hero: vec4f,       // rider position, least share of the newest frame while the history is short
-  night: vec4f,      // 0 day .. 1 night, how many lamps burn, brightness of paper in the sun, -
+  night: vec4f,      // 0 day .. 1 night, how many lamps burn, brightness of paper in the sun, steps of the search for reflections in water and glass
   spare: array<vec4f, 2>,
   lamps: array<vec4f, ${MAX_LAMPS * 3}>,   // place + reach, colour + cosine of the outer cone, direction + cosine of the inner cone
+  spotView: array<mat4x4f, ${MAX_SPOTS}>,   // what the first lamps see, for their shadows
+  spot: array<vec4f, ${MAX_SPOTS}>,   // strength of the shadow (0: none), tangent of half the angle of view, radius of the lamp, near plane
 }
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var sAniso: sampler;      // repeat, trilinear, anisotropic

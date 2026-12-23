@@ -3,10 +3,10 @@ import type { Track, CameraPose } from '../game/types.ts';
 import { type Gpu, type ScreenPass, T, U, bind, buffer, dataTexture, generateMips, layout, screenPass, screenPassLater, shadersReady, target, write } from './gpu.ts';
 import { type Files, decodePng, openFiles } from './files.ts';
 import { computeSky, halves, SKY_H, SKY_W, type SkyData } from './atmosphere.ts';
-import { F, FRAME_FLOATS, MAX_LAMPS } from './wgsl/common.ts';
+import { F, FRAME_FLOATS, MAX_LAMPS, MAX_SPOTS } from './wgsl/common.ts';
 import { DEPTH, G_FORMATS } from './wgsl/gbuffer.ts';
 import { LIGHT, PANORAMA } from './wgsl/light.ts';
-import { AO, AO_BLUR, BLUR, DOWN, FINAL, TEMPORAL, TILE_MAX, TILE_NEAR, UP, VOLUME } from './wgsl/post.ts';
+import { AO, AO_BLUR, BLUR, BOUNCE_BLUR, DOWN, FINAL, TEMPORAL, TILE_MAX, TILE_NEAR, UP, VOLUME } from './wgsl/post.ts';
 import { type Land, loadLand } from './land.ts';
 import { type Terrain, createTerrain } from './terrain.ts';
 import { type Road, createRoad } from './road.ts';
@@ -20,6 +20,7 @@ import { createLite, type Lite } from './lite.ts';
 import { type Surface, createSurface, litGroups, noisePicture, patch } from './surface.ts';
 import { type Effects, createEffects, createGlass, createWires } from './extras.ts';
 import { type Quality, STEPS } from './quality.ts';
+import { createSpots } from './spots.ts';
 import { type Mat4, type V3, clamp, frustumPlanes, m4, v3 } from './math.ts';
 
 export const SUN: V3 = v3.norm([-0.932, 0.199, 0.303]);
@@ -35,12 +36,12 @@ export interface Layer {
   over?(p: GPURenderPassEncoder, c: FrameContext): void;
   resize?(c: Shared): void;
 }
-export interface FrameContext { time: number; dt: number; eye: V3; planes: Float32Array; viewProj: Mat4; speed: number; frame: number; frameGroup: GPUBindGroup; quality: Quality ; /** Group 0 while surfaces are lit and blended. */ litGroup: GPUBindGroup }
+export interface FrameContext { time: number; dt: number; eye: V3; planes: Float32Array; viewProj: Mat4; speed: number; frame: number; frameGroup: GPUBindGroup; quality: Quality ; /** Group 0 while surfaces are lit and blended. */ litGroup: GPUBindGroup; /** Which of `targets.hist` holds the picture before this one. */ last: number }
 /** What layers may bind. Size-dependent textures change on resize. */
 export interface Shared {
   g: Gpu; surface: Surface; files: Files; frameLayout: GPUBindGroupLayout; viewLayout: GPUBindGroupLayout; terrain: Terrain; land: Land; lib: Library; scene: Scene; sky: SkyData; quality: Quality; track: Track;
   tex: { skyLut: GPUTexture; clouds: GPUTexture; pano: GPUTexture; sunvis: GPUTexture; light: GPUTexture; control: GPUTexture; shadow: GPUTexture; shadowSampler: GPUSampler; tilesA: GPUTexture; tilesN: GPUTexture };
-  targets: { depth: GPUTexture; vol: GPUTexture; hdrFormat: GPUTextureFormat };
+  targets: { depth: GPUTexture; vol: GPUTexture; hdrFormat: GPUTextureFormat; /** Depth of the finished surfaces, to read while more is drawn over them (one pixel if quality.mirror is 0), and the last two pictures. */ behind: GPUTexture; hist: GPUTexture[] };
   /** Asks for a model file that is not loaded at the start (characters, gear); true once it is there. */
   need(file: string): boolean;
 }
@@ -125,7 +126,9 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const terrain = createTerrain(g, land, { control, light, tilesA: tA, tilesN: tN }, scene.viewLayout, surface, q.terrain);
   const road = createRoad(g, tr, land, { asphaltA: aA, asphaltN: aN, cracks: cr }, surface, scene.viewLayout, terrain.groundLayout);
   const skyLut = dataTexture(g, 'sky', SKY_W, SKY_H, 'rgba16float', halves(sky.lut), 8), pano = target(g, 'sky panorama', 1024, 512, 'rgba16float', T.sampled | T.target, 9);
-  let shadow = target(g, 'shadow', q.shadow, q.shadow, SHADOW_FORMAT, T.sampled | T.target, 1, lite ? 2 : CASCADES), shadowViews: GPUTextureView[] = []; const cutShadow = () => { shadowViews = Array.from({ length: lite ? 2 : CASCADES }, (_, i) => shadow.createView({ dimension: '2d', baseArrayLayer: i, arrayLayerCount: 1 })); }; cutShadow();
+  /** Shadow boxes around the camera, and one more layer that the lamps share. */
+  const layers_ = () => (lite ? 2 : CASCADES + (q.lampShadows ? 1 : 0));
+  let shadow = target(g, 'shadow', q.shadow, q.shadow, SHADOW_FORMAT, T.sampled | T.target, 1, layers_()), shadowViews: GPUTextureView[] = []; const cutShadow = () => { shadowViews = Array.from({ length: layers_() }, (_, i) => shadow.createView({ dimension: '2d', baseArrayLayer: i, arrayLayerCount: 1 })); }; cutShadow();
   /** Everything one binds again when a texture or sampler of it is replaced. */
   const regroup = () => {
     frameGroup = bind(g, frameLayout, [fb, sAniso, sLinear, noise], 'frame'); litGroup = groundGroup = frameGroup;
@@ -151,26 +154,27 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   let enriched = false; const placed: InstanceFile[] = [instances, ...late];
 
   /* ---- passes ---- */
-  const hdr = g.hdr, args = (...x: Parameters<typeof screenPass> extends [any, ...infer A] ? A : never) => x, make = (q: Quality) => ({ light: args('light', LIGHT, [hdr], ['tex', 'tex', 'tex', 'depth', 'depth-array', 'samp-cmp', 'tex', 'tex', 'tex', 'tex', 'tex', 'tex', 'tex', 'tex-uf', 'tex-uf'], [frameLayout], { constants: { SOFT: q.soft ? 1 : 0, CONTACT: q.contact ? 1 : 0 } }),
-    ao: args('ao', AO, ['rg16float'], ['depth', 'tex'], [frameLayout], { constants: { SLICES: q.aoSlices, STEPS: q.aoSteps } }),
-    vol: args('volume', VOLUME, ['rgba16float'], ['depth', 'depth-array', 'samp-cmp', 'tex', 'tex', 'tex-uf'], [frameLayout], { constants: { STEPS: q.volumeSteps } }) }); const build = () => { const m = make(q); return { light: screenPass(g, ...m.light), ao: screenPass(g, ...m.ao), vol: screenPass(g, ...m.vol) }; }; let varied = lite ? null as any as ReturnType<typeof build> : build(), wanted: Quality | null = null;
+  const aoFormat = (q: Quality): GPUTextureFormat => (q.bounce ? 'rgba16float' : 'rg16float');
+  const hdr = g.hdr, args = (...x: Parameters<typeof screenPass> extends [any, ...infer A] ? A : never) => x, make = (q: Quality) => ({ light: args('light', LIGHT, [hdr], ['tex', 'tex', 'tex', 'depth', 'depth-array', 'samp-cmp', 'tex', 'tex', 'tex', 'tex', 'tex', 'tex', 'tex', 'tex-uf', 'tex', 'tex'], [frameLayout], { constants: { SOFT: q.soft ? 1 : 0, CONTACT: q.contact ? 1 : 0, BOUNCE: q.bounce, MIRROR: q.mirror, LAMP_SHADOWS: Math.min(MAX_SPOTS, q.lampShadows) } }),
+    ao: args('ao', AO, [aoFormat(q)], ['depth', 'tex', 'tex', 'tex'], [frameLayout], { constants: { SLICES: q.aoSlices, STEPS: q.aoSteps, BOUNCE: q.bounce } }),
+    aoBlur: q.bounce ? args('ao blur', BOUNCE_BLUR, ['rgba16float'], ['tex', 'depth'], [frameLayout]) : args('ao blur', AO_BLUR, ['rg16float'], ['tex']),
+    vol: args('volume', VOLUME, ['rgba16float'], ['depth', 'depth-array', 'samp-cmp', 'tex', 'tex', 'tex-uf'], [frameLayout], { constants: { STEPS: q.volumeSteps } }) }); const build = () => { const m = make(q); return { light: screenPass(g, ...m.light), ao: screenPass(g, ...m.ao), aoBlur: screenPass(g, ...m.aoBlur), vol: screenPass(g, ...m.vol) }; }; let varied = lite ? null as any as ReturnType<typeof build> : build(), wanted: Quality | null = null;
   const fixed = () => {
-    const aoBlur = screenPass(g, 'ao blur', AO_BLUR, ['rg16float'], ['tex']);
     const taa = screenPass(g, 'temporal', TEMPORAL, ['rgba16float'], ['tex', 'tex', 'tex', 'depth'], [frameLayout]);
     const tile1 = screenPass(g, 'tile max', TILE_MAX, ['rg16float'], ['tex']), tile2 = screenPass(g, 'tile near', TILE_NEAR, ['rg16float'], ['tex']), blurPass = screenPass(g, 'motion blur', BLUR, [hdr], ['tex', 'tex', 'depth', 'tex', 'uniform'], [frameLayout]);
     const down0 = screenPass(g, 'bloom first', DOWN, [hdr], ['tex', 'samp'], [], { constants: { FIRST: 1 } }), down = screenPass(g, 'bloom down', DOWN, [hdr], ['tex', 'samp']);
     const add: GPUBlendState = { color: { srcFactor: 'one', dstFactor: 'one' }, alpha: { srcFactor: 'one', dstFactor: 'one' } }, up = screenPass(g, 'bloom up', UP, [{ format: hdr, blend: add }], ['tex', 'samp'], [], { constants: { GAIN: 0.85 } });
     const finalSlots = ['tex', 'tex', 'depth', 'uniform'] as const, finalPass = screenPass(g, 'final', FINAL, [g.format], [...finalSlots], [frameLayout], { vertexEntry: 'vsFinal' }), stillPass = screenPass(g, 'still', FINAL, ['rgba8unorm'], [...finalSlots], [frameLayout], { vertexEntry: 'vsFinal' });
-    return { aoBlur, taa, tile1, tile2, blurPass, down0, down, up, finalPass, stillPass };
-  }, { aoBlur, taa, tile1, tile2, blurPass, down0, down, up, finalPass, stillPass } = lite ? {} as ReturnType<typeof fixed> : fixed();
+    return { taa, tile1, tile2, blurPass, down0, down, up, finalPass, stillPass };
+  }, { taa, tile1, tile2, blurPass, down0, down, up, finalPass, stillPass } = lite ? {} as ReturnType<typeof fixed> : fixed();
   const blurU = buffer(g, 'blur options', 16, U.uniform), finalU = buffer(g, 'final options', 16, U.uniform);
   const layers: Layer[] = [];
-  const shared: Shared = { g, surface, files, frameLayout, viewLayout: scene.viewLayout, terrain, land, lib, scene, sky, quality: q, track: tr, tex: { skyLut, clouds: cl, pano, sunvis, light, control, shadow, shadowSampler: sShadow, tilesA: tA, tilesN: tN }, targets: { depth: null as any, vol: null as any, hdrFormat: hdr }, need };
+  const shared: Shared = { g, surface, files, frameLayout, viewLayout: scene.viewLayout, terrain, land, lib, scene, sky, quality: q, track: tr, tex: { skyLut, clouds: cl, pano, sunvis, light, control, shadow, shadowSampler: sShadow, tilesA: tA, tilesN: tN }, targets: { depth: null as any, vol: null as any, hdrFormat: hdr, behind: null as any, hist: [] }, need };
   progress(0.96, 'Filling the sea'); const effects = createEffects(shared, lite ? 220 : 700), glows = createGlows(shared); layers.push(createOcean(shared), createGrass(shared), createWires(shared), createGlass(shared), effects, glows); await shadersReady();
 
   /* ---- targets ---- */
   const ctx = offscreen ? null : canvas.getContext('webgpu')!; ctx?.configure({ device: dev, format: g.format, alphaMode: 'opaque' }); let screenTex: GPUTexture | null = null;
-  interface Targets { g: GPUTexture[]; depth: GPUTexture; ao: GPUTexture[]; vol: GPUTexture; hdr: GPUTexture; hist: GPUTexture[]; tiles: GPUTexture[]; post: GPUTexture; bloom: GPUTexture[]; groups: Record<string, GPUBindGroup[]> }
+  interface Targets { g: GPUTexture[]; depth: GPUTexture; behind: GPUTexture; ao: GPUTexture[]; vol: GPUTexture; hdr: GPUTexture; hist: GPUTexture[]; tiles: GPUTexture[]; post: GPUTexture; bloom: GPUTexture[]; groups: Record<string, GPUBindGroup[]> }
   /** Step of the light way (see STEPS), and the highest one that has not failed yet. */
   let step1 = clamp(start, 0, STEPS.length - 1), most = STEPS.length - 1; if (lite) q = { ...q, ...STEPS[step1] };
   let W = 0, H = 0, w = 0, h = 0, t: Targets | null = null, scale = q.scale, flip = 0, frame = 0, valid = false, ready = false;
@@ -179,21 +183,21 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const light1: Lite | null = lite ? createLite(g, frameLayout, { skyLut: () => skyLut, clouds: cl }, finalU) : null, nothing = lite ? dataTexture(g, 'no shafts', 1, 1, 'rgba8unorm', new Uint8Array([0, 0, 0, 255]), 4) : null;
   function allocate(keep = false) {
     if (light1) { w = Math.max(16, Math.round(W * scale)); h = Math.max(16, Math.round(H * scale)); light1.allocate(W, H, w, h); shared.targets.vol = nothing!; if (!keep) valid = false; for (const l of layers) l.resize?.(shared); return; }
-    if (t) { for (const x of [...t.g, t.depth, ...t.ao, t.vol, t.hdr, ...t.tiles, ...(keep ? [] : [...t.hist, t.post, ...t.bloom])]) x.destroy(); }
+    if (t) { for (const x of [...t.g, t.depth, t.behind, ...t.ao, t.vol, t.hdr, ...t.tiles, ...(keep ? [] : [...t.hist, t.post, ...t.bloom])]) x.destroy(); }
     const old = keep ? t : null;
     w = Math.max(16, Math.round(W * scale)); h = Math.max(16, Math.round(H * scale)); const S = T.sampled | T.target;
-    const gb = G_FORMATS.map((f, i) => target(g, `g${i}`, w, h, f, S)), depth = target(g, 'depth', w, h, DEPTH, S), ao = [0, 1].map(i => target(g, `ao${i}`, w >> 1, h >> 1, 'rg16float', S)), vol = target(g, 'volume', w / q.volumeDiv | 0, h / q.volumeDiv | 0, 'rgba16float', S);
+    const gb = G_FORMATS.map((f, i) => target(g, `g${i}`, w, h, f, S)), depth = target(g, 'depth', w, h, DEPTH, S | T.copySrc), behind = target(g, 'depth behind', q.mirror ? w : 1, q.mirror ? h : 1, DEPTH, S | T.copyDst), ao = [0, 1].map(i => target(g, `ao${i}`, w >> 1, h >> 1, aoFormat(q), S)), vol = target(g, 'volume', w / q.volumeDiv | 0, h / q.volumeDiv | 0, 'rgba16float', S);
     const lit = target(g, 'hdr', w, h, hdr, S), hist = old?.hist ?? [0, 1].map(i => target(g, `history${i}`, W, H, 'rgba16float', S)), tl = [0, 1].map(i => target(g, `tiles${i}`, Math.ceil(w / 16), Math.ceil(h / 16), 'rg16float', S)), post = old?.post ?? target(g, 'post', W, H, hdr, S);
     const bloom: GPUTexture[] = old?.bloom ?? []; if (!old) for (let i = 1; i <= 6; i++) bloom.push(target(g, `bloom${i}`, Math.max(1, W >> i), Math.max(1, H >> i), hdr, S | T.copySrc));
     t = {
-      g: gb, depth, ao, vol, hdr: lit, hist, tiles: tl, post, bloom, groups: {
-        ao: [varied.ao.bind([depth, gb[1]])], aoBlur: [aoBlur.bind([ao[0]])], vol: [varied.vol.bind([depth, shadow, sShadow, skyLut, sunvis, terrain.heightTex])],
-        light: [varied.light.bind([gb[0], gb[1], gb[2], depth, shadow, sShadow, skyLut, cl, pano, ao[1], vol, sunvis, light, terrain.heightTex, terrain.farTex])],
+      g: gb, depth, behind, ao, vol, hdr: lit, hist, tiles: tl, post, bloom, groups: {
+        ao: hist.map(x => varied.ao.bind([depth, gb[1], gb[3], x])), aoBlur: [varied.aoBlur.bind(q.bounce ? [ao[0], depth] : [ao[0]])], vol: [varied.vol.bind([depth, shadow, sShadow, skyLut, sunvis, terrain.heightTex])],
+        light: hist.map(x => varied.light.bind([gb[0], gb[1], gb[2], depth, shadow, sShadow, skyLut, cl, pano, ao[1], vol, sunvis, light, terrain.heightTex, gb[3], x])),
         taa: [0, 1].map(i => taa.bind([lit, hist[1 - i], gb[3], depth])), tile1: [tile1.bind([gb[3]])], tile2: [tile2.bind([tl[0]])], blur: [0, 1].map(i => blurPass.bind([hist[i], gb[3], depth, tl[1], blurU])),
         down: bloom.map((_, i) => (i ? down : down0).bind([i ? bloom[i - 1] : post, sLinear])), up: bloom.slice(1).map(b => up.bind([b, sLinear])), final: [finalPass.bind([post, bloom[0], depth, finalU])], still: [stillPass.bind([post, bloom[0], depth, finalU])],
       },
     };
-    shared.targets.depth = depth; shared.targets.vol = vol; if (!keep) valid = false; for (const l of layers) l.resize?.(shared);
+    shared.targets.depth = depth; shared.targets.vol = vol; shared.targets.behind = behind; shared.targets.hist = hist; if (!keep) valid = false; for (const l of layers) l.resize?.(shared);
   }
 
   /* ---- camera and shadow boxes ---- */
@@ -208,20 +212,30 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   }
   const halton = (i: number, b: number) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
 
+  /** Lamps of this frame and those of them that throw shadows. */
+  const spots = lite ? null : createSpots(), burning = new Float32Array(MAX_LAMPS * 12), ONE = [1, 0, 0, 0]; let burnt = 0;
   let exposure = 1, target0 = 1, since = 0; const meterBuf = [0, 1, 2].map(i => ({ b: dev.createBuffer({ label: `meter${i}`, size: METER, usage: U.copyDst | U.mapRead }), busy: false }));
   /** How to copy the last bloom level, all of it whatever the shape of the screen. */
   const meterCopy = (x: GPUTexture) => { const row = Math.ceil(x.width * (hdr === 'rgba16float' ? 8 : 4) / 256) * 256; return { row, h: Math.min(64, x.height, Math.floor(METER / row)) }; };
   const ts = g.timestamps ? { set: dev.createQuerySet({ type: 'timestamp', count: 2 }), res: buffer(g, 'ts', 16, U.query | U.copySrc), read: dev.createBuffer({ size: 16, usage: U.copyDst | U.mapRead }), busy: false } : null; let gpuMs = 0, cpuMs = 0, slow = 0, fast = 0, lastAt = 0, gap = 0, raised = -1e9, patience = 0, work = 0, timing = false;
 
   function encode(enc: GPUCommandEncoder, out: GPUTextureView, f: FrameInput, still: boolean) {
-    const c: FrameContext = { time: f.time, dt: f.dt, eye: [f.camera.x, f.camera.y, f.camera.z], planes, viewProj: clean, speed: f.speed, frame, frameGroup, litGroup, quality: q };
+    const c: FrameContext = { time: f.time, dt: f.dt, eye: [f.camera.x, f.camera.y, f.camera.z], planes, viewProj: clean, speed: f.speed, frame, frameGroup, litGroup, quality: q, last: flip };
     const fresh = f.cut || !valid, active = lite ? [true, frame % 2 === 0 || fresh, false, false] : [true, true, frame % 2 === 0 || fresh, frame % 4 === 1 || fresh], fwd = v3.norm(v3.sub([f.camera.tx, f.camera.ty, f.camera.tz], c.eye));
     for (let i = 0; i < CASCADES; i++) if (active[i]) { fitBox(i, c.eye, fwd, fu[F.lens], fu[F.lens + 1]); scene.setView(i + 1, boxes[i]); }
+    if (spots) { spots.place(fu, burning, burnt, q.lampShadows, c.eye, fwd, f.hero, f.dt, fresh); scene.spots(night ? Math.min(MAX_SPOTS, q.lampShadows) : 0); for (let i = 0; i < MAX_SPOTS; i++) if (spots.on[i]) scene.setView(CASCADES + 1 + i, spots.views[i], ONE); }
     scene.setView(0, vp); write(g, fb, 0, fu);
     terrain.select(c.eye, planes); scene.prepare(enc, planes, boxes, active, c.eye, q.lod * 0.577 / fu[F.lens + 1], q.density, fwd); for (const l of layers) l.compute?.(enc, c);
     for (let i = 0; i < CASCADES; i++) if (active[i]) {
       const p = enc.beginRenderPass({ label: `shadow ${i}`, colorAttachments: [], depthStencilAttachment: { view: shadowViews[i], depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' }, ...(i === 0 && ts && !ts.busy ? { timestampWrites: { querySet: ts.set, beginningOfPassWriteIndex: 0 } } : {}) });
       p.setBindGroup(0, frameGroup); p.setBindGroup(1, scene.viewGroup(i + 1)); scene.drawShadow(p, i); p.setBindGroup(0, frameGroup); p.setBindGroup(1, scene.viewGroup(i + 1)); for (const l of layers) l.shadow?.(p, i, c); p.end();
+    }
+    if (spots?.on.includes(true)) {
+      const p = enc.beginRenderPass({ label: 'lamp shadows', colorAttachments: [], depthStencilAttachment: { view: shadowViews[CASCADES], depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' } }), parts = q.lampShadows > 1 ? 2 : 1, size = Math.floor(q.shadow / parts);
+      for (let i = 0; i < MAX_SPOTS; i++) if (spots.on[i]) {
+        p.setViewport((i & 1) * size, (i >> 1) * size, size, size, 0, 1); const groups = () => { p.setBindGroup(0, frameGroup); p.setBindGroup(1, scene.viewGroup(CASCADES + 1 + i)); }; groups(); scene.drawSpot(p, i, spots.planes[i]);
+        if (fu[F.spot + i * 4 + 1] < 1) { groups(); for (const l of layers) l.shadow?.(p, 0, c); }      // grass in the beams, not under the street lamps
+      } p.end();
     }
     if (light1) {
       const both = (p: GPURenderPassEncoder, group: GPUBindGroup) => { p.setBindGroup(0, group); p.setBindGroup(1, scene.viewGroup(0)); };
@@ -236,7 +250,8 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
       const groups = () => { p.setBindGroup(0, frameGroup); p.setBindGroup(1, scene.viewGroup(0)); };
       groups(); scene.draw(p); groups(); p.setBindGroup(2, terrain.ground); road.draw(p, planes); terrain.draw(p); for (const l of layers) l.opaque?.(p, c); groups(); road.drawMarks(p); p.end(); }
     const screen = (label: string, view: GPUTexture | GPUTextureView, pass: ScreenPass, ...b: GPUBindGroup[]) => { const p = enc.beginRenderPass({ label, colorAttachments: [{ view: view instanceof GPUTexture ? view.createView() : view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }], ...(label === 'final' && ts && !ts.busy ? { timestampWrites: { querySet: ts.set, endOfPassWriteIndex: 1 } } : {}) }); pass.draw(p, ...b); p.end(); };
-    screen('ao', t!.ao[0], varied.ao, frameGroup, G.ao[0]); screen('ao blur', t!.ao[1], aoBlur, G.aoBlur[0]); screen('volume', t!.vol, varied.vol, frameGroup, G.vol[0]); screen('light', t!.hdr, varied.light, frameGroup, G.light[0]);
+    screen('ao', t!.ao[0], varied.ao, frameGroup, G.ao[flip]); screen('ao blur', t!.ao[1], varied.aoBlur, ...(q.bounce ? [frameGroup] : []), G.aoBlur[0]); screen('volume', t!.vol, varied.vol, frameGroup, G.vol[0]); screen('light', t!.hdr, varied.light, frameGroup, G.light[flip]);
+    if (q.mirror) enc.copyTextureToTexture({ texture: t!.depth }, { texture: t!.behind }, [w, h]);
     if (layers.some(l => l.forward)) {
       const p = enc.beginRenderPass({ label: 'forward', colorAttachments: [{ view: t!.hdr.createView(), loadOp: 'load', storeOp: 'store' }, { view: t!.g[3].createView(), loadOp: 'load', storeOp: 'store' }], depthStencilAttachment: { view: t!.depth.createView(), depthLoadOp: 'load', depthStoreOp: 'store' } });
       for (const l of layers) { p.setBindGroup(0, frameGroup); p.setBindGroup(1, scene.viewGroup(0)); l.forward?.(p, c); } p.end();
@@ -253,7 +268,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
     const k = 1 + (frame % (scale < 0.95 ? 32 : 16)), jx = lite ? 0 : (halton(k, 2) - 0.5) / w, jy = lite ? 0 : (halton(k, 3) - 0.5) / h; jp.set(proj); jp[8] -= jx * 2; jp[9] += jy * 2; m4.mul(vp, jp, view); m4.invert(inv, vp);
     if (f.cut || !valid) { prevVP.set(clean); prevEye[0] = eye[0]; prevEye[1] = eye[1]; prevEye[2] = eye[2]; prevTime = f.time; pj = [jx, jy]; }
     fu.set(vp, F.viewProj); fu.set(inv, F.invViewProj); fu.set(clean, F.cleanViewProj); fu.set(prevVP, F.prevViewProj); fu.set(view, F.view); fu.set([...eye, NEAR_PLANE], F.cam); fu.set([...prevEye, f.dt], F.prevCam); fu[F.sun + 3] = f.time; fu[F.sunE + 3] = prevTime;
-    fu.set([w, h, 1 / w, 1 / h, W, H, 1 / W, 1 / H, jx, jy, pj[0], pj[1], ...q.splits], F.res); fu.set([tx, ty, frame, exposure * (f.exposure ?? 1)], F.lens); fu.set([0.0011, 0.045, 150, 0.78], F.haze); fu[F.misc] = BOX; fu[F.misc + 1] = 1; fu[F.misc + 2] = f.speed; since = frame === 0 || f.cut || !valid ? 0 : since + 1; fu.set([...f.hero, 1 / (since + 1)], F.hero);
+    fu.set([w, h, 1 / w, 1 / h, W, H, 1 / W, 1 / H, jx, jy, pj[0], pj[1], ...q.splits], F.res); fu.set([tx, ty, frame, exposure * (f.exposure ?? 1)], F.lens); fu.set([0.0011, 0.045, 150, 0.78], F.haze); fu[F.misc] = BOX; fu[F.misc + 1] = 1; fu[F.misc + 2] = f.speed; since = frame === 0 || f.cut || !valid ? 0 : since + 1; fu.set([...f.hero, 1 / (since + 1)], F.hero); fu[F.night + 3] = q.mirror;
     if (lite || frame === 0 || f.cut || !valid) fu[F.lens + 2] = 0;
     frustumPlanes(clean, planes);
   }
@@ -264,12 +279,12 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
       if (n.lite !== lite || (wanted?.name === n.name && n.name !== 'fixed')) return; slow = fast = 0;               // the way of drawing is chosen once, when the page loads
       // everything that belongs to a quality changes in one go, once the shaders for it are ready
       const change = () => {
-        const s = n.shadow !== q.shadow; q = lite ? { ...n, ...STEPS[step1] } : n; shared.quality = n; scale = n.scale; slow = fast = 0; wanted = null;
-        if (s) { shadow.destroy(); shadow = target(g, 'shadow', q.shadow, q.shadow, SHADOW_FORMAT, T.sampled | T.target, 1, lite ? 2 : CASCADES); shared.tex.shadow = shadow; cutShadow(); }
+        const s = n.shadow !== q.shadow || !n.lampShadows !== !q.lampShadows; q = lite ? { ...n, ...STEPS[step1] } : n; shared.quality = n; scale = n.scale; slow = fast = 0; wanted = null;
+        if (s) { shadow.destroy(); shadow = target(g, 'shadow', q.shadow, q.shadow, SHADOW_FORMAT, T.sampled | T.target, 1, layers_()); shared.tex.shadow = shadow; cutShadow(); }
         sAniso = dev.createSampler({ addressModeU: 'repeat', addressModeV: 'repeat', minFilter: 'linear', magFilter: 'linear', mipmapFilter: 'linear', maxAnisotropy: q.aniso }); regroup(); if (W) allocate();
       };
-      if (lite || !(['soft', 'contact', 'aoSlices', 'aoSteps', 'volumeSteps'] as const).some(k => n[k] !== q[k])) return change();
-      wanted = n; const m = make(n); Promise.all([screenPassLater(g, ...m.light), screenPassLater(g, ...m.ao), screenPassLater(g, ...m.vol)]).then(([light, ao, vol]) => { if (wanted !== n) return; varied = { light, ao, vol }; change(); }, e => { console.warn('quality stays as it is:', String(e)); if (wanted === n) wanted = null; });
+      if (lite || !(['soft', 'contact', 'aoSlices', 'aoSteps', 'volumeSteps', 'bounce', 'mirror', 'lampShadows'] as const).some(k => n[k] !== q[k])) return change();
+      wanted = n; const m = make(n); Promise.all([screenPassLater(g, ...m.light), screenPassLater(g, ...m.ao), screenPassLater(g, ...m.vol), screenPassLater(g, ...m.aoBlur)]).then(([light, ao, vol, aoBlur]) => { if (wanted !== n) return; varied = { light, ao, aoBlur, vol }; change(); }, e => { console.warn('quality stays as it is:', String(e)); if (wanted === n) wanted = null; });
     },
     resize(nw, nh) {
       const k = Math.min(1, Math.sqrt(q.maxPixels / Math.max(1, nw * nh))); nw = Math.max(16, Math.round(nw * k)); nh = Math.max(16, Math.round(nh * k)); if (nw === W && nh === H && ready) return; ready = true; W = nw; H = nh; if (ctx) { canvas.width = W; canvas.height = H; } else { screenTex?.destroy(); screenTex = target(g, 'screen', W, H, g.format, T.target); } allocate();
@@ -306,7 +321,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
       if (light1) light1.show(e, tex.createView(), frameGroup, true); else { const p = e.beginRenderPass({ colorAttachments: [{ view: tex.createView(), loadOp: 'clear', storeOp: 'store' }] }); stillPass.draw(p, frameGroup, t!.groups.still[0]); p.end(); } e.copyTextureToBuffer({ texture: tex }, { buffer: b, bytesPerRow: row }, [W, H]); g.queue.submit([e.finish()]); await b.mapAsync(1); const s = new Uint8Array(b.getMappedRange()), o = new Uint8ClampedArray(W * H * 4); for (let y = 0; y < H; y++) o.set(s.subarray(y * row, y * row + W * 4), y * W * 4); b.unmap(); b.destroy(); tex.destroy(); return { w: W, h: H, data: o };
     },
     late, placed, get enriched() { return enriched; }, enrich, get night() { return night; }, set night(on) { if (on !== night) { daylight(on); valid = false; } },
-    lamps(list, count) { const n = Math.min(count, MAX_LAMPS); fu.set(list.subarray(0, n * 12), F.lamps); fu[F.night + 1] = n; },
+    lamps(list, count) { const n = Math.min(count, MAX_LAMPS); if (spots) { burning.set(list.subarray(0, n * 12)); burnt = n; } else { fu.set(list.subarray(0, n * 12), F.lamps); fu[F.night + 1] = n; } },
     project(p) { const c = m4.clip(clean, p); return { x: (c[0] / c[3] * 0.5 + 0.5) * canvas.clientWidth, y: (0.5 - c[1] / c[3] * 0.5) * canvas.clientHeight, visible: c[3] > 0.1 && Math.abs(c[0]) < c[3] * 1.05 && Math.abs(c[1]) < c[3] * 1.05, dist: c[3] }; },
     stats: () => `${W}x${H} at ${Math.round(scale * 100)} % · gpu ${gpuMs.toFixed(1)} ms · cpu ${cpuMs.toFixed(1)} ms · ${terrain.patches} patches · ${scene.count} objects · textures ${(bank.bytes() / 1048576).toFixed(0)} MB · ${g.adapter}`,
     destroy() { dev.destroy(); },
