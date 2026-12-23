@@ -1,5 +1,6 @@
 /** Two riders in one room, headless: does everybody see everybody, start together and get the same rivals and cars?
- *    node tools/together.mjs [--server 1] [--seconds 20]     --server 1 plays through server/index.mjs, otherwise between tabs
+ *    node tools/together.mjs [--server 1] [--seconds 20] [--fight aliens|rockets]     --server 1 plays through server/index.mjs, otherwise between tabs;
+ *    --fight also shoots: at an alien that both have to see struck, or at the other rider
  *  Runs in real time because the network does; nothing is drawn. */
 import { spawn } from 'node:child_process';
 import { createReadStream, existsSync, statSync } from 'node:fs';
@@ -8,7 +9,7 @@ import { join, resolve } from 'node:path';
 import { createServer } from 'vite';
 
 const args = process.argv.slice(2), opt = (n, d) => { const i = args.indexOf(`--${n}`); return i < 0 ? d : args[i + 1]; };
-const root = resolve(import.meta.dirname, '..'), overlay = opt('overlay', ''), seconds = +opt('seconds', 20), withServer = opt('server', '') !== '', people = +opt('people', 2);
+const root = resolve(import.meta.dirname, '..'), overlay = opt('overlay', ''), seconds = +opt('seconds', 20), withServer = opt('server', '') !== '', people = +opt('people', 2), fight = opt('fight', '');
 const relay = withServer ? spawn(process.execPath, ['server/index.mjs'], { cwd: root, env: { ...process.env, PORT: '8787' }, stdio: ['ignore', 'pipe', 'pipe'] }) : null; relay?.stderr.on('data', d => console.log(`[server] ${d}`.trim()));
 const plugins = [{ name: 'stand-ins', enforce: 'pre', configureServer(s) { s.middlewares.use((req, res, next) => {
   const url = decodeURIComponent((req.url ?? '').split('?')[0]), p = url.replace(/^\/assets\//, ''); if (p === url || p.includes('..')) return next();
@@ -23,7 +24,7 @@ try {
     const p = await context.newPage(); p.on('pageerror', e => { failed++; console.log(`[page ${i}] ${(e.stack ?? String(e)).slice(0, 600)}`); });
     await p.goto(`${base}?test&shadow=256${i ? `&room=${await pages[0].evaluate(() => window.duskline.model.lobby.code)}` : ''}`); await p.waitForFunction(() => window.duskline || window.dusklineFailed, null, { timeout: 200000 });
     await p.evaluate(i => {
-      const D = window.duskline; D.log = []; D.toasts = []; const toast = D.ui.toast; D.ui.toast = t => { D.toasts.push(t); toast(t); }; let last = performance.now(); const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
+      const D = window.duskline; D.log = []; D.toasts = []; D.events = []; const was = D.stage.happened; D.stage.happened = e => { D.events.push({ ...e, clock: D.game.state.clock }); was(e); }; const toast = D.ui.toast; D.ui.toast = t => { D.toasts.push(t); toast(t); }; let last = performance.now(); const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
       D.timer = setInterval(() => {
         const now = performance.now(), s = D.game.state.ride; if (s) { const r = s.rider, p = D.track.at(r.s + 5 + r.speed * 0.5), d = p.line * 0.75 + (i ? 0.7 : -0.5), e = wrap(Math.atan2(p.x + p.rx * d - r.x, p.z + p.rz * d - r.z) - r.yaw), heat = Math.max(...D.model.hud.roadHeat.slice(0, 26)); D.input.touch({ steer: Math.max(-1, Math.min(1, -e * 3.4)), tuck: r.speed < 5 || (heat < 0.05 && Math.abs(e) < 0.12), brake: false, slide: heat > 0.6 }); }
         D.game.step(now, Math.min(0.1, (now - last) / 1000)); last = now; D.ui.render(D.model);
@@ -35,7 +36,7 @@ try {
   }
   await wait(1500); const lobby = await Promise.all(pages.map(p => p.evaluate(() => window.duskline.see()))); check(lobby.every(l => l.players.length === people), `everybody sees ${people} riders (${lobby.map(l => l.players.join(', ')).join(' | ')})`); check(lobby.filter(l => l.host).length === 1 && lobby[0].host, 'one host, the one who opened the room');
   await pages[1].evaluate(() => window.duskline.game.actions.ready(true)); await wait(500); check(await pages[0].evaluate(() => window.duskline.model.lobby.players.some(p => !p.isSelf && p.status === 'ready')), 'the host sees who is ready');
-  await pages[0].evaluate(() => { window.duskline.game.actions.raceSettings({ bots: 4, traffic: 2 }); }); await wait(300); await pages[0].evaluate(() => window.duskline.game.actions.start()); await wait(1500);
+  await pages[0].evaluate(() => { window.duskline.game.actions.raceSettings({ bots: 4, traffic: 2 }); }); if (fight) await pages[0].evaluate(f => window.duskline.game.actions.raceSettings(f === 'aliens' ? { mode: 1 } : { rockets: true, skills: true }), fight); await wait(300); await pages[0].evaluate(() => window.duskline.game.actions.start()); await wait(1500);
   const count = await Promise.all(pages.map(p => p.evaluate(() => window.duskline.see()))); check(count.every(c => c.screen === 'ride' && c.clock < 0), `the countdown runs for everybody (${count.map(c => (c.clock / 1000).toFixed(2)).join(', ')} s)`);
   await wait(4000 + seconds * 1000); const ride = await Promise.all(pages.map(p => p.evaluate(() => window.duskline.see()))); const t = ride.map(r => r.at - r.clock); console.log('clocks', ride.map(r => (r.clock / 1000).toFixed(2)).join(' '), 'positions', ride.map(r => r.me[2].toFixed(0)).join(' '));
   check(Math.max(...t) - Math.min(...t) < 60, `race clocks agree within ${(Math.max(...t) - Math.min(...t)).toFixed(0)} ms`);
@@ -43,6 +44,17 @@ try {
   check(ride[0].cars.length === ride[1].cars.length || Math.abs(ride[0].cars.length - ride[1].cars.length) === 1, `the same traffic (${ride.map(r => r.cars.length).join(', ')} cars)`);
   const seen = await Promise.all(pages.map(p => p.evaluate(() => { const D = window.duskline, n = D.game.state.net, o = [...n.players.values()].find(x => !x.isSelf), s = n.sample(o.id, performance.now(), {}); return { s: s && s.s, own: D.game.state.ride.rider.s, at: performance.timeOrigin + performance.now() }; }))); console.log('seen', JSON.stringify(seen));
   check(seen.every((x, i) => x.s && Math.abs(x.s - seen[1 - i].own) < 9), 'each sees the other within a few metres of the truth');
+  if (fight) {
+    const ask = f => Promise.all(pages.map(p => p.evaluate(f))), arena = await ask(() => { const D = window.duskline, s = D.game.state.ride, a = s.arena; return { mode: D.game.state.net.race.settings.mode, who: s.bots.map(b => `${b.name} ${b.who} ${b.hp}/${b.maxHp}`), crates: a.crates.map(c => `${c.kind} ${c.x.toFixed(1)} ${c.z.toFixed(1)}`), hud: !!D.model.hud.fight }; });
+    console.log('field', arena[0].who.join(', ')); check(JSON.stringify(arena[0].who) === JSON.stringify(arena[1].who), 'the same field with the same strength'); const both = arena[0].crates.filter(c => arena[1].crates.includes(c)).length; check(both > 0 || !arena[0].crates.length, `crates lie at the same places (${both} seen by both)`); check(arena.every(a => a.hud), 'both see the fight display');
+    if (fight === 'aliens') {
+      await pages[1].evaluate(() => { const D = window.duskline, n = D.game.state.net; n.knock({ bot: 1, t: Math.round(D.game.state.clock - 50), hits: 1 }); }); await wait(2500);
+      const hp = await ask(() => { const D = window.duskline, b = D.game.state.ride.bots[1]; return { hp: b.hp, x: b.state.x, z: b.state.z, clock: D.game.state.clock, knocks: D.game.state.net.race.knocks.length }; }); console.log('struck', JSON.stringify(hp)); check(hp.every(h => h.hp === 2), 'an alien that one rider hit has lost a point for both'); check(Math.hypot(hp[0].x - hp[1].x, hp[0].z - hp[1].z) < 3 + Math.abs(hp[0].clock - hp[1].clock) / 1000 * 30, 'and tumbles at the same place');
+    } else {
+      await pages[0].evaluate(() => { const D = window.duskline, n = D.game.state.net, other = [...n.players.values()].find(p => !p.isSelf).id; n.act({ kind: 2, t: Math.round(D.game.state.clock), target: other, a: 900, b: 1 }); }); await wait(2600);
+      const felt = await pages[1].evaluate(() => window.duskline.events.filter(e => ['fire', 'hurt', 'blocked', 'crash', 'blast'].includes(e.type)).map(e => e.type)); console.log('the target', felt.join(', ')); check(felt.includes('fire'), 'the other rider sees the rocket coming'); check(felt.includes('hurt') || felt.includes('blocked') || felt.includes('blast'), 'and it arrives');
+    }
+  }
   await pages[1].close(); await wait(withServer ? 6500 : 14000); const alone = await pages[0].evaluate(() => ({ n: window.duskline.game.state.net.players.size, toasts: window.duskline.toasts })); check(alone.n === people - 1, `someone who leaves disappears (${alone.toasts.join(' / ')})`);
 } catch (e) { failed++; console.log(String(e.stack ?? e).slice(0, 2000)); } finally { await browser.close(); await vite.close(); relay?.kill(); }
 console.log(failed ? `${failed} problem(s)` : 'all good'); process.exit(failed ? 1 : 0);
