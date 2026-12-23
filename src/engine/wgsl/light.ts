@@ -189,7 +189,7 @@ fn cloudShade(p: vec2f, d: f32) -> f32 {
   if (depth == 0.0) { return vec4f(skyBehind(dir) * vol.a + vol.rgb, 1.0); }
   let p = worldAt(i.uv, depth); let d = viewDist(depth); let v = normalize(frame.cam.xyz - p); let noise = blue(vec2u(px));
   let g0 = textureLoad(gAlbedo, px, 0); let g1 = textureLoad(gNormal, px, 0); let g2 = textureLoad(gMat, px, 0);
-  let albedo = g0.rgb; let n = octDecode(g1.xy * 2.0 - 1.0); let rough = max(g1.z, 0.05); let model = floor(g2.b * 8.0 + 0.001); let trans = g2.g; let metal = g2.r;
+  let albedo = g0.rgb; let n = octDecode(g1.xy * 2.0 - 1.0); let rough = max(g1.z, 0.05); let model = floor(g2.b * 8.0 + 0.001); let trans = g2.g; let metal = select(g2.r, 0.0, model == M_FIELD);
   let S = frame.sun.xyz; let nl0 = dot(n, S);
 
   // big shadows of the hills come baked, for the ground below; a point in the air looks along the sun ray down to it
@@ -202,7 +202,7 @@ fn cloudShade(p: vec2f, d: f32) -> f32 {
     else if (near) { vis *= 1.0 - 0.8 * land.g * sat(1.0 - above / 6.0); }
     if (CONTACT && vis > 0.05 && model != M_GRASS && model != M_FOLIAGE) { vis *= contact(p, n, d, noise.x); }
   }
-  vis *= cloudShade(p.xz, d);
+  vis *= cloudShade(p.xz, d); if (model == M_FIELD) { vis *= 1.0 - g2.r; }       // soil and stones keep their own small shadows where others keep how metallic they are
   let ssao = aoAt(i.uv, depth); let ao = min(g0.a, 1.0) * ssao; let aoSun = mix(1.0, g0.a, 0.35);
 
   // sky, and warm light from the sunlit land below

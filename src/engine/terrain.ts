@@ -1,7 +1,7 @@
 /** Terrain: a quadtree of grid patches that morph between levels, heights read in the vertex shader. */
 import { type Gpu, type Slot, U, T, buffer, dataTexture, generateMips, layout, mipCount, shader, write } from './gpu.ts';
 import { FRAME, MATHS } from './wgsl/common.ts';
-import { DEPTH, GBUFFER, GROUND } from './wgsl/gbuffer.ts';
+import { DEPTH, DEPTHS, GBUFFER, GROUND } from './wgsl/gbuffer.ts';
 import type { Surface } from './surface.ts';
 import { FAR, FAR_N, NEAR, NEAR_N, type Land } from './land.ts';
 import { halves } from './atmosphere.ts';
@@ -36,7 +36,7 @@ fn isNear(x: vec2f) -> bool { return max(abs(x.x), abs(x.y)) < NEAR * 0.5 - 1.5;
 const CODE = /* wgsl */`${FRAME}${MATHS}
 struct View { viewProj: mat4x4f, opts: vec4f }
 @group(1) @binding(0) var<uniform> view: View;
-${GBUFFER}${GROUND}${HEIGHT}
+${GBUFFER}${GROUND}${DEPTHS}${HEIGHT}
 struct VO { @builtin(position) pos: vec4f, @location(0) wp: vec3f, @location(1) prev: vec4f }
 fn heightAt(x: vec2f, level: i32) -> f32 {
   if (!isNear(x)) { return hFar(x, clamp(level - 5, 0, 5)); }
@@ -59,8 +59,9 @@ fn heightAt(x: vec2f, level: i32) -> f32 {
   let gx = dpdx(i.wp); let gy = dpdy(i.wp); let a = textureSample(normalTex, sAniso, i.wp.xz / NEAR + 0.5).xy; let b = textureSample(farNormalTex, sAniso, i.wp.xz / FAR + 0.5).xy;
   let xy = select(b, a, isNear(i.wp.xz)) * 2.0 - 1.0; let base = vec3f(xy.x, sqrt(max(0.0, 1.0 - dot(xy, xy))), xy.y);
   let dist = distance(i.wp, frame.cam.xyz); var edge = 60.0; if (isNear(i.wp.xz)) { edge = textureSampleLevel(roadTex, sLinear, i.wp.xz / NEAR + 0.5, 0.0).x; }
-  let c = cover(i.wp, base, dist, edge, gx, gy);
-  return gOut(c.albedo, c.ao, c.n, c.rough, vec4f(0.0, c.trans, M_FIELD, 0.0), i.pos, i.prev);
+  var p = i.wp; var prev = i.prev; var dark = 0.0; if (RELIEF > 0 && dist < 14.0) { let k = dipLand(i.wp, base, dist, edge, gx, gy, 1.0); p += k.by; dark = k.shadow; prev = beneath(i.wp, base, k.down); }
+  let c = cover(p, base, dist, edge, gx, gy);
+  return gOut(c.albedo, c.ao, c.n, c.rough, vec4f(dark, c.trans, M_FIELD, 0.0), i.pos, prev);
 }`;
 
 export interface Terrain {
@@ -68,12 +69,14 @@ export interface Terrain {
   /** Picks the patches for this eye and view; call once per frame before drawing. */
   select(eye: V3, planes: Float32Array): void;
   draw(p: GPURenderPassEncoder): void;
+  /** Steps of depth in the ground; the shader for it is compiled beside the running frames. */
+  relief(steps: number): void;
   readonly patches: number;
 }
 
 export interface GroundTextures { control: GPUTexture; light: GPUTexture; tilesA: GPUTexture; tilesN: GPUTexture }
 
-export function createTerrain(g: Gpu, land: Land, tex: GroundTextures, viewLayout: GPUBindGroupLayout, look: Surface, split = 2.1): Terrain {
+export function createTerrain(g: Gpu, land: Land, tex: GroundTextures, viewLayout: GPUBindGroupLayout, look: Surface, split = 2.1, steps = 0): Terrain {
   const heightTex = heightPyramid(g, 'height', land.near, NEAR_N), farTex = heightPyramid(g, 'far height', land.far, FAR_N);
   const normalTex = normalMap(g, 'terrain normal', land.near, NEAR_N, NEAR / NEAR_N), farNormal = normalMap(g, 'far normal', land.far, FAR_N, FAR / FAR_N);
   const roadTex = dataTexture(g, 'road corridor', NEAR_N, NEAR_N, 'rg16float', halves(land.road), 4);
@@ -81,12 +84,12 @@ export function createTerrain(g: Gpu, land: Land, tex: GroundTextures, viewLayou
   const ground = g.device.createBindGroup({ label: 'ground', layout: groundLayout, entries: [heightTex, farTex, normalTex, farNormal, tex.control, tex.light, roadTex, tex.tilesA, tex.tilesN].map((t, i) => ({ binding: i, resource: t.createView(i > 6 ? { dimension: '2d-array' } : {}) })) });
 
   const module = shader(g, 'terrain', CODE.replaceAll('SPLIT', split.toFixed(3)));
-  const pipeline = g.device.createRenderPipeline({
+  const plan = (relief: number): GPURenderPipelineDescriptor => ({
     label: 'terrain', layout: g.device.createPipelineLayout({ bindGroupLayouts: [look.ground, viewLayout, groundLayout] }), ...look.samples(),
     vertex: { module, entryPoint: 'vs', buffers: [{ arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }] }] },
-    fragment: { module, entryPoint: 'fs', targets: look.opaque },
+    fragment: { module, entryPoint: 'fs', targets: look.opaque, constants: { RELIEF: relief } },
     primitive: { topology: 'triangle-list', cullMode: 'back', frontFace: 'ccw' }, depthStencil: { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: true },
-  });
+  }); let pipeline = g.device.createRenderPipeline(plan(steps));
   const idx = new Uint16Array(QUADS * QUADS * 6), R = QUADS + 1; let k = 0;
   for (let j = 0; j < QUADS; j++) for (let i = 0; i < QUADS; i++) { const a = j * R + i, b = a + 1, c = a + R, d = c + 1; idx.set((i + j) & 1 ? [a, c, b, b, c, d] : [a, c, d, a, d, b], k); k += 6; }
   const ib = buffer(g, 'patch', idx, U.index), nodes = new Float32Array(MAX_NODES * 4), nb = buffer(g, 'patches', nodes.byteLength, U.vertex);
@@ -113,6 +116,7 @@ export function createTerrain(g: Gpu, land: Land, tex: GroundTextures, viewLayou
   let count = 0;
   return {
     groundLayout, ground, heightTex, farTex, roadTex, get patches() { return count; },
+    relief(n) { if (n === steps) return; steps = n; void g.device.createRenderPipelineAsync(plan(n)).then(p => { if (steps === n) pipeline = p; }, e => console.warn('the ground stays as it is:', String(e))); },
     select(eye, planes) {
       count = 0;
       const visit = (l: number, i: number, j: number) => {

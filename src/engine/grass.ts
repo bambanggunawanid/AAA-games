@@ -16,16 +16,16 @@ import { BLEND, SHOULDER } from './land.ts';
 const SPECIES = ['grass_tall_a', 'grass_tall_b', 'grass_oat_a', 'grass_short_a', 'flower_poppy', 'flower_mustard', 'flower_lupine', 'thistle_dry'], ROOM = [1, 0.8, 0.8, 0.9, 0.35, 0.35, 0.3, 0.3];
 const LODS = 3, LISTS = SPECIES.length * (LODS + 1);           // the fourth list of a species throws shadows
 
-const PLANT = (SIDE: number) => /* wgsl */`${FRAME}${MATHS}
+const PLANT = (half: string) => /* wgsl */`${FRAME}${MATHS}
 struct Plant { pos: vec3f, scale: f32, rot: vec2f, tint: u32, lean: u32 }
-struct Opt { planes: array<vec4f, 6>, a: vec4f, b: vec4f, start: array<vec4u, ${LISTS / 4}>, room: array<vec4u, ${LISTS / 4}> }   // a: spacing, reach, lod end 0, lod end 1; b: shadow reach, -, room at the edge of the picture, -
+struct Opt { planes: array<vec4f, 6>, a: vec4f, b: vec4f, start: array<vec4u, ${LISTS / 4}>, room: array<vec4u, ${LISTS / 4}> }   // a: spacing, reach, lod end 0, lod end 1; b: shadow reach, half the points across a lattice, room at the edge of the picture, -
 @group(1) @binding(0) var<uniform> opt: Opt;
 @group(1) @binding(1) var<storage, read_write> plants: array<Plant>;
 @group(1) @binding(2) var<storage, read_write> counts: array<atomic<u32>>;
 ${GROUND}${HEIGHT}
 fn put(list: u32, p: Plant) { let n = atomicAdd(&counts[list], 1u); if (n < opt.room[list / 4u][list % 4u]) { plants[opt.start[list / 4u][list % 4u] + n] = p; } }
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
-  let ring = i32(id.z); let step = 1 << u32(ring); let s = opt.a.x; let half = ${SIDE / 2};
+  let ring = i32(id.z); let step = 1 << u32(ring); let s = opt.a.x; let half = ${half};
   let mid = vec2i(round(frame.cam.xz / (s * f32(step)))); let c = (mid + vec2i(id.xy) - half) * step;     // lattice point, in units of the finest spacing
   let coarse = c / (step * 2) * (step * 2); let stays = all(coarse == c); let h = hash22(vec2f(c) + 0.5); let h2 = hash22(vec2f(c) * 1.7 + 91.3);
   let x = (vec2f(c) + (h - 0.5) * 1.1 * min(f32(step), 2.0)) * s; let d2 = distance(x, frame.cam.xz); let reach = s * f32(step) * f32(half - 2);
@@ -100,8 +100,9 @@ fn blade(i: VI, t: f32) -> vec3f {
 export function createGrass(s: Shared): Layer {
   const { g, lib } = s, D = g.device, kinds = SPECIES.map(n => lib.models.get(n) ?? lib.models.get('grass_tall_a')); if (!kinds[0]) return {};
   // the light way plants a smaller field, and only every other frame
-  const lite = s.surface.lite, SIDE = lite ? 96 : 160, RINGS = lite ? 4 : 5;
-  const total = lite ? 36000 : 90000, roomSum = ROOM.reduce((a, b) => a + b), start = new Uint32Array(LISTS), room = new Uint32Array(LISTS); let at = 0;
+  // a denser field needs wider lattices, or it would thin out sooner; multiples of 8
+  const lite = s.surface.lite, side = (grass: number) => (lite ? 96 : grass > 1.6 ? 224 : 160), RINGS = lite ? 4 : 5;
+  const total = lite ? 36000 : 150000, roomSum = ROOM.reduce((a, b) => a + b), start = new Uint32Array(LISTS), room = new Uint32Array(LISTS); let at = 0;
   SPECIES.forEach((_, k) => [0.10, 0.28, 0.44, 0.50].forEach((share, l) => { const n = Math.floor(total * ROOM[k] / roomSum * share); start[k * 4 + l] = at; room[k * 4 + l] = n; at += n; }));
   const plants = buffer(g, 'plants', at * 32, U.storage | U.vertex), counts = buffer(g, 'plant counts', LISTS * 4, U.storage), draws: number[] = [], opt = new ArrayBuffer((24 + 8 + LISTS * 2) * 4), of = new Float32Array(opt), ou = new Uint32Array(opt), ob = buffer(g, 'grass options', opt.byteLength, U.uniform), zero = new Uint32Array(LISTS);
   ou.set(start, 32); ou.set(room, 32 + LISTS); interface Item { mat: Material; list: number; index: number }
@@ -109,7 +110,7 @@ export function createGrass(s: Shared): Layer {
   kinds.forEach((m, k) => { for (let l = 0; l <= LODS; l++) for (const p of m!.lods[Math.min(l === LODS ? 2 : l, m!.lods.length - 1)].prims) { (l === LODS ? cast : seen).push({ mat: p.mat, list: k * 4 + l, index: draws.length / 4 }); draws.push(p.count, p.first, p.base, k * 4 + l); } });
   const args = buffer(g, 'grass args', draws.length / 4 * 20, U.storage | U.indirect), plantLayout = layout(g, 'plant', ['uniform', 'write', 'write'], 4), tally = computePass(g, 'grass count', COUNT, ['uniform', 'read', 'read', 'write']);
   // the planting shader also reads the ground maps, as group 2
-  const module = shader(g, 'plant', PLANT(SIDE)), planting = D.createComputePipeline({ label: 'plant', layout: D.createPipelineLayout({ bindGroupLayouts: [s.frameLayout, plantLayout, s.terrain.groundLayout] }), compute: { module, entryPoint: 'main' } });
+  const module = shader(g, 'plant', PLANT(lite ? '48' : 'i32(opt.b.y)')), planting = D.createComputePipeline({ label: 'plant', layout: D.createPipelineLayout({ bindGroupLayouts: [s.frameLayout, plantLayout, s.terrain.groundLayout] }), compute: { module, entryPoint: 'main' } });
   const pg = bind(g, plantLayout, [ob, plants, counts], 'plant'), tg = tally.bind([ob, buffer(g, 'grass draws', new Uint32Array(draws), U.storage), counts, args]);
   const draw = shader(g, 'grass', DRAW), inst: GPUVertexBufferLayout = { arrayStride: 32, stepMode: 'instance', attributes: [{ shaderLocation: 5, offset: 0, format: 'float32x4' }, { shaderLocation: 6, offset: 16, format: 'float32x2' }, { shaderLocation: 7, offset: 24, format: 'unorm8x4' }, { shaderLocation: 8, offset: 28, format: 'snorm16x2' }] };
   const make = (sh: boolean) => D.createRenderPipeline({
@@ -121,8 +122,8 @@ export function createGrass(s: Shared): Layer {
   const paint = (p: GPURenderPassEncoder, items: Item[]) => { p.setVertexBuffer(0, lib.vertices()); p.setIndexBuffer(lib.indices(), 'uint32'); let last: Material | null = null; for (const it of items) { if (it.mat !== last) { p.setBindGroup(2, it.mat.group); last = it.mat; } p.setVertexBuffer(1, plants, start[it.list] * 32, room[it.list] * 32); p.drawIndexedIndirect(args, it.index * 20); } };
   return {
     compute(enc, c: FrameContext) {
-      const n = c.quality; of.set(c.planes.subarray(0, 24)); of.set([0.33 / Math.sqrt(Math.max(0.25, n.grass)), n.grassFar, 7.5 * n.lod, 24 * n.lod, Math.min(24, c.quality.splits[1]), 0, lite ? 1.6 : 0], 24); if (lite && c.frame % 2 && Math.hypot(c.eye[0] - was[0], c.eye[1] - was[1], c.eye[2] - was[2]) < 3) return; was = c.eye; write(g, ob, 0, of); write(g, counts, 0, zero);
-      const p = enc.beginComputePass({ label: 'grass' }); p.setPipeline(planting); p.setBindGroup(0, c.frameGroup); p.setBindGroup(1, pg); p.setBindGroup(2, s.terrain.ground); p.dispatchWorkgroups(SIDE / 8, SIDE / 8, RINGS); p.setPipeline(tally.pipeline); p.setBindGroup(0, tg); p.dispatchWorkgroups(Math.ceil(draws.length / 256)); p.end();
+      const n = c.quality; of.set(c.planes.subarray(0, 24)); of.set([0.33 / Math.sqrt(Math.max(0.25, n.grass)), n.grassFar, 7.5 * n.lod, 24 * n.lod, Math.min(24, c.quality.splits[1]), side(n.grass) / 2, lite ? 1.6 : 0], 24); if (lite && c.frame % 2 && Math.hypot(c.eye[0] - was[0], c.eye[1] - was[1], c.eye[2] - was[2]) < 3) return; was = c.eye; write(g, ob, 0, of); write(g, counts, 0, zero);
+      const p = enc.beginComputePass({ label: 'grass' }); p.setPipeline(planting); p.setBindGroup(0, c.frameGroup); p.setBindGroup(1, pg); p.setBindGroup(2, s.terrain.ground); p.dispatchWorkgroups(side(n.grass) / 8, side(n.grass) / 8, RINGS); p.setPipeline(tally.pipeline); p.setBindGroup(0, tg); p.dispatchWorkgroups(Math.ceil(draws.length / 256)); p.end();
     },
     opaque(p) { p.setPipeline(pipe); paint(p, seen); },
     shadow(p, cascade) { if (cascade > 1) return; p.setPipeline(pipeS); paint(p, cast); },

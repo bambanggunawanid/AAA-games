@@ -113,6 +113,42 @@ fn cover(wp: vec3f, base: vec3f, dist: f32, edge: f32, gx: vec3f, gy: vec3f) -> 
 }
 `;
 
+/** Real depth in the ground close to the eye (Ultra): the look follows the heights in the alpha of the tiles down to where it meets them, and from there the sun is
+ *  searched for among the bumps. The mesh is the top of the stones; everything lies a little below it. RELIEF = steps, 0 = not there at all. Goes after GROUND. */
+export const DEPTHS = /* wgsl */`
+override RELIEF = 0;
+const DEEP = array<f32, 6>(0.060, 0.070, 0.036, 0.130, 0.016, 0.042);      // metres from the highest to the lowest point, as TILE
+struct Skin { layer: i32, p: vec3f, uv: vec2f, ex: vec3f, ey: vec3f, m: f32, lod: f32 }        // ex, ey: how the place in the tile changes along the ground
+struct Dip { by: vec3f, down: f32, shadow: f32 }                             // along the surface to the place seen, metres below it, share of the sun kept away
+fn low(layer: i32, uv: vec2f, lod: f32) -> f32 { return sat(0.5 - (textureSampleLevel(tilesA, sAniso, uv / TILE[layer], layer, lod).a - 0.5) * 1.7); }     // 0 top, 1 bottom
+fn lowAt(k: Skin, by: vec3f, more: f32) -> f32 {
+  let l = k.lod + more; if (k.layer == 3) { let q = k.p + by; return mix(low(3, q.xy, l), low(3, q.zy, l), k.m); }
+  let uv = k.uv + vec2f(dot(by, k.ex), dot(by, k.ey)); var a = 0.0; if (k.m < 0.97) { a = low(k.layer, uv, l); } if (k.m <= 0.03) { return a; }
+  return mix(a, low(k.layer, mat2x2f(0.7986, 0.6018, -0.6018, 0.7986) * 0.83 * uv + vec2f(3.1, 7.7), l), k.m);          // the second copy of tileFree
+}
+fn dip(k: Skin, deep: f32, n: vec3f, wp: vec3f) -> Dip {
+  let v = normalize(frame.cam.xyz - wp); let nv = max(dot(n, v), 0.10); let go = -(v - n * dot(n, v)) / nv * deep; let count = max(3, min(i32(f32(RELIEF) * (1.25 - 0.75 * nv)), RELIEF)); let part = 1.0 / f32(count);
+  var t = 0.0; var here = lowAt(k, vec3f(0.0), 0.0); var last = here; for (var i = 0; i < count; i++) { if (t >= here) { break; } last = here - t; t += part; here = lowAt(k, go * t, 0.0); }
+  if (t > 0.0) { let over_ = max(t - here, 0.0); t -= part * over_ / max(over_ + last, 1e-4); }
+  let S = frame.sun.xyz; let ns = dot(n, S); var dark = 0.0;
+  if (ns > 0.01) { let to = (S - n * ns) / max(ns, 0.16) * deep; for (var i = 1; i <= 4; i++) { let f = pow(f32(i) * 0.24, 1.4); let h = t * (1.0 - f); dark = max(dark, (h - lowAt(k, go * t + to * t * f, 0.5) - 0.02) * (1.15 - 0.6 * f)); } }
+  return Dip(go * t, deep * t, 0.85 * smoothstep(0.0, 0.34, dark));
+}
+// the ground of cover(): the kind that lies on top decides the depth, and none where two kinds meet as equals
+fn dipLand(wp: vec3f, base: vec3f, dist: f32, edge: f32, gx: vec3f, gy: vec3f, share: f32) -> Dip {
+  let none = Dip(vec3f(0.0), 0.0, 0.0); let uvN = wp.xz / NEAR + 0.5; if (max(abs(wp.x), abs(wp.z)) > NEAR * 0.5 - 2.0) { return none; }
+  let c = textureSampleLevel(controlTex, sLinear, uvN, 0.0); let l = textureSampleLevel(lightTex, sLinear, uvN, 0.0); let mid = fbm2(wp.xz / 13.0 + 40.0);
+  var w = array<f32, 5>(c.r * 0.95 + 0.06, c.g * 0.95, c.b, max(c.a, smoothstep(0.30, 0.46, 1.0 - base.y + (mid - 0.5) * 0.12)), l.b * 1.3); w[2] += smoothstep(3.6, 1.2, edge + (mid - 0.5) * 2.4) * 0.65 * step(-0.5, edge); if (w[3] > 0.5) { w[0] *= 0.6; w[1] *= 0.6; }
+  var k = 0; var top = 0.0; var second = 0.0; for (var i = 0; i < 5; i++) { if (w[i] > top) { second = top; top = w[i]; k = i; } else { second = max(second, w[i]); } }
+  let deep = DEEP[k] * share * smoothstep(0.0, 0.22, top - second) * (1.0 - smoothstep(8.0, 14.0, dist)); if (deep < 0.001) { return none; }
+  var m = smoothstep(0.35, 0.65, vnoise(wp.xz * 0.9)); if (k == 3) { let b = pow(abs(base), vec3f(4.0)); m = (b.x + b.y * 0.5) / (b.x + b.y + b.z); }
+  return dip(Skin(k, wp, wp.xz, vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0), m, lodOf(k, gx, gy)), deep, base, wp);
+}
+fn lodOf(layer: i32, gx: vec3f, gy: vec3f) -> f32 { return max(0.0, 0.25 * log2(max(dot(gx, gx) * dot(gy, gy), 1e-14)) + log2(f32(textureDimensions(tilesA).x) / TILE[layer])); }
+// what lies below the mesh moves a little differently across the picture than the mesh does
+fn beneath(wp: vec3f, n: vec3f, down: f32) -> vec4f { let v = normalize(frame.cam.xyz - wp); return frame.prevViewProj * vec4f(wp - v * down / max(dot(n, v), 0.10), 1.0); }
+`;
+
 /** What glass, water, wires and particles write over the finished surfaces: premultiplied colour, and their motion where something records it. */
 export const BLENDED = /* wgsl */`
 struct Out { @location(0) c: vec4f, @location(1) v: vec4f }

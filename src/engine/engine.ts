@@ -16,6 +16,7 @@ import { textureBank } from './textures.ts';
 import { createOcean } from './ocean.ts';
 import { type Glows, createGlows } from './glow.ts';
 import { createGrass } from './grass.ts';
+import { createAir } from './air.ts';
 import { createLite, type Lite } from './lite.ts';
 import { type Surface, createSurface, litGroups, noisePicture, patch } from './surface.ts';
 import { type Effects, createEffects, createGlass, createWires } from './extras.ts';
@@ -36,7 +37,7 @@ export interface Layer {
   over?(p: GPURenderPassEncoder, c: FrameContext): void;
   resize?(c: Shared): void;
 }
-export interface FrameContext { time: number; dt: number; eye: V3; planes: Float32Array; viewProj: Mat4; speed: number; frame: number; frameGroup: GPUBindGroup; quality: Quality ; /** Group 0 while surfaces are lit and blended. */ litGroup: GPUBindGroup }
+export interface FrameContext { time: number; dt: number; eye: V3; planes: Float32Array; viewProj: Mat4; speed: number; frame: number; frameGroup: GPUBindGroup; quality: Quality ; /** Group 0 while surfaces are lit and blended. */ litGroup: GPUBindGroup; night: boolean }
 /** What layers may bind. Size-dependent textures change on resize. */
 export interface Shared {
   g: Gpu; surface: Surface; files: Files; frameLayout: GPUBindGroupLayout; viewLayout: GPUBindGroupLayout; terrain: Terrain; land: Land; lib: Library; scene: Scene; sky: SkyData; quality: Quality; track: Track;
@@ -129,8 +130,8 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const sLinear = dev.createSampler({ minFilter: 'linear', magFilter: 'linear', mipmapFilter: 'linear' }), sShadow = dev.createSampler({ compare: 'less-equal', minFilter: 'linear', magFilter: 'linear' });
   let frameGroup = bind(g, frameLayout, [fb, sAniso, sLinear, noise], 'frame'), litGroup = frameGroup, groundGroup = frameGroup;
   const scene = createScene(g, lib, instances, frameLayout, SHADOW_FORMAT, surface);
-  const terrain = createTerrain(g, land, { control, light, tilesA: tA, tilesN: tN }, scene.viewLayout, surface, q.terrain);
-  const road = createRoad(g, tr, land, { asphaltA: aA, asphaltN: aN, cracks: cr }, surface, scene.viewLayout, terrain.groundLayout);
+  const terrain = createTerrain(g, land, { control, light, tilesA: tA, tilesN: tN }, scene.viewLayout, surface, q.terrain, q.relief);
+  const road = createRoad(g, tr, land, { asphaltA: aA, asphaltN: aN, cracks: cr }, surface, scene.viewLayout, terrain.groundLayout, q.relief);
   const skyLut = dataTexture(g, 'sky', SKY_W, SKY_H, 'rgba16float', halves(sky.lut), 8), pano = target(g, 'sky panorama', 1024, 512, 'rgba16float', T.sampled | T.target, 9);
   let shadow = target(g, 'shadow', q.shadow, q.shadow, SHADOW_FORMAT, T.sampled | T.target, 1, lite ? 2 : CASCADES), shadowViews: GPUTextureView[] = []; const cutShadow = () => { shadowViews = Array.from({ length: lite ? 2 : CASCADES }, (_, i) => shadow.createView({ dimension: '2d', baseArrayLayer: i, arrayLayerCount: 1 })); }; cutShadow();
   /** Everything one binds again when a texture or sampler of it is replaced. */
@@ -185,7 +186,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const blurU = buffer(g, 'blur options', 16, U.uniform), finalU = buffer(g, 'final options', 16, U.uniform);
   const layers: Layer[] = [];
   const shared: Shared = { g, surface, files, frameLayout, viewLayout: scene.viewLayout, terrain, land, lib, scene, sky, quality: q, track: tr, tex: { skyLut, clouds: cl, pano, sunvis, light, control, shadow, shadowSampler: sShadow, tilesA: tA, tilesN: tN }, targets: { depth: null as any, vol: null as any, hdrFormat: hdr }, need };
-  progress(0.96, 'Filling the sea'); const effects = createEffects(shared, lite ? 220 : 700), glows = createGlows(shared); layers.push(createOcean(shared), createGrass(shared), createWires(shared), createGlass(shared), effects, glows); await shadersReady();
+  progress(0.96, 'Filling the sea'); const effects = createEffects(shared, lite ? 220 : 700), glows = createGlows(shared); layers.push(createOcean(shared), createGrass(shared), createWires(shared), createGlass(shared), createAir(shared), effects, glows); await shadersReady();
 
   /* ---- targets ---- */
   const ctx = offscreen ? null : canvas.getContext('webgpu')!; ctx?.configure({ device: dev, format: g.format, alphaMode: 'opaque' }); let screenTex: GPUTexture | null = null;
@@ -234,7 +235,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const pacer = createPacer(q.minScale, q.scale);
 
   function encode(enc: GPUCommandEncoder, out: GPUTextureView, f: FrameInput, still: boolean) {
-    const c: FrameContext = { time: f.time, dt: f.dt, eye: [f.camera.x, f.camera.y, f.camera.z], planes, viewProj: clean, speed: f.speed, frame, frameGroup, litGroup, quality: q };
+    const c: FrameContext = { time: f.time, dt: f.dt, eye: [f.camera.x, f.camera.y, f.camera.z], planes, viewProj: clean, speed: f.speed, frame, frameGroup, litGroup, quality: q, night };
     const fresh = f.cut || !valid, active = lite ? [true, frame % 2 === 0 || fresh, false, false] : [true, true, frame % 2 === 0 || fresh, frame % 4 === 1 || fresh], fwd = v3.norm(v3.sub([f.camera.tx, f.camera.ty, f.camera.tz], c.eye));
     for (let i = 0; i < CASCADES; i++) if (active[i]) { fitBox(i, c.eye, fwd, fu[F.lens], fu[F.lens + 1]); scene.setView(i + 1, boxes[i]); }
     scene.setView(0, vp); write(g, fb, 0, fu);
@@ -286,6 +287,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
       // everything that belongs to a quality changes in one go, once the shaders for it are ready
       const change = () => {
         const s = n.shadow !== q.shadow; q = lite ? { ...n, ...STEPS[step1] } : n; shared.quality = n; pacer.range(n.minScale, n.scale); scale = lite || n.name === 'fixed' ? n.scale : pacer.scale; slow = fast = 0; wanted = null;
+        terrain.relief(q.relief); road.relief(q.relief);
         if (s) { shadow.destroy(); shadow = target(g, 'shadow', q.shadow, q.shadow, SHADOW_FORMAT, T.sampled | T.target, 1, lite ? 2 : CASCADES); shared.tex.shadow = shadow; cutShadow(); }
         sAniso = dev.createSampler({ addressModeU: 'repeat', addressModeV: 'repeat', minFilter: 'linear', magFilter: 'linear', mipmapFilter: 'linear', maxAnisotropy: q.aniso }); regroup(); if (W) allocate();
       };

@@ -1,7 +1,7 @@
 /** The road: one strip mesh from the track (asphalt, shoulder, and the first metres of land), with its surface shader and tyre marks. */
 import { type Gpu, type Slot, U, buffer, layout, shader, write } from './gpu.ts';
 import { FRAME, MATHS } from './wgsl/common.ts';
-import { DEPTH, GBUFFER, GROUND } from './wgsl/gbuffer.ts';
+import { DEPTH, DEPTHS, GBUFFER, GROUND } from './wgsl/gbuffer.ts';
 import type { Surface } from './surface.ts';
 import type { Land } from './land.ts';
 import type { Track } from '../game/types.ts';
@@ -14,7 +14,7 @@ const ACROSS = OUT.length * 2 + INNER * 2 - 1;
 const CODE = /* wgsl */`${FRAME}${MATHS}
 struct View { viewProj: mat4x4f, opts: vec4f }
 @group(1) @binding(0) var<uniform> view: View;
-${GBUFFER}${GROUND}
+${GBUFFER}${GROUND}${DEPTHS}
 @group(3) @binding(0) var asphaltA: texture_2d<f32>;
 @group(3) @binding(1) var asphaltN: texture_2d<f32>;
 @group(3) @binding(2) var crackTex: texture_2d<f32>;
@@ -44,6 +44,10 @@ fn stripe(d: f32, centre: f32, half: f32, aa: f32) -> f32 { let w = max(aa, 1e-4
   col *= 1.0 - 0.10 * wheel + 0.05 * (nf - 0.5); rough = clamp(rough - 0.07 * wheel + 0.05 * worn, 0.3, 0.95);
   let patchy = cr.b * smoothstep(0.55, 0.62, fbm2(vec2f(floor(d / 4.0), floor(s / 23.0)) * 3.7)); col = mix(col, col * 0.62 + 0.004, patchy * 0.8); rough = mix(rough, rough * 0.92, patchy);
   let crack = cr.r * smoothstep(0.35, 0.6, nb + 0.12); col *= 1.0 - 0.78 * crack; xy *= 1.0 - 0.5 * crack; rough = mix(rough, 0.95, crack);
+  if (RELIEF > 0 && dist < 12.0) { // the lips of a crack catch the light
+    let st = vec2f(s / 12.0, d / 8.0); let gs = vec2f(ddx.y / 12.0, ddx.x / 8.0); let gt = vec2f(ddy.y / 12.0, ddy.x / 8.0); let up = vec2f(textureSampleGrad(crackTex, sAniso, st + vec2f(0.0, 0.00075), gs, gt).r, textureSampleGrad(crackTex, sAniso, st + vec2f(0.0005, 0.0), gs, gt).r) - cr.r;
+    xy += up * 1.1 * smoothstep(0.35, 0.6, nb + 0.12) * (1.0 - smoothstep(6.0, 12.0, dist));
+  }
   let seal = cr.g * smoothstep(0.42, 0.52, fbm2(vec2f(3.0, s * 0.02))); col = mix(col, vec3f(0.018, 0.0175, 0.017), seal * 0.88); rough = mix(rough, 0.60, seal); xy *= 1.0 - 0.45 * seal;
   col *= 1.0 - 0.22 * cr.a * (0.4 + 0.6 * wheel);
   // paint sits on the stones and wears off where tyres cross it
@@ -59,17 +63,24 @@ fn stripe(d: f32, centre: f32, half: f32, aa: f32) -> f32 { let w = max(aa, 1e-4
   let n0 = normalize(i.n); let b = cross(n0, i.t);
   var n = normalize(n0 * 1.0 + (b * -xy.x + i.t * xy.y) * 0.9);
   if (e < -0.45 || i.uv.x > 1e8) { return gOut(col, ao, n, rough, vec4f(0.0, 0.0, M_STANDARD, 0.0), i.pos, i.prev); }
-  let grav = tile(5, i.uv, rawx, rawy); let dust = smoothstep(-0.45, 0.0, e + ragged * 0.8) * (0.35 + 0.5 * nf);
+  let land = smoothstep(0.25, 1.9, e + (fbm2(vec2f(d * 0.9, s * 0.33)) - 0.5) * 2.2 + (nf - 0.5) * 0.3);
+  var wp = i.wp; var uv5 = i.uv; var dark = 0.0; var prev = i.prev;
+  if (RELIEF > 0 && dist < 14.0) {
+    var k = Dip(vec3f(0.0), 0.0, 0.0); let deep = DEEP[5] * smoothstep(-0.05, 0.12, e + ragged * 0.55) * (1.0 - smoothstep(0.25, 0.5, land)) * (1.0 - smoothstep(8.0, 14.0, dist));
+    if (deep > 0.001) { k = dip(Skin(5, i.wp, i.uv, -b, i.t, 0.0, lodOf(5, gx, gy)), deep, n0, i.wp); uv5 += vec2f(dot(k.by, -b), dot(k.by, i.t)); } else if (land > 0.5) { k = dipLand(i.wp, n0, dist, e, gx, gy, smoothstep(0.5, 0.75, land)); wp += k.by; }
+    dark = k.shadow; prev = beneath(i.wp, n0, k.down);
+  }
+  let grav = tile(5, uv5, rawx, rawy); let dust = smoothstep(-0.45, 0.0, e + ragged * 0.8) * (0.35 + 0.5 * nf);
   let t = smoothstep(-0.05, 0.05, e + ragged * 0.55 + (grav.a.a - a.a) * 0.10 - 0.02);
   let gravN = normalize(n0 + (b * -(grav.n.x * 2.0 - 1.0) + i.t * (grav.n.y * 2.0 - 1.0)) * 1.0);
   col = mix(mix(col, vec3f(0.24, 0.175, 0.115), dust * 0.45), grav.a.rgb * mix(0.8, 1.05, nz), t); rough = mix(rough, grav.n.z, t); n = normalize(mix(n, gravN, t)); var occ = mix(ao, 0.6 + 0.4 * grav.a.a, t);
-  let land = smoothstep(0.25, 1.9, e + (fbm2(vec2f(d * 0.9, s * 0.33)) - 0.5) * 2.2 + (nf - 0.5) * 0.3);
+  let loose = RELIEF > 0 && t > 0.5; if (!loose) { dark = 0.0; }                    // only the shading model of the land knows shadows between stones
   if (land > 0.004) {
-    let c = cover(i.wp, n0, dist, e, gx, gy); let k = smoothstep(0.0, 1.0, land * 1.3 - 0.15 + (0.5 - grav.a.a) * 0.3);
+    let c = cover(wp, n0, dist, e, gx, gy); let k = smoothstep(0.0, 1.0, land * 1.3 - 0.15 + (0.5 - grav.a.a) * 0.3);
     col = mix(col, c.albedo, k); n = normalize(mix(n, c.n, k)); rough = mix(rough, c.rough, k); occ = mix(occ, c.ao, k);
-    return gOut(col, occ, n, rough, vec4f(0.0, c.trans * k, select(M_STANDARD, M_FIELD, k > 0.5), 0.0), i.pos, i.prev);
+    return gOut(col, occ, n, rough, vec4f(dark, c.trans * k, select(M_STANDARD, M_FIELD, k > 0.5 || loose), 0.0), i.pos, prev);
   }
-  return gOut(col, occ, n, rough, vec4f(0.0, 0.0, M_STANDARD, 0.0), i.pos, i.prev);
+  return gOut(col, occ, n, rough, vec4f(dark, 0.0, select(M_STANDARD, M_FIELD, loose), 0.0), i.pos, prev);
 }`;
 
 const MARKS = /* wgsl */`${FRAME}${MATHS}
@@ -88,9 +99,11 @@ export interface Road {
   mark(id: string, at: V3, right: V3, strength: number): void;
   drawMarks(p: GPURenderPassEncoder): void;
   clearMarks(): void;
+  /** As for the terrain. */
+  relief(steps: number): void;
 }
 
-export function createRoad(g: Gpu, track: Track, land: Land, tex: { asphaltA: GPUTexture; asphaltN: GPUTexture; cracks: GPUTexture }, look: Surface, viewLayout: GPUBindGroupLayout, groundLayout: GPUBindGroupLayout): Road {
+export function createRoad(g: Gpu, track: Track, land: Land, tex: { asphaltA: GPUTexture; asphaltN: GPUTexture; cracks: GPUTexture }, look: Surface, viewLayout: GPUBindGroupLayout, groundLayout: GPUBindGroupLayout, steps = 0): Road {
   const n = track.data.count, c = track.data.cols, pos = new Float32Array(n * ACROSS * 3), meta = new Float32Array(n * ACROSS * 4), yaw = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1), dx = c.x[b] - c.x[a], dz = c.z[b] - c.z[a], l = Math.hypot(dx, dz) || 1, tx = dx / l, tz = dz / l, bridge = (c.flags[i] & 4) !== 0; yaw[i] = Math.atan2(tx, tz);
@@ -123,12 +136,12 @@ export function createRoad(g: Gpu, track: Track, land: Land, tex: { asphaltA: GP
   }
   const vbuf = buffer(g, 'road', new Uint8Array(out), U.vertex), ibuf = buffer(g, 'road index', new Uint32Array(idx), U.index);
   const own = layout(g, 'road', ['tex', 'tex', 'tex'] as Slot[]), group = g.device.createBindGroup({ label: 'road', layout: own, entries: [tex.asphaltA, tex.asphaltN, tex.cracks].map((t, i) => ({ binding: i, resource: t.createView() })) });
-  const module = shader(g, 'road', CODE), pipeline = g.device.createRenderPipeline({
+  const module = shader(g, 'road', CODE), plan = (relief: number): GPURenderPipelineDescriptor => ({
     label: 'road', layout: g.device.createPipelineLayout({ bindGroupLayouts: [look.ground, viewLayout, groundLayout, own] }), ...look.samples(),
     vertex: { module, entryPoint: 'vs', buffers: [{ arrayStride: VS, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'snorm16x4' }, { shaderLocation: 2, offset: 20, format: 'float32x2' }, { shaderLocation: 3, offset: 28, format: 'float32x2' }] }] },
-    fragment: { module, entryPoint: 'fs', targets: look.opaque }, primitive: { topology: 'triangle-list', cullMode: 'none' },
+    fragment: { module, entryPoint: 'fs', targets: look.opaque, constants: { RELIEF: relief } }, primitive: { topology: 'triangle-list', cullMode: 'none' },
     depthStencil: { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: true },
-  });
+  }); let pipeline = g.device.createRenderPipeline(plan(steps));
 
   // tyre marks: a ring of quads that darken the albedo
   const MAX = 6000, STRIDE = 24, mdata = new Float32Array(MAX * 6 * 6), mbuf = buffer(g, 'marks', mdata.byteLength, U.vertex), last = new Map<string, { l: V3; r: V3; s: number; at: V3; k: number }>(); let head = 0, full = false, lo = Infinity, hi = -1;
@@ -156,6 +169,7 @@ export function createRoad(g: Gpu, track: Track, land: Land, tex: { asphaltA: GP
       }
       last.set(id, { l, r, s, at: [...at], k });
     },
+    relief(n) { if (n === steps) return; steps = n; void g.device.createRenderPipelineAsync(plan(n)).then(p => { if (steps === n) pipeline = p; }, e => console.warn('the road stays as it is:', String(e))); },
     drawMarks(p) {
       if (hi >= lo) { write(g, mbuf, lo * 144, mdata.subarray(lo * 36, (hi + 1) * 36)); lo = Infinity; hi = -1; }
       const count = full ? MAX : head; if (!count) return; p.setPipeline(mp); p.setVertexBuffer(0, mbuf); p.draw(count * 6);
