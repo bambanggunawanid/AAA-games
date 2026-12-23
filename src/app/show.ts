@@ -10,8 +10,6 @@ export interface Heard { /** Fireworks that burst since the last call of draw. *
 export interface Show {
   readonly heard: Heard;
   draw(put: Put, lights: Lights, eye: V3, time: number, dt: number, arena: ArenaView | null): void;
-  /** The drone that flies beside a rider. */
-  drone(put: Put, lights: Lights, id: string, st: RiderNetState, eye: V3, time: number, dt: number): void;
   /** Sound and light of a drone that is drawn with its rider. */
   hum(lights: Lights, id: string, p: V3, st: RiderNetState, eye: V3): void;
   /** Something bursts at `at`. */
@@ -37,19 +35,9 @@ export function createShow(engine: Engine): Show {
   const turn = (yaw: number, pitch = 0, roll = 0): Quat => quat.mul(quat.mul(quat.axis(Y, yaw), quat.axis(X, pitch)), quat.axis(Z, roll)), mat = (p: V3, q: Quat, k = 1) => m4.trs(m4.make(), p, q, k), far = (p: V3, eye: V3) => Math.hypot(p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]);
   const burst = (p: V3, rgb: number[], n: number, speed: number, life: number, size: number, up = 0) => { for (let i = 0; i < n && stars.length < 420; i++) { const z = Math.random() * 2 - 1, a = Math.random() * 6.283, r = Math.sqrt(1 - z * z), k = speed * (0.75 + 0.35 * Math.random()); stars.push({ p: [...p] as V3, v: [Math.cos(a) * r * k, z * k + up, Math.sin(a) * r * k], age: 0, life: life * (0.7 + 0.5 * Math.random()), rgb, size }); } };
 
-  const flock = new Map<string, { p: V3; v: V3; yaw: number; seen: number }>(), hubs = (): V3[] => ['rotor_0', 'rotor_1', 'rotor_2', 'rotor_3'].map((n, i) => (lib.gltf.get('gear')?.nodes.find(x => x.name === n)?.t ?? [i & 1 ? 0.19 : -0.19, 0.05, i & 2 ? 0.19 : -0.19]) as V3); let rotors: V3[] | null = null;
 
   return {
     heard,
-    drone(put, lights, id, st, eye, time, dt) {
-      if (!lib.models.has('drone')) return; const fx = Math.sin(st.yaw), fz = Math.cos(st.yaw), want: V3 = [st.x + fz * 0.95 - fx * 0.25, st.y + 2.15 + 0.07 * Math.sin(time * 3.1), st.z - fx * 0.95 - fz * 0.25];
-      let o = flock.get(id); if (!o) flock.set(id, o = { p: v3.add(want, [0, 5, 0]), v: [st.vx, st.vy, st.vz], yaw: st.yaw, seen: time }); const was = o.p, k = 1 - Math.exp(-dt * 7);
-      o.p = v3.add(v3.mad(o.p, [st.vx, st.vy, st.vz], dt), v3.mul(v3.sub(want, v3.mad(o.p, [st.vx, st.vy, st.vz], dt)), k)); if (Math.hypot(o.p[0] - want[0], o.p[1] - want[1], o.p[2] - want[2]) > 9) o.p = want; if (dt > 0) o.v = v3.mul(v3.sub(o.p, was), 1 / dt); o.yaw += Math.atan2(Math.sin(st.yaw - o.yaw), Math.cos(st.yaw - o.yaw)) * k; o.seen = time;
-      const d = far(o.p, eye); if (d > 420) return; const body = mat(o.p, turn(o.yaw, 0.16 + 0.02 * Math.sin(time * 5), -0.25 * st.lean)); put(`drone_${id}`, 'drone', body, undefined, undefined, d < 26 ? 0 : 1); rotors ??= hubs();
-      if (d < 110) rotors.forEach((h, i) => put(`rotor_${id}${i}`, 'drone_rotor', m4.mul(m4.make(), body, mat(h, quat.axis(Y, time * (i & 1 ? 71 : -67)), 1)), undefined, undefined, 0, false));
-      G.orb(m4.point(body, [0, -0.02, -0.22]), 0.11, Math.floor(time * 2) % 2 ? [1, 0.12, 0.08] : [0.1, 0.8, 1], 1.6); heard.drones.push({ id, x: o.p[0], y: o.p[1], z: o.p[2], vx: o.v[0], vy: o.v[1], vz: o.v[2] });
-      if (engine.night && d < 60) lights.add(o.p, [0.5, 0.8, 1], 9, 12, [fx * 0.5, -0.8, fz * 0.5], 40);
-    },
     hum(lights, id, p, st, eye) { const d = far(p, eye); if (d > 420) return; heard.drones.push({ id, x: p[0], y: p[1], z: p[2], vx: st.vx, vy: st.vy, vz: st.vz }); if (engine.night && d < 60) lights.add(p, [0.5, 0.8, 1], 9, 12, [Math.sin(st.yaw) * 0.5, -0.8, Math.cos(st.yaw) * 0.5], 40); },
     blast(kind, p, size) {
       const big = kind === 'rocket' || kind === 'board', rgb = kind === 'plasma' ? PLASMA : kind === 'zap' ? ZAP : kind === 'quake' ? [1, 0.8, 0.55] : FIRE; blasts.push({ p, age: 0, life: big ? 0.55 : 0.3, size, rgb, ring: big || kind === 'quake', light: big ? 46 : 12 });
@@ -57,9 +45,9 @@ export function createShow(engine: Engine): Show {
       engine.effects.emit('spark', p, [0, 2.5, 0], big ? 60 : 16, big ? 9 : 4.5, big ? 2.2 : 1.2); if (big) { engine.effects.emit('smoke', p, [0, 2.2, 0], 22, 3.2 * size, 2.6); engine.effects.emit('grit', p, [0, 3, 0], 20, 6); burst(p, kind === 'board' ? VIOLET : HOT, 26, 13 * size, 0.5, 0.16, 3); }
     },
     fireworks(n) { const f = track.at(track.finish); for (let i = 0; i < n; i++) { const d = (Math.random() - 0.5) * 120, x = f.x + f.rx * d - f.tx * -90, z = f.z + f.rz * d - f.tz * -90; shells.push({ t: -i * 0.42 - Math.random() * 0.3, p: [x, Math.max(1, land.height(x, z)), z], v: [(Math.random() - 0.5) * 9, 52 + Math.random() * 16, (Math.random() - 0.5) * 9], fuse: 1.7 + Math.random() * 0.7, rgb: SHELLS[Math.floor(Math.random() * SHELLS.length)] }); } },
-    clear() { blasts.length = stars.length = shells.length = 0; hadUfo = 0; flock.clear(); },
+    clear() { blasts.length = stars.length = shells.length = 0; hadUfo = 0; },
     draw(put, lights, eye, time, dt, arena) {
-      heard.planes.length = heard.burners.length = heard.bursts.length = heard.drones.length = 0; heard.ufo = null; for (const [id, o] of flock) if (time - o.seen > 0.5 || time < o.seen) flock.delete(id); const night = engine.night;
+      heard.planes.length = heard.burners.length = heard.bursts.length = heard.drones.length = 0; heard.ufo = null; const night = engine.night;
       if (lib.models.has('balloon_a')) for (const [i, b] of balloons.entries()) {
         const p: V3 = [b.p[0] + 26 * Math.sin(time * 0.021 + b.seed), b.p[1] + 5 * Math.sin(time * 0.05 + b.seed * 2), b.p[2] + 26 * Math.cos(time * 0.017 + b.seed)], d = far(p, eye); if (d > 4200) continue;
         put(`balloon${i}`, b.model, mat(p, turn(b.seed + time * 0.02, 0.02 * Math.sin(time * 0.4 + b.seed))), undefined, undefined, d < 190 ? 0 : 1, d < 260);

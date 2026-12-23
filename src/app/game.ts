@@ -208,7 +208,7 @@ export function createGame(p: Parts): Game {
     if (s.rider.crash && (act.slide || commands.includes('confirm'))) s.respawn();
     if (!stop) for (const e of s.update(r.clock, act, r.list)) if (!r.shown || e.type === 'reset' || e.type === 'won') happened(e, r);
     const rider = s.rider, a = s.arena, done = s.takeActions(), hits = s.takeKnocks(); shining(rider, lamp); for (const b of s.bots) shining(b.state);
-    if (r.online) { for (const x of done) net.act(x); for (const x of hits) net.knock(x); if (net.race.id === r.id) s.setKnocks(net.race.knocks); } if (!stop) ear.listen(a, rider); for (const p of w.stage.heard.bursts) sound('firework', { x: p[0], y: p[1], z: p[2] });
+    if (r.online) { for (const x of done) net.act(x); for (const x of hits) net.knock(x); if (net.race.id === r.id) s.setKnocks(net.race.knocks); } w.stage.aim('me', a.ammo > 0 && a.lock !== null && !rider.crash); if (!stop) ear.listen(a, rider); for (const p of w.stage.heard.bursts) sound('firework', { x: p[0], y: p[1], z: p[2] });
     if (!rider.crash) r.crash = null; m.crash = r.shown ? null : r.crash; r.road.update(rider);
     if (r.online) net.sendState(rider);
 

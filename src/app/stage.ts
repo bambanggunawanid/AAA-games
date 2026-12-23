@@ -5,6 +5,7 @@ import { RiderFlags } from '../net/types.ts';
 import type { Engine } from '../engine/engine.ts';
 import { createRiders, type RiderView, type Riders } from '../engine/riders.ts';
 import { type Mat4, type Quat, type V3, m4, quat, smooth, v3 } from '../engine/math.ts';
+import type { SkillId } from '../game/roster.ts';
 import { createLights, linear } from './lights.ts';
 import { type Heard, createShow } from './show.ts';
 
@@ -14,11 +15,16 @@ export interface Stage {
   /** Pictures for what happened: sparks, flying cones, blasts. */
   happened(e: GameEvent): void;
   fireworks(shells: number): void;
+  /** The launcher on the shoulder, or back on the back. */
+  aim(id: string, on: boolean): void;
   /** What in the sky can be heard. */
   readonly heard: Heard;
   /** Nothing on screen now is where it was a frame ago. */ cut(): void; clear(): void;
 }
 
+/** What a body does when its skill begins, and the colour of the flash. */
+const GESTURE: Partial<Record<SkillId, string>> = { wind: 'signal', glue: 'signal', quake: 'stomp', dash: 'cast', blink: 'cast', well: 'cast' };
+const GLOWS: Record<SkillId, number[]> = { wind: [0.5, 0.85, 1], glue: [0.4, 1, 0.7], quake: [1, 0.6, 0.3], dash: [1, 0.85, 0.3], bullet: [0.6, 0.7, 1], leap: [1, 0.5, 0.2], blink: [0.55, 0.32, 1], well: [1, 0.46, 0.14] };
 const Y: V3 = [0, 1, 0];
 
 export function createStage(engine: Engine): Stage {
@@ -72,16 +78,19 @@ export function createStage(engine: Engine): Stage {
     });
   }
 
+  const zapped = new Set<string>();
+  /** A shot from a drone kicks it back. */
+  function kicks(arena: ArenaView | null | undefined): void { const now = new Set<string>(); for (const s of arena?.shots ?? []) if (s.kind === 'zap') { now.add(s.id); if (!zapped.has(s.id)) riders?.play(s.from, 'zap'); } zapped.clear(); for (const id of now) zapped.add(id); }
+
   /* ---- riders shine: head lamps, jets, the glow below a hoverboard ---- */
-  type More = Partial<{ jets(id: string): { p: V3; d: V3 }[] | null; lamp(id: string): { p: V3; d: V3 } | null; hover(id: string): V3[] | null; drone(id: string): V3 | null }>; const extra = () => riders as unknown as More | null;
   function shine(v: RiderView, eye: V3): void {
-    const st = v.state as RiderNetState & Partial<RiderState>, d = Math.hypot(st.x - eye[0], st.y - eye[1], st.z - eye[2]), more = extra(); if (d > 700) return;
+    const st = v.state as RiderNetState & Partial<RiderState>, d = Math.hypot(st.x - eye[0], st.y - eye[1], st.z - eye[2]), more = riders; if (d > 700) return;
     if (st.flags & RiderFlags.Lamp && !(st.flags & RiderFlags.Crashed && Math.random() < 0.3)) {
-      let l = more?.lamp?.(v.id) ?? null; if (!l) { const h = riders?.head(v.id); if (h) { const f: V3 = [Math.sin(st.yaw), 0, Math.cos(st.yaw)]; l = { p: v3.add(v3.mad(h, f, 0.14), [0, -0.10, 0]), d: v3.norm([f[0], st.vy / Math.max(3, Math.hypot(st.vx, st.vz)) - 0.10, f[2]]) }; } }
+      let l = more?.lamp(v.id) ?? null; if (!l) { const h = riders?.head(v.id); if (h) { const f: V3 = [Math.sin(st.yaw), 0, Math.cos(st.yaw)]; l = { p: v3.add(v3.mad(h, f, 0.14), [0, -0.10, 0]), d: v3.norm([f[0], st.vy / Math.max(3, Math.hypot(st.vx, st.vz)) - 0.10, f[2]]) }; } }
       if (l) { const glare = Math.max(0, v3.dot(l.d, v3.norm(v3.sub(eye, l.p)))) ** 8; if (d < 160 || v.hero) lights.add(l.p, [1, 0.94, 0.84], v.hero ? 44 : 30, 78, l.d, 29); G.orb(l.p, 0.06 + 0.5 * glare, [1, 0.94, 0.84], 1.5 + 8 * glare); if (d < 90 && !v.hero) G.cone(l.p, l.d, 9, 1.7, [1, 0.94, 0.84], 0.035); }
     }
-    if (st.flags & RiderFlags.Jet) for (const j of more?.jets?.(v.id) ?? []) { G.flame(j.p, j.d, 1.25, 0.12, [0.45, 0.65, 1], 7); G.flame(j.p, j.d, 2.1, 0.15, [1, 0.5, 0.16], 3.2); G.orb(j.p, 0.34, [1, 0.62, 0.3], 1.5); lights.add(j.p, [1, 0.58, 0.28], 11, 13); }
-    const h = more?.hover?.(v.id); if (h) { const c = v.look.who === 7 ? [1, 0.46, 0.14] : [0.5, 0.3, 1]; for (const p of h) G.orb(p, 0.42, c, 0.75); if (d < 120 && h[0]) lights.add(h[0], c, engine.night ? 4 : 1.4, 6); }
+    if (st.flags & RiderFlags.Jet) for (const j of more?.jets(v.id) ?? []) { G.flame(j.p, j.d, 1.25, 0.12, [0.45, 0.65, 1], 7); G.flame(j.p, j.d, 2.1, 0.15, [1, 0.5, 0.16], 3.2); G.orb(j.p, 0.34, [1, 0.62, 0.3], 1.5); lights.add(v3.mad(j.p, j.d, 0.55), [1, 0.58, 0.28], engine.night ? 1.5 : 0.45, 9); }
+    const h = more?.hover(v.id); if (h) { const c = v.look.who === 7 ? [1, 0.46, 0.14] : [0.5, 0.3, 1]; for (const p of h) G.orb(p, 0.42, c, 0.75); if (d < 120 && h[0]) lights.add(h[0], c, engine.night ? 2.4 : 0.9, 6); }
   }
 
   /* ---- light things that were run over ---- */
@@ -110,8 +119,11 @@ export function createStage(engine: Engine): Stage {
 
   return {
     riders, heard: show.heard, fireworks: n => show.fireworks(n),
+    aim(id, on) { riders?.aim(id, on); },
     happened(e) {
       const fx = engine.effects;
+      if (e.type === 'fire') riders?.play(e.id, 'fire'); else if (e.type === 'shove') riders?.play(e.id, e.side < 0 ? 'shove_l' : 'shove_r');
+      else if (e.type === 'skill') { const clip = GESTURE[e.skill]; if (clip) riders?.play(e.id, clip); const p: V3 = [e.x, e.y + 0.9, e.z], c = GLOWS[e.skill]; G.orb(p, 1.6, c, 1.6); show.blast('zap', p, 0.5); }
       if (e.type === 'rail' && e.x !== undefined) { const p: V3 = [e.x, e.y ?? 0, e.z ?? 0], hard = 0.5 + e.strength; if (e.what === 'steel') { fx.emit('spark', p, [0, 1.4, 0], Math.round(16 * hard), 3.4, 1.1); G.orb(p, 0.35, [1, 0.7, 0.35], 2.5 * hard); } else if (e.what === 'wood') fx.emit('straw', p, [0, 1.2, 0], 8, 2); else { fx.emit('spark', p, [0, 1, 0], 5, 2.4, 0.8); fx.emit('dust', p, [0, 0.5, 0], 3, 0.8, 0.6); } }
       else if (e.type === 'blast') show.blast(e.kind, [e.x, e.y, e.z], e.size);
       else if (e.type === 'knock') {
@@ -122,7 +134,7 @@ export function createStage(engine: Engine): Stage {
       }
     },
     draw({ riders: list, cars, dt, time, eye, ahead, arena }) {
-      tick++; scene.begin(); G.begin(); lights.begin(eye, ahead, time); riders?.draw(list, dt, time, eye, ground); for (const c of cars) drive(c, eye); birds(time, eye); windy(time, eye); tumble(dt, eye); show.draw(put, lights, eye, time, dt, arena ?? null); for (const v of list) { shine(v, eye); const more = extra(), own = more?.drone?.(v.id); if (own) show.hum(lights, v.id, own, v.state, eye); else if (v.state.flags & RiderFlags.Drone && !more?.drone) show.drone(put, lights, v.id, v.state, eye, time, dt); } lights.end();
+      tick++; scene.begin(); G.begin(); lights.begin(eye, ahead, time); riders?.draw(list, dt, time, eye, ground); for (const c of cars) drive(c, eye); birds(time, eye); windy(time, eye); kicks(arena); tumble(dt, eye); show.draw(put, lights, eye, time, dt, arena ?? null); for (const v of list) { shine(v, eye); const own = riders?.drone(v.id); if (own) show.hum(lights, v.id, own, v.state, eye); } lights.end();
       if (dt > 0) { for (const v of list) trail(v, dt, eye); engine.effects.update(dt, (x, z) => land.height(x, z)); }
       if (tick % 600 === 0) for (const [k, p] of parts) if (p.tick < tick - 600) parts.delete(k);
     },

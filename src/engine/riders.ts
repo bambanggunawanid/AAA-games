@@ -1,57 +1,140 @@
-/** Riders and boards: chooses and blends the recorded poses, keeps feet on the deck and gloves on the road, and hands the result to the scene. */
-import type { Appearance, RiderNetState } from '../net/types.ts';
+/** Riders, what they ride and what they carry: chooses and blends the recorded poses, keeps feet on the deck and gloves on the road, and hands the result to the scene. */
+import { type Appearance, type RiderNetState, RiderFlags as F } from '../net/types.ts';
 import type { RiderState } from '../game/types.ts';
+import { Gear, type GearId, characterOf, gearFor } from '../game/roster.ts';
 import type { Shared } from './engine.ts';
-import { type Clip, type Pose, type Rig, type World, blend, forward, makeBody, makeLimbs, makePose, makeRig, makeWorld, posOf, reach, readClips, rotOf, sample, skinRows, turn } from './skeleton.ts';
+import type { Gltf } from './files.ts';
+import { type Body, type Clip, type Pose, type Rig, type Upper, type World, below, blend, forward, makeBody, makeLimbs, makePose, makeRig, makeWorld, overlay, posOf, reach, readClips, rotOf, sample, skinRows, turn, upper } from './skeleton.ts';
 import { type Mat4, type Quat, type V3, clamp, damp, m4, mix, quat, sat, smooth, v3, wrapPi } from './math.ts';
 
 export interface RiderView { id: string; look: Appearance; state: RiderNetState & Partial<RiderState>; up: V3; hero?: boolean }
+/** A place in the world and the way it points. */
+export interface Beam { p: V3; d: V3 }
 export interface Riders {
   draw(views: RiderView[], dt: number, time: number, eye: V3, ground: (x: number, z: number, s: number) => number): void;
-  /** Top of the helmet, the gloves and the two rear wheels of a rider drawn in the last frame. */
+  /** Top of the helmet, the gloves and the wheels that leave marks (the two rear ones, or one of each shoe) of a rider drawn in the last frame. */
   head(id: string): V3 | null; glove(id: string): V3 | null; wheels(id: string): V3[] | null;
+  /** Mouths of the jets, front opening of the launcher, the drone, the head lamp and the glowing places below a hoverboard, as drawn in the last frame; null when there is none. */
+  jets(id: string): Beam[] | null; muzzle(id: string): V3 | null; drone(id: string): V3 | null; lamp(id: string): Beam | null; hover(id: string): V3[] | null;
+  /** Launcher at the shoulder or on the back. Counts only while the flag Armed is set. */
+  aim(id: string, on: boolean): void;
+  /** Plays something once: fire, shove_l, shove_r, cast, signal with the upper body, stomp with the whole of it; 'zap' kicks the drone. Unknown names do nothing. */
+  play(id: string, clip: string): void;
   /** The previous pose is not a neighbour of the next one (respawn, cut). */
   jump(id: string): void;
   /** Everybody takes the pose of the moment at once. For pictures after a leap in time. */
   settle(): void;
 }
-const F = { Pushing: 1, Crashed: 2, Airborne: 4, HandDown: 8, Finished: 16, Braking: 32 };
 const lin = (c: number): number[] => [c >> 16 & 255, c >> 8 & 255, c & 255].map(x => { x /= 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; });
-const LOOP = new Set(['idle', 'cruise', 'tuck', 'push', 'cheer', 'airbrake', 'carve_heel', 'carve_toe', 'slide_heel', 'slide_toe']);
+const ONCE = new Set(['bail', 'stomp', 'fire', 'shove_l', 'shove_r', 'cast', 'signal']), WHITE = [1, 1, 1], ONE: Quat = [0, 0, 0, 1], X: V3 = [1, 0, 0], Y: V3 = [0, 1, 0], Z: V3 = [0, 0, 1];
+/** The nearest older clip for one that the file does not have. */
+const LIKE: Record<string, string> = { sk_glide: 'cruise', sk_stride: 'push', sk_tuck: 'tuck', sk_carve_l: 'carve_heel', sk_carve_r: 'carve_toe', sk_stop_l: 'slide_heel', sk_stop_r: 'slide_toe', sk_brake: 'airbrake', sk_idle: 'idle', hv_cruise: 'cruise', hv_tuck: 'tuck', hv_drift: 'slide_heel', leap: 'airbrake', struck: 'airbrake', stomp: 'tuck' };
+/** Height of the soles above the road on wheel shoes and on a hoverboard; the ground beside the board in the clips that stand there; how far beside. */
+const SHOES = 0.095, HOVER = 0.34, BESIDE = 0.11, ASIDE = 0.48;
+/** How far the feet are turned across in the hockey stop, and how far the riding stance on a board looks sideways. */
+const ACROSS = 1.396, SIDEWAYS = 1.1;
+/** From the wrist of the right hand to the origin of the launcher, in the axes of the launcher: the middle of the closed hand and from there up to the tube (art/blender/rider_poses2.py, grip_frame). */
+const GRIP: V3 = [0.0377, 0.0514, 0.0814];
 
-/** Ankles of both feet through each clip: position and orientation, left then right, 14 numbers a sample. */
+/** Ankles of both feet through a clip: position and orientation, left then right, 14 numbers a sample. */
 interface Steps { n: number; data: Float32Array }
-function footsteps(clips: Map<string, Clip>, rig: Rig): Map<string, Steps> {
-  const out = new Map<string, Steps>(), o = makePose(rig), w = makeWorld(rig), feet = ['foot_l', 'foot_r'].map(n => rig.at.get(n) ?? 0);
-  for (const [name, c] of clips) { const n = Math.max(2, Math.round(c.duration * 30) + 1), data = new Float32Array(n * 14); for (let i = 0; i < n; i++) { sample(rig, c, c.duration * i / (n - 1), false, o); forward(rig, o, w); feet.forEach((f, k) => { data.set([...posOf(w, f), ...rotOf(w, f)], i * 14 + k * 7); }); } out.set(name, { n, data }); }
-  return out;
+function footsteps(c: Clip, rig: Rig): Steps {
+  const o = makePose(rig), w = makeWorld(rig), feet = ['foot_l', 'foot_r'].map(n => rig.at.get(n) ?? 0), n = Math.max(2, Math.round(c.duration * 30) + 1), data = new Float32Array(n * 14);
+  for (let i = 0; i < n; i++) { sample(rig, c, c.duration * i / (n - 1), false, o); forward(rig, o, w); feet.forEach((f, k) => { data.set([...posOf(w, f), ...rotOf(w, f)], i * 14 + k * 7); }); } return { n, data };
 }
+
+const BONES = ['pelvis', 'spine_01', 'spine_02', 'spine_03', 'neck_01', 'head', 'thigh_l', 'calf_l', 'foot_l', 'thigh_r', 'calf_r', 'foot_r', 'upperarm_l', 'lowerarm_l', 'hand_l', 'upperarm_r', 'lowerarm_r', 'hand_r'];
+/** A body with everything measured on it once. */
+interface Kit {
+  model: string; rig: Rig; body: Body; bone: Record<string, number>; upper: Upper; arm: number[][]; arms: Float32Array; top: number;
+  clip(name: string): Clip | null;
+  /** Frames in the space of a bone: head lamp on the brow (head), launcher across the back (spine_03), wheel frames below the soles (feet). */
+  lamp(): Mat4; pack(): Mat4; sole: Mat4[];
+  /** Launcher in the right hand and the left hand on its front grip, from the aim clip. */
+  hold(): { gun: Quat; left: V3; turn: Quat } | null;
+}
+/** Triangles of the drawn mesh, for finding places on it. */
+function* corners(src: Gltf, skip: RegExp): Generator<[Float32Array, number, number, number]> {
+  const node = src.nodes.find(n => n.skin >= 0 && n.mesh >= 0 && n.name.endsWith('LOD1')) ?? src.nodes.find(n => n.skin >= 0 && n.mesh >= 0);
+  for (const p of src.meshes[node?.mesh ?? -1]?.prims ?? []) { if (skip.test(src.materials[p.material]?.name ?? '')) continue; const P = p.attrs.POSITION.data as Float32Array; for (let i = 0; i + 2 < p.indices.length; i += 3) yield [P, p.indices[i] * 3, p.indices[i + 1] * 3, p.indices[i + 2] * 3]; }
+}
+/** Where a lamp sits on the front of the head: from the crown down to the first spot that looks forward. */
+export function browOf(src: Gltf, rig: Rig): V3 {
+  const j = (rig.at.get('head') ?? 0) * 3, low = rig.restP[j + 1], near: number[][] = []; let top = low + 0.1;
+  for (const [P, a, b, c] of corners(src, /glass|eye|hair/)) { if (Math.max(P[a + 1], P[b + 1], P[c + 1]) < low + 0.03 || Math.min(Math.abs(P[a]), Math.abs(P[b]), Math.abs(P[c])) > 0.05) continue; near.push([a, b, c].flatMap(k => [P[k], P[k + 1], P[k + 2]])); top = Math.max(top, P[a + 1], P[b + 1], P[c + 1]); }
+  const hit = (x: number, y: number): [number, number] => {
+    let z = -9, n = 0; for (const t of near) {
+      const ux = t[3] - t[0], uy = t[4] - t[1], vx = t[6] - t[0], vy = t[7] - t[1], d = ux * vy - uy * vx; if (Math.abs(d) < 1e-9) continue; const px = x - t[0], py = y - t[1], f = (px * vy - py * vx) / d, g = (ux * py - uy * px) / d; if (f < 0 || g < 0 || f + g > 1) continue;
+      const uz = t[5] - t[2], vz = t[8] - t[2], at = t[2] + uz * f + vz * g; if (at > z) { z = at; n = Math.abs(d) / Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, d); } } return [z, n];
+  };
+  let best: V3 = [0, low + 0.12, rig.restP[j + 2] + 0.1], most = -1;
+  for (let y = top - 0.01; y > low + 0.03; y -= 0.004) { const r = [-0.014, 0.001, 0.014].map(x => hit(x, y)), n = Math.min(...r.map(q => q[1])), z = Math.max(...r.map(q => q[0])); if (z < -8 || r.some(q => q[0] < z - 0.012)) continue; if (n > most) { most = n; best = [0, y, z - 0.004]; } if (n > 0.86) break; }
+  return best;
+}
+/** Launcher lying across the back, barrel over the left shoulder, its flat side to the shirt. */
+export function packOf(src: Gltf, rig: Rig): Mat4 {
+  const y = (n: string) => rig.restP[(rig.at.get(n) ?? 0) * 3 + 1], h = mix(y('spine_03'), y('neck_01'), 0.42); let back = -0.12;
+  for (const [P, a, b, c] of corners(src, /^$/)) for (const k of [a, b, c]) if (Math.abs(P[k]) < 0.15 && Math.abs(P[k + 1] - h) < 0.16 && P[k + 2] < back) back = P[k + 2];
+  const z: V3 = v3.norm([0.62, 0.78, 0]), x: V3 = [0, 0, -1], o = m4.basis(m4.make(), x, v3.cross(z, x), z, [0, 0, 0]), at = m4.point(o, [0, 0.085, -0.03]); o[12] = -at[0]; o[13] = h - at[1]; o[14] = back - 0.062; return o;
+}
+
+interface Part { model: string; m: Mat4; prev: Mat4; tick: number; tint: number[]; extra?: number[]; lod: number; shadow: boolean }
+const MIX = { tuck: 0, heel: 0, toe: 0, slide: 0, side: 0, arms: 0, push: 0, air: 0, still: 0, cheer: 0, bump: 0, lean: 0, hand: 0, look: 0, leap: 0, struck: 0, gun: 0, strap: 0, high: 0 };
 
 export function createRiders(s: Shared): Riders | null {
   const { lib, scene } = s, a = lib.gltf.get('rider_a'); if (!a?.skins.length) return null;
   // the motion comes in a file of its own and is matched to each body by bone names
-  const rigA = makeRig(a), b = lib.gltf.get('rider_b'), motion = lib.gltf.get('rider_anim'), src = motion?.animations.length && motion.skins.length ? motion : a, own = src === a ? rigA : makeRig(src), steps = footsteps(readClips(src, own, own), own), kits = [{ rig: rigA, clips: readClips(src, rigA, own), body: makeBody(a, rigA), model: 'rider_a' }]; if (b?.skins.length) { const r = makeRig(b); kits.push({ rig: r, clips: readClips(src, r, own), body: makeBody(b, r), model: 'rider_b' }); }
-  const piv = (n: string): V3 => lib.models.get(`board/${n}`)?.pivot ?? [0, 0, 0], mountNode = lib.gltf.get('board')?.nodes.find(n => n.name === 'mount'), DECK = mountNode?.t[1] ?? 0.118, WHEEL = 0.036;
+  const rigA = makeRig(a), motion = lib.gltf.get('rider_anim'), src = motion?.animations.length && motion.skins.length ? motion : a, own = src === a ? rigA : makeRig(src), names = new Set(src.animations.map(c => c.name)), steps = new Map<string, Steps>();
+  const real = (n: string): string => (names.has(n) || !LIKE[n] ? n : LIKE[n]), WALKS = names.has('sk_stop_l') ? ACROSS : 0;
+  const piv = (n: string): V3 => lib.models.get(`board/${n}`)?.pivot ?? [0, 0, 0], DECK = lib.gltf.get('board')?.nodes.find(n => n.name === 'mount')?.t[1] ?? 0.118, WHEEL = 0.036;
+  /** An empty in a model file, or where the contract puts it when the file keeps no nodes. */
+  const spot = (file: string, node: string, or: V3): V3 => (lib.gltf.get(file)?.nodes.find(n => n.name === node)?.t as V3 | undefined) ?? or, has = (file: string, model: string) => (s.need?.(file) ?? true) && lib.models.has(model);
+  const stepsOf = (n: string): Steps | null => { let f = steps.get(n); if (!f) { const c = readClips(src, own, own, n).get(n); if (!c) return null; steps.set(n, f = footsteps(c, own)); } return f; };
+
+  const kits = new Map<string, Kit | null>();
+  function kitFrom(model: string, file: Gltf): Kit | null {
+    const rig = makeRig(file), bone = Object.fromEntries(BONES.map(n => [n, rig.at.get(n) ?? -1])); if (BONES.some(n => bone[n] < 0)) { console.warn(`${model} has no skeleton that can ride`); return null; }
+    const armBones = new Set(['l', 'r'].flatMap(k => below(rig, rig.at.get(`clavicle_${k}`) ?? bone[`upperarm_${k}`]))), clips = new Map<string, Clip | null>(), rest: World = { p: rig.restP, q: rig.restQ }, on = (j: number, m: Mat4) => m4.mul(m4.make(), m4.invert(m4.make(), m4.trs(m4.make(), posOf(rest, j), rotOf(rest, j), 1)), m); let lamp: Mat4 | null = null, pack: Mat4 | null = null, hold: ReturnType<Kit['hold']> | undefined;
+    const clip = (n: string) => { let c = clips.get(n); if (c === undefined) clips.set(n, c = readClips(src, rig, own, n).get(n) ?? null); return c; }; let top = 0; for (const [P, i, j, k] of corners(file, /^$/)) top = Math.max(top, P[i + 1], P[j + 1], P[k + 1]);
+    return {
+      model, rig, bone, clip, body: makeBody(file, rig), upper: upper(rig, bone.spine_02, bone.spine_01), arm: ['l', 'r'].map(k => below(rig, bone[`upperarm_${k}`])), top: top - rig.restP[bone.head * 3 + 1] + 0.06, arms: Float32Array.from({ length: rig.n }, (_, j) => (armBones.has(j) ? 1 : 0)),
+      sole: ['foot_l', 'foot_r'].map(n => { const p = posOf(rest, bone[n]); return on(bone[n], m4.trs(m4.make(), [p[0], 0, p[2]], ONE, 1)); }),
+      lamp: () => lamp ??= on(bone.head, m4.trs(m4.make(), browOf(file, rig), ONE, 1)), pack: () => pack ??= on(bone.spine_03, packOf(file, rig)),
+      hold() { if (hold !== undefined) return hold; const c = clip('aim'); if (!c) return hold = null; const o = makePose(rig), w = makeWorld(rig); sample(rig, c, 0, true, o); forward(rig, o, w); return hold = { gun: quat.inv(rotOf(w, bone.hand_r)), left: v3.sub(posOf(w, bone.hand_l), v3.add(posOf(w, bone.hand_r), GRIP)), turn: rotOf(w, bone.hand_l) }; },
+    };
+  }
+  /** The body of a character; one that is still on its way is stood in for by one of the first two. */
+  const known = (model: string): Kit | null => { let k = kits.get(model); if (k === undefined) { const f = (s.need?.(model) ?? true) ? lib.gltf.get(model) : undefined; if (!f?.skins.length) return null; kits.set(model, k = kitFrom(model, f)); } return k; };
+  const kitOf = (who: number): Kit => known(characterOf(who).model) ?? (who & 1 ? known('rider_b') : null) ?? known('rider_a')!; if (!known('rider_a')) return null; known('rider_b');
 
   const level = (v: RiderView, eye: V3): [number, number] => { const d = v3.len(v3.sub([v.state.x, v.state.y, v.state.z], eye)); return [d, v.hero || d < 7 ? 0 : d < 22 ? 1 : 2]; };
+  const aiming = new Set<string>(); let tick = 0;
 
   class Actor {
-    kit; rig: Rig; clips: Map<string, Clip>; pose: Pose; tmp: Pose; w: World; rows: Float32Array; was: Float32Array; seen = 0; fresh = true;
-    // eased weights
-    tuck = 0; heel = 0; toe = 0; slide = 0; side = 0; arms = 0; push = 0; air = 0; still = 0; cheer = 0; bump = 0; lean = 0; crashT = -1; stride = 0; clock = Math.random() * 10; spin = 0; look = 0; hand = 0; low = 0; down = [0, 0]; near = false;
+    rig: Rig; pose: Pose; tmp: Pose; w: World; over: World; rows: Float32Array; was: Float32Array; seen = 0; fresh = true; near = false;
+    /** Eased weights. */
+    e = { ...MIX }; crashT = -1; stride = 0; leg = 0; clock = Math.random() * 10; spin = 0; low = 0; down = [0, 0];
     /** Where the ankles belong now, blended in the frame of the deck so that they never drift. */
-    feet = new Float32Array(14); drop: number; limbs; armed: number[]; held = new Float32Array(24);
-    parts = new Map<string, { m: Mat4; prev: Mat4 }>(); head: V3 = [0, 0, 0]; glove: V3 | null = null; rear: V3[] = []; loose: { p: V3; v: V3; q: Quat; w: V3 } | null = null; root = m4.make(); bone: Record<string, number>;
-    constructor(body: number) {
-      this.kit = kits[Math.min(body, kits.length - 1)]; this.rig = this.kit.rig; this.clips = this.kit.clips; this.pose = makePose(this.rig); this.tmp = makePose(this.rig); this.w = makeWorld(this.rig); this.rows = new Float32Array(this.rig.n * 12); this.was = this.rows.slice();
-      this.limbs = makeLimbs(this.rig, this.kit.body); this.drop = this.rig.restP[(this.rig.at.get('foot_l') ?? 0) * 3 + 1] - own.restP[(own.at.get('foot_l') ?? 0) * 3 + 1];
-      this.bone = Object.fromEntries(['pelvis', 'spine_01', 'spine_02', 'spine_03', 'neck_01', 'head', 'thigh_l', 'calf_l', 'foot_l', 'thigh_r', 'calf_r', 'foot_r', 'upperarm_l', 'lowerarm_l', 'hand_l', 'upperarm_r', 'lowerarm_r', 'hand_r'].map(n => [n, this.rig.at.get(n) ?? -1])); this.armed = ['upperarm_l', 'lowerarm_l', 'hand_l', 'upperarm_r', 'lowerarm_r', 'hand_r'].map(n => this.bone[n]);
+    feet = new Float32Array(14); drop: number; limbs; armed: number[]; held = new Float32Array(24); acts: { name: string; t: number }[] = []; grip: Quat = ONE; busy = 0;
+    parts = new Map<string, Part>(); drawn: Part[] = []; head: V3 = [0, 0, 0]; glove: V3 | null = null; rear: V3[] = []; jets: Beam[] | null = null; muzzle: V3 | null = null; lamp: Beam | null = null; hover: V3[] | null = null;
+    loose: { p: V3; v: V3; q: Quat; w: V3 } | null = null; fly: { p: V3; at: V3; yaw: number; kick: number } | null = null; bone: Record<string, number>;
+    constructor(readonly kit: Kit, readonly gear: GearId, readonly who: number) {
+      const r = this.rig = kit.rig; this.pose = makePose(r); this.tmp = makePose(r); this.w = makeWorld(r); this.over = makeWorld(r); this.rows = new Float32Array(r.n * 12); this.was = this.rows.slice(); this.limbs = makeLimbs(r, kit.body); this.bone = kit.bone;
+      this.drop = r.restP[this.bone.foot_l * 3 + 1] - own.restP[(own.at.get('foot_l') ?? 0) * 3 + 1]; this.armed = BONES.slice(12).map(n => this.bone[n]);
     }
-    part(name: string) { let e = this.parts.get(name); if (!e) this.parts.set(name, e = { m: m4.make(), prev: m4.make() }); else { const k = e.prev; e.prev = e.m; e.m = k; } return e; }
-    mixIn(name: string, w: number, t = this.clock) { if (w < 0.002) return; const c = this.clips.get(name); if (!c) return; sample(this.rig, c, t, LOOP.has(name), this.tmp); blend(this.pose, this.tmp, Math.min(1, w)); this.step(name, Math.min(1, w), t); }
-    step(name: string, w: number, t: number) {
-      const f = steps.get(name), c = this.clips.get(name); if (!f || !c) return; const u = LOOP.has(name) ? ((t % c.duration) + c.duration) % c.duration : clamp(t, 0, c.duration), x = u / c.duration * (f.n - 1), i = Math.min(x | 0, f.n - 2), k = x - i, o = this.feet;
+    /** Something else of this rider for this frame. What was not there a moment ago does not smear. */
+    put(key: string, model: string, m: Mat4, lod = 0, tint = WHITE, extra?: number[], shadow = true) {
+      let e = this.parts.get(key); const known = e && e.tick === tick - 1 && e.model === model && !this.fresh; if (!e) this.parts.set(key, e = { model, m: m4.make(), prev: m4.make(), tick: 0, tint, lod, shadow }); if (known) { const k = e.prev; e.prev = e.m; e.m = k; } else e.prev.set(m);
+      e.m.set(m); e.model = model; e.tick = tick; e.tint = tint; e.extra = extra; e.lod = lod; e.shadow = shadow; this.drawn.push(e);
+    }
+    mixIn(name: string, w: number, t = this.clock) { if (w < 0.002) return; name = real(name); const c = this.kit.clip(name); if (!c) return; sample(this.rig, c, t, !ONCE.has(name), this.tmp); blend(this.pose, this.tmp, Math.min(1, w)); this.step(name, Math.min(1, w), t, c); }
+    step(name: string, w: number, t: number, c: Clip) {
+      const f = stepsOf(name); if (!f) return; const u = ONCE.has(name) ? clamp(t, 0, c.duration) : ((t % c.duration) + c.duration) % c.duration, x = u / (c.duration || 1) * (f.n - 1), i = Math.min(x | 0, f.n - 2), k = x - i, o = this.feet;
       for (let a = 0; a < 14; a += 7) { let d = 0; for (let b = 3; b < 7; b++) d += f.data[i * 14 + a + b] * o[a + b]; const g = d < 0 ? -1 : 1; for (let b = 0; b < 7; b++) { const v = f.data[i * 14 + a + b] * (1 - k) + f.data[(i + 1) * 14 + a + b] * k; o[a + b] += ((b > 2 ? v * g : v) - o[a + b]) * w; } }
+    }
+    /** The upper body of a clip over whatever the legs do; it faces where it was recorded to face, turned by `by`. */
+    cover(name: string, w: number, t: number, by: Quat) {
+      const c = w < 0.002 ? null : this.kit.clip(name); if (!c) return; w = Math.min(1, w); sample(this.rig, c, t, !ONCE.has(name), this.tmp); forward(this.rig, this.tmp, this.over); if (name === 'aim' || name === 'fire') this.grip = quat.nlerp(this.grip, quat.mul(by, rotOf(this.over, this.bone.hand_r)), w); overlay(this.rig, this.kit.upper, this.pose, this.tmp, w, by, this.over);
     }
 
     /** Where two poses lie half a turn apart a blend changes its way round from one frame to the next; an arm takes the time an arm needs. */
@@ -60,88 +143,161 @@ export function createRiders(s: Shared): Riders | null {
     }
 
     /** Where the front of a bone points now; everybody faces +Z at rest. */
-    facing(j: number): V3 { const o = j * 4, r = this.rig.restQ; return v3.norm(quat.rot(rotOf(this.w, j), quat.rot(quat.inv([r[o], r[o + 1], r[o + 2], r[o + 3]]), [0, 0, 1]))); }
+    facing(j: number): V3 { const o = j * 4, r = this.rig.restQ; return v3.norm(quat.rot(rotOf(this.w, j), quat.rot(quat.inv([r[o], r[o + 1], r[o + 2], r[o + 3]]), Z))); }
+    /** World matrix of something fixed to a bone. */
+    on(body: Mat4, j: number, m: Mat4): Mat4 { const o = m4.trs(m4.make(), posOf(this.w, j), rotOf(this.w, j), 1); m4.mul(o, o.slice(), m); return m4.mul(m4.make(), body, o); }
 
-    update(v: RiderView, dt: number, time: number, ground: (x: number, z: number, s: number) => number, close: boolean) {
-      const st = v.state, flags = st.flags, speed = st.speed ?? Math.hypot(st.vx, st.vy, st.vz), snap = this.fresh, go = (x: number, to: number, rate: number) => (snap ? to : damp(x, to, rate, dt)), crashed = (flags & F.Crashed) !== 0;
-      this.clock += dt * (0.8 + 0.4 * sat(speed / 25)); const slid = sat(st.slide), dir = Math.abs(st.board) > 0.12 ? Math.sign(st.board) : -Math.sign(st.lean || 1);
-      this.lean = go(this.lean, st.lean, 14); this.tuck = go(this.tuck, sat(st.crouch), 12); this.slide = go(this.slide, slid, 11); this.side = go(this.side, slid > 0.05 ? dir : this.side, 14); const free = 1 - this.slide;
-      this.heel = Math.max(0, -this.lean) * free; this.toe = Math.max(0, this.lean) * free; const pushing = (flags & F.Pushing) !== 0; this.push = go(this.push, pushing ? 1 : 0, 9); this.arms = go(this.arms, st.brake ?? (flags & F.Braking ? 1 : 0), 7); this.air = go(this.air, flags & F.Airborne ? 1 : 0, 9);
-      this.still = go(this.still, speed < 0.35 && !pushing && !crashed ? 1 : 0, 4); this.cheer = go(this.cheer, flags & F.Finished && speed < 7 ? 1 : 0, 3); this.bump = go(this.bump, st.bump ?? 0, 22); this.stride = pushing ? (st.push !== undefined && st.push >= 0 ? st.push : (this.stride + dt / 0.9) % 1) : this.stride; this.hand = go(this.hand, flags & F.HandDown ? 1 : 0, 13);
+    update(v: RiderView, dt: number, time: number, ground: (x: number, z: number, s: number) => number, away: number, close: boolean) {
+      const st = v.state, flags = st.flags, e = this.e, { gear } = this, speed = st.speed ?? Math.hypot(st.vx, st.vy, st.vz), snap = this.fresh, go = (x: number, to: number, rate: number) => (snap ? to : damp(x, to, rate, dt)), crashed = (flags & F.Crashed) !== 0, shoes = gear === Gear.Shoes, hover = gear === Gear.Hover;
+      this.clock += dt * (0.8 + 0.4 * sat(speed / 25)); this.drawn = []; const slid = sat(st.slide), dir = Math.abs(st.board) > 0.12 ? Math.sign(st.board) : -Math.sign(st.lean || 1);
+      e.lean = go(e.lean, st.lean, 14); e.tuck = go(e.tuck, sat(st.crouch), 12); e.slide = go(e.slide, slid, 11); e.side = go(e.side, slid > 0.05 ? dir : e.side, 14); const free = 1 - e.slide;
+      e.heel = Math.max(0, -e.lean) * free; e.toe = Math.max(0, e.lean) * free; const pushing = (flags & F.Pushing) !== 0; e.push = go(e.push, pushing ? 1 : 0, 9); e.arms = go(e.arms, st.brake ?? (flags & F.Braking ? 1 : 0), 7); e.air = go(e.air, flags & F.Airborne ? 1 : 0, 9);
+      e.still = go(e.still, speed < 0.35 && !pushing && !crashed ? 1 : 0, 4); e.cheer = go(e.cheer, flags & F.Finished && speed < 7 ? 1 : 0, 3); e.bump = go(e.bump, st.bump ?? 0, 22); e.hand = go(e.hand, flags & F.HandDown ? 1 : 0, 13);
+      const leaping = (flags & (F.Airborne | F.Skill)) === (F.Airborne | F.Skill) && characterOf(this.who).skill === 'leap'; e.leap = go(e.leap, leaping ? 1 : 0, 10); e.struck = go(e.struck, flags & F.Struck ? 1 : 0, 12);
+      if (pushing) { const was = this.stride; this.stride = st.push !== undefined && st.push >= 0 ? st.push : (was + dt / (shoes ? 0.62 : 0.9)) % 1; if (this.stride < was - 0.4) this.leg = 1 - this.leg; }
+      for (const o of this.acts) o.t += dt; const lasts = (n: string) => this.kit.clip(real(n))?.duration ?? 0; this.acts = this.acts.filter(o => o.t < lasts(o.name)); const act = (n: string) => this.acts.find(o => o.name === n), shot = act('fire'), stomp = act('stomp'), during = (o: { name: string; t: number }) => smooth(0, 0.08, o.t) * smooth(0, 0.13, lasts(o.name) - o.t);
+      const armed = (flags & F.Armed) !== 0; e.gun = go(e.gun, armed && names.has('aim') && !crashed && (aiming.has(v.id) || shot) && has('gear', 'launcher') ? 1 : 0, shot ? 17 : 13);
 
-      /* the frame the board stands in: up from the road, forward from the heading */
-      const up = v3.norm(v.up), yaw = st.yaw + st.board, f0: V3 = [Math.sin(yaw), 0, Math.cos(yaw)], left = v3.norm(v3.cross(up, f0)), fwd = v3.cross(left, up), at: V3 = [st.x, st.y, st.z], base = m4.basis(m4.make(), left, up, fwd, at);
-      if (crashed && this.crashT < 0) { this.crashT = 0; this.loose = { p: v3.mad(at, up, 0.15), v: [st.vx * 0.85 + left[0] * 1.6, Math.max(1.2, st.vy + 2.2), st.vz * 0.85 + left[2] * 1.6], q: quatOf(base), w: [3 + Math.random() * 5, 2 - Math.random() * 6, 6 + Math.random() * 7] }; }
+      /* the frame the board stands in: up from the road, forward from the heading. Shoes go across by their clip, and what was recorded sideways on a board looks ahead on them */
+      const stop = shoes ? smooth(0, 0.25, e.slide) * sat(Math.abs(st.board) / ACROSS) : 0, slam = stomp && !crashed ? during(stomp) : 0, askew = shoes && !crashed ? (names.has('sk_glide') ? Math.max(e.leap, e.struck, slam) : 1) * SIDEWAYS : 0, skew = st.board * (1 - (WALKS && stop && !crashed ? stop * ACROSS / Math.max(0.01, Math.abs(st.board)) : 0)) + askew;
+      const up = v3.norm(v.up), yaw = st.yaw + skew, f0: V3 = [Math.sin(yaw), 0, Math.cos(yaw)], left = v3.norm(v3.cross(up, f0)), fwd = v3.cross(left, up), at: V3 = [st.x, st.y, st.z], base = m4.basis(m4.make(), left, up, fwd, at);
+      const beside = names.has(`style_${this.who}`) || !shoes ? e.still : 0; e.high = go(e.high, crashed ? DECK : mix(shoes ? SHOES : hover ? HOVER : DECK, shoes ? SHOES + BESIDE : hover ? BESIDE : DECK, beside), 11); const mid = hover ? 0.28 : 0.07;
+      if (crashed && this.crashT < 0) { this.crashT = 0; const in_ = ((st as { d?: number }).d ?? 1) < 0 ? -2 : 2; this.loose = shoes ? null : { p: v3.mad(at, up, mid), v: [st.vx * 1.14 + left[0] * in_, st.vy + 0.8, st.vz * 1.14 + left[2] * in_], q: quatOf(base), w: [3 + Math.random() * 5, 2 - Math.random() * 6, 6 + Math.random() * 7] }; }
       if (!crashed) { this.crashT = -1; this.loose = null; } else this.crashT = st.crash?.time ?? this.crashT + dt;
 
       /* the pose */
-      sample(this.rig, this.clips.get('cruise') ?? [...this.clips.values()][0], this.clock, true, this.pose); this.step('cruise', 1, this.clock);
+      const stance = real(shoes ? 'sk_glide' : hover ? 'hv_cruise' : 'cruise'), rest = this.kit.clip(stance) ?? this.kit.clip([...names][0])!; sample(this.rig, rest, this.clock, true, this.pose); this.step(rest.name, 1, this.clock, rest); const straight = quat.axis(Y, -clamp(skew, -0.75, 0.75 + askew));
       if (crashed) { this.mixIn('bail', smooth(0, 0.12, this.crashT), this.crashT); }
       else {
-        this.mixIn('tuck', this.tuck * (1 - this.arms) * (1 - 0.75 * this.slide)); this.mixIn('carve_heel', this.heel * (1 - 0.45 * this.tuck)); this.mixIn('carve_toe', this.toe * (1 - 0.45 * this.tuck)); this.mixIn('airbrake', this.arms * free);
-        this.mixIn('slide_heel', this.slide * smooth(-0.6, 0.6, this.side)); this.mixIn('slide_toe', this.slide * smooth(0.6, -0.6, this.side)); this.mixIn('airbrake', this.air * 0.3); this.mixIn('push', this.push, this.stride * (this.clips.get('push')?.duration ?? 0.9)); this.mixIn('idle', this.still); this.mixIn('cheer', this.cheer);
+        const toeSide = smooth(0.6, -0.6, e.side), low = e.tuck * (1 - e.arms) * (1 - 0.5 * e.gun), bend = 1 - 0.45 * e.tuck;
+        if (shoes) {
+          this.mixIn('sk_tuck', low * (1 - stop)); this.mixIn('sk_carve_l', e.heel * bend); this.mixIn('sk_carve_r', e.toe * bend); this.mixIn('sk_brake', Math.max(e.arms * (1 - stop), e.air * 0.3)); this.mixIn(st.board > 0 ? 'sk_stop_l' : 'sk_stop_r', stop);
+          this.mixIn('sk_stride', e.push, (names.has('sk_stride') ? (this.leg + this.stride) / 2 : this.stride) * (this.kit.clip(real('sk_stride'))?.duration ?? 1)); if (!beside) this.mixIn('sk_idle', e.still); this.cover('cheer', e.cheer * (1 - e.still), this.clock, straight);
+        } else if (hover) {
+          this.mixIn('hv_tuck', Math.max(low * (1 - 0.75 * e.slide), e.push * 0.5)); this.mixIn('carve_heel', e.heel * 0.7 * bend); this.mixIn('carve_toe', e.toe * 0.7 * bend); this.mixIn('airbrake', Math.max(e.arms * free, e.air * 0.3)); this.mixIn('hv_drift', e.slide * (1 - toeSide)); this.mixIn('slide_toe', e.slide * toeSide * 0.55); this.mixIn('cheer', e.cheer * (1 - e.still));
+        } else {
+          this.mixIn('tuck', low * (1 - 0.75 * e.slide)); this.mixIn('carve_heel', e.heel * bend); this.mixIn('carve_toe', e.toe * bend); this.mixIn('airbrake', e.arms * free);
+          this.mixIn('slide_heel', e.slide * smooth(-0.6, 0.6, e.side)); this.mixIn('slide_toe', e.slide * toeSide); this.mixIn('airbrake', e.air * 0.3); this.mixIn('push', e.push, this.stride * (this.kit.clip('push')?.duration ?? 0.9)); this.mixIn('cheer', e.cheer * (1 - e.still));
+        }
+        this.mixIn(names.has(`style_${this.who}`) ? `style_${this.who}` : 'idle', beside); this.mixIn('leap', e.leap); this.mixIn('struck', e.struck * (1 - e.leap)); if (stomp) this.mixIn('stomp', slam, stomp.t);
+        // hands that would lie on the back in a tuck stay in front when something is strapped there
+        e.strap = go(e.strap, armed && !hover && names.has('hv_tuck') ? 1 : 0, 8); const c = e.strap > 0.002 ? this.kit.clip('hv_tuck') : null; if (c) { sample(this.rig, c, this.clock, true, this.tmp); blend(this.pose, this.tmp, e.strap * low * (1 - stop) * (1 - 0.75 * e.slide) * (1 - beside) * (1 - Math.max(e.leap, e.struck)), this.kit.arms); }
+        /* and over it whatever the arms are busy with */
+        const calm = 1 - e.struck; this.busy = Math.max(e.struck, e.leap); this.cover('aim', e.gun * calm, this.clock, straight); if (shot && armed) this.cover('fire', e.gun * calm * smooth(0, 0.03, shot.t) * smooth(0, 0.1, lasts('fire') - shot.t), shot.t, straight); for (const o of this.acts) if (o !== shot) { const w = during(o); this.busy = Math.max(this.busy, w); if (o !== stomp) this.cover(o.name, w * calm, o.t, straight); }
       }
-      this.calm((crashed ? 26 : 13) * dt, snap); forward(this.rig, this.pose, this.w); const B = this.bone, foot = (k: number): V3 => [this.feet[k], this.feet[k + 1] + this.drop, this.feet[k + 2]], turned = (k: number) => quat.norm([this.feet[k + 3], this.feet[k + 4], this.feet[k + 5], this.feet[k + 6]]), toeSlide = this.slide * smooth(0.6, -0.6, this.side), heelSlide = this.slide - toeSlide;
+      this.calm((crashed ? 26 : this.acts.length || e.struck > 0.1 ? 24 : 13) * dt, snap); forward(this.rig, this.pose, this.w); const B = this.bone, toeSlide = shoes ? 0 : e.slide * smooth(0.6, -0.6, e.side), heelSlide = shoes ? 0 : e.slide - toeSlide;
+
+      /* the deck tips into the turn, the trucks steer, the body leans a little beyond its pose; shoes roll over the edge of their wheels, a hoverboard banks */
+      const bank = clamp(e.lean, -1, 1), wob = (st.wobble ?? 0) * Math.sin(time * 38) * 0.05, tip = hover ? bank * 0.30 * (1 - 0.35 * e.slide) * (1 - e.still) : bank * 0.17 * (1 - 0.55 * e.slide), steer = bank * 0.15 * (1 - e.slide), PIVOT = hover ? 0.24 : DECK * 0.55, bob = hover ? 0.014 * Math.sin(time * 2.3 + this.rig.n) + 0.006 * Math.sin(time * 5.1) : 0, roll = shoes ? bank * 0.17 * (1 - stop) * (1 - e.still) : 0;
+      const tilt = m4.mul(m4.make(), base, m4.trs(m4.make(), [0, PIVOT + bob, 0], quat.mul(quat.axis(Z, tip + wob), quat.axis(X, hover ? (0.07 * e.tuck - 0.13 * e.arms) * (1 - e.still) + 0.012 * Math.sin(time * 1.7) : 0)), 1)), body = m4.make(), side = beside * (shoes ? ASIDE : 0);
+      if (crashed) m4.trs(body, v3.mad(at, up, e.high), quat.mul(quat.axis(Y, st.yaw + (st.crash?.spin ?? 0) * Math.min(1.2, this.crashT)), ONE), 1);
+      else if (shoes) m4.mul(body, base, m4.mul(m4.make(), m4.trs(m4.make(), [side, 0, 0], quat.axis(Z, roll), 1), m4.trs(m4.make(), [0, e.high, 0], ONE, 1)));
+      else m4.mul(body, tilt, m4.trs(m4.make(), [0, e.high - PIVOT - bob * beside, 0], quat.axis(Z, e.lean * 0.10 * (1 - e.slide * 0.7)), 1));
+      // the wheels under a shoe stay where they touch the road while the body rolls over them, and never go into it when the foot bends
+      const sole = own.restP[(own.at.get('foot_l') ?? 0) * 3 + 1] + SHOES, back = quat.axis(Z, -roll), h = sole + this.drop, foot = (k: number): V3 => { const f: V3 = [this.feet[k], this.feet[k + 1] + this.drop, this.feet[k + 2]]; if (shoes) { const g = this.bone[k ? 'foot_r' : 'foot_l'] * 4, d = quat.mul(turned(k), quat.inv(this.rig.restQ.subarray(g, g + 4))); f[1] = Math.max(f[1], -e.high - Math.min(quat.rot(d, [0, -h, 0.15])[1], quat.rot(d, [0, -h, -0.09])[1])); } if (!roll) return f; const q = quat.rot(back, [f[0], f[1] - h + e.high, f[2]]); return [q[0], q[1] - e.high + h, q[2]]; }, turned = (k: number) => quat.norm([this.feet[k + 3], this.feet[k + 4], this.feet[k + 5], this.feet[k + 6]]);
 
       if (!crashed) {
         // legs take up the road: the hips sink and rise while the feet stay where they are
-        const shake = Math.sin(time * 61 + this.rig.n) * 0.0016 * sat(speed / 20), dip = clamp(-0.075 * this.bump - 0.05 * this.air + 0.03 * Math.sin(this.clock * 1.9) * 0.3, -0.13, 0.06 * (1 - this.hand)) + shake; const a = this.rig.parent[B.pelvis], sink = quat.rot(quat.inv(a < 0 ? this.rig.baseQ : rotOf(this.w, a)), [0, dip, 0]); for (let i = 0; i < 3; i++) this.pose.t[B.pelvis * 3 + i] += sink[i];
-        const chest = this.facing(B.spine_02); turn(this.rig, this.pose, this.w, B.spine_02, quat.axis(v3.norm(v3.cross([0, 1, 0], chest)), this.bump * 0.05)); forward(this.rig, this.pose, this.w);
+        const shake = Math.sin(time * 61 + this.rig.n) * 0.0016 * sat(speed / 20) * (hover ? 0.2 : 1), dip = clamp(-0.075 * e.bump - 0.05 * e.air + 0.03 * Math.sin(this.clock * 1.9) * 0.3, -0.13, 0.06 * (1 - e.hand)) + shake; const a = this.rig.parent[B.pelvis], sink = quat.rot(quat.inv(a < 0 ? this.rig.baseQ : rotOf(this.w, a)), [0, dip, 0]); for (let i = 0; i < 3; i++) this.pose.t[B.pelvis * 3 + i] += sink[i];
+        const chest = this.facing(B.spine_02); turn(this.rig, this.pose, this.w, B.spine_02, quat.axis(v3.norm(v3.cross(Y, chest)), e.bump * 0.05)); forward(this.rig, this.pose, this.w);
         reach(this.rig, this.pose, this.w, B.thigh_l, B.calf_l, B.foot_l, foot(0), turned(0)); reach(this.rig, this.pose, this.w, B.thigh_r, B.calf_r, B.foot_r, foot(7), turned(7)); forward(this.rig, this.pose, this.w);
         if (close) this.limbs.legs(this.pose, this.w, dt, snap || !this.near, 0.05);
         // eyes stay on the road ahead whatever the board does
-        this.look = go(this.look, -this.lean * 0.34, 5); const face = this.facing(B.head);
-        const turnBy = wrapPi(-st.board + this.look), aim = v3.norm([Math.sin(turnBy), -0.10 + 0.05 * this.tuck, Math.cos(turnBy)]); let d = quat.between(v3.norm(face), aim); const ang = 2 * Math.acos(clamp(Math.abs(d[3]), 0, 1)), most = 1.05 - 0.55 * toeSlide - 0.2 * heelSlide, lim = ang > most ? most / ang : 1, w = lim * (0.92 - 0.47 * toeSlide - 0.2 * heelSlide) * (1 - this.cheer * 0.6) * (1 - this.still * 0.5);
+        e.look = go(e.look, -e.lean * 0.34 * (1 - 0.8 * e.gun), 5); const face = this.facing(B.head);
+        const turnBy = wrapPi(-skew + e.look), aim = v3.norm([Math.sin(turnBy), -0.10 + 0.05 * e.tuck, Math.cos(turnBy)]); let d = quat.between(v3.norm(face), aim); const ang = 2 * Math.acos(clamp(Math.abs(d[3]), 0, 1)), most = 1.05 - 0.55 * toeSlide - 0.2 * heelSlide, lim = ang > most ? most / ang : 1, w = lim * (0.92 - 0.47 * toeSlide - 0.2 * heelSlide) * (1 - e.cheer * 0.6) * (1 - e.still * (beside && names.has('style_0') ? 0.85 : 0.5));
         if (d[3] < 0) d = [-d[0], -d[1], -d[2], -d[3]]; const part = (k: number) => quat.norm([d[0] * k, d[1] * k, d[2] * k, 1 + (d[3] - 1) * k]); turn(this.rig, this.pose, this.w, B.neck_01, part(w * 0.4)); forward(this.rig, this.pose, this.w); turn(this.rig, this.pose, this.w, B.head, part(w * 0.6)); forward(this.rig, this.pose, this.w);
       } else if (close) this.limbs.legs(this.pose, this.w, dt, snap || !this.near, 0.05 - DECK);
 
-      /* the deck tips into the turn, the trucks steer, the body leans a little beyond its pose */
-      const tip = clamp(this.lean, -1, 1) * 0.17 * (1 - 0.55 * this.slide), steer = clamp(this.lean, -1, 1) * 0.15 * (1 - this.slide), wob = (st.wobble ?? 0) * Math.sin(time * 38) * 0.05;
-      const tilt = m4.mul(m4.make(), base, m4.trs(m4.make(), [0, DECK * 0.55, 0], quat.axis([0, 0, 1], tip + wob), 1)), body = m4.mul(m4.make(), tilt, m4.trs(m4.make(), [0, DECK * 0.45, 0], quat.axis([0, 0, 1], this.lean * 0.10 * (1 - this.slide * 0.7)), 1));
-      if (crashed) m4.trs(body, v3.mad(at, up, DECK), quat.mul(quat.axis([0, 1, 0], st.yaw + (st.crash?.spin ?? 0) * Math.min(1.2, this.crashT)), [0, 0, 0, 1]), 1);
-      this.root.set(body);
       // a glove on the road, at the height of the road under it
       this.glove = null; if (!crashed) {
         const l = posOf(this.w, B.hand_l), r = posOf(this.w, B.hand_r); if (this.low ? l[1] < r[1] - 0.12 : r[1] < l[1] - 0.12) this.low = 1 - this.low;
         // each hand goes down and comes up by itself, so that a change of hands is no jump
-        for (let i = 0; i < 2; i++) { const k = this.down[i] = go(this.down[i], flags & F.HandDown && this.low === i ? 1 : 0, 13); if (k < 0.02) continue; const h = i ? 'r' : 'l', P = m4.point(body, i ? r : l), y = ground(P[0], P[2], st.s) + 0.055, T: V3 = [P[0], mix(P[1], y, k), P[2]]; reach(this.rig, this.pose, this.w, B[`upperarm_${h}`], B[`lowerarm_${h}`], B[`hand_${h}`], m4.point(m4.invert(m4.make(), body), T), rotOf(this.w, B[`hand_${h}`])); forward(this.rig, this.pose, this.w); }
+        for (let i = 0; i < 2; i++) { const k = this.down[i] = go(this.down[i], flags & F.HandDown && this.low === i ? 1 - e.gun : 0, 13); if (k < 0.02) continue; const h = i ? 'r' : 'l', P = m4.point(body, i ? r : l), y = ground(P[0], P[2], st.s) + 0.055, T: V3 = [P[0], mix(P[1], y, k), P[2]]; reach(this.rig, this.pose, this.w, B[`upperarm_${h}`], B[`lowerarm_${h}`], B[`hand_${h}`], m4.point(m4.invert(m4.make(), body), T), rotOf(this.w, B[`hand_${h}`])); forward(this.rig, this.pose, this.w); }
       }
       if (close) {
         // hands stay above the deck and, beside it, above the road, which is not level in the frame of a leaning body
-        const along = (i: number) => body[i] * up[0] + body[i + 1] * up[1] + body[i + 2] * up[2], ux = along(0), uy = Math.max(0.3, along(4)), uz = along(8), u0 = along(12) - v3.dot(at, up);
-        this.limbs.arms(this.pose, this.w, dt, snap || !this.near, (x, z) => { const road = -(u0 + ux * x + uz * z) / uy; return crashed ? road : mix(Math.max(road, 0), road, smooth(0.12, 0.22, Math.abs(x))); }, crashed ? [0, 0] : [sat(this.down[0] * 1.2), sat(this.down[1] * 1.2)]);
+        const along = (i: number) => body[i] * up[0] + body[i + 1] * up[1] + body[i + 2] * up[2], ux = along(0), uy = Math.max(0.3, along(4)), uz = along(8), u0 = along(12) - v3.dot(at, up), wide = hover ? 0.17 : 0.12, plank = !crashed && !shoes && beside < 0.5;
+        this.limbs.arms(this.pose, this.w, dt, snap || !this.near, (x, z) => { const road = -(u0 + ux * x + uz * z) / uy; return plank ? mix(Math.max(road, 0), road, smooth(wide, wide + 0.1, Math.abs(x))) : road; }, crashed ? [0, 0] : [sat(this.down[0] * 1.2), sat(this.down[1] * 1.2)]);
       }
       if (!crashed && this.down[this.low] > 0.02) { const g = m4.point(body, posOf(this.w, this.low ? B.hand_r : B.hand_l)); this.glove = [g[0], g[1] - 0.05, g[2]]; } this.near = close;
-      const k = this.was; this.was = this.rows; this.rows = k; skinRows(this.rig, this.w, body, this.rows); this.head = m4.point(body, v3.add(posOf(this.w, B.head), [0, 0.24, 0]));
-
-      /* the board */
-      let ride = base; if (this.loose) {
-        const o = this.loose; o.v[1] -= 9.81 * dt; o.p = v3.mad(o.p, o.v, dt); const y = ground(o.p[0], o.p[2], st.s) + 0.07; if (o.p[1] < y) { o.p[1] = y; if (o.v[1] < 0) o.v[1] *= -0.38; o.v[0] *= 0.86; o.v[2] *= 0.86; o.w = v3.mul(o.w, 0.72); }
-        const l = v3.len(o.w); if (l > 0.02) o.q = quat.norm(quat.mul(quat.axis(v3.mul(o.w, 1 / l), l * dt), o.q)); ride = m4.trs(m4.make(), o.p, o.q, 1); m4.mul(ride, ride.slice(), m4.trs(m4.make(), [0, -0.07, 0], [0, 0, 0, 1], 1));
-      }
-      this.spin = (this.spin + speed * Math.cos(st.board) / WHEEL * dt) % (Math.PI * 2);
-      const deck = this.loose ? ride : m4.mul(m4.make(), base, m4.trs(m4.make(), [0, DECK * 0.55 - Math.cos(tip) * DECK * 0.55, 0], quat.axis([0, 0, 1], tip + wob), 1)); this.part('deck').m.set(deck); this.rear = [];
-      for (const [t, sg, ws] of [['truck_front', -1, ['wheel_fl', 'wheel_fr']], ['truck_rear', 1, ['wheel_rl', 'wheel_rr']]] as [string, number, string[]][]) {
-        const tp = piv(t), tq = quat.axis([0, 1, 0], this.loose ? 0 : sg * steer), tm = m4.mul(m4.make(), ride, m4.trs(m4.make(), tp, tq, 1)); this.part(t).m.set(tm);
-        for (const n of ws) { const p = v3.sub(piv(n), tp); this.part(n).m.set(m4.mul(m4.make(), tm, m4.trs(m4.make(), p, quat.axis([1, 0, 0], this.spin), 1))); if (sg > 0) { const q = m4.point(tm, p); this.rear.push([q[0], q[1] - WHEEL, q[2]]); } }
-      }
-      if (this.fresh) { this.was.set(this.rows); for (const p of this.parts.values()) p.prev.set(p.m); this.fresh = false; }
+      this.carry(v, body, dt, time, away, armed);
+      const k = this.was; this.was = this.rows; this.rows = k; skinRows(this.rig, this.w, body, this.rows); this.head = m4.point(body, v3.add(posOf(this.w, B.head), [0, this.kit.top, 0]));
+      if (shoes) this.skates(body, away); else this.board(v, base, tilt, mid, steer, dt, speed, ground, away);
+      if (this.fresh) { this.was.set(this.rows); this.fresh = false; }
     }
 
-    submit(v: RiderView, eye: V3) {
-      const [d, lod] = level(v, eye), L = v.look, speed = v.state.speed ?? Math.hypot(v.state.vx, v.state.vz), white = [1, 1, 1], tint: Record<string, number[]> = { shirt: lin(L.shirt), pants: lin(L.pants), helmet: lin(L.helmet), shoes: lin(L.shoes), skin: lin(L.skin), hair: lin(L.hair) };
-      scene.addSkinned({ model: this.kit.model, joints: this.rows, prev: this.was, tints: n => tint[Object.keys(tint).find(k => n.toLowerCase().includes(k)) ?? ''] ?? white, flutter: 0.12 + sat(speed / 24) * 1.1, lod, center: [v.state.x, v.state.y + 1, v.state.z] });
-      const wheel = lin(L.wheels), far = d > 14 ? 1 : 0; for (const [n, p] of this.parts) scene.add({ model: n === 'deck' ? 'deck' : `board/${n}`, m: p.m, prev: p.prev, tint: n.startsWith('wheel') ? wheel : white, extra: [0, 0, n === 'deck' ? L.board * 0.25 : 0, 0], lod: far });
+    /** Launcher, head lamp and drone. */
+    carry(v: RiderView, body: Mat4, dt: number, time: number, away: number, armed: boolean) {
+      const st = v.state, B = this.bone, k = this.e.gun; this.muzzle = null; this.lamp = null;
+      // the hand turns so that the barrel looks down the road, the launcher sits in it, and the other hand finds the front grip unless it has something else to do; the hands let go slowly even when the launcher is gone at once
+      const hold = k > 0.01 ? this.kit.hold() : null; let q: Quat = ONE, at: V3 = [0, 0, 0]; if (hold) {
+        const p = this.rig.parent[B.hand_r], hand = quat.nlerp(rotOf(this.w, B.hand_r), this.grip, k); this.pose.r.set(quat.norm(quat.mul(quat.inv(rotOf(this.w, p)), hand)), B.hand_r * 4); forward(this.rig, this.pose, this.w, this.kit.arm[1]);
+        q = quat.norm(quat.mul(hand, hold.gun)); at = v3.add(posOf(this.w, B.hand_r), quat.rot(q, GRIP)); const f = smooth(0.2, 1, k) * (1 - this.busy), l = v3.mix(posOf(this.w, B.hand_l), v3.add(at, quat.rot(q, hold.left)), f);
+        reach(this.rig, this.pose, this.w, B.upperarm_l, B.lowerarm_l, B.hand_l, l, quat.nlerp(rotOf(this.w, B.hand_l), quat.mul(q, hold.turn), f)); forward(this.rig, this.pose, this.w, this.kit.arm[0]);
+      }
+      if (armed && has('gear', 'launcher')) {
+        const m = this.on(m4.make(), B.spine_03, this.kit.pack()); if (hold) m4.trs(m, v3.mix([m[12], m[13], m[14]], at, k), quat.nlerp(quat.fromMat(m), q, k), 1);
+        const g = m4.mul(m4.make(), body, m); this.muzzle = m4.point(g, spot('gear', 'muzzle', [0, 0.085, 0.45])); if (away < 160) this.put('launcher', 'launcher', g, away < 12 ? 0 : 1);
+      }
+      if (st.flags & F.Lamp) { const m = this.on(body, B.head, this.kit.lamp()), d: V3 = v3.norm([m[8], m[9], m[10]]); this.lamp = { p: m4.point(m, [0, 0.002, 0.045]), d }; if (has('gear', 'headlamp') && away < 40) this.put('headlamp', 'headlamp', m, away < 9 ? 0 : 1, WHITE, undefined, false); }
+      if (st.flags & F.Drone && has('gear', 'drone')) {
+        const fx = Math.sin(st.yaw), fz = Math.cos(st.yaw), want: V3 = [st.x - fx * 0.9, st.y + 1.9 + 0.06 * Math.sin(time * 3.1), st.z - fz * 0.9], o = this.fly ??= { p: v3.add(want, [0, this.fresh ? 0 : 4, 0]), at: [st.x, st.y, st.z], yaw: st.yaw, kick: 0 }; if (this.fresh) { o.p = want; o.at = [st.x, st.y, st.z]; o.yaw = st.yaw; }
+        // it rides along with the rider and catches up with every change a little late
+        const far = ((st.x - o.at[0]) * fx + (st.z - o.at[2]) * fz) * 0.98, go = v3.add(o.p, [fx * far, st.y - o.at[1], fz * far]), f = 1 - Math.exp(-(7 + 16 * o.kick) * dt); o.at = [st.x, st.y, st.z]; o.kick *= Math.exp(-6 * dt); o.p = v3.mix(go, v3.add(want, [-fx * 0.45 * o.kick, 0.12 * o.kick, -fz * 0.45 * o.kick]), f); if (v3.len(v3.sub(o.p, want)) > 9) o.p = want; o.yaw += wrapPi(st.yaw - o.yaw) * f;
+        const q = quat.mul(quat.mul(quat.axis(Y, o.yaw), quat.axis(X, 0.16 * sat(v3.len([st.vx, 0, st.vz]) / 12) + 0.02 * Math.sin(time * 5) - 0.5 * o.kick)), quat.axis(Z, 0.25 * st.lean)), m = m4.trs(m4.make(), o.p, q, 1);
+        if (away < 300) this.put('drone', 'drone', m, away < 14 ? 0 : 1); if (away < 70 && lib.models.has('drone_rotor')) for (let i = 0; i < 4; i++) this.put(`rotor${i}`, 'drone_rotor', m4.mul(m4.make(), m, m4.trs(m4.make(), spot('gear', `rotor_${i}`, [i & 1 ? -0.162 : 0.162, 0.036, i & 2 ? -0.162 : 0.162]), quat.axis(Y, time * (i === 1 || i === 2 ? 71 : -67)), 1)), away < 9 ? 0 : 1, WHITE, undefined, false);
+      } else this.fly = null;
+    }
+
+    /** Wheel frames below both shoes. */
+    skates(body: Mat4, away: number) {
+      this.rear = []; this.jets = this.hover = null; const there = has('gear', 'skate_l') && lib.models.has('skate_r');
+      ['l', 'r'].forEach((k, i) => { const m = this.on(body, this.bone[`foot_${k}`], this.kit.sole[i]); if (there && away < 120) this.put(`skate_${k}`, `skate_${k}`, m, away < 9 ? 0 : 1); this.rear.push(m4.point(m, [0, -SHOES, -0.04])); });
+    }
+
+    /** What is under the feet, or tumbles down the road after a fall. */
+    board(v: RiderView, base: Mat4, tilt: Mat4, mid: number, steer: number, dt: number, speed: number, ground: (x: number, z: number, s: number) => number, away: number) {
+      const st = v.state, L = v.look, hover = this.gear === Gear.Hover, o = this.loose; let ride = base; if (o) {
+        o.v[1] -= 9.81 * dt; o.p = v3.mad(o.p, o.v, dt); const y = ground(o.p[0], o.p[2], st.s) + 0.07; if (o.p[1] < y) { o.p[1] = y; if (o.v[1] < 0) o.v[1] *= -0.38; o.v[0] *= 0.86; o.v[2] *= 0.86; o.w = v3.mul(o.w, 0.72); }
+        const l = v3.len(o.w); if (l > 0.02) o.q = quat.norm(quat.mul(quat.axis(v3.mul(o.w, 1 / l), l * dt * smooth(0.06, 0.34, this.crashT)), o.q)); ride = m4.trs(m4.make(), o.p, o.q, 1); m4.mul(ride, ride.slice(), m4.trs(m4.make(), [0, -mid, 0], ONE, 1));
+      }
+      this.jets = this.hover = null; this.rear = []; const lowered = (h: number) => (o ? ride : m4.mul(m4.make(), tilt, m4.trs(m4.make(), [0, -h, 0], ONE, 1)));
+      if (hover) {
+        const deck = lowered(0.24), kind = this.who === 7 ? 'hover_b' : 'hover_a'; if (has('hover', kind)) this.put('deck', kind, deck, away < 12 ? 0 : 1); else this.put('deck', 'deck', m4.mul(m4.make(), deck, m4.trs(m4.make(), [0, HOVER - DECK, 0], ONE, 1)), away > 14 ? 1 : 0, WHITE, [0, 0, L.board * 0.25, 0]);
+        this.hover = [spot('hover', 'glow_f', [0, 0.222, 0.245]), spot('hover', 'glow_r', [0, 0.222, -0.245])].map(p => m4.point(deck, p)); return;
+      }
+      const deck = lowered(DECK * 0.55), wheel = lin(L.wheels), far = away > 14 ? 1 : 0, small = away < 55; this.spin = (this.spin + speed * Math.cos(st.board) / WHEEL * dt) % (Math.PI * 2);
+      if (this.gear === Gear.Jet) { if (has('gear', 'jetboard')) this.put('deck', 'jetboard', deck, away < 12 ? 0 : 1); const d = v3.norm([-deck[8], -deck[9], -deck[10]]); this.jets = [spot('gear', 'jet_l', [0.075, 0.14, -0.55]), spot('gear', 'jet_r', [-0.075, 0.14, -0.55])].map(p => ({ p: m4.point(deck, p), d })); }
+      if (this.gear !== Gear.Jet || !lib.models.has('jetboard')) this.put('deck', 'deck', deck, far, WHITE, [0, 0, L.board * 0.25, 0]);
+      for (const [t, sg, ws] of [['truck_front', -1, ['wheel_fl', 'wheel_fr']], ['truck_rear', 1, ['wheel_rl', 'wheel_rr']]] as [string, number, string[]][]) {
+        const tp = piv(t), tq = quat.axis(Y, o ? 0 : sg * steer), tm = m4.mul(m4.make(), ride, m4.trs(m4.make(), tp, tq, 1)); if (small) this.put(t, `board/${t}`, tm, far);
+        for (const n of ws) { const p = v3.sub(piv(n), tp); if (small) this.put(n, `board/${n}`, m4.mul(m4.make(), tm, m4.trs(m4.make(), p, quat.axis(X, this.spin), 1)), far, wheel); if (sg > 0) { const q = m4.point(tm, p); this.rear.push([q[0], q[1] - WHEEL, q[2]]); } }
+      }
+    }
+
+    submit(v: RiderView, lod: number) {
+      const L = v.look, speed = v.state.speed ?? Math.hypot(v.state.vx, v.state.vz), tint: Record<string, number[]> = { shirt: lin(L.shirt), pants: lin(L.pants), helmet: lin(L.helmet), shoes: lin(L.shoes), skin: lin(L.skin), hair: lin(L.hair) };
+      scene.addSkinned({ model: this.kit.model, joints: this.rows, prev: this.was, tints: n => tint[Object.keys(tint).find(k => n.toLowerCase().includes(k)) ?? ''] ?? WHITE, flutter: 0.12 + sat(speed / 24) * 1.1, lod, center: [v.state.x, v.state.y + 1, v.state.z] });
+      for (const p of this.drawn) scene.add({ model: p.model, m: p.m, prev: p.prev, tint: p.tint, extra: p.extra, lod: p.lod, shadow: p.shadow });
     }
   }
 
-  const actors = new Map<string, Actor>(); let tick = 0;
+  const actors = new Map<string, Actor>(), get = <T,>(id: string, f: (o: Actor) => T | null): T | null => { const o = actors.get(id); return o ? f(o) : null; };
   return {
     draw(views, dt, time, eye, ground) {
-      tick++; for (const v of views) { let o = actors.get(v.id); if (!o || o.kit !== kits[Math.min(v.look.who, 1, kits.length - 1)]) actors.set(v.id, o = new Actor(Math.min(v.look.who, 1))); if (o.seen < tick - 1) o.fresh = true; o.seen = tick; o.update(v, dt, time, ground, level(v, eye)[1] < 2); o.submit(v, eye); }
-      for (const [id, o] of actors) if (o.seen < tick - 600) actors.delete(id);
+      tick++; for (const v of views) {
+        const who = characterOf(v.look.who).id, gear = gearFor(who, v.look.gear), kit = kitOf(who); let o = actors.get(v.id);
+        // another body or another gear: a new actor, who goes on where the old one was
+        if (!o || o.kit !== kit || o.gear !== gear || o.who !== who) { const n = new Actor(kit, gear, who); if (o) { n.clock = o.clock; n.fly = o.fly; n.stride = o.stride; n.leg = o.leg; n.acts = o.acts; n.seen = o.seen; } actors.set(v.id, o = n); }
+        if (o.seen < tick - 1) o.fresh = true; o.seen = tick; const [d, lod] = level(v, eye); o.update(v, dt, time, ground, v.hero ? Math.min(d, 6) : d, lod < 2); o.submit(v, lod);
+      }
+      for (const [id, o] of actors) if (o.seen < tick - 600) { actors.delete(id); aiming.delete(id); }
     },
-    head: id => actors.get(id)?.head ?? null, glove: id => actors.get(id)?.glove ?? null, wheels: id => actors.get(id)?.rear ?? null, jump(id) { const o = actors.get(id); if (o) o.fresh = true; }, settle() { tick += 2; },
+    head: id => get(id, o => o.head), glove: id => get(id, o => o.glove), wheels: id => get(id, o => (o.rear.length ? o.rear : null)),
+    jets: id => get(id, o => o.jets), muzzle: id => get(id, o => o.muzzle), drone: id => get(id, o => o.fly && [...o.fly.p] as V3), lamp: id => get(id, o => o.lamp), hover: id => get(id, o => o.hover),
+    aim(id, on) { if (on) aiming.add(id); else aiming.delete(id); },
+    play(id, clip) { const o = actors.get(id); if (!o) return; if (clip === 'zap') { if (o.fly) o.fly.kick = 1; return; } if (!ONCE.has(clip) || clip === 'bail' || !o.kit.clip(real(clip))) return; o.acts = [...o.acts.filter(a => a.name !== clip), { name: clip, t: 0 }].slice(-3); },
+    jump(id) { const o = actors.get(id); if (o) o.fresh = true; }, settle() { tick += 2; },
   };
 }
 function quatOf(m: Mat4): Quat {
