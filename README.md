@@ -4,6 +4,11 @@ A downhill longboard race on a coast road in the last hour of sun, for one rider
 It runs in the browser on **WebGPU**, without a game engine: the renderer, the simulation, the sound and the online layer
 are written for this game, and every model and texture is made by the **Blender** scripts in `art/`.
 
+![Leaning into a bend above the sea](docs/pictures/bend.jpg)
+
+| ![The pack in a tuck under the oaks](docs/pictures/oaks.jpg) | ![Across the finish line, arms open to the sun](docs/pictures/finish.jpg) |
+|---|---|
+
 ## Play
 
 ```bash
