@@ -3,7 +3,7 @@ import { U, bind, buffer, layout, shader, write } from './gpu.ts';
 import type { FrameContext, Layer, Shared } from './engine.ts';
 import { FRAME, MATHS, POSITION, SKY } from './wgsl/common.ts';
 import { BLENDED, DEPTH } from './wgsl/gbuffer.ts';
-import { BRDF, SHADOW } from './wgsl/light.ts';
+import { BRDF, SEEN, SHADOW, TRACE } from './wgsl/light.ts';
 import { OBJECTS } from './wgsl/objects.ts';
 import { SKIN_LAYOUT, VERTEX_LAYOUT } from './models.ts';
 import { quat, type V3 } from './math.ts';
@@ -11,27 +11,29 @@ import { quat, type V3 } from './math.ts';
 const SKY_ONLY = SKY.replace(/fn cloudUv[^\n]*\n/, ''), OVER: GPUBlendState = { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } };
 
 /* ---------- glass ---------- */
-const GLASS = /* wgsl */`${OBJECTS}
+const GLASS = (lite: boolean) => /* wgsl */`${OBJECTS}
 @group(3) @binding(0) var skyPano: texture_2d<f32>;
 @group(3) @binding(1) var skyLut: texture_2d<f32>;
 @group(3) @binding(2) var volTex: texture_2d<f32>;
-${SKY_ONLY}${BRDF}${BLENDED}
+${lite ? '' : '@group(3) @binding(3) var behind: texture_depth_2d;\n@group(3) @binding(4) var last: texture_2d<f32>;'}
+${SKY_ONLY}${BRDF}${BLENDED}${lite ? '' : TRACE('behind', SEEN)}
 @fragment fn fs_glass(i: VO, @builtin(front_facing) front: bool) -> Out {
   let base = textureSample(tBase, sAniso, i.uv) * mat.color; let v = normalize(frame.cam.xyz - i.wp); var n = normalize(i.n) * select(-1.0, 1.0, front); if (dot(n, v) < 0.0) { n = -n; }
   let nv = clamp(dot(n, v), 0.02, 1.0); let F = 0.04 + 0.96 * pow(1.0 - nv, 5.0); let r = reflect(-v, n); let puv = vec2f(atan2(r.x, -r.z) / (2.0 * PI) + 0.5, acos(clamp(r.y, -1.0, 1.0)) / PI);
   let S = frame.sun.xyz; let h = normalize(S + v); let nl = sat(dot(n, S)); let spec = frame.sunE.rgb * nl * ggx(sat(dot(n, h)), 0.02) * smith(nl, nv, 0.05) * (0.04 + 0.96 * pow(1.0 - sat(dot(v, h)), 5.0));
   let body = base.rgb * (shIrradiance(n) + frame.sunE.rgb * 0.04) * 0.35; let a = clamp(base.a, 0.12, 0.92); let see = mix(a, 1.0, F);
-  var c = body * a * (1.0 - F) + textureSampleLevel(skyPano, sLinear, puv, 1.0).rgb * F + min(spec, vec3f(60.0)); let d = distance(i.wp, frame.cam.xyz); let t = airExtinction(frame.cam.y, i.wp.y, d); c = c * t + airLight(-v) * (1.0 - t) * see;
+  var around = textureSampleLevel(skyPano, sLinear, puv, 1.0).rgb; ${lite ? '' : 'if (frame.night.w > 0.0 && frame.lens.z >= 1.0) { let seen = traced(i.wp + n * 0.02, r, 60.0, 0.05, blueAt(i.pos.xy), i32(frame.night.w)); around = mix(around, seen.rgb, seen.a); }'}
+  var c = body * a * (1.0 - F) + around * F + min(spec, vec3f(60.0)); let d = distance(i.wp, frame.cam.xyz); let t = airExtinction(frame.cam.y, i.wp.y, d); c = c * t + airLight(-v) * (1.0 - t) * see;
   let vol = textureSampleLevel(volTex, sLinear, i.pos.xy * frame.res.zw, 0.0); c = c * vol.a + vol.rgb * see; return put(vec4f(c, see), i.pos, i.prev);
 }`;
 export function createGlass(s: Shared): Layer {
-  const { g, lib } = s, D = g.device, l = layout(g, 'glass', ['tex', 'tex', 'tex'], 2), module = shader(g, 'glass', GLASS), id: GPUVertexBufferLayout = { arrayStride: 4, stepMode: 'instance', attributes: [{ shaderLocation: 5, offset: 0, format: 'uint32' }] };
+  const { g, lib } = s, D = g.device, lite = s.surface.lite, l = layout(g, 'glass', ['tex', 'tex', 'tex', ...(lite ? [] : ['depth', 'tex'] as const)], 2), module = shader(g, 'glass', GLASS(lite)), id: GPUVertexBufferLayout = { arrayStride: 4, stepMode: 'instance', attributes: [{ shaderLocation: 5, offset: 0, format: 'uint32' }] };
   const make = (entryPoint: string, buffers: GPUVertexBufferLayout[]) => D.createRenderPipeline({
     label: `glass ${entryPoint}`, layout: D.createPipelineLayout({ bindGroupLayouts: [s.surface.layout, s.viewLayout, lib.layout, l] }), ...s.surface.samples(), vertex: { module, entryPoint, buffers }, primitive: { topology: 'triangle-list', cullMode: 'back' },
     fragment: { module, entryPoint: 'fs_glass', targets: s.surface.blended(OVER) }, depthStencil: { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: false },
   });
-  const pipes = { inst: make('vs_inst', [VERTEX_LAYOUT, id]), dyn: make('vs_dyn', [VERTEX_LAYOUT]), skin: make('vs_skin', [VERTEX_LAYOUT, SKIN_LAYOUT]) }; let group: GPUBindGroup;
-  return { resize(c) { group = bind(g, l, [c.tex.pano, c.tex.skyLut, c.targets.vol], 'glass'); }, forward(p) { p.setBindGroup(3, group); s.scene.drawGlass(p, pipes); } };
+  const pipes = { inst: make('vs_inst', [VERTEX_LAYOUT, id]), dyn: make('vs_dyn', [VERTEX_LAYOUT]), skin: make('vs_skin', [VERTEX_LAYOUT, SKIN_LAYOUT]) }; let group: GPUBindGroup[];
+  return { resize(c) { group = [0, 1].map(k => bind(g, l, [c.tex.pano, c.tex.skyLut, c.targets.vol, ...(lite ? [] : [c.targets.behind, c.targets.hist[k]])], 'glass')); }, forward(p, c) { p.setBindGroup(3, group[c.last]); s.scene.drawGlass(p, pipes); } };
 }
 
 /* ---------- wires ---------- */

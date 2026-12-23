@@ -82,6 +82,53 @@ fn lampLight(p: vec3f, n: vec3f, v: vec3f, albedo: vec3f, rough: f32, metal: f32
 }
 `;
 
+/** Shadows of the first lamps in the list, from the last layer of the shadow map: whole for one lamp, in four parts for more. Softer the farther the thing that throws it. */
+export const SPOTS = /* wgsl */`
+fn lampSeen(i: i32, p: vec3f, n: vec3f, l: vec3f, noise: vec2f) -> f32 {
+  let s = frame.spot[i]; if (s.x <= 0.0) { return 1.0; }
+  let parts = select(1.0, 2.0, LAMP_SHADOWS > 1); let size = f32(textureDimensions(shadowMap).x) / parts; let far = frame.lamps[i * 3].w; let w0 = (frame.spotView[i] * vec4f(p, 1.0)).w; if (w0 < s.w) { return 1.0; }
+  let texel = 2.0 * s.y * w0 / size; let q = frame.spotView[i] * vec4f(p + n * texel * (1.0 + 1.5 * (1.0 - sat(dot(n, l)))) + l * texel, 1.0); let c = q.xy / q.w; let edge = max(abs(c.x), abs(c.y)); if (edge > 0.99) { return 1.0; }
+  let k = far / (far - s.w); let d = q.w - texel * 0.8 - 0.012; let uv = c * vec2f(0.5, -0.5) + 0.5; let corner = vec2f(f32(i & 1), f32(i >> 1)) * (parts - 1.0); let a = noise.x * 6.2832; let rot = mat2x2f(cos(a), sin(a), -sin(a), cos(a)); let perMetre = 0.5 / (s.y * q.w);
+  var sum = 0.0; var hits = 0.0; let widest = min(s.z * 6.0, 0.3) + texel;
+  for (var j = 0; j < 6; j++) { let o = uv + rot * DISC[j * 2] * widest * perMetre * (0.5 + 0.7 * noise.y); let z = textureLoad(shadowMap, vec2i((clamp(o, vec2f(0.001), vec2f(0.999)) + corner) * size), LAMP_LAYER, 0); let b = s.w / max(1.0 - z / k, 1e-6); if (b < d) { sum += b; hits += 1.0; } }
+  if (hits == 0.0) { return 1.0; } let blocker = sum / hits; let soft = clamp(s.z * (d - blocker) / blocker, texel * 1.1, 0.35) * perMetre; let z = k * (1.0 - s.w / d); var seen = 0.0;
+  for (var j = 0; j < 12; j++) { let o = clamp(uv + rot * DISC[j] * soft, vec2f(0.75 / size), vec2f(1.0 - 0.75 / size)); seen += textureSampleCompareLevel(shadowMap, sShadow, (o + corner) / parts, LAMP_LAYER, z); }
+  return mix(1.0, seen / 12.0, s.x * smoothstep(0.99, 0.88, edge) * smoothstep(frame.splits.y * 1.95, frame.splits.y * 1.5, distance(p, frame.cam.xyz)));
+}
+`;
+
+/** Follows a ray through the depth of the picture and gives what the last picture shows where it lands; a: how sure that is. `depth`: name of the depth texture,
+ *  `last`: the picture before; `moved`: where the hit was then (uv, hit in the world as `w`); `faces`: test whether the hit thing turns its visible side to the ray. */
+export const TRACE = (depth: string, moved: string, faces = '') => /* wgsl */`${moved === SEEN ? `
+fn past(w: vec3f) -> vec2f { let q = frame.prevViewProj * vec4f(w, 1.0); return q.xy / max(q.w, 1e-4) * vec2f(0.5, -0.5) + 0.5; }
+fn blueAt(p: vec2f) -> f32 { let o = vec2u(u32(frame.lens.z) * 47u, u32(frame.lens.z) * 29u); return textureLoad(blueNoise, vec2i((vec2u(p) + o) & vec2u(127u)), 0).g; }` : ''}
+fn traced(p: vec3f, r: vec3f, reach: f32, rough: f32, noise: f32, steps: i32) -> vec4f {
+  let a = frame.viewProj * vec4f(p, 1.0); let b = frame.viewProj * vec4f(r, 0.0); var len = reach; if (b.w < 0.0) { len = min(len, (a.w - 0.12) / -b.w); } if (len <= 0.02 || a.w <= 0.1) { return vec4f(0.0); }
+  let e = a + b * len; let s0 = vec3f(a.xy / a.w * vec2f(0.5, -0.5) + 0.5, a.z / a.w); var d = vec3f(e.xy / e.w * vec2f(0.5, -0.5) + 0.5, e.z / e.w) - s0;
+  let k = max((step(vec2f(0.0), d.xy) - s0.xy) / select(d.xy, vec2f(1e-6), abs(d.xy) < vec2f(1e-6)), vec2f(0.0)); d *= min(1.0, min(k.x, k.y)); let px = length(d.xy * frame.res.xy); if (px < 2.0) { return vec4f(0.0); }
+  // depth is near plane / distance, which runs straight in the picture; steps grow along the ray
+  let n = clamp(i32(px * 0.6), 2, steps); var t0 = 0.0; var t1 = 1.0; var z0 = a.w; var hit = false; var lost = 0.0; var before = 0.0;
+  for (var i = 0; i < n; i++) {
+    let t = min(max(pow((f32(i) + 0.25 + 0.75 * noise) / f32(n), 1.6), (f32(i) + 1.0) * 1.4 / px), 1.0); let s = s0 + d * t; let z = frame.cam.w / max(s.z, 1e-7); let there = frame.cam.w / max(textureLoad(${depth}, vec2i(s.xy * frame.res.xy), 0), 1e-7);
+    if (there < z * 0.9995 - 0.004) {
+      if (there > min(z, z0) - (0.25 + 0.025 * z)) { t1 = t; hit = true; break; }
+      // behind something: when the picture opens up again, what stands next to it fills the gap
+      if (before > 0.0 && there > before * 1.12 + 0.25) { t0 = t; t1 = t; hit = true; lost = 1.0; break; } before = there;
+    } else { before = 0.0; } t0 = t; z0 = z;
+  }
+  if (!hit) { return vec4f(0.0); }
+  for (var i = 0; i < 5; i++) { let t = (t0 + t1) * 0.5; let s = s0 + d * t; if (textureLoad(${depth}, vec2i(s.xy * frame.res.xy), 0) > s.z) { t1 = t; } else { t0 = t; } }
+  let s = s0 + d * t1; let z = frame.cam.w / max(s.z, 1e-7); let stored = textureLoad(${depth}, vec2i(s.xy * frame.res.xy), 0); let there = frame.cam.w / max(stored, 1e-7); let q = frame.invViewProj * vec4f(s.xy * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0), max(stored, 1e-7), 1.0); let w = q.xyz / q.w;
+  let uv = s.xy; var sure = max(1.0 - smoothstep(0.15 + 0.012 * z, 0.35 + 0.035 * z, z - there), lost * 0.85); ${faces}
+  let was = ${moved}; let rim = min(min(uv, 1.0 - uv), min(was, 1.0 - was)); sure *= smoothstep(0.0, 0.12, min(rim.x, rim.y)); if (sure <= 0.0) { return vec4f(0.0); }
+  let wide = min(rough * rough * 0.8 * distance(w, p) / z / frame.lens.y * 0.5, 0.05); var c = textureSampleLevel(last, sLinear, was, 0.0).rgb; c *= min(1.0, 12.0 / max(luma(c), 1e-3));
+  if (wide * frame.res.y > 0.7) { let turn = noise * 6.2832; for (var j = 0; j < 5; j++) { let an = turn + f32(j) * 2.399963; let o = vec2f(cos(an) * frame.res.y * frame.res.z, sin(an)) * wide * sqrt((f32(j) + 0.7) / 5.0); let m = textureSampleLevel(last, sLinear, was + o, 0.0).rgb; c += m * min(1.0, 12.0 / max(luma(m), 1e-3)); } c /= 6.0; }
+  return vec4f(c, sure);
+}
+`;
+/** For what is drawn over the finished surfaces, whose motion is not known: as if everything stood still. */
+export const SEEN = 'past(w)';
+
 /** What stands in the sky: the sun, or at night the moon in the same place and the stars, and how clouds are lit. */
 export const HEAVEN = /* wgsl */`
 fn sunDisc(dir: vec3f) -> vec3f {
@@ -127,15 +174,17 @@ export const LIGHT = /* wgsl */`${FRAME}${MATHS}
 @group(1) @binding(11) var sunvisTex: texture_2d<f32>;
 @group(1) @binding(12) var lightTex: texture_2d<f32>;
 @group(1) @binding(13) var heightTex: texture_2d<f32>;
-@group(1) @binding(14) var farTex: texture_2d<f32>;
+@group(1) @binding(14) var gVel: texture_2d<f32>;
+@group(1) @binding(15) var last: texture_2d<f32>;
 const NEAR = 4096.0; const NEAR_N = 2048.0; const FAR = 32768.0; const FAR_N = 1024.0;
-override SOFT = true; override CONTACT = true;
+override SOFT = true; override CONTACT = true; override BOUNCE = 0; override MIRROR = 0; override LAMP_SHADOWS = 0; const LAMP_LAYER = 4;
 ${MODELS}
-${POSITION}${SKY}${SHADOW}${BRDF}${HEIGHT}
+${POSITION}${SKY}${SHADOW}${BRDF}${HEIGHT.replace(/fn hFar[\s\S]*?\n\}\n/, '')}${TRACE('gDepth', 'uv - textureLoad(gVel, vec2i(uv * frame.res.xy), 0).xy', 'sure *= sat(0.2 - dot(octDecode(textureLoad(gNormal, vec2i(uv * frame.res.xy), 0).xy * 2.0 - 1.0), r) * 6.0);')}
 
 fn panoUv(d: vec3f) -> vec2f { return vec2f(atan2(d.x, -d.z) / (2.0 * PI) + 0.5, acos(clamp(d.y, -1.0, 1.0)) / PI); }
-fn reflected(d: vec3f, rough: f32) -> vec3f { return textureSampleLevel(skyPano, sAniso, panoUv(d), sqrt(rough) * 6.5).rgb; }
-${SHADE}${LAMPS}
+var<private> found: vec4f;                                          // what the search in the picture found for this pixel
+fn reflected(d: vec3f, rough: f32) -> vec3f { let sky = textureSampleLevel(skyPano, sAniso, panoUv(d), sqrt(rough) * 6.5).rgb; if (MIRROR > 0) { return mix(sky, found.rgb, found.a); } return sky; }
+${SHADE}${LAMPS.replace('metal: f32, trans: f32) -> vec3f {', 'metal: f32, trans: f32, noise: vec2f) -> vec3f {').replace('o += c.rgb * k *', 'var seen = 1.0; if (i < LAMP_SHADOWS && nl > -0.12 - through) { seen = lampSeen(i, p, n, l, noise); }\n    o += seen * c.rgb * k *')}${SPOTS}
 ${HEAVEN}
 const DISC = array<vec2f, 12>(vec2f(0.0, 0.2041), vec2f(-0.3536, 0.0), vec2f(0.0, -0.4564), vec2f(0.5401, 0.0), vec2f(0.4330, 0.4330), vec2f(-0.4787, 0.4787), vec2f(-0.5204, -0.5204), vec2f(0.5590, -0.5590),
   vec2f(0.3221, 0.7776), vec2f(-0.8162, 0.3381), vec2f(-0.3536, -0.8536), vec2f(0.8847, -0.3665));
@@ -171,6 +220,14 @@ fn contact(p: vec3f, n: vec3f, d: f32, noise: f32) -> f32 {
   }
   return 1.0 - occ * smoothstep(60.0, 35.0, d);
 }
+// light that bounces between things (rgb) and occlusion (a), at half size
+fn aroundAt(uv: vec2f, depth: f32) -> vec4f {
+  let size = vec2f(textureDimensions(aoTex)); let t = uv * size - 0.5; let i = floor(t); let f = t - i; let z = viewDist(depth); var sum = vec4f(0.0); var w = 0.0; let u = u32(frame.lens.z); let at = vec2i(i32(u & 1u), i32((u >> 1u) & 1u));
+  for (var k = 0; k < 4; k++) {
+    let o = vec2f(f32(k & 1), f32(k >> 1)); let c = vec2i(clamp(i + o, vec2f(0.0), size - 1.0)); let zc = viewDist(textureLoad(gDepth, min(c * 2 + at, vec2i(frame.res.xy) - 1), 0)); let b = mix(1.0 - f, f, o); let q = b.x * b.y * (1.0 / (0.02 + abs(zc - z) / z)) + 1e-5; sum += textureLoad(aoTex, c, 0) * q; w += q;
+  }
+  return sum / w;
+}
 fn aoAt(uv: vec2f, depth: f32) -> f32 {
   let size = vec2f(textureDimensions(aoTex)); let t = uv * size - 0.5; let i = floor(t); let f = t - i; let z = viewDist(depth); var sum = 0.0; var w = 0.0;
   for (var k = 0; k < 4; k++) {
@@ -203,12 +260,22 @@ fn cloudShade(p: vec2f, d: f32) -> f32 {
     if (CONTACT && vis > 0.05 && model != M_GRASS && model != M_FOLIAGE) { vis *= contact(p, n, d, noise.x); }
   }
   vis *= cloudShade(p.xz, d); if (model == M_FIELD) { vis *= 1.0 - g2.r; }       // soil and stones keep their own small shadows where others keep how metallic they are
-  let ssao = aoAt(i.uv, depth); let ao = min(g0.a, 1.0) * ssao; let aoSun = mix(1.0, g0.a, 0.35);
+  var near_ = vec4f(0.0); if (BOUNCE > 0) { near_ = aroundAt(i.uv, depth); } else { near_.a = aoAt(i.uv, depth); }
+  let ssao = near_.a; let ao = min(g0.a, 1.0) * ssao; let aoSun = mix(1.0, g0.a, 0.35);
 
   // sky, and warm light from the sunlit land below
   let bounceVis = mix(0.35, 1.0, textureSampleLevel(sunvisTex, sLinear, uvN, 4.0).r) * (1.0 - 0.45 * land.g * f32(near)); let sky = shIrradiance(n) * mix(0.25, 1.0, open) * mix(1.0, 0.62, land.g * f32(near) * sat(1.0 - above / 9.0));
   let bounce = frame.ground.rgb * bounceVis * (0.5 - 0.5 * n.y * 0.9);
-  var c = shade(Lit(n, v, albedo, rough, metal, trans, model, vis, ao, aoSun, sky + bounce, open)) + lampLight(p, n, v, albedo, rough, metal, trans) * max(ao, 0.35) + albedo * g2.a * 16.0 * frame.night.z;
+  found = vec4f(0.0);
+  if (MIRROR > 0 && frame.lens.z >= 1.0) {
+    let coat = model == M_PAINT; let nv = sat(dot(n, v)); let dull = select(rough, 0.06, coat); let most = 0.40 + 0.30 * sq(sq(1.0 - nv)); let much = (1.0 - smoothstep(most - 0.12, most, dull)) * smoothstep(170.0, 120.0, d) * select(1.0, 0.0, model == M_FOLIAGE || model == M_GRASS || model == M_CLOTH);
+    if (much > 0.01) {
+      let e = dull * dull * 0.5; let r = normalize(reflect(-v, n) + (vec3f(noise, fract(noise.x + noise.y * 1.7)) - 0.5) * e); found = traced(p + n * (0.012 + 0.0015 * d), r, 45.0 + d, dull, noise.y, MIRROR); found.a *= much * smoothstep(-0.02, 0.06, dot(r, n));
+    }
+  }
+  var c = shade(Lit(n, v, albedo, rough, metal, trans, model, vis, ao, aoSun, sky + bounce, open)) + lampLight(p, n, v, albedo, rough, metal, trans, noise) * max(ao, 0.35) + albedo * g2.a * 16.0 * frame.night.z;
+  // stronger than in nature, but no surface may give back all it gets, or the light would feed itself
+  if (BOUNCE > 0) { c += min(albedo * 1.6, vec3f(0.92)) * (1.0 - metal) * max(near_.rgb * mix(0.5, 1.0, g0.a), (sky + bounce) * ao * -0.4); }
 
   // air between here and the eye
   let t = airExtinction(frame.cam.y, p.y, d); c = c * t + airLight(dir) * (1.0 - t);

@@ -5,6 +5,7 @@ import { type Library, type Material, type Model, SKIN_LAYOUT, VERTEX_LAYOUT } f
 import { ARGS, CULL, OBJECTS } from './wgsl/objects.ts';
 import { DEPTH } from './wgsl/gbuffer.ts';
 import type { Surface } from './surface.ts';
+import { MAX_SPOTS } from './wgsl/common.ts';
 import { type Mat4, type V3, quat, rng } from './math.ts';
 
 export const VIEW_SLOTS: Slot[] = ['uniform', 'read', 'read', 'read'];
@@ -46,6 +47,8 @@ export interface Scene {
   viewGroup(slot: number): GPUBindGroup;
   draw(p: GPURenderPassEncoder): void;
   drawShadow(p: GPURenderPassEncoder, cascade: number): void;
+  /** Shadows of a lamp: moving things inside `planes`, and what stands near the camera (everything the second shadow box holds). `spots` tells beforehand how many lamps there may be. */
+  drawSpot(p: GPURenderPassEncoder, spot: number, planes: Float32Array): void; spots(n: number): void;
   /** Transparent parts (glass), for the forward pass, with a pipeline the caller made from `glassVertex`. */
   drawGlass(p: GPURenderPassEncoder, pipes: { inst: GPURenderPipeline; dyn: GPURenderPipeline; skin: GPURenderPipeline }): void;
   /** Group 0 for the recorded draws, shadows and pictures; call when one of them is made anew. */
@@ -128,9 +131,10 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
   // moving things
   const dyn = new Float32Array(MAX_DYN * 32), dynBuf = buffer(g, 'moving', dyn.byteLength, U.storage), jt = new Float32Array(MAX_JOINTS * 4), jointBuf = buffer(g, 'joints', jt.byteLength, U.storage);
   let nd = 0, nj = 0; const dynItems: { prim: Item['prim']; at: number; /** For shadows, or for the eye. */ cast: boolean; skin: boolean; c: V3; r: number }[] = [], look = new Float32Array(24);
-  const viewLayout = layout(g, 'view', VIEW_SLOTS, 1 | 2), views = Array.from({ length: CASCADES + 1 }, (_, i) => { const b = buffer(g, `view ${i}`, 80, U.uniform); return { b, d: new Float32Array(20), group: bind(g, viewLayout, [b, S.instBuf, dynBuf, jointBuf], `view ${i}`) }; });
+  const viewLayout = layout(g, 'view', VIEW_SLOTS, 1 | 2), views = Array.from({ length: CASCADES + 1 + (look_.lite ? 0 : MAX_SPOTS) }, (_, i) => { const b = buffer(g, `view ${i}`, 80, U.uniform); return { b, d: new Float32Array(20), group: bind(g, viewLayout, [b, S.instBuf, dynBuf, jointBuf], `view ${i}`) }; });
 
-  const module = shader(g, 'objects', OBJECTS), [pl, plLit] = [frameLayout, look_.layout].map(l => g.device.createPipelineLayout({ bindGroupLayouts: [l, viewLayout, lib.layout] })), cache = new Map<string, GPURenderPipeline>();
+  // a lamp has nothing to flatten: what is behind it throws no shadow
+  const module = shader(g, 'objects', look_.lite ? OBJECTS : OBJECTS.replace('c.z = max(c.z, 0.0);', 'if (view.opts.x == 0.0) { c.z = max(c.z, 0.0); }')), [pl, plLit] = [frameLayout, look_.layout].map(l => g.device.createPipelineLayout({ bindGroupLayouts: [l, viewLayout, lib.layout] })), cache = new Map<string, GPURenderPipeline>();
   const idLayout: GPUVertexBufferLayout = { arrayStride: 4, stepMode: 'instance', attributes: [{ shaderLocation: 5, offset: 0, format: 'uint32' }] };
   const pipe = (kind: 'inst' | 'dyn' | 'skin', m: Material, shadow: boolean) => {
     const key = named(kind, m, shadow); let p = cache.get(key); if (!p) cache.set(key, p = g.device.createRenderPipeline(recipe(kind, m, shadow))); return p;
@@ -153,14 +157,17 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
   /** The GPU decides about every single thing that stands still, but asking it about hundreds of empty draws costs time, most of all on tablets.
    *  So a rolling survey finds out which kinds can show up at which level in which view at all, a few kinds each frame, with room for what
    *  the camera does until their next turn. Their draw calls are recorded once, one bundle for each kind, view and level. */
-  const bundles = new Map<number, GPURenderBundle>(), wanted: GPURenderBundle[][] = [[], [], [], [], []]; let recordedAt = -1, stale = true, turnAt = 0, from: V3 = [1e9, 0, 0], facing: V3 = [0, 0, 1], zoom = 1, calls = 0;
+  const bundles = new Map<number, GPURenderBundle>(), wanted: GPURenderBundle[][] = [[], [], [], [], []]; let recordedAt = -1, stale = true, turnAt = 0, from: V3 = [1e9, 0, 0], facing: V3 = [0, 0, 1], zoom = 1, calls = 0, lampViews = 0; const wantedSpot: GPURenderBundle[][] = Array.from({ length: MAX_SPOTS }, () => []), SPOT = 0x100000;
   const forget = () => { bundles.clear(); stale = true; ahead_ = 0; };
   /** Records a few of the draws nobody has asked for yet, picture by picture, so that a bend that shows much that is new costs no more than any other. */
-  let ahead_ = 0; const record = () => { let n = 0; for (; ahead_ < S.facts.length && n < 4; ahead_++) for (const [key, its] of S.facts[ahead_].groups) if ((!look_.lite || key % 20 < 12) && !bundles.has(ahead_ * 64 + key)) { bundle(ahead_, key, its); n++; } };
-  const bundle = (k: number, key: number, its: Item[]): GPURenderBundle => {
-    const id = k * 64 + key; let done = bundles.get(id); if (done) return done; const v = Math.floor(key % 20 / 4);
+  let ahead_ = 0; const record = () => { let n = 0; for (; ahead_ < S.facts.length && n < 4; ahead_++) for (const [key, its] of S.facts[ahead_].groups) {
+    if ((!look_.lite || key % 20 < 12) && !bundles.has(ahead_ * 64 + key)) { bundle(ahead_, key, its); n++; }
+    if (Math.floor(key % 20 / 4) === 2) for (let i = 0; i < lampViews; i++) if (!bundles.has(ahead_ * 64 + key + (i + 1) * SPOT)) { bundle(ahead_, key, its, i); n++; }
+  } };
+  const bundle = (k: number, key: number, its: Item[], spot = -1): GPURenderBundle => {
+    const id = k * 64 + key + (spot + 1) * SPOT; let done = bundles.get(id); if (done) return done; const v = Math.floor(key % 20 / 4);
     const b = g.device.createRenderBundleEncoder(v ? { colorFormats: [], depthStencilFormat: shadowFormat } : { colorFormats: look_.formats, depthStencilFormat: DEPTH, sampleCount: look_.samples().multisample?.count });
-    b.setBindGroup(0, v ? frameGroup! : litGroup!); b.setBindGroup(1, views[v].group); b.setVertexBuffer(0, lib.vertices()); b.setIndexBuffer(lib.indices(), 'uint32'); let lastP: GPURenderPipeline | null = null;
+    b.setBindGroup(0, v ? frameGroup! : litGroup!); b.setBindGroup(1, views[spot < 0 ? v : CASCADES + 1 + spot].group); b.setVertexBuffer(0, lib.vertices()); b.setIndexBuffer(lib.indices(), 'uint32'); let lastP: GPURenderPipeline | null = null;
     for (const it of its) { const p = pipe('inst', it.prim.mat, v > 0); if (p !== lastP) { b.setPipeline(p); lastP = p; } b.setBindGroup(2, it.prim.mat.group); b.setVertexBuffer(1, S.list, it.at); b.drawIndexedIndirect(S.args, it.index * 20); }
     bundles.set(id, done = b.finish()); return done;
   };
@@ -193,19 +200,20 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
     else for (let i = Math.ceil(n / 5); i > 0; i--) { look1(turnAt, eye, scale, boxes); if (++turnAt >= n) { turnAt = 0; from = next_.eye; facing = next_.ahead; next_ = { eye: [...eye], ahead: [...ahead] }; break; } }
     if (!stale && recordedAt === lib.version) return record(); if (recordedAt !== lib.version) { forget(); recordedAt = lib.version; } stale = false; calls = 0;
     // solid before cut-out, near levels before far ones
-    for (let v = 0; v < 5; v++) { const out = wanted[v]; out.length = 0; for (let order = 0; order < 3; order++) for (let l = 0; l < 4; l++) { const key = order * 20 + v * 4 + l, bit = 1 << (v * 4 + l); for (let k = 0; k < n; k++) { const F = S.facts[k]; if (!(F.bits & bit)) continue; const its = F.groups.get(key); if (its) { out.push(bundle(k, key, its)); calls += its.length; } } } }
+    for (const x of wantedSpot) x.length = 0;
+    for (let v = 0; v < 5; v++) { const out = wanted[v]; out.length = 0; for (let order = 0; order < 3; order++) for (let l = 0; l < 4; l++) { const key = order * 20 + v * 4 + l, bit = 1 << (v * 4 + l); for (let k = 0; k < n; k++) { const F = S.facts[k]; if (!(F.bits & bit)) continue; const its = F.groups.get(key); if (its) { out.push(bundle(k, key, its)); calls += its.length; if (v === 2) for (let i = 0; i < lampViews; i++) wantedSpot[i].push(bundle(k, key, its, i)); } } } }
   }
   let next_: { eye: V3; ahead: V3 } = { eye: [1e9, 0, 0], ahead: [0, 0, 1] };
 
   /** Moving things are few, so the CPU decides which of them a view needs. `box` = shadow box of a cascade, undefined for the camera. */
-  const inside = (c: V3, r: number, box?: Float32Array) => {
-    if (!box) { for (let i = 0; i < 24; i += 4) if (look[i] * c[0] + look[i + 1] * c[1] + look[i + 2] * c[2] + look[i + 3] < -r) return false; return true; }
+  const inside = (c: V3, r: number, box?: Float32Array, look1: Float32Array = look) => {
+    if (!box) { for (let i = 0; i < 24; i += 4) if (look1[i] * c[0] + look1[i + 1] * c[1] + look1[i + 2] * c[2] + look1[i + 3] < -r) return false; return true; }
     for (let a = 0; a < 2; a++) if (Math.abs(box[a] * c[0] + box[a + 4] * c[1] + box[a + 8] * c[2] + box[a + 12]) > 1 + r * Math.hypot(box[a], box[a + 4], box[a + 8])) return false; return true;
   };
-  const drawDyn = (p: GPURenderPassEncoder, shadow: boolean, box?: Float32Array) => {
+  const drawDyn = (p: GPURenderPassEncoder, shadow: boolean, box?: Float32Array, planes?: Float32Array) => {
     p.setVertexBuffer(0, lib.vertices()); p.setIndexBuffer(lib.indices(), 'uint32');
     for (const it of dynItems) {
-      if (it.cast !== shadow || it.prim.mat.glass || !inside(it.c, it.r, box)) continue; const kind = it.skin ? 'skin' : 'dyn'; p.setPipeline(pipe(kind, it.prim.mat, shadow)); if (it.skin) p.setVertexBuffer(1, lib.skins());
+      if (it.cast !== shadow || it.prim.mat.glass || !inside(it.c, it.r, box, planes)) continue; const kind = it.skin ? 'skin' : 'dyn'; p.setPipeline(pipe(kind, it.prim.mat, shadow)); if (it.skin) p.setVertexBuffer(1, lib.skins());
       p.setBindGroup(2, it.prim.mat.group); p.drawIndexed(it.prim.count, 1, it.prim.first, it.prim.base, it.at);
     }
   };
@@ -245,6 +253,7 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
     },
     draw(p) { drawDyn(p, false); if (wanted[0].length) p.executeBundles(wanted[0]); }, get calls() { return calls; },
     drawShadow(p, c) { drawDyn(p, true, views[c + 1].d); if (wanted[c + 1].length) p.executeBundles(wanted[c + 1]); },
+    drawSpot(p, i, planes) { drawDyn(p, true, undefined, planes); if (wantedSpot[i].length) p.executeBundles(wantedSpot[i]); }, spots(n) { if (n !== lampViews) { lampViews = n; stale = true; ahead_ = 0; } },
     drawGlass(p, pipes) {
       p.setVertexBuffer(0, lib.vertices()); p.setIndexBuffer(lib.indices(), 'uint32');
       for (const it of dynItems) if (it.prim.mat.glass) { p.setPipeline(it.skin ? pipes.skin : pipes.dyn); if (it.skin) p.setVertexBuffer(1, lib.skins()); p.setBindGroup(2, it.prim.mat.group); p.drawIndexed(it.prim.count, 1, it.prim.first, it.prim.base, it.at); }

@@ -22,7 +22,9 @@ Settings (`src/ui/types.ts`, already there): `upscaling`, `sharpness`, `smooth` 
 * **Bounce:** light that the sun, sky and lamps throw onto one thing reaches the next: gold from the hills on the shaded side of a rider, the road's warmth under a car, colour of a red barn on its porch.
   Taken from the last finished picture (`hist`, HDR, before motion blur) through the velocity, gathered along the horizon search that `AO` does anyway, cleaned like the AO, added to the ambient light in `LIGHT` (times albedo, times the AO that belongs to it). It must not feed itself up (energy below 1), nor appear in the sky, nor leak from the rider's own back to his front.
 * **Mirror:** car paint, glass, chrome, wet sand, still water near the shore and, at grazing angles, smooth asphalt show what is in the picture (sky panorama stays the fallback, blended by hit quality and at the edges of the screen). Roughness blurs it.
-* **Lamp shadows:** at night the lamps that matter most to the picture (first the player's head lamp, then the nearest in `frame.lamps`) are tested along the ray from the surface to the lamp through the depth buffer: riders, posts, rails, grass clumps throw long shadows on road and slope. With a thickness guess, a soft end and noise that the temporal pass smooths away.
+* **Lamp shadows:** at night the lamps that matter most to the picture (first the player's head lamp, then the beams that send most light to where the camera looks, `src/engine/spots.ts`) look at the scene
+  themselves: one more layer of the shadow map, whole for one lamp (High), in four parts for four (Ultra). Riders, cars, posts, rails and grass clumps throw long shadows on road and slope, sharp at the feet and
+  softer farther away. (Planned as a search in the depth buffer; that loses everything the player's own back hides, and flickers.) A lamp keeps its part until another one matters clearly more, so nothing pops.
 
 ## 2. Smart upscaling and smooth frames (branch upscaling)
 

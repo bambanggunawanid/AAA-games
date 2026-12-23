@@ -4,6 +4,7 @@ import type { FrameContext, Layer, Shared } from './engine.ts';
 import { FRAME, MATHS, SKY } from './wgsl/common.ts';
 import { BLENDED, DEPTH } from './wgsl/gbuffer.ts';
 import { HEIGHT } from './terrain.ts';
+import { SEEN, TRACE } from './wgsl/light.ts';
 import { halves } from './atmosphere.ts';
 import { rng } from './math.ts';
 
@@ -20,6 +21,7 @@ struct View { viewProj: mat4x4f, opts: vec4f }
 @group(2) @binding(5) var heightTex: texture_2d<f32>;
 @group(2) @binding(6) var farTex: texture_2d<f32>;
 @group(2) @binding(7) var volTex: texture_2d<f32>;
+${lite ? '' : '@group(2) @binding(8) var behind: texture_depth_2d;\n@group(2) @binding(9) var last: texture_2d<f32>;'}
 const NEAR = 4096.0; const NEAR_N = 2048.0; const FAR = 32768.0; const FAR_N = 1024.0;
 ${SKY.replace(/fn cloudUv[^\n]*\n/, '')}${HEIGHT}
 struct Wave { d: vec2f, k: f32, a: f32, w: f32 }
@@ -46,7 +48,7 @@ fn lambda(c: f32, s2: f32) -> f32 { let v = c / sqrt(max((1.0 - c * c) * 2.0 * s
 fn lace(x: vec2f, t: f32) -> f32 { // threads of foam
   let w = vec2f(vnoise(x * 0.7 + t * 0.12), vnoise(x * 0.7 + 9.0 - t * 0.1)) * 1.3; let a = abs(vnoise(x * 1.35 + w) - 0.5) * 2.0; let b = abs(vnoise(x * 3.1 + w * 2.0 + 4.0) - 0.5) * 2.0; return sat(1.0 - min(a * 1.35, b * 1.7 + 0.12));
 }
-${BLENDED}
+${BLENDED}${lite ? '' : TRACE('behind', SEEN)}
 @fragment fn fs(i: VO) -> Out {
   let t = frame.sun.w; let x = i.at; let toEye = frame.cam.xyz - i.wp; let dist = length(toEye); let V = toEye / dist; let S = frame.sun.xyz; let E = frame.sunE.rgb;
   let gx = dpdx(x); let gy = dpdy(x); let depth = max(0.0, i.wp.y - i.floor_); let calm = 0.12 + 0.88 * smoothstep(0.3, 7.0, depth);
@@ -71,7 +73,9 @@ ${BLENDED}
 
   // sky in the waves; steep views see the facets that lean towards the eye
   let F = 0.02 + 0.98 * pow(1.0 - nv, 5.0 * exp(-2.69 * sig)) / (1.0 + 22.7 * pow(sig, 1.5)); let nr = normalize(n + vec3f(V.x, 0.0, V.z) * sig * 0.9 * (1.0 - nv)); var R = reflect(-V, nr); R.y = max(R.y, 0.015 + sig * 0.25); R = normalize(R);
-  let mirror = textureSampleLevel(skyPano, sLinear, panoUv(R), clamp(sig * 17.0, 0.0, 5.0)).rgb;
+  var mirror = textureSampleLevel(skyPano, sLinear, panoUv(R), clamp(sig * 17.0, 0.0, 5.0)).rgb;
+  ${lite ? '' : `// cliffs, rocks, the pier and the lamps on it
+  if (frame.night.w > 0.0 && frame.lens.z >= 1.0 && F > 0.03 && dist < 900.0) { let seen = traced(i.wp + vec3f(0.0, 0.05 + 0.002 * dist, 0.0), R, 60.0 + dist * 0.6, clamp(sqrt(sig * 2.2), 0.1, 0.75), blueAt(i.pos.xy), i32(frame.night.w)); mirror = mix(mirror, seen.rgb, seen.a * smoothstep(900.0, 600.0, dist)); }`}
 
   // light coming back up out of the water
   let down = shIrradiance(vec3f(0.0, 1.0, 0.0)) * PI + E * vis * S.y * 0.9; let clear = exp(-vec3f(0.42, 0.105, 0.085) * depth * 1.9);
@@ -91,7 +95,7 @@ ${BLENDED}
 }`;
 
 export function createOcean(s: Shared): Layer {
-  const { g } = s, lite = s.surface.lite, RINGS = lite ? 120 : Math.round(230 * s.quality.sea), SPOKES = lite ? 96 : Math.round(200 * s.quality.sea), l = layout(g, 'ocean', ['uniform', 'tex', 'tex', 'tex', 'tex', 'tex-uf', 'tex-uf', 'tex'], 1 | 2), module = shader(g, 'ocean', CODE(RINGS, SPOKES, lite));
+  const { g } = s, lite = s.surface.lite, RINGS = lite ? 120 : Math.round(230 * s.quality.sea), SPOKES = lite ? 96 : Math.round(200 * s.quality.sea), l = layout(g, 'ocean', ['uniform', 'tex', 'tex', 'tex', 'tex', 'tex-uf', 'tex-uf', 'tex', ...(lite ? [] : ['depth', 'tex'] as const)], 1 | 2), module = shader(g, 'ocean', CODE(RINGS, SPOKES, lite));
   const pipe = g.device.createRenderPipeline({
     label: 'ocean', layout: g.device.createPipelineLayout({ bindGroupLayouts: [s.surface.layout, s.viewLayout, l] }), ...s.surface.samples(), vertex: { module, entryPoint: 'vs' }, primitive: { topology: 'triangle-list' },
     fragment: { module, entryPoint: 'fs', targets: s.surface.blended({ color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } }) },
@@ -101,13 +105,13 @@ export function createOcean(s: Shared): Layer {
   const ib = buffer(g, 'sea index', idx, U.index), fan = new Float32Array(72), fb = buffer(g, 'sea fan', fan.byteLength, U.uniform), slopes = slopeMap(s);
   const f = s.scene.instances.file, stacks: number[][] = []; for (let i = 0; i < f.count && stacks.length < (lite ? 6 : 16); i++) { const n = f.types[f.type[i]]; if (/^seastack/.test(n)) stacks.push([f.pos[i * 3] / 100, f.pos[i * 3 + 2] / 100, (s.lib.models.get(n)?.radius ?? 12) * 0.42 * f.scale[i] / 1000, 0]); }
   fan[4] = stacks.length; stacks.forEach((q, i) => fan.set(q, 8 + i * 4));
-  let group: GPUBindGroup;
+  let group: GPUBindGroup[];
   return {
-    resize(c) { group = bind(g, l, [fb, slopes, c.tex.pano, c.tex.skyLut, c.tex.sunvis, c.terrain.heightTex, c.terrain.farTex, c.targets.vol], 'ocean'); },
+    resize(c) { group = [0, 1].map(k => bind(g, l, [fb, slopes, c.tex.pano, c.tex.skyLut, c.tex.sunvis, c.terrain.heightTex, c.terrain.farTex, c.targets.vol, ...(lite ? [] : [c.targets.behind, c.targets.hist[k]])], 'ocean')); },
     forward(p, c: FrameContext) {
       // only the part of the circle in view
       const v = c.viewProj, fx = v[3], fy = v[7], fz = v[11], flat = Math.hypot(fx, fz), steep = Math.abs(fy) / Math.max(flat, 1e-4), half = steep > 1.1 ? Math.PI : Math.min(Math.PI, Math.atan(Math.hypot(1.25 / Math.hypot(v[0], v[4], v[8]), steep * 0.9) * (1 + steep)) + 0.12);
-      fan[0] = Math.atan2(fx, -fz); fan[1] = half; write(g, fb, 0, fan); p.setPipeline(pipe); p.setBindGroup(2, group); p.setIndexBuffer(ib, 'uint32'); p.drawIndexed(idx.length);
+      fan[0] = Math.atan2(fx, -fz); fan[1] = half; write(g, fb, 0, fan); p.setPipeline(pipe); p.setBindGroup(2, group[c.last]); p.setIndexBuffer(ib, 'uint32'); p.drawIndexed(idx.length);
     },
   };
 }
