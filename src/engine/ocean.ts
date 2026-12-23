@@ -91,7 +91,7 @@ ${BLENDED}
 }`;
 
 export function createOcean(s: Shared): Layer {
-  const { g } = s, lite = s.surface.lite, RINGS = lite ? 120 : 230, SPOKES = lite ? 96 : 200, l = layout(g, 'ocean', ['uniform', 'tex', 'tex', 'tex', 'tex', 'tex-uf', 'tex-uf', 'tex'], 1 | 2), module = shader(g, 'ocean', CODE(RINGS, SPOKES, lite));
+  const { g } = s, lite = s.surface.lite, RINGS = lite ? 120 : Math.round(230 * s.quality.sea), SPOKES = lite ? 96 : Math.round(200 * s.quality.sea), l = layout(g, 'ocean', ['uniform', 'tex', 'tex', 'tex', 'tex', 'tex-uf', 'tex-uf', 'tex'], 1 | 2), module = shader(g, 'ocean', CODE(RINGS, SPOKES, lite));
   const pipe = g.device.createRenderPipeline({
     label: 'ocean', layout: g.device.createPipelineLayout({ bindGroupLayouts: [s.surface.layout, s.viewLayout, l] }), ...s.surface.samples(), vertex: { module, entryPoint: 'vs' }, primitive: { topology: 'triangle-list' },
     fragment: { module, entryPoint: 'fs', targets: s.surface.blended({ color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } }) },
