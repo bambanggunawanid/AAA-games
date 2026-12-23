@@ -37,7 +37,11 @@ export interface Scene {
   instances: { file: InstanceFile; buffer: GPUBuffer; names: string[] };
   /** Objects that move or change this frame. Call before `prepare`. */
   begin(): void; add(d: DynDraw): void; addSkinned(d: SkinDraw): void;
-  prepare(enc: GPUCommandEncoder, planes: Float32Array, cascades: Mat4[], active: boolean[], eye: V3, lodScale: number, density?: number): void;
+  prepare(enc: GPUCommandEncoder, planes: Float32Array, cascades: Mat4[], active: boolean[], eye: V3, lodScale: number, density?: number, ahead?: V3): void;
+  /** For tests: what the GPU wanted to draw although the survey had left it out, triangles per view, and how many draws there would be without the survey. */
+  check(): Promise<{ missing: string[]; tris: number[]; all: number }>;
+  /** Draw calls for things that stand still, all views together. */
+  readonly calls: number;
   setView(slot: number, m: Mat4, opts?: number[]): void;
   viewGroup(slot: number): GPUBindGroup;
   draw(p: GPURenderPassEncoder): void;
@@ -68,9 +72,22 @@ function onWheels(f: InstanceFile, lib: Library): InstanceFile {
   return out;
 }
 
+/** Sorts the members of a kind into squares of 80 m. */
+function squares(own: number[], f: Float32Array, size: number): { members: Uint32Array; cells: Float32Array } {
+  const by = new Map<number, number[]>(); for (const i of own) { const key = Math.floor(f[i * 12] / 80 + 512) * 1024 + Math.floor(f[i * 12 + 2] / 80 + 512), a = by.get(key); if (a) a.push(i); else by.set(key, [i]); }
+  const members = new Uint32Array(own.length), cells = new Float32Array(by.size * 8); let n = 0, c = 0;
+  for (const list of by.values()) {
+    const lo = [1e9, 1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9, -1e9], start = n; for (const i of list) { members[n++] = i; for (let a = 0; a < 4; a++) { const v = f[i * 12 + a]; if (v < lo[a]) lo[a] = v; if (v > hi[a]) hi[a] = v; } }
+    cells.set([(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2, Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2 + size * hi[3], Math.max(lo[3], 1e-3), Math.max(hi[3], 1e-3), start, n], c++ * 8);
+  }
+  return { members, cells };
+}
+
 export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayout: GPUBindGroupLayout, shadowFormat: GPUTextureFormat, look_: Surface): Scene {
   const cullPass = computePass(g, 'cull', CULL, ['uniform', 'read', 'read', 'read', 'write', 'write']), argPass = computePass(g, 'args', ARGS, ['read', 'read', 'write']), cu = new Float32Array(24 + 64 + 12), cub = buffer(g, 'cull', cu.byteLength, U.uniform);
   interface Item { slot: number; prim: Model['lods'][0]['prims'][0]; at: number; index: number }
+  /** What the survey needs to know about a kind of thing: who they are, how far they are seen, and which draws belong to each view and level. */
+  interface Fact { members: Uint32Array; /** Squares of 80 m that hold some of them: middle, radius, smallest and largest scale, first and last member. */ cells: Float32Array; reach: number; off: number; lod: number[]; levels: number; casts: boolean; stretch: number; groups: Map<number, Item[]>; bits: number; all: number }
   /** Lays out everything that stands still. Called again when more of the land has been loaded. */
   function place(file: InstanceFile) {
   file = onWheels(file, lib);
@@ -82,23 +99,25 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
     f[o] = file.pos[i * 3] / 100; f[o + 1] = file.pos[i * 3 + 1] / 100; f[o + 2] = file.pos[i * 3 + 2] / 100; f[o + 3] = file.scale[i] / 1000;
     const q = quat.norm([file.quat[i * 4], file.quat[i * 4 + 1], file.quat[i * 4 + 2], file.quat[i * 4 + 3]]); f.set(q, o + 4); u[o + 8] = file.tint[i] ?? 0xffffff; u[o + 9] = t; f[o + 10] = rnd(); f[o + 11] = /^(oak|cypress|shrub|agave|pine|euca|palm|pampas|ceanothus|manzanita|fern|reeds|weed|bunting|flag)/.test(used[t]) ? 1 : 0;
   });
-  const instBuf = buffer(g, 'instances', new Uint8Array(data), U.storage);
+  const instBuf = buffer(g, 'instances', new Uint8Array(data), U.storage), own: number[][] = used.map(() => []); keep.forEach((i, k) => own[index.get(file.types[file.type[i]])!].push(k));
 
   // lists: kind x (camera + cascades) x lod
   const kinds = new ArrayBuffer(Math.max(1, used.length) * 48), kf = new Float32Array(kinds), ku = new Uint32Array(kinds), slots = Math.max(1, used.length) * 20, base = new Uint32Array(slots); let total = 0;
-  const items: Item[][] = [[], [], [], [], []], draws: number[] = [], glass: Item[] = [];
+  const items: Item[][] = [[], [], [], [], []], draws: number[] = [], glass: Item[] = [], facts: Fact[] = [];
   used.forEach((name, k) => {
     const m = models[k], [, r, sh] = RANGES.find(([re]) => re.test(name))!, L = Math.min(4, m.lods.length), lod = [1e9, 1e9, 1e9, r[r.length - 1]]; for (let i = 0; i < L - 1; i++) lod[i] = r[Math.min(i, r.length - 2)];
-    const small = m.radius < 1 && /^(rock|pebbles)/.test(name);
+    const small = m.radius < 1 && /^(rock|pebbles)/.test(name), groups = new Map<number, Item[]>(); let all = 0;
     kf.set([...m.center, m.radius, ...lod], k * 12); ku[k * 12 + 8] = L; ku[k * 12 + 9] = (small && name === 'pebbles_a' ? 0 : 1) | (/^(shrub|pebbles|rock_[a-f]$|agave|pampas|iceplant|ceanothus|manzanita|fern|reeds|weed|branch|leaf|driftwood|fan_)/.test(name) ? 2 : 0); kf[k * 12 + 10] = sh;
     for (let v = 0; v < 5; v++) for (let l = 0; l < 4; l++) {
       const s = k * 20 + v * 4 + l; base[s] = total; if (l >= L) continue; total += per[k];
-      for (const prim of m.lods[l].prims) { const it = { slot: s, prim, at: base[s] * 4, index: draws.length / 4 }; if (prim.mat.glass) { if (v === 0) glass.push(it); else continue; } else items[v].push(it); draws.push(prim.count, prim.first, prim.base, s); }
+      for (const prim of m.lods[l].prims) { const it = { slot: s, prim, at: base[s] * 4, index: draws.length / 4 }; if (prim.mat.glass) { if (v === 0) glass.push(it); else continue; } else { items[v].push(it); const key = s % 20 + 20 * prim.mat.order, at = groups.get(key); if (at) at.push(it); else groups.set(key, [it]); } draws.push(prim.count, prim.first, prim.base, s); }
+      if (!v || !(small && name === 'pebbles_a')) all |= 1 << (v * 4 + l);
     }
+    facts.push({ ...squares(own[k], f, m.radius + Math.hypot(m.center[0], m.center[1], m.center[2])), reach: m.radius, off: Math.hypot(m.center[0], m.center[1], m.center[2]), lod, levels: L, casts: !(small && name === 'pebbles_a'), stretch: sh, groups, bits: 0, all });
   });
   const list = buffer(g, 'visible', Math.max(4, total * 4), U.storage | U.vertex), counts = buffer(g, 'counts', slots * 4, U.storage), args = buffer(g, 'args', Math.max(20, draws.length / 4 * 20), U.storage | U.indirect | U.copySrc), zero = new Uint32Array(slots);
   const cg = cullPass.bind([cub, instBuf, buffer(g, 'kinds', new Uint8Array(kinds), U.storage), buffer(g, 'bases', base, U.storage), counts, list]), ag = argPass.bind([buffer(g, 'draws', new Uint32Array(draws.length ? draws : [0, 0, 0, 0]), U.storage), counts, args]);
-  return { file, used, n, instBuf, items, glass, list, counts, args, zero, cg, ag, slot: new Map(keep.map((i, k) => [i, k])), sizes: f, draws: draws.length / 4, gone: [instBuf, list, counts, args] };
+  return { file, used, n, instBuf, items, facts, glass, list, counts, args, zero, cg, ag, fresh: true, slot: new Map(keep.map((i, k) => [i, k])), sizes: f, draws: draws.length / 4, gone: [instBuf, list, counts, args] };
   }
   let S = place(file);
 
@@ -119,19 +138,50 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
     }));
     return p;
   };
-  /** Everything about placed objects is decided on the GPU, so their draw calls are recorded once. */
-  let recorded: GPURenderBundle[] | null = null, recordedAt = -1;
-  const ready = () => { if (!recorded || recordedAt !== lib.version) { recorded = record(frameGroup!); recordedAt = lib.version; } return recorded; };
-  const record = (frameGroup: GPUBindGroup) => S.items.map((its, v) => {
+  /** The GPU decides about every single thing that stands still, but asking it about hundreds of empty draws costs time, most of all on tablets.
+   *  So a rolling survey finds out which kinds can show up at which level in which view at all, a few kinds each frame, with room for what
+   *  the camera does until their next turn. Their draw calls are recorded once, one bundle for each kind, view and level. */
+  const bundles = new Map<number, GPURenderBundle>(), wanted: GPURenderBundle[][] = [[], [], [], [], []]; let recordedAt = -1, stale = true, turnAt = 0, from: V3 = [1e9, 0, 0], facing: V3 = [0, 0, 1], zoom = 1, calls = 0;
+  const forget = () => { bundles.clear(); stale = true; };
+  const bundle = (k: number, key: number, its: Item[]): GPURenderBundle => {
+    const id = k * 64 + key; let done = bundles.get(id); if (done) return done; const v = Math.floor(key % 20 / 4);
     const b = g.device.createRenderBundleEncoder(v ? { colorFormats: [], depthStencilFormat: shadowFormat } : { colorFormats: look_.formats, depthStencilFormat: DEPTH, sampleCount: look_.samples().multisample?.count });
-    b.setBindGroup(0, v ? frameGroup : litGroup!); b.setBindGroup(1, views[v].group); b.setVertexBuffer(0, lib.vertices()); b.setIndexBuffer(lib.indices(), 'uint32'); let lastP: GPURenderPipeline | null = null, lastM: Material | null = null;
-    // solid before cut-out, near levels before far ones
-    for (const it of [...its].sort((a, z) => a.prim.mat.order - z.prim.mat.order || (a.slot % 4) - (z.slot % 4))) {
-      const p = pipe('inst', it.prim.mat, v > 0); if (p !== lastP) { b.setPipeline(p); lastP = p; } if (it.prim.mat !== lastM) { b.setBindGroup(2, it.prim.mat.group); lastM = it.prim.mat; }
-      b.setVertexBuffer(1, S.list, it.at); b.drawIndexedIndirect(S.args, it.index * 20);
+    b.setBindGroup(0, v ? frameGroup! : litGroup!); b.setBindGroup(1, views[v].group); b.setVertexBuffer(0, lib.vertices()); b.setIndexBuffer(lib.indices(), 'uint32'); let lastP: GPURenderPipeline | null = null;
+    for (const it of its) { const p = pipe('inst', it.prim.mat, v > 0); if (p !== lastP) { b.setPipeline(p); lastP = p; } b.setBindGroup(2, it.prim.mat.group); b.setVertexBuffer(1, S.list, it.at); b.drawIndexedIndirect(S.args, it.index * 20); }
+    bundles.set(id, done = b.finish()); return done;
+  };
+  const ROOM = 9, TURN = 0.3, sizes = new Float32Array(5);
+  /** Which levels lie between two distances. */
+  const between = (F: Fact, near: number, far: number): number => { let bits = 0; for (let l = 0; l < F.levels; l++) if (far >= (l ? 0.9 * F.lod[l - 1] : 0) && near <= (l + 1 < F.levels ? F.lod[l] : F.lod[3])) bits |= 1 << l; return bits; };
+  /** Which shadow boxes a sphere of radius r can throw a shadow into. */
+  const boxed = (boxes: Float32Array[], x: number, y: number, z: number, r: number): number => {
+    let hit = 0; for (let c = 0; c < boxes.length; c++) { const m = boxes[c], w = sizes[c], room = 1.45 + r * w; if (Math.abs(m[0] * x + m[4] * y + m[8] * z + m[12]) <= room && Math.abs(m[1] * x + m[5] * y + m[9] * z + m[13]) <= room) hit |= 1 << c; } return hit;
+  };
+  const asShadow = (F: Fact, levels: number, hit: number): number => { let bits = 0; for (let c = 0; c < 4; c++) if (hit & 1 << c) for (let l = 0; l < F.levels; l++) if (levels & 1 << l) bits |= 1 << (4 + c * 4 + Math.min(l + (c > 1 ? 1 : 0), F.levels - 1)); return bits; };
+  function look1(k: number, eye: V3, scale: number, boxes: Float32Array[]): void {
+    const F = S.facts[k], f = S.sizes, C = F.cells; let bits = 0;
+    for (let c = 0; c < C.length; c += 8) {
+      const dist = Math.hypot(C[c] - eye[0], C[c + 1] - eye[1], C[c + 2] - eye[2]), R = C[c + 3], near = Math.max(0, dist - R - ROOM) / (scale * C[c + 5]); if (near > F.lod[3]) continue;
+      const levels = between(F, near, (dist + R + ROOM) / (scale * C[c + 4])), hit = F.casts ? boxed(boxes, C[c], C[c + 1], C[c + 2], R * F.stretch + ROOM) : 0, could = levels | asShadow(F, levels, hit); if ((bits & could) === could) continue;
+      if (!hit && (levels & levels - 1) === 0) { bits |= levels; continue; }
+      for (let j = C[c + 6]; j < C[c + 7]; j++) {
+        const o = F.members[j] * 12, sc = f[o + 3] || 1, d = Math.hypot(f[o] - eye[0], f[o + 1] - eye[1], f[o + 2] - eye[2]), slack = F.off * sc + ROOM, near1 = Math.max(0, d - slack - F.reach * sc) / (scale * sc); if (near1 > F.lod[3]) continue;
+        const own = between(F, near1, (d + slack) / (scale * sc)); bits |= own; if (hit) bits |= asShadow(F, own, boxed(boxes, f[o], f[o + 1], f[o + 2], F.reach * sc * F.stretch + slack)); if ((bits & could) === could) break;
+      }
     }
-    return b.finish();
-  });
+    if (bits !== F.bits) { F.bits = bits; stale = true; }
+  }
+  function survey(eye: V3, ahead: V3, scale: number, boxes: Float32Array[]): void {
+    const n = S.facts.length; if (!n) return; boxes.forEach((m, i) => { sizes[i] = Math.hypot(m[0], m[4], m[8]); });
+    // `from` is where the camera stood for the oldest answer still in use
+    const jump = S.fresh || Math.abs(scale / zoom - 1) > 0.05 || Math.hypot(eye[0] - from[0], eye[1] - from[1], eye[2] - from[2]) > ROOM * 0.85 || ahead[0] * facing[0] + ahead[1] * facing[1] + ahead[2] * facing[2] < Math.cos(TURN);
+    if (jump) { for (let k = 0; k < n; k++) look1(k, eye, scale, boxes); turnAt = 0; from = next_.eye = [...eye]; facing = next_.ahead = [...ahead]; zoom = scale; S.fresh = false; }
+    else for (let i = Math.ceil(n / 5); i > 0; i--) { look1(turnAt, eye, scale, boxes); if (++turnAt >= n) { turnAt = 0; from = next_.eye; facing = next_.ahead; next_ = { eye: [...eye], ahead: [...ahead] }; break; } }
+    if (!stale && recordedAt === lib.version) return; if (recordedAt !== lib.version) { bundles.clear(); recordedAt = lib.version; } stale = false; calls = 0;
+    // solid before cut-out, near levels before far ones
+    for (let v = 0; v < 5; v++) { const out = wanted[v]; out.length = 0; for (let order = 0; order < 3; order++) for (let l = 0; l < 4; l++) { const key = order * 20 + v * 4 + l, bit = 1 << (v * 4 + l); for (let k = 0; k < n; k++) { const F = S.facts[k]; if (!(F.bits & bit)) continue; const its = F.groups.get(key); if (its) { out.push(bundle(k, key, its)); calls += its.length; } } } }
+  }
+  let next_: { eye: V3; ahead: V3 } = { eye: [1e9, 0, 0], ahead: [0, 0, 1] };
 
   /** Moving things are few, so the CPU decides which of them a view needs. `box` = shadow box of a cascade, undefined for the camera. */
   const inside = (c: V3, r: number, box?: Float32Array) => {
@@ -152,7 +202,7 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
     viewLayout, get instances() { return { file: S.file, buffer: S.instBuf, names: S.used }; }, get count() { return S.n; },
     hide(i, away) { const k = S.slot.get(i); if (k !== undefined) g.queue.writeBuffer(S.instBuf, k * 48 + 12, new Float32Array([away ? 0 : S.sizes[k * 12 + 3]])); },
     fill(f) {
-      const old = S; S = place(f); views.forEach((v, i) => { v.group = bind(g, viewLayout, [v.b, S.instBuf, dynBuf, jointBuf], `view ${i}`); }); recorded = null;
+      const old = S; S = place(f); views.forEach((v, i) => { v.group = bind(g, viewLayout, [v.b, S.instBuf, dynBuf, jointBuf], `view ${i}`); }); forget(); S.fresh = true;
       void g.queue.onSubmittedWorkDone().then(() => { for (const b of old.gone) b.destroy(); });
     },
     begin() { nd = 0; nj = 0; dynItems.length = 0; },
@@ -169,20 +219,24 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
     },
     setView(slot, m, opts) { const v = views[slot]; v.d.set(m); if (opts) v.d.set(opts, 16); write(g, v.b, 0, v.d); },
     viewGroup: slot => views[slot].group,
-    prepare(enc, planes, cascades, active, eye, lodScale, density = 1) {
-      look.set(planes.subarray(0, 24));
+    prepare(enc, planes, cascades, active, eye, lodScale, density = 1, ahead = [0, 0, 1]) {
+      look.set(planes.subarray(0, 24)); survey(eye, ahead, lodScale, cascades.slice(0, look_.lite ? 2 : CASCADES));
       if (nd) write(g, dynBuf, 0, dyn, nd * 128); if (nj) write(g, jointBuf, 0, jt, nj * 16);
       cu.set(planes.subarray(0, 24)); cascades.forEach((c, i) => cu.set(c, 24 + i * 16)); cu.set([...eye, lodScale], 88); cu.set(active.map(a => (a ? 1 : 0)), 92); cu[96] = density; write(g, cub, 0, cu); write(g, S.counts, 0, S.zero);
       if (!S.n) return; const p = enc.beginComputePass({ label: 'cull' }); p.setPipeline(cullPass.pipeline); p.setBindGroup(0, S.cg); p.dispatchWorkgroups(Math.ceil(S.n / 64)); p.setPipeline(argPass.pipeline); p.setBindGroup(0, S.ag); p.dispatchWorkgroups(Math.ceil(S.draws / 64)); p.end();
     },
-    draw(p) { drawDyn(p, false); p.executeBundles([ready()[0]]); },
-    drawShadow(p, c) { drawDyn(p, true, views[c + 1].d); p.executeBundles([ready()[c + 1]]); },
+    draw(p) { drawDyn(p, false); if (wanted[0].length) p.executeBundles(wanted[0]); }, get calls() { return calls; },
+    drawShadow(p, c) { drawDyn(p, true, views[c + 1].d); if (wanted[c + 1].length) p.executeBundles(wanted[c + 1]); },
     drawGlass(p, pipes) {
       p.setVertexBuffer(0, lib.vertices()); p.setIndexBuffer(lib.indices(), 'uint32');
       for (const it of dynItems) if (it.prim.mat.glass) { p.setPipeline(it.skin ? pipes.skin : pipes.dyn); if (it.skin) p.setVertexBuffer(1, lib.skins()); p.setBindGroup(2, it.prim.mat.group); p.drawIndexed(it.prim.count, 1, it.prim.first, it.prim.base, it.at); }
       if (S.glass.length) p.setPipeline(pipes.inst); for (const it of S.glass) { p.setBindGroup(2, it.prim.mat.group); p.setVertexBuffer(1, S.list, it.at); p.drawIndexedIndirect(S.args, it.index * 20); }
     },
-    setFrame(fg, lit = fg) { frameGroup = fg; litGroup = lit; recorded = null; },
+    setFrame(fg, lit = fg) { if (fg === frameGroup && lit === litGroup) return; frameGroup = fg; litGroup = lit; forget(); },
+    async check() {
+      const b = g.device.createBuffer({ size: S.args.size, usage: U.copyDst | U.mapRead }), e = g.device.createCommandEncoder(); e.copyBufferToBuffer(S.args, 0, b, 0, S.args.size); g.queue.submit([e.finish()]); await b.mapAsync(1); const a = new Uint32Array(b.getMappedRange()).slice(); b.destroy(); const missing: string[] = [], tris = [0, 0, 0, 0, 0]; let all = 0;
+      S.items.forEach((its, v) => { for (const it of its) { all++; const n = a[it.index * 5 + 1]; tris[v] += a[it.index * 5] / 3 * n; if (n && !(S.facts[Math.floor(it.slot / 20)].bits & 1 << it.slot % 20)) missing.push(`view ${v} ${S.used[Math.floor(it.slot / 20)]} level ${it.slot % 4}: ${n}`); } }); return { missing, tris, all };
+    },
     async tally() {
       const b = g.device.createBuffer({ size: S.args.size, usage: U.copyDst | U.mapRead }), e = g.device.createCommandEncoder(); e.copyBufferToBuffer(S.args, 0, b, 0, S.args.size); g.queue.submit([e.finish()]); await b.mapAsync(1); const a = new Uint32Array(b.getMappedRange()).slice(); b.destroy(); const out: { view: number; model: string; lod: number; n: number; tris: number }[] = [];
       S.items.forEach((its, v) => { const by = new Map<number, { n: number; tris: number }>(); for (const it of its) { const c = a[it.index * 5], n = a[it.index * 5 + 1], o = by.get(it.slot) ?? { n: 0, tris: 0 }; o.n = Math.max(o.n, n); o.tris += c / 3 * n; by.set(it.slot, o); } for (const [slot, o] of by) if (o.n) out.push({ view: v, model: S.used[Math.floor(slot / 20)], lod: slot % 4, n: o.n, tris: o.tris }); });

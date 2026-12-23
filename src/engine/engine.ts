@@ -11,7 +11,7 @@ import { type Land, loadLand } from './land.ts';
 import { type Terrain, createTerrain } from './terrain.ts';
 import { type Road, createRoad } from './road.ts';
 import { type Library, createLibrary } from './models.ts';
-import { CASCADES, type Scene, createScene, joinInstances, loadInstances } from './scene.ts';
+import { CASCADES, type InstanceFile, type Scene, createScene, joinInstances, loadInstances } from './scene.ts';
 import { textureBank } from './textures.ts';
 import { createOcean } from './ocean.ts';
 import { type Glows, createGlows } from './glow.ts';
@@ -64,8 +64,12 @@ export interface Engine {
   lamps(list: Float32Array, count: number): void;
   /** Fetches houses, trees, people and whatever else enriches the land, and puts it in place. Call once the title is up. */
   enrich(): Promise<void>;
-  /** What stands beside the road in addition to the first list, known from the start because riders can run into it. */
+  /** Lamps, groups of people and more things beside the road, known from the start. */
   readonly late: readonly LateFile[];
+  /** Everything that stands still, in the order in which things are numbered: riders can run into all of it from the start. */
+  readonly placed: readonly InstanceFile[];
+  /** The later lists are in the picture now. */
+  readonly enriched: boolean;
   resize(width: number, height: number): void;
   render(f: FrameInput): void;
   /** The last picture as raw RGBA, for tests and stills. */
@@ -143,7 +147,8 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const LATER = ['crowd', 'street', 'places', 'trees2', 'nature', 'event', 'animals'], there = new Set(MODELS), asked = new Set<string>(), late = (await more).filter(f => f !== null);
   const fetchModel = async (f: string) => { try { const x = await lib.add(f, how(f)); if (x) { lib.flush(); there.add(f); } } catch (e) { console.warn(`${f} stays away:`, String(e)); } };
   const need = (f: string) => { if (there.has(f)) return true; if (!asked.has(f)) { asked.add(f); void fetchModel(f); } return false; };
-  async function enrich(): Promise<void> { for (const f of LATER) if (!there.has(f)) { await fetchModel(f); await new Promise(ok => setTimeout(ok, 60)); } if (late.length) scene.fill(joinInstances([instances, ...late])); }
+  async function enrich(): Promise<void> { for (const f of LATER) if (!there.has(f)) { await fetchModel(f); await new Promise(ok => setTimeout(ok, 60)); } if (late.length) scene.fill(joinInstances(placed)); enriched = true; }
+  let enriched = false; const placed: InstanceFile[] = [instances, ...late];
 
   /* ---- passes ---- */
   const hdr = g.hdr, args = (...x: Parameters<typeof screenPass> extends [any, ...infer A] ? A : never) => x, make = (q: Quality) => ({ light: args('light', LIGHT, [hdr], ['tex', 'tex', 'tex', 'depth', 'depth-array', 'samp-cmp', 'tex', 'tex', 'tex', 'tex', 'tex', 'tex', 'tex', 'tex-uf', 'tex-uf'], [frameLayout], { constants: { SOFT: q.soft ? 1 : 0, CONTACT: q.contact ? 1 : 0 } }),
@@ -213,7 +218,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
     const fresh = f.cut || !valid, active = lite ? [true, frame % 2 === 0 || fresh, false, false] : [true, true, frame % 2 === 0 || fresh, frame % 4 === 1 || fresh], fwd = v3.norm(v3.sub([f.camera.tx, f.camera.ty, f.camera.tz], c.eye));
     for (let i = 0; i < CASCADES; i++) if (active[i]) { fitBox(i, c.eye, fwd, fu[F.lens], fu[F.lens + 1]); scene.setView(i + 1, boxes[i]); }
     scene.setView(0, vp); write(g, fb, 0, fu);
-    terrain.select(c.eye, planes); scene.prepare(enc, planes, boxes, active, c.eye, q.lod * 0.577 / fu[F.lens + 1], q.density); for (const l of layers) l.compute?.(enc, c);
+    terrain.select(c.eye, planes); scene.prepare(enc, planes, boxes, active, c.eye, q.lod * 0.577 / fu[F.lens + 1], q.density, fwd); for (const l of layers) l.compute?.(enc, c);
     for (let i = 0; i < CASCADES; i++) if (active[i]) {
       const p = enc.beginRenderPass({ label: `shadow ${i}`, colorAttachments: [], depthStencilAttachment: { view: shadowViews[i], depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' }, ...(i === 0 && ts && !ts.busy ? { timestampWrites: { querySet: ts.set, beginningOfPassWriteIndex: 0 } } : {}) });
       p.setBindGroup(0, frameGroup); p.setBindGroup(1, scene.viewGroup(i + 1)); scene.drawShadow(p, i); p.setBindGroup(0, frameGroup); p.setBindGroup(1, scene.viewGroup(i + 1)); for (const l of layers) l.shadow?.(p, i, c); p.end();
@@ -300,7 +305,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
       const tex = target(g, 'still', W, H, 'rgba8unorm', T.target | T.copySrc), row = Math.ceil(W * 4 / 256) * 256, b = dev.createBuffer({ size: row * H, usage: U.copyDst | U.mapRead }), e = dev.createCommandEncoder();
       if (light1) light1.show(e, tex.createView(), frameGroup, true); else { const p = e.beginRenderPass({ colorAttachments: [{ view: tex.createView(), loadOp: 'clear', storeOp: 'store' }] }); stillPass.draw(p, frameGroup, t!.groups.still[0]); p.end(); } e.copyTextureToBuffer({ texture: tex }, { buffer: b, bytesPerRow: row }, [W, H]); g.queue.submit([e.finish()]); await b.mapAsync(1); const s = new Uint8Array(b.getMappedRange()), o = new Uint8ClampedArray(W * H * 4); for (let y = 0; y < H; y++) o.set(s.subarray(y * row, y * row + W * 4), y * W * 4); b.unmap(); b.destroy(); tex.destroy(); return { w: W, h: H, data: o };
     },
-    late, enrich, get night() { return night; }, set night(on) { if (on !== night) { daylight(on); valid = false; } },
+    late, placed, get enriched() { return enriched; }, enrich, get night() { return night; }, set night(on) { if (on !== night) { daylight(on); valid = false; } },
     lamps(list, count) { const n = Math.min(count, MAX_LAMPS); fu.set(list.subarray(0, n * 12), F.lamps); fu[F.night + 1] = n; },
     project(p) { const c = m4.clip(clean, p); return { x: (c[0] / c[3] * 0.5 + 0.5) * canvas.clientWidth, y: (0.5 - c[1] / c[3] * 0.5) * canvas.clientHeight, visible: c[3] > 0.1 && Math.abs(c[0]) < c[3] * 1.05 && Math.abs(c[1]) < c[3] * 1.05, dist: c[3] }; },
     stats: () => `${W}x${H} at ${Math.round(scale * 100)} % · gpu ${gpuMs.toFixed(1)} ms · cpu ${cpuMs.toFixed(1)} ms · ${terrain.patches} patches · ${scene.count} objects · textures ${(bank.bytes() / 1048576).toFixed(0)} MB · ${g.adapter}`,

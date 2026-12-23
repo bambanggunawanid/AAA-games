@@ -29,6 +29,9 @@ function finalCode(): string {
   let c = FINAL.replace('@group(1) @binding(1) var bloomTex: texture_2d<f32>;\n@group(1) @binding(2) var gDepth: texture_depth_2d;\n@group(1) @binding(3) var<uniform> o: vec4f;',
     '@group(1) @binding(1) var glowA: texture_2d<f32>;\n@group(1) @binding(2) var glowB: texture_2d<f32>;\n@group(1) @binding(3) var glowC: texture_2d<f32>;\n@group(1) @binding(4) var<uniform> o: vec4f;');
   c = c.replace('struct V {', `${DECODE}\nstruct V {`).replace('select(0.0, 1.0 / 24.0, textureLoad(gDepth, vec2i(q * frame.res.xy), 0) == 0.0)', 'smoothstep(0.93, 0.98, textureLoad(src, vec2i(q * frame.res.xy), 0).g) / 24.0');
+  // the light way keeps smooth noise where the full one has blue noise, so the grain comes from a few shuffled bits
+  const g = /textureLoad\(blueNoise, [^;]*?\)\.rg - 0\.5;/; if (!g.test(c)) throw new Error('the grain has changed, see lite.ts');
+  c = c.replace(g, 'grain(vec2u(i.pos.xy), u32(frame.lens.z)) - 0.5;').replace('struct V {', `fn grain(p: vec2u, t: u32) -> vec2f { var h = p.x * 1664525u + p.y * 22695477u + t * 1013904223u; h = (h ^ (h >> 16u)) * 0x45d9f3bu; h = (h ^ (h >> 16u)) * 0x45d9f3bu; h = h ^ (h >> 16u); return vec2f(f32(h & 0xffffu), f32(h >> 16u)) / 65535.0; }\nstruct V {`);
   const a = c.indexOf('  var c = textureSampleLevel(src, sLinear, uv, 0.0).rgb;'), b = c.indexOf('  let bl = textureSampleLevel(bloomTex'), e = c.indexOf('\n', b);
   if (a < 0 || b < 0) throw new Error('the last pass has changed, see lite.ts');
   return `${c.slice(0, a)}  var c = dec(textureSampleLevel(src, sLinear, uv, 0.0).rgb); let rush = smoothstep(0.10, 0.60, length(q * vec2f(1.0, 1.35))) * o.z;

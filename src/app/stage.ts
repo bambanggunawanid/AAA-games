@@ -105,7 +105,7 @@ export function createStage(engine: Engine): Stage {
       else if (e.type === 'knock') {
         const p: V3 = [e.x, e.y, e.z], v: V3 = [e.vx, 1.5 + 0.16 * Math.hypot(e.vx, e.vz), e.vz];
         if (e.what === 'bush') { fx.emit('straw', v3.add(p, [0, 0.4, 0]), v3.mul(v, 0.45), 26, 2.2, 1.6); return; } if (e.what === 'bale') { fx.emit('straw', v3.add(p, [0, 0.4, 0]), v3.mul(v, 0.4), 40, 2.6, 1.8); return; }
-        const f = scene.instances.file, i = e.id; if (i >= f.count || away.has(i)) return; const q = quat.norm(f.quat.slice(i * 4, i * 4 + 4)), at: V3 = [f.pos[i * 3] / 100, f.pos[i * 3 + 1] / 100, f.pos[i * 3 + 2] / 100];
+        const f = scene.instances.file, i = e.id; if (away.has(i) || (i >= engine.placed[0].count && !engine.enriched)) return; const q = quat.norm(f.quat.slice(i * 4, i * 4 + 4)), at: V3 = [f.pos[i * 3] / 100, f.pos[i * 3 + 1] / 100, f.pos[i * 3 + 2] / 100];
         if (e.what === 'sign') { fx.emit('spark', p, [0, 1, 0], 6, 2); return; } away.add(i); scene.hide(i, true); loose.push({ id: i, what: e.what, model: f.types[f.type[i]], p: at, v, q, w: [e.vz * 0.7, 3, -e.vx * 0.7], age: 0, tint: linear(f.tint[i] ?? 0xffffff) });
       }
     },
