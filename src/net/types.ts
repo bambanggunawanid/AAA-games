@@ -36,6 +36,7 @@ export const enum RiderFlags {
   Struck = 2048,        // spinning after a hit
   Ghost = 4096,         // nothing can touch this rider right now (dash, blink, just respawned)
   Gone = 8192,          // out of the race: an alien whose board blew up
+  Lamp = 16384,         // the head lamp is on
 }
 
 export const enum ActionKind { Shove = 1, Rocket = 2, Skill = 3, Zap = 4, Block = 5 }
@@ -63,6 +64,7 @@ export interface RaceSettings {
   mode: 0 | 1;          // 0 race, 1 against the aliens
   bots: number;         // rivals, or aliens in mode 1
   traffic: 0 | 1 | 2;
+  time: 0 | 1;          // 0 golden hour, 1 night
   skills: boolean;      // every character may use the own skill
   rockets: boolean;     // rocket crates on the road also in a normal race
   open: boolean;        // listed for everybody, not only for those with the link
@@ -75,7 +77,7 @@ export interface RaceView {
   knocks: readonly Knock[];                    // everything that struck the rivals so far, oldest first
 }
 /** A room that lets everybody in. */
-export interface OpenRoom { code: string; host: string; riders: number; mode: 0 | 1; phase: RacePhase }
+export interface OpenRoom { code: string; host: string; riders: number; mode: 0 | 1; time: 0 | 1; phase: RacePhase }
 
 export interface MultiplayerEvents {
   status: (s: Multiplayer['status']) => void;

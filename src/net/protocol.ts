@@ -77,7 +77,7 @@ const FIELDS: readonly [keyof RiderNetState, number, number, number][] = [
   ['vx', 100, -90, 90], ['vy', 100, -90, 90], ['vz', 100, -90, 90],
   ['yaw', 1000, -4, 4], ['board', 1000, -4, 4],
   ['lean', 1000, -1, 1], ['crouch', 1000, 0, 1], ['slide', 100, 0, 1], ['steer', 100, -1, 1],
-  ['s', 100, -1e3, 1e5], ['flags', 1, 0, 16383], ['score', 1, 0, 1e7],
+  ['s', 100, -1e3, 1e5], ['flags', 1, 0, 32767], ['score', 1, 0, 1e7],
 ];
 export const RIDER_NUMBERS = FIELDS.length;
 
@@ -106,12 +106,12 @@ export function unpackRider(raw: unknown): RiderNetState[] {
 
 export const cleanSettings = (s: Partial<RaceSettings> | undefined, base: RaceSettings): RaceSettings => ({
   mode: int(s?.mode, 0, 1, base.mode) as RaceSettings['mode'], bots: int(s?.bots, 0, MAX_BOTS, base.bots), traffic: int(s?.traffic, 0, 2, base.traffic) as RaceSettings['traffic'],
-  skills: typeof s?.skills === 'boolean' ? s.skills : base.skills, rockets: typeof s?.rockets === 'boolean' ? s.rockets : base.rockets, open: typeof s?.open === 'boolean' ? s.open : base.open,
+  time: int(s?.time, 0, 1, base.time) as RaceSettings['time'], skills: typeof s?.skills === 'boolean' ? s.skills : base.skills, rockets: typeof s?.rockets === 'boolean' ? s.rockets : base.rockets, open: typeof s?.open === 'boolean' ? s.open : base.open,
 });
-export const USUAL: RaceSettings = { mode: 0, bots: 3, traffic: 1, skills: true, rockets: false, open: false };
+export const USUAL: RaceSettings = { mode: 0, bots: 3, traffic: 1, time: 0, skills: true, rockets: false, open: false };
 
 export const encodeRace = (r: RaceWire): Record<string, unknown> =>
-  ({ p: r.phase, i: r.id, s: r.seed, a: round1(r.at), b: r.settings.bots, c: r.settings.traffic, m: r.settings.mode, k: r.settings.skills, w: r.settings.rockets, o: r.settings.open, e: r.entrants });
+  ({ p: r.phase, i: r.id, s: r.seed, a: round1(r.at), b: r.settings.bots, c: r.settings.traffic, m: r.settings.mode, n: r.settings.time, k: r.settings.skills, w: r.settings.rockets, o: r.settings.open, e: r.entrants });
 
 function decodeRace(raw: unknown): RaceWire | null {
   if (typeof raw !== 'object' || raw === null) return null;
@@ -121,7 +121,7 @@ function decodeRace(raw: unknown): RaceWire | null {
   if (!idle && (!isRaceId(r.i) || !Number.isFinite(r.a))) return null;
   return {
     phase, id: idle ? '' : r.i as string, seed: int(r.s, 0, 0xffffffff), at: idle ? 0 : r.a as number,
-    settings: cleanSettings({ bots: r.b as number, traffic: r.c as RaceSettings['traffic'], mode: r.m as RaceSettings['mode'], skills: r.k as boolean, rockets: r.w as boolean, open: r.o as boolean }, { ...USUAL, bots: 0 }),
+    settings: cleanSettings({ bots: r.b as number, traffic: r.c as RaceSettings['traffic'], mode: r.m as RaceSettings['mode'], time: r.n as RaceSettings['time'], skills: r.k as boolean, rockets: r.w as boolean, open: r.o as boolean }, { ...USUAL, bots: 0 }),
     entrants: idle || !Array.isArray(r.e) ? [] : [...new Set(r.e.slice(0, MAX_PLAYERS).filter(isId))],
   };
 }

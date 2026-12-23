@@ -27,6 +27,7 @@ export interface HudModel {
   recording: boolean;
   tags: { id: string; name: string; x: number; y: number; dist: number; color: number; alien?: boolean }[];  // name tags, screen px
   fight: FightHud | null;
+  lamp: LampHud | null;
 }
 
 /** Skill, weapons and foes; `HudModel.fight` is null in a plain race without skills. */
@@ -41,6 +42,8 @@ export interface FightHud {
   foes: { id: string; name: string; hp: number; max: number; color: number; ahead: boolean }[];   // the aliens; hp 0 = out
   warn: boolean;                 // the mothership takes aim at this stretch of road
 }
+/** Head lamp: shown at night only. */
+export interface LampHud { on: boolean }
 
 export interface ResultRow { id: string; name: string; timeMs: number | null; place: number; score: number; self: boolean; bot: boolean; color: number; note: string; alien?: boolean }
 
@@ -71,7 +74,7 @@ export interface UiModel {
   fastest: readonly { id: string; name: string; ms: number; color: number; self: boolean }[];
   crash: { title: string; hint: string } | null;     // shown in the middle while lying on the road
   paused: boolean;
-  mode: 0 | 1;                   // what 'Again' and the last ride were
+  mode: 0 | 1; time: 0 | 1;      // what 'Again' and the last ride were
   unlocks: { rockets: boolean; aliens: boolean };    // rocket crates in normal races; the two aliens as riders
   rooms: { list: OpenRoom[]; busy: boolean };        // open rooms for the friends screen
   touch: boolean;                // draw touch controls
@@ -79,9 +82,9 @@ export interface UiModel {
 }
 
 export interface UiActions {
-  ride(mode?: 0 | 1): void;                           // solo: 0 a race (default), 1 against the aliens
+  ride(mode?: 0 | 1, time?: 0 | 1): void;             // solo: mode 0 a race (default), 1 against the aliens; time 0 golden hour (default), 1 night
   open(s: 'title' | 'rider' | 'settings' | 'friends'): void;
-  createRoom(mode?: 0 | 1, open?: boolean): void; joinRoom(code: string): void; leaveRoom(): void;
+  createRoom(mode?: 0 | 1, open?: boolean, time?: 0 | 1): void; joinRoom(code: string): void; leaveRoom(): void;
   findRooms(): void;                                  // refresh `rooms`
   quickMatch(): void;                                 // into the fullest open room, or a new open one
   ready(on: boolean): void; start(): void; raceSettings(s: Partial<RaceSettings>): void;
@@ -89,7 +92,7 @@ export interface UiActions {
   profile(name: string, look: Appearance): void;
   settings(s: Partial<Settings>): void;
   emote(id: number): void;
-  clip(): void; mute(): void; fullscreen(): void;
+  clip(): void; mute(): void; fullscreen(): void; lamp(): void;
   move(): void; confirm(): void; back(): void;        // for the interface sounds
   /** Touch controls: the current values whenever they change. */
   touch(c: { steer: number; tuck: boolean; brake: boolean; slide: boolean; skill?: boolean; shove?: boolean; fire?: boolean }): void;

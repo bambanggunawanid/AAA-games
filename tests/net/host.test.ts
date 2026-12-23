@@ -121,7 +121,7 @@ describe('host', () => {
     expect(ann.mp.race).toMatchObject({ phase: 'lobby', settings: { bots: 3 } });
     ann.mp.setSettings({ bots: 9 });
     await world.run(500);
-    expect(bo.mp.race.settings).toEqual({ bots: 9, traffic: 1 });
+    expect(bo.mp.race.settings).toMatchObject({ bots: 9, traffic: 1 });
     ann.mp.startRace();
     await world.run(6000);
     ann.mp.setSettings({ bots: 1 }); ann.mp.startRace(); bo.mp.backToLobby();       // none of this counts while they ride

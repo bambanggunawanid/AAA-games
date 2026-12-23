@@ -38,6 +38,8 @@ export interface Shared {
   g: Gpu; files: Files; frameLayout: GPUBindGroupLayout; viewLayout: GPUBindGroupLayout; terrain: Terrain; land: Land; lib: Library; scene: Scene; sky: SkyData; quality: Quality; track: Track;
   tex: { skyLut: GPUTexture; clouds: GPUTexture; pano: GPUTexture; sunvis: GPUTexture; light: GPUTexture; control: GPUTexture; shadow: GPUTexture; shadowSampler: GPUSampler; tilesA: GPUTexture; tilesN: GPUTexture };
   targets: { depth: GPUTexture; vol: GPUTexture; hdrFormat: GPUTextureFormat };
+  /** Asks for a model file that is not loaded at the start (characters, gear); true once it is there. */
+  need(file: string): boolean;
 }
 export interface FrameInput { time: number; dt: number; camera: CameraPose; speed: number; hero: V3; fade: number; cut: boolean; motionBlur: number; exposure?: number }
 
@@ -114,7 +116,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const finalSlots = ['tex', 'tex', 'depth', 'uniform'] as const, finalPass = screenPass(g, 'final', FINAL, [g.format], [...finalSlots], [frameLayout], { vertexEntry: 'vsFinal' }), stillPass = screenPass(g, 'still', FINAL, ['rgba8unorm'], [...finalSlots], [frameLayout], { vertexEntry: 'vsFinal' });
   const blurU = buffer(g, 'blur options', 16, U.uniform), finalU = buffer(g, 'final options', 16, U.uniform);
   const layers: Layer[] = [];
-  const shared: Shared = { g, files, frameLayout, viewLayout: scene.viewLayout, terrain, land, lib, scene, sky, quality: q, track: tr, tex: { skyLut, clouds: cl, pano, sunvis, light, control, shadow, shadowSampler: sShadow, tilesA: tA, tilesN: tN }, targets: { depth: null as any, vol: null as any, hdrFormat: hdr } };
+  const shared: Shared = { g, files, frameLayout, viewLayout: scene.viewLayout, terrain, land, lib, scene, sky, quality: q, track: tr, tex: { skyLut, clouds: cl, pano, sunvis, light, control, shadow, shadowSampler: sShadow, tilesA: tA, tilesN: tN }, targets: { depth: null as any, vol: null as any, hdrFormat: hdr }, need: f => lib.gltf.has(f) };
   progress(0.96, 'Filling the sea'); const effects = createEffects(shared); layers.push(createOcean(shared), createGrass(shared), createWires(shared), createGlass(shared), effects); await shadersReady();
 
   /* ---- targets ---- */

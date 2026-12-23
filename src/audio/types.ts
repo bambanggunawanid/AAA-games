@@ -26,6 +26,7 @@ export interface AudioFrame {
   planes?: Mover[];           // propeller planes within 900 m
   burners?: { id: string; x: number; y: number; z: number; on: number }[];          // hot air balloons, on: 0..1 flame
   ufo?: { x: number; y: number; z: number } | null;
+  night?: number;             // 0..1: crickets, frogs and an owl instead of gulls and finches
   listener: { x: number; y: number; z: number; vx: number; vy: number; vz: number; fx: number; fy: number; fz: number };
   slowmo: number;             // 1 normal .. 0.2 slow motion
   inRide: boolean;            // false on the title and in menus: quieter, music forward
@@ -33,7 +34,7 @@ export interface AudioFrame {
 
 export type Cue =
   | 'count' | 'go' | 'push' | 'glove' | 'crash' | 'bump' | 'rail' | 'crack' | 'close_pass' | 'overtake' | 'overtaken'
-  | 'finish' | 'win' | 'ui_move' | 'ui_ok' | 'ui_back' | 'join' | 'leave' | 'horn' | 'gull' | 'cheer'
+  | 'finish' | 'win' | 'firework' | 'lamp' | 'cone' | 'bush' | 'ui_move' | 'ui_ok' | 'ui_back' | 'join' | 'leave' | 'horn' | 'gull' | 'cheer'
   | 'rocket' | 'explosion' | 'board_blast' | 'plasma' | 'plasma_hit' | 'zap' | 'lock' | 'pickup' | 'shove' | 'hurt' | 'blocked' | 'denied' | 'ready' | 'unlock'
   | 'skill_wind' | 'skill_glue' | 'skill_quake' | 'skill_dash' | 'skill_bullet' | 'skill_leap' | 'skill_blink' | 'skill_well'
   | 'ufo_arrive' | 'beam_warn' | 'beam_fire' | 'alien' | 'defeat';

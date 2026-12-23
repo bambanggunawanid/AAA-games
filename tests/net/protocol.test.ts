@@ -88,7 +88,7 @@ describe('presence', () => {
     const rider = encodeRider({ ...blank(), t: 1.7e6, x: -2047.99, y: 412.22, z: -2047.99, vx: -33.33, vy: -11.11, vz: -33.33, yaw: -3.14, board: -1.57, s: 4289.99, score: 1e7, flags: 127, lean: -1, crouch: 1, slide: 1, steer: -1 });
     const p = {
       v: PROTOCOL, t: 259200000.1, j: 99, n: '\u{1F6F9}'.repeat(16), l: encodeLook(LOOK), s: 'finished', h: 12,
-      r: encodeRace({ phase: 'racing', id: 'abcdef', seed: 0xffffffff, at: 259199999.9, settings: { mode: 1, bots: 15, traffic: 2, skills: true, rockets: true, open: true }, entrants: ids }),
+      r: encodeRace({ phase: 'racing', id: 'abcdef', seed: 0xffffffff, at: 259199999.9, settings: { mode: 1, bots: 15, traffic: 2, time: 1, skills: true, rockets: true, open: true }, entrants: ids }),
       f: ['abcdef', 183456], m: [100, 1, 2, 3, 4], e: ids.slice(0, 5).flatMap((i) => [i, -259200000.1]), p: packRider(rider, rider.map((v) => v - 9999)),
     };
     const bytes = new TextEncoder().encode(JSON.stringify(p)).length;

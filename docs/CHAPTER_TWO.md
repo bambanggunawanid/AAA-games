@@ -37,7 +37,7 @@ Textures: base WebP, normal JPEG, ORM JPEG, but keep them small: only a characte
 | `alien_a.glb` Zix, `alien_b.glb` Brugg | `<file>_LOD0..2`, armature `rig` | same bone names (missing fingers simply absent), materials `skin, shirt` (suit), `pants, shoes, helmet` (collar, crest, armour), `eyes` (glow). 35k / 10k / 3k, under 5 MB each |
 | `hover.glb` | `hover_a_LOD0..1`, `hover_b_LOD0..1`, empties `glow_f`, `glow_r` | hoverboards of Zix and Brugg, about 1.05 x 0.34 m. Origin on the ground below the middle, deck top at y = 0.34, underside at about 0.22. `glow` strips and emitters. 9k / 1.5k |
 | `ufo.glb` | `ufo_LOD0..1`, `ufo_ring_LOD0..1` | mothership 26 m across, origin at the middle of its underside, ring turns about Y, beam emitter in the middle below. 25k / 5k |
-| `gear.glb` | `skate_l`, `skate_r`, `jetboard`, `launcher`, `rocket`, `drone`, `drone_rotor`, `crate_rocket`, `crate_drone`, `crate_energy`, each `_LOD0..1` | see 3 |
+| `gear.glb` | `skate_l`, `skate_r`, `jetboard`, `launcher`, `rocket`, `drone`, `drone_rotor`, `crate_rocket`, `crate_drone`, `crate_energy`, `headlamp`, each `_LOD0..1` | see 3 |
 | `event.glb` | `balloon_a..d`, `plane`, `propeller`, `banner`, `barrier`, `flag_a`, `flag_b`, `bleachers`, `podium`, `tent`, `speakers`, `bunting`, each `_LOD0..1` | see 4 |
 | `crowd.glb` | `fan_a..h_LOD0..2` | eight people of every kind, `crowd` shader, one 2048 atlas. 2.4k / 700 / 180 |
 | `rider_anim.glb` | the old 11 clips and those of section 5 | skeleton `rig` |
@@ -50,6 +50,7 @@ Textures: base WebP, normal JPEG, ORM JPEG, but keep them small: only a characte
   jet pods behind the rear foot, fuel tank, hoses, a scorched tail. Empties `jet_l`, `jet_r` at the nozzle mouths (about x = +-0.075, y = 0.13, z = -0.55; flames go to -Z).
 * `launcher`: shoulder tube 0.95 m long, garage-built (pipe, wing nuts, foam pad, a sight), origin at the grip of the right hand, barrel along +Z, empty `muzzle` at the front opening. Front grip for the left hand 0.30 m ahead of the origin.
 * `rocket`: 0.46 m long, 0.08 m thick, origin in the middle, nose +Z, a little hand painted. `drone`: quadcopter 0.55 m across with a small cannon below, origin in the middle, front +Z, empties `rotor_0..3`; `drone_rotor`: one rotor, origin at its hub.
+* `headlamp`: a clip-on lamp 5 x 4 x 4 cm for the front of any helmet, origin on its back face, light to +Z, `glow` lens. `hand_torch` is not needed.
 * `crate_*`: floating pickups 0.75 m across, readable from 80 m at speed: a wooden or metal case with a big emblem on four sides (rocket orange, drone cyan, energy yellow) and a `glow` rim. Origin in the middle.
 
 ## 4. The event beside the road
@@ -86,3 +87,44 @@ Rider 3/3/3/3 on a longboard feels and times exactly as before chapter two (exis
 * **Jet board**: `tuck` above 6 m/s burns fuel: +2.6 m/s2 for 2.5 s from full, refills in 7 s while not burning; heavier in the lean, grip x 0.96. Flag `Jet` while burning.
 * **Hoverboard**: no rolling drag, gravel and grass cost nothing and never throw anybody off, cracks are not felt; grip x 0.86 everywhere, `slide` is a wide drift that brakes less; floats, so no close look at the wheels is needed. Rails, rocks, trees, cars stop it like everybody.
 * Speeds stay in the known range (top about 28 to 31 m/s); no gear is best everywhere. A decent driver finishes within 6 % on each gear.
+
+## 7. Contact: everything solid is solid (src/game)
+
+A player saw arms, hands and a board thrown sideways pass through steel rails and walls, and nothing happen at cones, posts and bushes.
+
+* The rider is as wide as he looks: half width 0.30 m upright, up to 0.55 m with the board across (`sin(board)`), 0.62 m on the side of a glove that is down or of arms spread for braking. No drawn part of rider or board may pass the face of a rail, wall, cliff, car or house.
+* Rails (steel), bridge parapets (stone), walls, fences (wood) and buildings: a shallow touch scrapes (event `rail` with place and `what`, repeated while it lasts, at most 12 a second), costs clearly more speed than today, shakes, and throws the rider back off the wall by a hand's width;
+  steep or fast is a crash with fitting words. It must be felt, but a light brush never ends the ride.
+* Light things: `cone`, `delineator` (post), `haybale`, `sign`, bushes (`shrub_*` above 0.5 m near the road) are not ghosts: event `knock` once per thing and rider with the push it gets; cones fly, posts bend, bushes cost speed (2 to 5 m/s by size, no crash below 12 m/s) and rustle.
+* Buildings and long things are oriented boxes, not strings of circles. Every type in `instances.json`, `dress.json` and `crowd.json` (same format) has a rule or is on an explicit list of harmless things (pebbles, grass, litter, fans).
+
+## 8. Hands and legs know the body (src/engine/riders.ts)
+
+After blending and before the final foot and glove placement, limbs are kept out of the body: capsules for pelvis and torso (with the loose shirt), helmet, thighs, calves, upper and lower arms, hands; the deck is a plane. A limb that enters is led around the surface by two-bone IK
+(elbow and knee keep a natural side), eased over time so that nothing trembles. Hands may rest on thighs, back or board, never inside them. This holds for every blend of every clip, both bodies, all characters and gear.
+
+## 9. A coast that is lived in: new models
+
+Everything also has to look right at night: windows, lamps and signs use `glow` materials; those with the custom property `dk_night = 1` are dark by day and lit at night. Last LODs must be really light (tablets): under 6 % of LOD0, trees end in crossed cards like the oaks.
+
+| file | nodes (footprint) | |
+|---|---|---|
+| `places.glb` | `farmhouse` (11 x 9 m), `ranch_a` (14 x 8), `ranch_b` (12 x 8), `barn` (14 x 10), `cabin` (6 x 5), `gas_station` (16 x 12, old, two pumps under a canopy), `diner` (14 x 8), `lighthouse` (d 7, 19 m tall), `water_tower` (d 4, 11 m), `greenhouse` (8 x 4) | origin on the ground in the middle, front +Z. 12k to 20k / 25 % / 5 % |
+| `street.glb` | `lamp_post` (6.5 m, arm over the road to +Z), `lantern` (1 m), `string_lights` (8 m along X), `billboard_a`, `billboard_b` (8 x 3.5 m), `bus_stop`, `fruit_stand`, `stone_wall` (3 m along X, 0.9 high), `stone_wall_end`, `wood_gate` (4 m), `picket_fence` (3 m), `mail_row`, `road_work` (barrier with lamp), `telescope`, `windpump` + `windpump_rotor`, `radio_mast` (42 m), `turbine` + `turbine_rotor` (80 m), `campfire`, `sail_a`, `sail_b`, `fishing_boat`, `buoy` | 0.3k to 6k / 25 % / 6 % |
+| `trees2.glb` | `pine_a`, `pine_b` (Monterey pine, shaped by wind, 14 and 9 m), `euca_a`, `euca_b` (eucalyptus, 22 and 15 m, peeling bark), `palm_a` (fan palm 10 m) | LOD0..3 like the oaks: materials `bark`, `leaves`. 18k / 6k / 1.4k / cards |
+| `nature.glb` | `pampas` (plumes 2.5 m), `iceplant_a`, `iceplant_b` (flat mats 1.5 m with magenta flowers), `ceanothus` (blue flowering bush), `manzanita`, `fern`, `reeds`, `weed_a`, `weed_b` (roadside weeds), `log_a`, `stump`, `driftwood`, `branch_litter`, `leaf_litter` (flat), `rock_mossy` | shaders as in `shrubs.glb` / `grass.glb`. 1.5k / 400 / 40 |
+| `animals.glb` | `cow_a` (grazing), `cow_b` (standing), `horse`, `deer`, `seal`, `pelican` (sitting), `dog` | 4k / 1k / 200 |
+
+**Placement** (`art/world/dress.py` writes `public/assets/world/dress.json`): format of `instances.json` plus
+`"lamps": [[x, y, z, dx, dy, dz, cone, reach, power, 0xRRGGBB, kind], ...]`: a light that burns at night. `d` direction of the beam (0, -1, 0 for lamps that shine down), `cone` half angle in degrees (180 = all around), `reach` metres, `power` 1 = a street lamp, `kind`: 0 street, 1 window or porch, 2 string, 3 fire, 4 beacon (turns), 5 flood.
+The land keeps its character (dry coast, wide views), but every 150 m there is something to discover: a farm with barn, trees and cows, a gas station and diner on the straight before the hairpins, ranch houses above the road, a lighthouse on the point, boats in the bay, pine groves on the ridges, eucalyptus rows, pampas and
+ice plant on the sea side, stone walls and gates, litter and weeds along the asphalt edge, turbines far away. Nothing within 2.6 m of the asphalt edge except flat litter and weeds; nothing in the line of sight through a bend that must be read; nothing floating or buried; no overlaps with what is there.
+
+## 10. Night
+
+The moon stands where the sun stood (same direction, so all baked shadows stay true), with a silver path on the sea, stars, dark blue air. Lamps: head lamp of every rider (`RiderFlags.Lamp`, key T, on by itself at night), car headlights, street lamps and windows from `dress.json`, floodlights at start and finish, glowing balloons,
+the lighthouse beam, camp fires, fireworks over the beach when somebody finishes. Rivals and traffic behave as by day.
+
+## 11. Tablets
+
+The renderer gets a second, light path (one pass, no history). Everything drawn must work in both: no model may rely on more than base, normal, ORM, tint, glow and the vertex colour rules above.

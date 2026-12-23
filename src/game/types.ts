@@ -42,7 +42,7 @@ export interface Track {
 
 /** What the simulation needs to know about the land beside the road. Provided by the app from the height map. */
 export interface Ground { height(x: number, z: number): number }
-export interface Obstacle { x: number; y: number; z: number; r: number; h: number; kind: 'rock' | 'tree' | 'pole' | 'sign' | 'cliff' | 'prop' }
+export interface Obstacle { x: number; y: number; z: number; r: number; h: number; kind: 'rock' | 'tree' | 'pole' | 'sign' | 'cliff' | 'prop' | 'wall' }
 
 /* ---------- riders ---------- */
 
@@ -104,7 +104,8 @@ export type GameEvent =
   | { type: 'air'; seconds: number; points: number }
   | { type: 'section'; name: string; index: number }
   | { type: 'bump'; strength: number }
-  | { type: 'rail'; strength: number }
+  | { type: 'rail'; strength: number; x?: number; y?: number; z?: number; what?: 'steel' | 'stone' | 'wood' | 'rock' }     // scraping along something hard, and where the sparks fly
+  | { type: 'knock'; what: 'cone' | 'post' | 'bush' | 'bale' | 'sign'; x: number; y: number; z: number; vx: number; vz: number; id: number }       // something light was run over; id = index among the instances of the world
   | { type: 'horn'; carId: number }
   | { type: 'crash'; cause: CrashCause; title: string; hint: string }
   | { type: 'reset' }

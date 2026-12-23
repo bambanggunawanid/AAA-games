@@ -47,16 +47,16 @@ const m: UiModel = {
     others: NAMES.slice(0, Math.max(6, count)).map((name, i) => ({ id: String(i), name, progress: .44 - i * .037, color: color(i), self: i === 1 })),
     section: 'Gull bends', slide: 0, tuck: 0, draft: has('draft') ? 1 : 0, hint: has('hint') ? q.get('hint') || 'Hold space before the bend to slide off speed' : '', recording: has('rec'),
     tags: has('notags') ? [] : [{ id: '0', name: 'Mira', x: 0, y: 0, dist: 14, color: color(0) }, { id: '2', name: 'Sun-bleached Sam', x: 0, y: 0, dist: 46, color: color(2) }],
-    fight: null,
+    fight: null, lamp: null,
   },
   lobby: solo ? null : {
     code: 'amber-gull-42', link: 'https://duskline.example/ride/?room=amber-gull-42', status: (q.get('status') ?? 'online') as 'online', kind: 'server', players, isHost: !has('guest'), selfReady: false,
-    settings: { mode: 0, bots: 3, traffic: 1, skills: true, rockets: false, open: false }, canStart: !has('wait'), notice: '',
+    settings: { mode: 0, bots: 3, traffic: 1, time: 0, skills: true, rockets: false, open: false }, canStart: !has('wait'), notice: '',
   },
   results: { rows, timeMs: has('dnf') ? null : 165513, best: has('best'), topSpeed: 27.3, score: 11587, online: !solo, isHost: !has('guest'), mode: 0, won: null, team: 'humans', unlocked: [] },
   fastest: has('nofast') ? [] : rows.slice(0, 6).map((r, i) => ({ id: r.id, name: r.name, ms: 158200 + i * 2210, color: r.color, self: i === 5 })),
   crash: has('crash') ? { title: 'Too fast for the bend', hint: 'Hold space sooner' } : null,
-  paused: has('paused'), mode: 0, unlocks: { rockets: false, aliens: false }, rooms: { list: [], busy: false }, touch: has('touch'), stats: '60 fps, 8.2 ms, 1920 x 1080',
+  paused: has('paused'), mode: 0, time: 0, unlocks: { rockets: false, aliens: false }, rooms: { list: [], busy: false }, touch: has('touch'), stats: '60 fps, 8.2 ms, 1920 x 1080',
 };
 if (has('paused') && solo) m.lobby = null;
 
@@ -70,7 +70,7 @@ const ui = createUi(document.querySelector<HTMLElement>('#ui')!, {
   raceSettings(s) { note(`race ${JSON.stringify(s)}`); Object.assign(m.lobby!.settings, s); },
   room() { note('room'); go('lobby'); }, again() { note('again'); go('ride'); start(); }, quit() { note('quit'); go('title'); }, resume() { note('resume'); m.paused = false; }, restart() { note('restart'); m.paused = false; start(); },
   profile(name, look) { note(`profile ${name} ${JSON.stringify(look)}`); m.name = name; m.look = look; }, settings(s) { note(`settings ${JSON.stringify(s)}`); m.settings = { ...m.settings, ...s }; },
-  emote(id) { note(`emote ${id}`); }, clip() { note('clip'); }, mute() { note('mute'); ui.toast('Sound off'); }, fullscreen() { note('fullscreen'); if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen(); },
+  emote(id) { note(`emote ${id}`); }, clip() { note('clip'); }, mute() { note('mute'); ui.toast('Sound off'); }, lamp() { note('lamp'); }, fullscreen() { note('fullscreen'); if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen(); },
   move() { note('move'); }, confirm() { note('confirm'); }, back() { note('back'); }, touch(c) { note(`touch ${JSON.stringify(c)}`); },
 });
 

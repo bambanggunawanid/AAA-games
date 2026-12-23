@@ -274,7 +274,7 @@ export function createGame(p: Parts): Game {
     again() { if (!ride?.online) solo(true); else if (!net.isHost) return; else if (net.race.phase === 'results') net.startRace(); else ui.toast('Wait until everybody is down'); },
     room() { if (!net.isHost) return; if (net.race.phase === 'results') net.backToLobby(); else ui.toast('Wait until everybody is down'); },
     quit, resume() { m.paused = false; input.active = true; }, restart() { if (ride?.online) { ride.session.respawn(); m.paused = false; input.active = true; } else solo(true); },
-    profile: look, settings: settle, emote: i => net.emote(i), clip: film1, mute,
+    profile: look, settings: settle, emote: i => net.emote(i), clip: film1, mute, lamp() {},
     fullscreen() { try { if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => ui.toast('Full screen is not available here')); } catch { ui.toast('Full screen is not available here'); } },
     move: () => sound('ui_move'), confirm: () => sound('ui_ok'), back: () => sound('ui_back'), touch: c => input.touch(c),
   };
