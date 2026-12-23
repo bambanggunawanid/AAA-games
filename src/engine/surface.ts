@@ -121,6 +121,8 @@ export function patch(code: string): string {
   return Tile(a, textureSampleGrad(tilesN, sAniso, uv * k, layer, gx * k, gy * k).xyz);
 }\n`)
     .replace(/fn tileFree\([\s\S]*?\n\}\n/, 'fn tileFree(layer: i32, uv: vec2f, gx: vec2f, gy: vec2f, mixer: f32) -> Tile { return tile(layer, uv, gx, gy); }\n');
+  // no history, no finer textures
+  c = c.replace(/textureSampleBias\((\w+), sAniso, i\.uv, frame\.wind\.w\)/g, 'textureSample($1, sAniso, i.uv)').replaceAll(' + frame.wind.w)', ')').replaceAll(' * exp2(frame.wind.w)', '');
   if (c.includes('w[k] < 0.03')) {
     if (!c.includes(SHARES)) throw new Error('the shares of the ground are not where they were');
     // one kind always remains, or the ground would be black where all are thin

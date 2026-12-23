@@ -101,8 +101,8 @@ fn flap(p: vec3f, n: vec3f, c: vec4f, o: Dyn, t: f32) -> vec3f {
 override CUT = false; override ROCK = false;
 fn fadeOut(f: f32, frag: vec4f) -> bool { let n = ign(frag.xy, frame.lens.z); return select((n < f), (n >= -f - 0.001), (f < 0.0)); }
 @fragment fn fs(i: VO, @builtin(front_facing) front: bool) -> GOut {
-  let base = textureSample(tBase, sAniso, i.uv); let orm = textureSample(tOrm, sAniso, i.uv).rgb; let nt = textureSample(tNormal, sAniso, i.uv).xy;
-  let size = vec2f(textureDimensions(tBase)); let dx = dpdx(i.uv * size); let dy = dpdy(i.uv * size); let mip = max(0.0, 0.5 * log2(max(dot(dx, dx), dot(dy, dy)) + 1e-8));
+  let base = textureSampleBias(tBase, sAniso, i.uv, frame.wind.w); let orm = textureSampleBias(tOrm, sAniso, i.uv, frame.wind.w).rgb; let nt = textureSampleBias(tNormal, sAniso, i.uv, frame.wind.w).xy;
+  let size = vec2f(textureDimensions(tBase)); let dx = dpdx(i.uv * size); let dy = dpdy(i.uv * size); let mip = max(0.0, 0.5 * log2(max(dot(dx, dx), dot(dy, dy)) + 1e-8) + frame.wind.w);
   let lpx = dpdx(i.lp); let lpy = dpdy(i.lp);
   var here = 1.0; if (CUT) { here = cutAlpha(base.a, mip, i.pos.xy, 0.22); if (here <= 0.0) { discard; } }
   if (i.tint.a != 0.0 && fadeOut(i.tint.a, i.pos)) { discard; }

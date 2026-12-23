@@ -303,7 +303,7 @@ export function createGame(p: Parts): Game {
   /* ---------- what the interface asks for ---------- */
   const look = (n: string, l: Appearance) => { saved.name = cleanName(n); saved.look = { ...l }; m.name = saved.name; m.look = saved.look; store.save(); if (inRoom) net.setProfile({ name: saved.name, look: saved.look }); };
   function settle(s: Partial<Settings>): void {
-    Object.assign(saved.settings, s); m.settings = { ...saved.settings }; store.save(); const v = saved.settings; audio.volumes({ master: v.master, effects: v.effects, music: v.music });
+    Object.assign(saved.settings, s); m.settings = { ...saved.settings }; store.save(); const v = saved.settings; audio.volumes({ master: v.master, effects: v.effects, music: v.music }); w?.engine.tune(v);
     if (s.quality && w) { const q = qualityFor(v.quality, w.engine.g.adapter, p.mobile), was = w.engine.loaded; w.engine.setQuality(q); saved.light = false; store.save(); if (q.lite !== was.lite) ui.toast('This picture comes after a reload'); else if (Math.min(q.maxTexture, 2048) > Math.min(was.maxTexture, 2048) || q.terrain > was.terrain + 0.15) ui.toast('Finer textures and terrain come after a reload'); }
   }
   const quit = () => { if (ride?.online || inRoom) leaveRoom(); toTitle(); }, mute = () => { audio.mute(!audio.muted); ui.toast(audio.muted ? 'Sound off' : 'Sound on'); };

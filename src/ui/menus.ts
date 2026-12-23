@@ -73,6 +73,9 @@ export function settings(act: UiActions, back: () => void): View {
   const set = <K extends keyof Settings>(key: K) => (v: Settings[K]) => act.settings({ [key]: v });
   const rows = {
     quality: choice<Settings['quality']>('Picture', [['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']], set('quality')),
+    upscaling: choice<Settings['upscaling']>('Smart upscaling', [['auto', 'Auto'], ['native', 'Native'], ['quality', 'Quality'], ['balanced', 'Balanced'], ['performance', 'Performance']], set('upscaling')),
+    sharpness: percent('Sharpness', set('sharpness')),
+    smooth: choice<Settings['smooth']>('Aim for', [[30, '30 frames'], [60, '60 frames'], [120, '120 frames']], set('smooth')),
     motionBlur: percent('Motion blur', set('motionBlur')),
     fov: slider('Field of view', { min: 50, max: 90, step: 1, say: v => `${Math.round(v)}°` }, set('fov')),
     shake: percent('Camera shake', set('shake')),
@@ -83,16 +86,17 @@ export function settings(act: UiActions, back: () => void): View {
     effects: percent('Effects', set('effects')),
     music: percent('Music', set('music')),
   };
-  const full = choice<boolean>('Full screen', [[false, 'Off'], [true, 'On']], () => act.fullscreen());
+  const crisp = shown(rows.sharpness.el), full = choice<boolean>('Full screen', [[false, 'Off'], [true, 'On']], () => act.fullscreen());
   full.show(!!document.fullscreenEnabled);
   const el = view('settings', h('h1', null, 'Settings'),
-    h('div', { class: 'scroll' }, rows.quality.el, full.el, rows.motionBlur.el, rows.fov.el, rows.shake.el, rows.showStats.el,
+    h('div', { class: 'scroll' }, rows.quality.el, rows.upscaling.el, rows.sharpness.el, rows.smooth.el, full.el, rows.motionBlur.el, rows.fov.el, rows.shake.el, rows.showStats.el,
       h('hr'), rows.units.el, rows.assist.el, h('hr'), rows.master.el, rows.effects.el, rows.music.el),
     item('Back', back, { back: true }).el);
   return {
     el, back,
-    update({ settings: s }) {
-      rows.quality.update(s.quality); rows.motionBlur.update(s.motionBlur); rows.fov.update(s.fov); rows.shake.update(s.shake); rows.showStats.update(s.showStats);
+    update({ settings: s, touch }) {
+      rows.quality.update(s.quality); const heavy = s.quality !== 'low' && !(s.quality === 'auto' && touch); rows.upscaling.show(heavy); crisp(heavy);          // tablets draw the light way, which has neither
+       rows.upscaling.update(s.upscaling); rows.sharpness.update(s.sharpness); rows.smooth.update(s.smooth); rows.motionBlur.update(s.motionBlur); rows.fov.update(s.fov); rows.shake.update(s.shake); rows.showStats.update(s.showStats);
       rows.units.update(s.units); rows.assist.update(s.assist); rows.master.update(s.master); rows.effects.update(s.effects); rows.music.update(s.music);
       full.update(!!document.fullscreenElement);
     },

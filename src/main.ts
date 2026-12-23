@@ -36,10 +36,10 @@ addEventListener('keydown', e => { if (e.key.toLowerCase() === 'f' && !e.ctrlKey
 let still = 0; addEventListener('pointermove', () => { still = 0; document.body.classList.remove('riding'); });
 
 function size(): void { const k = Math.min(devicePixelRatio || 1, 2); engine?.resize(Math.round(innerWidth * k), Math.round(innerHeight * k)); }
-let last = performance.now(), screen = '';
+let last = performance.now(), screen = ''; const gaps: number[] = [];
 function show(): void { if (model.screen !== screen) { screen = model.screen; document.body.dataset.screen = screen; } ui.render(model); }
 function loop(t: number): void {
-  requestAnimationFrame(loop); const dt = Math.max(0, (t - last) / 1000); last = t;
+  requestAnimationFrame(loop); const dt = Math.max(0, (t - last) / 1000); last = t; if (!game && dt > 0 && gaps.length < 600) gaps.push(dt * 1000);
   if (game && engine && !test) { size(); game.step(t, dt); game.paint(); still += dt; if (still > 1.6 && model.screen === 'ride' && !model.paused) document.body.classList.add('riding'); else if (model.screen !== 'ride' || model.paused) document.body.classList.remove('riding'); }
   show();
 }
@@ -57,6 +57,7 @@ async function load(): Promise<void> {
   /** Only what is in the picture is solid. The list is made anew when more of the land has arrived. */
   let names: readonly string[] = [], solid: typeof all = []; const obstacles = () => { const now = world.shared.scene.instances.names; if (now !== names) { names = now; const there = new Set(now); solid = all.filter(o => there.has(kindOf[o.id!]) && (world.enriched || o.id! < early)); } return solid; };
   const made = createGame({ canvas, ui, audio, input, model, store, mobile }); if (failed) return; size(); made.enter({ engine, stage, track, get obstacles() { return obstacles(); } }, invited);
+  gaps.sort((a, b) => a - b); if (gaps.length > 40) engine.tune({ screen: gaps[Math.floor(gaps.length * 0.25)] });                          // while loading the screen showed how fast it is
   game = made; canvas.classList.add('on');
   if (test) Object.assign(window, { duskline: { game, engine, model, ui, input, track, stage, get obstacles() { return obstacles(); }, size } });
 }

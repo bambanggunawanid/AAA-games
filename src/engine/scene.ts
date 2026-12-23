@@ -53,6 +53,8 @@ export interface Scene {
   readonly count: number;
   /** Replaces everything that stands still, a little at a time while the game goes on; the picture changes at the very end. What is hidden stays hidden. */
   fill(file: InstanceFile): Promise<void>;
+  /** Compiles what may be needed later. */
+  warm(): Promise<void>;
   /** Takes one standing thing out of the picture or puts it back; `index` counts through the whole list. */
   hide(index: number, away: boolean): void;
   /** Triangles the last frame drew for the camera and the four shadow maps, by model. For tuning only. */
@@ -131,20 +133,30 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
   const module = shader(g, 'objects', OBJECTS), [pl, plLit] = [frameLayout, look_.layout].map(l => g.device.createPipelineLayout({ bindGroupLayouts: [l, viewLayout, lib.layout] })), cache = new Map<string, GPURenderPipeline>();
   const idLayout: GPUVertexBufferLayout = { arrayStride: 4, stepMode: 'instance', attributes: [{ shaderLocation: 5, offset: 0, format: 'uint32' }] };
   const pipe = (kind: 'inst' | 'dyn' | 'skin', m: Material, shadow: boolean) => {
-    const key = `${kind}${shadow ? 's' : 'g'}${m.cutout ? 'c' : ''}${m.twoSided ? '2' : ''}${m.rock ? 'r' : ''}`; let p = cache.get(key);
-    if (!p) cache.set(key, p = g.device.createRenderPipeline({
+    const key = named(kind, m, shadow); let p = cache.get(key); if (!p) cache.set(key, p = g.device.createRenderPipeline(recipe(kind, m, shadow))); return p;
+  };
+  type Look = Pick<Material, 'cutout' | 'twoSided' | 'rock'>; const named = (kind: string, m: Look, shadow: boolean) => `${kind}${shadow ? 's' : 'g'}${m.cutout ? 'c' : ''}${m.twoSided && !shadow ? '2' : ''}${m.rock && !shadow ? 'r' : ''}`;
+  const recipe = (kind: 'inst' | 'dyn' | 'skin', m: Look, shadow: boolean): GPURenderPipelineDescriptor => {
+    const key = named(kind, m, shadow); return {
       label: `objects ${key}`, layout: shadow ? pl : plLit, ...(shadow ? {} : look_.samples()), vertex: { module, entryPoint: `vs_${kind}${shadow ? '_s' : ''}`, buffers: [VERTEX_LAYOUT, ...(kind === 'inst' ? [idLayout] : kind === 'skin' ? [SKIN_LAYOUT] : [])] },
       fragment: shadow ? (m.cutout ? { module, entryPoint: 'fs_s', targets: [] } : undefined) : { module, entryPoint: 'fs', targets: look_.opaque, constants: { CUT: m.cutout ? 1 : 0, ROCK: m.rock ? 1 : 0 } },
       primitive: { topology: 'triangle-list', cullMode: m.twoSided || shadow ? 'none' : 'back' },
       depthStencil: shadow ? { format: shadowFormat, depthCompare: 'less', depthWriteEnabled: true, depthBias: 1, depthBiasSlopeScale: 1.5 } : { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: true },
-    }));
-    return p;
+    };
+  };
+  /** Every kind of surface there can be, compiled beside the running pictures, so that the first car, rider or rock of its kind does not hold up the ride. */
+  const warm = async (): Promise<void> => {
+    for (const kind of ['inst', 'dyn', 'skin'] as const) for (const shadow of [false, true]) for (const cutout of [false, true]) for (const twoSided of shadow ? [false] : [false, true]) for (const rock of shadow || kind !== 'inst' ? [false] : [false, true]) {
+      const m = { cutout, twoSided, rock }, key = named(kind, m, shadow); if (cache.has(key)) continue; try { const p = await g.device.createRenderPipelineAsync(recipe(kind, m, shadow)); if (!cache.has(key)) cache.set(key, p); } catch { return; }
+    }
   };
   /** The GPU decides about every single thing that stands still, but asking it about hundreds of empty draws costs time, most of all on tablets.
    *  So a rolling survey finds out which kinds can show up at which level in which view at all, a few kinds each frame, with room for what
    *  the camera does until their next turn. Their draw calls are recorded once, one bundle for each kind, view and level. */
   const bundles = new Map<number, GPURenderBundle>(), wanted: GPURenderBundle[][] = [[], [], [], [], []]; let recordedAt = -1, stale = true, turnAt = 0, from: V3 = [1e9, 0, 0], facing: V3 = [0, 0, 1], zoom = 1, calls = 0;
-  const forget = () => { bundles.clear(); stale = true; };
+  const forget = () => { bundles.clear(); stale = true; ahead_ = 0; };
+  /** Records a few of the draws nobody has asked for yet, picture by picture, so that a bend that shows much that is new costs no more than any other. */
+  let ahead_ = 0; const record = () => { let n = 0; for (; ahead_ < S.facts.length && n < 4; ahead_++) for (const [key, its] of S.facts[ahead_].groups) if ((!look_.lite || key % 20 < 12) && !bundles.has(ahead_ * 64 + key)) { bundle(ahead_, key, its); n++; } };
   const bundle = (k: number, key: number, its: Item[]): GPURenderBundle => {
     const id = k * 64 + key; let done = bundles.get(id); if (done) return done; const v = Math.floor(key % 20 / 4);
     const b = g.device.createRenderBundleEncoder(v ? { colorFormats: [], depthStencilFormat: shadowFormat } : { colorFormats: look_.formats, depthStencilFormat: DEPTH, sampleCount: look_.samples().multisample?.count });
@@ -179,7 +191,7 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
     const jump = S.fresh || Math.abs(scale / zoom - 1) > 0.05 || Math.hypot(eye[0] - from[0], eye[1] - from[1], eye[2] - from[2]) > ROOM * 0.85 || ahead[0] * facing[0] + ahead[1] * facing[1] + ahead[2] * facing[2] < Math.cos(TURN);
     if (jump) { for (let k = 0; k < n; k++) look1(k, eye, scale, boxes); turnAt = 0; from = next_.eye = [...eye]; facing = next_.ahead = [...ahead]; zoom = scale; S.fresh = false; }
     else for (let i = Math.ceil(n / 5); i > 0; i--) { look1(turnAt, eye, scale, boxes); if (++turnAt >= n) { turnAt = 0; from = next_.eye; facing = next_.ahead; next_ = { eye: [...eye], ahead: [...ahead] }; break; } }
-    if (!stale && recordedAt === lib.version) return; if (recordedAt !== lib.version) { bundles.clear(); recordedAt = lib.version; } stale = false; calls = 0;
+    if (!stale && recordedAt === lib.version) return record(); if (recordedAt !== lib.version) { forget(); recordedAt = lib.version; } stale = false; calls = 0;
     // solid before cut-out, near levels before far ones
     for (let v = 0; v < 5; v++) { const out = wanted[v]; out.length = 0; for (let order = 0; order < 3; order++) for (let l = 0; l < 4; l++) { const key = order * 20 + v * 4 + l, bit = 1 << (v * 4 + l); for (let k = 0; k < n; k++) { const F = S.facts[k]; if (!(F.bits & bit)) continue; const its = F.groups.get(key); if (its) { out.push(bundle(k, key, its)); calls += its.length; } } } }
   }
@@ -203,9 +215,10 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
   return {
     viewLayout, get instances() { return { file: S.file, buffer: S.instBuf, names: S.used }; }, get count() { return S.n; },
     hide(i, away) { if (away) hidden.add(i); else hidden.delete(i); const k = S.slot.get(i); if (k !== undefined) g.queue.writeBuffer(S.instBuf, k * 48 + 12, new Float32Array([away ? 0 : S.sizes[k * 12 + 3]])); },
+    warm,
     async fill(f) {
       const it = place(f); let next: Placed | null = null;
-      while (!next) { const from = performance.now(); do { const r = it.next(); if (r.done) next = r.value; } while (!next && performance.now() - from < 3); if (!next) await new Promise(ok => setTimeout(ok)); }
+      while (!next) { const from = performance.now(); do { const r = it.next(); if (r.done) next = r.value; } while (!next && performance.now() - from < 4); if (!next) await new Promise(ok => setTimeout(ok, 12)); }
       const old = S; S = next; for (const i of hidden) this.hide(i, true); views.forEach((v, i) => { v.group = bind(g, viewLayout, [v.b, S.instBuf, dynBuf, jointBuf], `view ${i}`); }); forget(); S.fresh = true;
       void g.queue.onSubmittedWorkDone().then(() => { for (const b of old.gone) b.destroy(); });
     },

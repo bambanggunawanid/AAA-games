@@ -2,7 +2,8 @@
  *  8-bit tangents, colours and weights, 16-bit indices where they fit, and vertices and triangles in the order graphics cards like.
  *  Pictures are saved again with a better encoder at the quality that survives the texture compression of the graphics card.
  *  The extras `dk_o`, `dk_s` (offset, size) and `dk_oct` tell the loader (src/engine/files.ts) how to read them back. */
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MeshoptEncoder } from 'meshoptimizer';
@@ -52,8 +53,11 @@ export async function pack({ j, bin }, pictures = false) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const root = process.argv[2]; if (!root) { console.error('usage: node tools/pack-models.mjs <assets folder of a build, changed in place>'); process.exit(1); }
+  // what has been packed once by this very script is taken from .cache/packed
+  const me = fileURLToPath(import.meta.url), store = join(me, '../../.cache/packed'), own = readFileSync(me); mkdirSync(store, { recursive: true });
+  const kept = async (b, make) => { const at = join(store, createHash('sha256').update(own).update(b).digest('hex')); if (existsSync(at)) return readFileSync(at); const o = await make(); writeFileSync(`${at}.new`, o); renameSync(`${at}.new`, at); return o; };
   const sum = { models: [0, 0], textures: [0, 0] }, count = (k, a, b) => { sum[k][0] += a; sum[k][1] += b; }, all = async (list, fn) => { const q = [...list]; await Promise.all([1, 2, 3].map(async () => { while (q.length) await fn(q.shift()); })); };
-  await all(readdirSync(join(root, 'models')).filter(x => x.endsWith('.glb')), async f => { const p = join(root, 'models', f), b = readFileSync(p), g = openGlb(b); if (g.j.asset?.extras?.dk_packed) return; const d = await pack(g, true); d.j.asset = { ...d.j.asset, extras: { ...d.j.asset?.extras, dk_packed: 1 } }; const o = makeGlb(d.j, d.bin); writeFileSync(p, o); count('models', b.length, o.length); });
-  await all(readdirSync(join(root, 'tex')).filter(x => /\.(webp|jpg)$/.test(x) && !/^cracks/.test(x)), async f => { const p = join(root, 'tex', f), b = readFileSync(p), o = await squeeze(b, f.endsWith('.webp') ? 'image/webp' : 'image/jpeg', 'normal'); writeFileSync(p, o); count('textures', b.length, o.length); });
+  await all(readdirSync(join(root, 'models')).filter(x => x.endsWith('.glb')), async f => { const p = join(root, 'models', f), b = readFileSync(p), g = openGlb(b); if (g.j.asset?.extras?.dk_packed) return; const o = await kept(b, async () => { const d = await pack(g, true); d.j.asset = { ...d.j.asset, extras: { ...d.j.asset?.extras, dk_packed: 1 } }; return makeGlb(d.j, d.bin); }); writeFileSync(p, o); count('models', b.length, o.length); });
+  await all(readdirSync(join(root, 'tex')).filter(x => /\.(webp|jpg)$/.test(x) && !/^cracks/.test(x)), async f => { const p = join(root, 'tex', f), b = readFileSync(p), o = await kept(b, () => squeeze(b, f.endsWith('.webp') ? 'image/webp' : 'image/jpeg', 'normal')); writeFileSync(p, o); count('textures', b.length, o.length); });
   for (const [k, [a, b]] of Object.entries(sum)) console.log(`${k} ${(a / 1048576).toFixed(1)} MB -> ${(b / 1048576).toFixed(1)} MB`);
 }

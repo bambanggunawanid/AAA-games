@@ -89,9 +89,9 @@ fn blade(i: VI, t: f32) -> vec3f {
 }
 @vertex fn vs_s(i: VI) -> SO { let p = blade(i, frame.sun.w); var c = view.viewProj * vec4f(p, 1.0); c.z = max(c.z, 0.0); return SO(c, i.uv); }
 @fragment fn fs(i: VO, @builtin(front_facing) front: bool) -> GOut {
-  let base = textureSample(tBase, sAniso, i.uv); let size = vec2f(textureDimensions(tBase)); let dx = dpdx(i.uv * size); let dy = dpdy(i.uv * size); let mip = max(0.0, 0.5 * log2(max(dot(dx, dx), dot(dy, dy)) + 1e-8));
+  let base = textureSampleBias(tBase, sAniso, i.uv, frame.wind.w); let size = vec2f(textureDimensions(tBase)); let dx = dpdx(i.uv * size); let dy = dpdy(i.uv * size); let mip = max(0.0, 0.5 * log2(max(dot(dx, dx), dot(dy, dy)) + 1e-8) + frame.wind.w);
   let here = cutAlpha(base.a, mip, i.pos.xy, 0.25); if (here <= 0.0 || i.tint.a < ign(i.pos.xy, frame.lens.z) * 0.98) { discard; }
-  let orm = textureSample(tOrm, sAniso, i.uv).rgb; let dist = distance(i.wp, frame.cam.xyz); var n = normalize(i.n) * select(-1.0, 1.0, front); n = normalize(mix(n, i.up, 0.55));
+  let orm = textureSampleBias(tOrm, sAniso, i.uv, frame.wind.w).rgb; let dist = distance(i.wp, frame.cam.xyz); var n = normalize(i.n) * select(-1.0, 1.0, front); n = normalize(mix(n, i.up, 0.55));
   let col = base.rgb * mat.color.rgb * i.tint.rgb * 2.0;
   return covered(gOut(mix(vec3f(luma(col)), col, 0.86), orm.r * mix(1.0, i.c.b, 0.85), n, clamp(orm.g * mat.rough, 0.35, 1.0), vec4f(0.0, max(orm.b, 0.25), M_GRASS, 0.0), i.pos, i.prev), here);
 }

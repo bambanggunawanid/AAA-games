@@ -38,8 +38,8 @@ struct Cover { albedo: vec3f, n: vec3f, rough: f32, ao: f32, trans: f32 }
 struct Tile { a: vec4f, n: vec3f }
 
 fn tile(layer: i32, uv: vec2f, gx: vec2f, gy: vec2f) -> Tile {
-  let k = 1.0 / TILE[layer];
-  return Tile(textureSampleGrad(tilesA, sAniso, uv * k, layer, gx * k, gy * k), textureSampleGrad(tilesN, sAniso, uv * k, layer, gx * k, gy * k).xyz);
+  let k = 1.0 / TILE[layer] * exp2(frame.wind.w); let q = uv / TILE[layer];
+  return Tile(textureSampleGrad(tilesA, sAniso, q, layer, gx * k, gy * k), textureSampleGrad(tilesN, sAniso, q, layer, gx * k, gy * k).xyz);
 }
 // two copies at different scale and angle, mixed by noise, so that no repeat shows
 fn tileFree(layer: i32, uv: vec2f, gx: vec2f, gy: vec2f, mixer: f32) -> Tile {

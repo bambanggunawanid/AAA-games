@@ -59,14 +59,26 @@ fn ground(x: vec2f) -> f32 { let n = 256.0; return textureLoad(heightTex, vec2i(
   return vec4f(light, through);
 }`;
 
-/** Temporal filter. Render size and output size may differ, then it also reconstructs detail. */
+/** Temporal filter that rebuilds a picture of the output size from fewer, jittered samples. The fourth channel of the history remembers for every pixel how much is known about it
+ *  and how far away it was. */
 export const TEMPORAL = /* wgsl */`${FRAME}${MATHS}
 @group(1) @binding(0) var cur: texture_2d<f32>;
 @group(1) @binding(1) var hist: texture_2d<f32>;
 @group(1) @binding(2) var vel: texture_2d<f32>;
 @group(1) @binding(3) var gDepth: texture_depth_2d;
+@group(1) @binding(4) var plain: texture_2d<f32>;            // the same picture before particles and lights were added
+const REST = 15.0; const RIDE = 9.0;                         // samples a pixel remembers: standing still, moving fast
+const KEEN = 1.7;                                            // how sharply new samples are gathered, in finished pixels
+const ROOM = 0.85;                                           // room around the present colours for a past that is not believed, in deviations
+const SURE = 0.35; const OFF = 0.9;                          // difference between past and present, in deviations, that is believed and that is not
 fn enc(c: vec3f) -> vec3f { let t = c / (1.0 + max(c.r, max(c.g, c.b))); return vec3f(0.25 * t.r + 0.5 * t.g + 0.25 * t.b, 0.5 * t.r - 0.5 * t.b, -0.25 * t.r + 0.5 * t.g - 0.25 * t.b); }
 fn dec(y: vec3f) -> vec3f { let t = max(vec3f(y.x + y.y - y.z, y.x + y.z, y.x - y.y - y.z), vec3f(0.0)); return t / max(1.0 - max(t.r, max(t.g, t.b)), 1e-3); }
+// samples known in quarters and distance in steps of two percent, as the bits of a half float that is always an ordinary number
+fn pack(known: f32, far: f32) -> f32 { let n = u32(clamp(known, 0.0, 15.75) * 4.0 + 0.5) * 480u + u32(clamp((log2(far) + 3.0) * 32.0, 0.0, 479.0)); return unpack2x16float(((n / 30720u) << 15u) | (n % 30720u + 1024u)).x; }
+fn open(v: f32) -> vec2f { let b = pack2x16float(vec2f(v, 0.0)) & 0xffffu; if ((b & 0x7fffu) < 1024u) { return vec2f(0.0); } let n = (b >> 15u) * 30720u + (b & 0x7fffu) - 1024u; return vec2f(f32(n / 480u) * 0.25, exp2((f32(n % 480u) + 0.5) / 32.0 - 3.0)); }
+// where the camera's own motion takes what stands still at this place and depth
+fn flow(uv: vec2f, z: f32) -> vec2f { let a = frame.invViewProj * vec4f(uv * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0), max(z, 1e-7), 1.0); let b = frame.prevViewProj * vec4f(a.xyz / a.w, 1.0); return uv - frame.jitter.xy - (b.xy / b.w * vec2f(0.5, -0.5) + 0.5); }
+fn seen(uv: vec2f) -> vec3f { return enc(textureSampleLevel(hist, sLinear, uv, 0.0).rgb); }
 fn past(uv: vec2f) -> vec3f {   // Catmull-Rom in five taps
   let s = frame.outRes.xy; let p = uv * s; let c = floor(p - 0.5) + 0.5; let f = p - c; let w0 = f * (-0.5 + f * (1.0 - 0.5 * f)); let w1 = 1.0 + f * f * (-2.5 + 1.5 * f); let w2 = f * (0.5 + f * (2.0 - 1.5 * f)); let w3 = f * f * (-0.5 + 0.5 * f);
   let w12 = w1 + w2; let u0 = (c - 1.0) / s; let u3 = (c + 2.0) / s; let u12 = (c + w2 / w12) / s; var o = vec4f(0.0);
@@ -75,17 +87,31 @@ fn past(uv: vec2f) -> vec3f {   // Catmull-Rom in five taps
   return max(o.rgb / o.a, vec3f(0.0));
 }
 @fragment fn fs(i: FS) -> @location(0) vec4f {
-  let m = vec2i(frame.res.xy) - 1; let p = i.uv * frame.res.xy; let c = vec2i(clamp(p, vec2f(0.0), frame.res.xy - 1.0)); var best = -1.0; var bp = c;
-  var sum = vec3f(0.0); var sw = 0.0; var m1 = vec3f(0.0); var m2 = vec3f(0.0); var lo = vec3f(9.0); var hi = vec3f(-9.0); let sharp = 2.29 * max(1.0, sq(frame.outRes.x / frame.res.x) * 0.55);
-  for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
-    let q = clamp(c + vec2i(x, y), vec2i(0), m); let z = textureLoad(gDepth, q, 0); if (z > best) { best = z; bp = q; }
-    let s = enc(min(textureLoad(cur, q, 0).rgb, vec3f(400.0))); let d = vec2f(q) + 0.5 - frame.jitter.xy * frame.res.xy - p; let w = exp(-sharp * dot(d, d)); sum += s * w; sw += w; m1 += s; m2 += s * s; lo = min(lo, s); hi = max(hi, s);
-  } }
-  let now = sum / max(sw, 1e-4); let v = textureLoad(vel, bp, 0).rg; let was = i.uv - v; if (frame.lens.z < 1.0 || any(was < vec2f(0.0)) || any(was > vec2f(1.0))) { return vec4f(dec(now), 1.0); }
-  let mean = m1 / 9.0; let dev = sqrt(max(m2 / 9.0 - mean * mean, vec3f(0.0))); let speed = length(v * frame.outRes.xy); let g = mix(1.35, 0.9, sat(speed / 24.0));
-  var h = enc(past(was)); let a = max(min(lo, now), mean - dev * g); let b = min(max(hi, now), mean + dev * g); let mid = (a + b) * 0.5; let ext = (b - a) * 0.5 + 1e-4; let off = h - mid; let k = max(abs(off.x) / ext.x, max(abs(off.y) / ext.y, abs(off.z) / ext.z)); if (k > 1.0) { h = mid + off / k; }
-  let keep = sat(sw * 1.3); let alpha = clamp(max(mix(0.055, 0.14, sat(speed / 30.0)) * mix(0.35, 1.0, keep), frame.hero.w * mix(0.5, 1.0, keep)), 0.02, 1.0);      // after a cut the first frames count alike
-  return vec4f(dec(mix(h, now, alpha)), 1.0);
+  let m = vec2i(frame.res.xy) - 1; let p = i.uv * frame.res.xy; let jit = frame.jitter.xy * frame.res.xy; let c = clamp(vec2i(floor(p + jit)), vec2i(0), m); let up = frame.outRes.x * frame.res.z; let keen = KEEN * up * up;
+  var best = -1.0; var bp = c; var sum = vec3f(0.0); var sw = 0.0; var wide = vec3f(0.0); var ww = 0.0; var m1 = vec3f(0.0); var m2 = vec3f(0.0); var lo = vec3f(9.0); var hi = vec3f(-9.0);
+  for (var k = 0; k < 9; k++) {
+    let q = clamp(c + vec2i(k % 3, k / 3) - 1, vec2i(0), m); let z = textureLoad(gDepth, q, 0); if (z > best) { best = z; bp = q; }
+    let s = enc(min(textureLoad(cur, q, 0).rgb, vec3f(400.0))); let d = vec2f(q) + 0.5 - jit - p; let r = dot(d, d); let w = exp(-keen * r); sum += s * w; sw += w; let v = exp(-1.6 * r); wide += s * v; ww += v; m1 += s; m2 += s * s; lo = min(lo, s); hi = max(hi, s);
+  }
+  wide /= ww; let soon = mix(wide, sum / max(sw, 1e-4), sat(sw * 4.0)); let far = frame.cam.w / max(best, 1e-5);
+  // the motion of the nearest neighbour keeps edges clean, but at speed it is not quite the motion of this pixel, and that would add up from picture to picture: so the camera's share
+  // is worked out for this very place, and only what the thing itself does is taken over. The sky has no motion of its own
+  let q = (vec2f(bp) + 0.5) * frame.res.zw; var v = flow(i.uv + frame.jitter.xy, best); if (best > 0.0) { v += textureLoad(vel, bp, 0).rg - flow(q, best); }
+  let was = i.uv - v; let fresh = sat(sw);
+  // nothing known yet, or it was outside the picture: the soft reading, no coarse steps
+  if (frame.lens.z < 1.0 || any(was < vec2f(0.0)) || any(was > vec2f(1.0))) { return vec4f(dec(mix(wide, soon, 0.35)), pack(fresh, far)); }
+  let speed = length(v * frame.outRes.xy); let st = open(textureLoad(hist, clamp(vec2i(was * frame.outRes.xy), vec2i(0), vec2i(frame.outRes.xy) - 1), 0).a); var known = st.x;
+  // something nearer stood here a moment ago
+  let there = far + dot(frame.prevCam.xyz - frame.cam.xyz, vec3f(frame.view[0].z, frame.view[1].z, frame.view[2].z)); let bared = smoothstep(1.10, 1.35, max(there, 0.05) / st.y);
+  // particles and lights carry the motion of what is behind them, so there the present counts more
+  let here = enc(min(textureLoad(cur, c, 0).rgb, vec3f(400.0))); let bare = enc(min(textureLoad(plain, c, 0).rgb, vec3f(400.0))); let airy = sat(length(here - bare) * 6.0 / (0.12 + bare.x));
+  // is the past still true? Its average over the footprint of the nine samples is compared with theirs: single samples miss wires and edges, their average hardly does
+  let mean = m1 / 9.0; let dev = sqrt(max(m2 / 9.0 - mean * mean, vec3f(0.0))); let mid = (vec2f(c) + 0.5 - jit) * frame.res.zw - v; let o = frame.res.zw * 0.8;
+  let then = (seen(mid - o) + seen(mid + o) + seen(mid + vec2f(o.x, -o.y)) + seen(mid + vec2f(-o.x, o.y))) * 0.25; let gap = abs(then - mean) / (dev + 0.006 + 0.02 * mean.x); let trust = (1.0 - smoothstep(SURE, OFF, max(gap.x, max(gap.y, gap.z) * 0.7))) * (1.0 - airy);
+  let old = enc(past(was)); let a = max(min(lo, soon), mean - dev * ROOM); let b = min(max(hi, soon), mean + dev * ROOM); let ext = (b - a) * 0.5 + 1e-4; let off = old - (a + b) * 0.5; let k = max(abs(off.x) / ext.x, max(abs(off.y) / ext.y, abs(off.z) / ext.z)); var h = old;
+  if (k > 1.0) { h = mix((a + b) * 0.5 + off / k, old, trust); known = mix(min(known, 4.0), known, max(trust, sat(2.0 - k))); }
+  known = min(known * (1.0 - 0.8 * bared * (1.0 - trust)), mix(mix(REST, RIDE, sat(speed / 30.0)), 2.5, airy)); let now = mix(wide, soon, sat(known * 0.5 + fresh)); let total = known + fresh;
+  return vec4f(dec(mix(h, now, clamp(fresh / max(total, 1e-3), 0.012, 1.0))), pack(total, far));
 }`;
 
 /** Largest velocity per tile, then the largest among neighbours. */
@@ -183,8 +209,10 @@ fn flare(uv: vec2f, sun: vec4f) -> vec3f {
 @fragment fn fs(i: V) -> @location(0) vec4f {
   let uv = i.uv; let q = uv - 0.5; let px = frame.outRes.zw; let ca = q * dot(q, q) * 0.0035;
   var c = textureSampleLevel(src, sLinear, uv, 0.0).rgb; c.r = textureSampleLevel(src, sLinear, uv + ca, 0.0).r; c.b = textureSampleLevel(src, sLinear, uv - ca, 0.0).b;
-  let nb = textureSampleLevel(src, sLinear, uv + vec2f(px.x, 0.0), 0.0).rgb + textureSampleLevel(src, sLinear, uv - vec2f(px.x, 0.0), 0.0).rgb + textureSampleLevel(src, sLinear, uv + vec2f(0.0, px.y), 0.0).rgb + textureSampleLevel(src, sLinear, uv - vec2f(0.0, px.y), 0.0).rgb;
-  let detail = c - nb * 0.25; c = max(c + clamp(detail * o.z, -c * 0.35 , c * 0.35 + 0.02), vec3f(0.0));
+  // sharper where there is room between the darkest and the brightest neighbour, hardly at all at edges that are strong already, and never beyond their colours by more than a little
+  let n1 = textureSampleLevel(src, sLinear, uv + vec2f(px.x, 0.0), 0.0).rgb; let n2 = textureSampleLevel(src, sLinear, uv - vec2f(px.x, 0.0), 0.0).rgb; let n3 = textureSampleLevel(src, sLinear, uv + vec2f(0.0, px.y), 0.0).rgb; let n4 = textureSampleLevel(src, sLinear, uv - vec2f(0.0, px.y), 0.0).rgb;
+  let least = min(c, min(min(n1, n2), min(n3, n4))); let most = max(c, max(max(n1, n2), max(n3, n4))); let d0 = luma(least) * frame.lens.w; let d1 = luma(most) * frame.lens.w; let room = sqrt(sat(min(d0 / (1.0 + d0), 1.0 / (1.0 + d1)) * (1.0 + d1) / max(d1, 1e-4)));
+  c = clamp(c + (c - (n1 + n2 + n3 + n4) * 0.25) * room * o.z * (1.0 + 0.5 * sat(frame.outRes.x * frame.res.z - 1.0)), least * 0.92, most * 1.08);
   let bl = textureSampleLevel(bloomTex, sLinear, uv, 0.0).rgb; c = mix(c, bl * vec3f(1.04, 0.99, 0.95), 0.042) + bl * vec3f(0.009, 0.005, 0.0025) + flare(uv, i.sun);
   c *= frame.lens.w * (1.0 - o.w * smoothstep(0.25, 1.05, length(q * vec2f(1.18, 1.0)) * 1.35));
   // grade: cool deep shadows, warm lights, highlights run towards white as film does
