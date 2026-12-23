@@ -86,7 +86,7 @@ fn sunDisc(dir: vec3f) -> vec3f {
   let S = frame.sun.xyz; let c = dot(dir, S);
   if (frame.night.x < 0.5) { return frame.sunE.rgb * (smoothstep(0.999955, 0.999975, c) * 900.0 + pow(sat(c), 2600.0) * 3.2 + pow(sat(c), 180.0) * 0.22); }
   // the moon a little larger than life, with its dark seas
-  let r = normalize(cross(vec3f(0.0, 1.0, 0.0), S)); let u = cross(S, r); let q = vec2f(dot(dir, r), dot(dir, u)) / 0.0125; let l = length(q); let edge = max(fwidth(l), 0.02);
+  let r = normalize(cross(vec3f(0.0, 1.0, 0.0), S)); let u = cross(S, r); let q = vec2f(dot(dir, r), dot(dir, u)) / 0.0125; let l = length(q); let edge = max(frame.lens.y * 160.0 * frame.res.w, 0.02);
   let seas = smoothstep(0.42, 0.68, vnoise(q * 1.7 + 4.2) * 0.6 + vnoise(q * 4.1 + 9.0) * 0.4); let face = (1.0 - smoothstep(1.0 - edge, 1.0 + edge, l)) * step(0.0, c) * (0.80 - 0.34 * seas) * (0.75 + 0.25 * sqrt(max(0.0, 1.0 - l * l)));
   return vec3f(1.0, 0.97, 0.88) * face * 3.2 + vec3f(0.55, 0.68, 0.95) * (pow(sat(c), 1400.0) * 0.16 + pow(sat(c), 90.0) * 0.045 + pow(sat(c), 9.0) * 0.010);
 }

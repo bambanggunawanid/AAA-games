@@ -1,16 +1,38 @@
-/** Texture upload: decode, linear-light mips, and block compression on the GPU (BC7 mode 6, BC5) to keep video memory in check. */
+/** Texture upload: decode, linear-light mips, and block compression on the GPU to keep video memory and its traffic in check:
+ *  BC7 mode 6 and BC5 on desktops, ASTC 4x4 and EAC RG11 on tablets and phones. */
 import { type Gpu, T, U, buffer, computePass, generateMips, mipCount, dataTexture, type ComputePass } from './gpu.ts';
 
 export type TexKind = 'color' | 'color-cut' | 'normal' | 'data';
 
-const BC = /* wgsl */`
+const LOAD = /* wgsl */`
 struct P { w: u32, h: u32, stride: u32, at: u32 }
 @group(0) @binding(0) var src: texture_2d<f32>;
 @group(0) @binding(1) var<storage, read_write> dst: array<u32>;
 @group(0) @binding(2) var<uniform> p: P;
 var<private> px: array<vec4f, 16>;
 fn load(b: vec2u) { for (var i = 0u; i < 16u; i++) { let c = min(b * 4u + vec2u(i & 3u, i >> 2u), vec2u(p.w, p.h) - 1u); px[i] = textureLoad(src, vec2i(c), 0) * 255.0; } }
+var<private> bits: array<u32, 4>; var<private> pos: u32;
+fn put(v: u32, n: u32) { let i = pos >> 5u; let s = pos & 31u; bits[i] |= v << s; if (s + n > 32u) { bits[i + 1u] |= v >> (32u - s); } pos += n; }
+// The line through the block's colours that fits best, and its two ends after one least-squares pass with n steps between them.
+struct Line { a: vec4f, b: vec4f }
+fn fit(n: f32) -> Line {
+  var mean = vec4f(0.0); for (var i = 0u; i < 16u; i++) { mean += px[i]; } mean /= 16.0;
+  var m = mat4x4f(); for (var i = 0u; i < 16u; i++) { let d = px[i] - mean; m[0] += d * d.x; m[1] += d * d.y; m[2] += d * d.z; m[3] += d * d.w; }
+  var axis = vec4f(1.0, 1.1, 0.9, 0.3);
+  for (var k = 0u; k < 6u; k++) { let v = m * axis; let l = max(max(abs(v.x), abs(v.y)), max(abs(v.z), abs(v.w))); if (l < 1e-6) { break; } axis = v / l; }
+  axis = normalize(axis);
+  var lo = 1e9; var hi = -1e9; for (var i = 0u; i < 16u; i++) { let t = dot(px[i] - mean, axis); lo = min(lo, t); hi = max(hi, t); }
+  var a = clamp(mean + axis * lo, vec4f(0.0), vec4f(255.0)); var b = clamp(mean + axis * hi, vec4f(0.0), vec4f(255.0));
+  var aa = 0.0; var ab = 0.0; var bb = 0.0; var ax = vec4f(0.0); var bx = vec4f(0.0); let d = b - a; let dd = dot(d, d);
+  if (dd > 1.0) {
+    for (var i = 0u; i < 16u; i++) { let t = round(clamp(dot(px[i] - a, d) / dd, 0.0, 1.0) * n) / n; let u = 1.0 - t; aa += u * u; ab += u * t; bb += t * t; ax += px[i] * u; bx += px[i] * t; }
+    let det = aa * bb - ab * ab;
+    if (det > 1e-4) { a = clamp((ax * bb - bx * ab) / det, vec4f(0.0), vec4f(255.0)); b = clamp((bx * aa - ax * ab) / det, vec4f(0.0), vec4f(255.0)); }
+  }
+  return Line(a, b);
+}`;
 
+const BC = /* wgsl */`${LOAD}
 // BC4: one channel, eight levels between the extremes
 fn bc4(ch: u32) -> vec2u {
   var lo = 255.0; var hi = 0.0;
@@ -34,8 +56,6 @@ fn bc4(ch: u32) -> vec2u {
 
 // BC7 mode 6: one line through RGBA, 7 bit ends with a shared low bit each, 16 steps
 const W = array<f32, 16>(0.0, 4.0, 9.0, 13.0, 17.0, 21.0, 26.0, 30.0, 34.0, 38.0, 43.0, 47.0, 51.0, 55.0, 60.0, 64.0);
-var<private> bits: array<u32, 4>; var<private> pos: u32;
-fn put(v: u32, n: u32) { let i = pos >> 5u; let s = pos & 31u; bits[i] |= v << s; if (s + n > 32u) { bits[i + 1u] |= v >> (32u - s); } pos += n; }
 struct End { c: vec4u, p: u32 }
 fn quant(v: vec4f) -> End {   // best of the two low bits
   let q0 = clamp(floor(v * 0.5 + 0.5), vec4f(0.0), vec4f(127.0)); let q1 = clamp(floor((v - 1.0) * 0.5 + 0.5), vec4f(0.0), vec4f(127.0));
@@ -46,20 +66,7 @@ fn quant(v: vec4f) -> End {   // best of the two low bits
 @compute @workgroup_size(8, 8) fn bc7(@builtin(global_invocation_id) id: vec3u) {
   let n = vec2u((p.w + 3u) / 4u, (p.h + 3u) / 4u); if (any(id.xy >= n)) { return; }
   load(id.xy);
-  var mean = vec4f(0.0); for (var i = 0u; i < 16u; i++) { mean += px[i]; } mean /= 16.0;
-  var m = mat4x4f(); for (var i = 0u; i < 16u; i++) { let d = px[i] - mean; m[0] += d * d.x; m[1] += d * d.y; m[2] += d * d.z; m[3] += d * d.w; }
-  var axis = vec4f(1.0, 1.1, 0.9, 0.3);
-  for (var k = 0u; k < 6u; k++) { let v = m * axis; let l = max(max(abs(v.x), abs(v.y)), max(abs(v.z), abs(v.w))); if (l < 1e-6) { break; } axis = v / l; }
-  axis = normalize(axis);
-  var lo = 1e9; var hi = -1e9; for (var i = 0u; i < 16u; i++) { let t = dot(px[i] - mean, axis); lo = min(lo, t); hi = max(hi, t); }
-  var a = clamp(mean + axis * lo, vec4f(0.0), vec4f(255.0)); var b = clamp(mean + axis * hi, vec4f(0.0), vec4f(255.0));
-  // one least-squares pass over the chosen steps
-  { var aa = 0.0; var ab = 0.0; var bb = 0.0; var ax = vec4f(0.0); var bx = vec4f(0.0); let d = b - a; let dd = dot(d, d);
-    if (dd > 1.0) {
-      for (var i = 0u; i < 16u; i++) { let t = round(clamp(dot(px[i] - a, d) / dd, 0.0, 1.0) * 15.0) / 15.0; let u = 1.0 - t; aa += u * u; ab += u * t; bb += t * t; ax += px[i] * u; bx += px[i] * t; }
-      let det = aa * bb - ab * ab;
-      if (det > 1e-4) { a = clamp((ax * bb - bx * ab) / det, vec4f(0.0), vec4f(255.0)); b = clamp((bx * aa - ax * ab) / det, vec4f(0.0), vec4f(255.0)); }
-    } }
+  let l = fit(15.0); let a = l.a; let b = l.b;
   var e0 = quant(a); var e1 = quant(b);
   let fa = vec4f(e0.c * 2u + e0.p); let fb = vec4f(e1.c * 2u + e1.p); let d = fb - fa; let dd = max(dot(d, d), 1e-6);
   var ix: array<u32, 16>;
@@ -75,6 +82,47 @@ fn quant(v: vec4f) -> End {   // best of the two low bits
   let o = p.at + id.y * p.stride + id.x * 4u; for (var i = 0u; i < 4u; i++) { dst[o + i] = bits[i]; }
 }`;
 
+const MOBILE = /* wgsl */`${LOAD}
+// ASTC 4x4, one line per block, plain bits only: opaque blocks take three bits a pixel, the others two and an alpha of their own.
+@compute @workgroup_size(8, 8) fn astc(@builtin(global_invocation_id) id: vec3u) {
+  let size = vec2u((p.w + 3u) / 4u, (p.h + 3u) / 4u); if (any(id.xy >= size)) { return; }
+  load(id.xy); var low = 255.0; for (var i = 0u; i < 16u; i++) { low = min(low, px[i].a); }
+  let opaque = low > 254.5; let n = select(2u, 3u, opaque); let top = select(3.0, 7.0, opaque); let l = fit(top);
+  var a = vec4u(round(l.a)); var b = vec4u(round(l.b));
+  if (a.r + a.g + a.b > b.r + b.g + b.b) { let t = a; a = b; b = t; }                      // the brighter end comes second, otherwise the chip reads another code
+  bits = array<u32, 4>(); pos = 0u; put(select(0x42u, 0x53u, opaque), 13u); put(select(12u, 8u, opaque), 4u);
+  for (var c = 0u; c < select(4u, 3u, opaque); c++) { put(a[c], 8u); put(b[c], 8u); }
+  let fa = vec4f(a); let d = vec4f(b) - fa; let dd = max(dot(d, d), 1e-6);
+  for (var i = 0u; i < 16u; i++) { let k = u32(clamp(dot(px[i] - fa, d) / dd, 0.0, 1.0) * top + 0.5); pos = 128u - n * (i + 1u); put(reverseBits(k) >> (32u - n), n); }   // steps run down from the last bit
+  let o = p.at + id.y * p.stride + id.x * 4u; for (var i = 0u; i < 4u; i++) { dst[o + i] = bits[i]; }
+}
+
+// EAC: one channel, a middle value and eight offsets out of a table
+const T = array<array<f32, 8>, 6>(
+  array<f32, 8>(-3.0, -6.0, -9.0, -15.0, 2.0, 5.0, 8.0, 14.0), array<f32, 8>(-2.0, -5.0, -8.0, -13.0, 1.0, 4.0, 7.0, 12.0), array<f32, 8>(-2.0, -4.0, -6.0, -13.0, 1.0, 3.0, 5.0, 12.0),
+  array<f32, 8>(-2.0, -5.0, -7.0, -10.0, 1.0, 4.0, 6.0, 9.0), array<f32, 8>(-1.0, -2.0, -3.0, -10.0, 0.0, 1.0, 2.0, 9.0), array<f32, 8>(-3.0, -5.0, -7.0, -9.0, 2.0, 4.0, 6.0, 8.0));
+const NAME = array<u32, 6>(0u, 2u, 3u, 11u, 13u, 15u);
+fn big(v: u32) -> u32 { return (v >> 24u) | ((v >> 8u) & 0xff00u) | ((v << 8u) & 0xff0000u) | (v << 24u); }
+fn eac1(ch: u32) -> vec2u {
+  var lo = 255.0; var hi = 0.0; for (var i = 0u; i < 16u; i++) { let v = px[i][ch]; lo = min(lo, v); hi = max(hi, v); }
+  var best = 1e9; var out = vec2u(0u);
+  for (var k = 0u; k < 6u; k++) {
+    var t = T[k]; let reach = t[7] - t[3]; let m = clamp(ceil((hi - lo) / reach - 0.35), 1.0, 15.0); let base = clamp(round((hi + lo) * 0.5 - m * (t[7] + t[3]) * 0.5), 0.0, 255.0);
+    var err = 0.0; var code = vec2u((u32(base) << 24u) | (u32(m) << 20u) | (NAME[k] << 16u), 0u);
+    for (var i = 0u; i < 16u; i++) {
+      let v = px[(i & 3u) * 4u + (i >> 2u)][ch]; var e = 1e9; var j = 0u;                      // pixels run down the columns
+      for (var q = 0u; q < 8u; q++) { let w = clamp(base + t[q] * m, 0.0, 255.0) - v; if (w * w < e) { e = w * w; j = q; } }
+      err += e; let bit = 45u - i * 3u; if (bit >= 32u) { code.x |= j << (bit - 32u); } else { code.y |= j << bit; if (bit > 29u) { code.x |= j >> (32u - bit); } }
+    }
+    if (err < best) { best = err; out = code; }
+  }
+  return vec2u(big(out.x), big(out.y));
+}
+@compute @workgroup_size(8, 8) fn eac(@builtin(global_invocation_id) id: vec3u) {
+  let size = vec2u((p.w + 3u) / 4u, (p.h + 3u) / 4u); if (any(id.xy >= size)) { return; }
+  load(id.xy); let o = p.at + id.y * p.stride + id.x * 4u; let r = eac1(0u); let g = eac1(1u); dst[o] = r.x; dst[o + 1u] = r.y; dst[o + 2u] = g.x; dst[o + 3u] = g.y;
+}`;
+
 export interface TextureBank {
   upload(img: ImageBitmap, kind: TexKind, label: string, maxSize?: number): GPUTexture;
   /** Same-size images into the layers of one array texture, not compressed (all four channels carry separate data). */
@@ -86,8 +134,10 @@ export interface TextureBank {
 }
 
 export function textureBank(g: Gpu): TextureBank {
-  let used = 0, bc5: ComputePass | null = null, bc7: ComputePass | null = null; const solids = new Map<string, GPUTexture>();
-  if (g.bc) { const m = g.device.createShaderModule({ label: 'bc', code: BC }); bc5 = computePass(g, 'bc5', m, ['tex-uf', 'write', 'uniform'], [], 'bc5'); bc7 = computePass(g, 'bc7', m, ['tex-uf', 'write', 'uniform'], [], 'bc7'); }
+  let used = 0; const solids = new Map<string, GPUTexture>(), way = g.pack;
+  const maker = way && g.device.createShaderModule({ label: way, code: way === 'bc' ? BC : MOBILE }), make = (entry: string): ComputePass | null => (maker ? computePass(g, entry, maker, ['tex-uf', 'write', 'uniform'], [], entry) : null);
+  const forNormals = make(way === 'bc' ? 'bc5' : 'eac'), forColours = make(way === 'bc' ? 'bc7' : 'astc');
+  const packed = (kind: TexKind, srgb: boolean): GPUTextureFormat => (kind === 'normal' ? (way === 'bc' ? 'bc5-rg-unorm' : 'eac-rg11unorm') : way === 'bc' ? (srgb ? 'bc7-rgba-unorm-srgb' : 'bc7-rgba-unorm') : srgb ? 'astc-4x4-unorm-srgb' : 'astc-4x4-unorm');
   const scaleDown = (img: ImageBitmap, max: number): [number, number, number] => { let w = img.width, h = img.height, skip = 0; while (Math.max(w, h) > max) { w >>= 1; h >>= 1; skip++; } return [w, h, skip]; };
 
   function plain(img: ImageBitmap, format: 'rgba8unorm' | 'rgba8unorm-srgb', label: string, mips = true, kind: 'colour' | 'normal' | 'cut' = 'colour', extra = 0) {
@@ -112,23 +162,23 @@ export function textureBank(g: Gpu): TextureBank {
     upload(img, kind, label, maxSize = 4096) {
       const srgb = kind === 'color' || kind === 'color-cut', fmt = srgb ? 'rgba8unorm-srgb' : 'rgba8unorm', [w, h, skip] = scaleDown(img, maxSize);
       const mk = kind === 'normal' ? 'normal' : kind === 'color-cut' ? 'cut' : 'colour';
-      if (!g.bc || w % 4 || h % 4) {
+      if (!way || w % 4 || h % 4) {
         const t = plain(img, fmt, label, true, mk, T.copySrc); if (!skip) return t;
         const s = g.device.createTexture({ label, size: [w, h], format: fmt, usage: T.sampled | T.copyDst, mipLevelCount: t.mipLevelCount - skip }), e = g.device.createCommandEncoder();
         for (let i = 0; i < s.mipLevelCount; i++) e.copyTextureToTexture({ texture: t, mipLevel: i + skip }, { texture: s, mipLevel: i }, [Math.max(1, w >> i), Math.max(1, h >> i)]);
         g.queue.submit([e.finish()]); t.destroy(); return s;
       }
-      const src = plain(img, fmt, label, true, mk), pass = kind === 'normal' ? bc5! : bc7!, mips = src.mipLevelCount - skip; used -= img.width * img.height * 4 * 1.33;
+      const src = plain(img, fmt, label, true, mk), pass = kind === 'normal' ? forNormals! : forColours!, mips = src.mipLevelCount - skip; used -= img.width * img.height * 4 * 1.33;
       const levels = Array.from({ length: mips }, (_, i) => { const mw = Math.max(1, w >> i), mh = Math.max(1, h >> i), bw = (mw + 3) >> 2, bh = (mh + 3) >> 2; return { mw, mh, bw, bh, row: Math.ceil(bw * 16 / 256) * 256, at: 0 }; });
       let total = 0; for (const l of levels) { l.at = total; total += l.row * l.bh; }
-      const out = buffer(g, 'bc out', total, U.storage | U.copySrc), enc = g.device.createCommandEncoder(), temp: GPUBuffer[] = [out];
+      const out = buffer(g, 'packed', total, U.storage | U.copySrc), enc = g.device.createCommandEncoder(), temp: GPUBuffer[] = [out];
       const cp = enc.beginComputePass(); cp.setPipeline(pass.pipeline);
       levels.forEach((l, i) => {
-        const u = buffer(g, 'bc p', new Uint32Array([l.mw, l.mh, l.row / 4, l.at / 4]), U.uniform); temp.push(u);
+        const u = buffer(g, 'level', new Uint32Array([l.mw, l.mh, l.row / 4, l.at / 4]), U.uniform); temp.push(u);
         cp.setBindGroup(0, pass.bind([src.createView({ format: 'rgba8unorm', baseMipLevel: i + skip, mipLevelCount: 1 }), out, u])); cp.dispatchWorkgroups(Math.ceil(l.bw / 8), Math.ceil(l.bh / 8));
       });
       cp.end();
-      const t = g.device.createTexture({ label, size: [w, h], format: kind === 'normal' ? 'bc5-rg-unorm' : srgb ? 'bc7-rgba-unorm-srgb' : 'bc7-rgba-unorm', usage: T.sampled | T.copyDst, mipLevelCount: mips });
+      const t = g.device.createTexture({ label, size: [w, h], format: packed(kind, srgb), usage: T.sampled | T.copyDst, mipLevelCount: mips });
       levels.forEach((l, i) => enc.copyBufferToTexture({ buffer: out, offset: l.at, bytesPerRow: l.row, rowsPerImage: l.bh }, { texture: t, mipLevel: i }, [l.bw * 4, l.bh * 4]));
       g.queue.submit([enc.finish()]); src.destroy(); temp.forEach(b => b.destroy());
       used += w * h * 1.33; return t;

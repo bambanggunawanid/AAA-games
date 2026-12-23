@@ -11,10 +11,10 @@ import type { RiderView } from '../src/engine/riders.ts';
 
 const q = new URLSearchParams(location.search), canvas = document.getElementById('c') as HTMLCanvasElement, log = document.getElementById('log')!;
 const errors: string[] = []; const say = (t: string) => { log.textContent = t; };
-export interface View { s?: number; d?: number; back?: number; up?: number; ahead?: number; aim?: number; side?: number; at?: [number, number, number]; to?: [number, number, number]; above?: boolean; fov?: number; roll?: number; focus?: number; aperture?: number; speed?: number; frames?: number; time?: number; exposure?: number; riders?: Record<string, any>[]; cars?: { kind: CarView['kind']; s: number; d?: number; tint?: number }[]; fx?: { kind: any; s: number; d: number; n: number; spread?: number; size?: number; vel?: [number, number, number] }[] }
+export interface View { night?: number; arena?: any; s?: number; d?: number; back?: number; up?: number; ahead?: number; aim?: number; side?: number; at?: [number, number, number]; to?: [number, number, number]; above?: boolean; fov?: number; roll?: number; focus?: number; aperture?: number; speed?: number; frames?: number; time?: number; exposure?: number; riders?: Record<string, any>[]; cars?: { kind: CarView['kind']; s: number; d?: number; tint?: number }[]; fx?: { kind: any; s: number; d: number; n: number; spread?: number; size?: number; vel?: [number, number, number] }[] }
 
 async function start() {
-  const g = await createGpu(m => { errors.push(m); console.error(m); }), quality = qualityFor((q.get('q') as any) ?? 'high', '', false); quality.name = 'fixed'; if (q.has('scale')) quality.scale = Number(q.get('scale'));
+  const g = await createGpu(m => { errors.push(m); console.error(m); }, (q.get('pack') as 'mobile' | 'none') ?? undefined), quality = qualityFor((q.get('q') as any) ?? 'high', '', false); quality.name = 'fixed'; if (q.has('scale')) quality.scale = Number(q.get('scale'));
   if (q.has('shadow')) quality.shadow = Number(q.get('shadow'));
   for (const k of (q.get('off') ?? '').split(',')) if (k) (quality as any)[k] = false;                     // soft, contact
   if (q.has('grass')) quality.grassFar = Number(q.get('grass')); let track!: Track;
@@ -33,7 +33,7 @@ async function start() {
   const dk = {
     engine: engine as Engine, track, errors,
     async view(v: View) {
-      time = v.time ?? time; const n = v.frames ?? 12, dt = 1 / 60, sp = v.speed ?? 0; await g.queue.onSubmittedWorkDone();
+      time = v.time ?? time; if (engine.night !== !!v.night) engine.night = !!v.night; const n = v.frames ?? 12, dt = 1 / 60, sp = v.speed ?? 0; await g.queue.onSubmittedWorkDone();
       stage.clear(); const cast: RiderView[] = (v.riders ?? []).map((r, i) => {
         const st = Object.assign(blankRider(), r), a = track.at(r.s), d = r.d ?? 1.6, vel = r.speed ?? 14, turn = r.turn ?? 0; st.x = a.x + a.rx * d; st.y = a.y + a.ry * d; st.z = a.z + a.rz * d; st.yaw = Math.atan2(a.tx, a.tz) + turn; st.speed = vel; st.vx = a.tx * vel; st.vy = a.ty * vel; st.vz = a.tz * vel;
         return { id: `r${i}`, look: { ...LOOKS[r.look ?? i % LOOKS.length], who: r.who ?? r.body ?? 0, gear: r.gear ?? 0 }, state: st, up: [a.nx, a.ny, a.nz], hero: i === 0 };
@@ -41,8 +41,8 @@ async function start() {
       if (cast.length) for (let i = 0; i < 40; i++) { time += dt; stage.draw({ riders: cast, cars, dt, time, eye: [0, 0, 0], ahead: [0, 0, 1] }); }
       for (let i = 0; i < n; i++) {
         for (const e of v.fx ?? []) { const p = track.at(e.s); engine.effects.emit(e.kind, [p.x + p.rx * e.d, p.y + p.ry * e.d + 0.05, p.z + p.rz * e.d], e.vel ?? [0, 0.4, 0], e.n, e.spread, e.size); } engine.effects.update(0.06, (x, z) => engine.shared.land.height(x, z));
-        const cam = pose(v, (i - n + 1) * sp * dt), h = track.at((v.s ?? 0) + 0); time += dt;
-        stage.draw({ riders: cast, cars, dt, time, eye: [cam.x, cam.y, cam.z], ahead: look }); const f: FrameInput = { time, dt, camera: cam, speed: Math.min(1, sp / 25), hero: [h.x, h.y, h.z], fade: 1, cut: i === 0, motionBlur: sp ? 1 : 0, exposure: v.exposure }; engine.render(f); await g.queue.onSubmittedWorkDone(); if (i === 0 && !v.exposure) await engine.settle();
+        const cam = pose(v, (i - n + 1) * sp * dt), h = track.at((v.s ?? 0) + 0), away = Math.hypot(cam.tx - cam.x, cam.ty - cam.y, cam.tz - cam.z) || 1, look: [number, number, number] = [(cam.tx - cam.x) / away, (cam.ty - cam.y) / away, (cam.tz - cam.z) / away]; time += dt;
+        stage.draw({ riders: cast, cars, dt, time, eye: [cam.x, cam.y, cam.z], ahead: look, arena: v.arena ?? null }); const f: FrameInput = { time, dt, camera: cam, speed: Math.min(1, sp / 25), hero: [h.x, h.y, h.z], fade: 1, cut: i === 0, motionBlur: sp ? 1 : 0, exposure: v.exposure }; engine.render(f); await g.queue.onSubmittedWorkDone(); if (i === 0 && !v.exposure) await engine.settle();
       }
     },
     async png() {

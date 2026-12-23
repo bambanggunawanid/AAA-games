@@ -4,16 +4,17 @@ export interface Gpu {
   device: GPUDevice; queue: GPUQueue; format: GPUTextureFormat; hdr: GPUTextureFormat;
   /** Rewrites every shader before it is compiled; set by the light way of drawing. */
   patch?: (code: string) => string;
-  bc: boolean; timestamps: boolean; adapter: string; software: boolean; lost: Promise<GPUDeviceLostInfo>;
+  /** The block compression this chip reads: desktop, or tablets and phones. */
+  pack: 'bc' | 'mobile' | null; timestamps: boolean; adapter: string; software: boolean; lost: Promise<GPUDeviceLostInfo>;
 }
 
 export class Unsupported extends Error {}
 
-export async function createGpu(onError: (msg: string, outOfMemory: boolean) => void): Promise<Gpu> {
+export async function createGpu(onError: (msg: string, outOfMemory: boolean) => void, only?: 'mobile' | 'none'): Promise<Gpu> {
   if (!('gpu' in navigator) || !navigator.gpu) throw new Unsupported('webgpu');
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
   if (!adapter) throw new Unsupported('adapter');
-  const want = ['texture-compression-bc', 'timestamp-query', 'rg11b10ufloat-renderable', 'float32-filterable'] as GPUFeatureName[];
+  const want = [...(only ? [] : ['texture-compression-bc']), ...(only !== 'none' ? ['texture-compression-astc', 'texture-compression-etc2'] : []), 'timestamp-query', 'rg11b10ufloat-renderable', 'float32-filterable'] as GPUFeatureName[];
   const requiredFeatures = want.filter(f => adapter.features.has(f));
   const lim = adapter.limits, requiredLimits: Record<string, number> = {};
   for (const k of ['maxBufferSize', 'maxStorageBufferBindingSize'] as const) requiredLimits[k] = Math.min(lim[k], 512 << 20);
@@ -23,7 +24,7 @@ export async function createGpu(onError: (msg: string, outOfMemory: boolean) => 
   return {
     device, queue: device.queue, format: navigator.gpu.getPreferredCanvasFormat(),
     hdr: device.features.has('rg11b10ufloat-renderable') ? 'rg11b10ufloat' : 'rgba16float',
-    bc: device.features.has('texture-compression-bc'), timestamps: device.features.has('timestamp-query'),
+    pack: device.features.has('texture-compression-bc') ? 'bc' : device.features.has('texture-compression-astc') && device.features.has('texture-compression-etc2') ? 'mobile' : null, timestamps: device.features.has('timestamp-query'),
     adapter: name, software: /swiftshader|llvmpipe|basic render/i.test(name), lost: device.lost,
   };
 }
