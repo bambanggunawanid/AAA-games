@@ -74,6 +74,7 @@ export interface Playback {
    *  instead of `delay` plus the travel time ago, as far as a guess of 250 ms reaches. */
   sample(now: number, out: RiderNetState, zero?: number): RiderNetState | null;
   readonly delay: number;                                // ms behind an undelayed state, for tests and statistics
+  readonly last: RiderNetState | null;                   // the newest state that really came, however old it is
 }
 
 export function createPlayback(): Playback {
@@ -104,7 +105,7 @@ export function createPlayback(): Playback {
   }
 
   return {
-    get delay() { return delay; },
+    get delay() { return delay; }, get last() { return states[states.length - 1] ?? null; },
     push(news, now) {
       const head = news[0], before = news[1];
       if (!head) return;

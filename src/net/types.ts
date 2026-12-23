@@ -117,6 +117,8 @@ export interface Multiplayer {
   openRooms(): Promise<OpenRoom[]>;
   /** Smooth remote rider at local time `now` (performance.now()); null until there is data. */
   sample(id: string, now: number, out: RiderNetState): RiderNetState | null;
+  /** The newest state that a player really sent; what `sample` gives goes on from there by guessing. */
+  heard(id: string): RiderNetState | null;
   on<K extends keyof MultiplayerEvents>(ev: K, fn: MultiplayerEvents[K]): () => void;
 }
 

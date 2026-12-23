@@ -66,9 +66,9 @@ export function createStage(engine: Engine): Stage {
   }
 
   /* ---- gulls ---- */
-  const flocks = (land.info.gulls ?? []).slice(0, 12).map((g, i) => ({ x: g[0], y: g[1], z: g[2], r: g[3] || 25, n: 2 + (i % 3), seed: i * 2.4 })), hasGull = lib.models.has('gull');
+  const flocks = (land.info.gulls ?? []).slice(0, 12).map((g, i) => ({ x: g[0], y: g[1], z: g[2], r: g[3] || 25, n: 2 + (i % 3), seed: i * 2.4 }));
   function birds(time: number, eye: V3): void {
-    if (hasGull) flocks.forEach((f, i) => {
+    if (lib.models.has('gull')) flocks.forEach((f, i) => {
       if (Math.hypot(f.x - eye[0], f.z - eye[2]) > 700) return;
       for (let k = 0; k < f.n; k++) {
         const r = f.r * (0.55 + 0.35 * k), dir = (i + k) % 2 ? 1 : -1, w = 8.5 / r, a = f.seed + k * 2.1 + dir * time * w, y = f.y + 3 * Math.sin(time * 0.23 + k * 2 + f.seed) + k * 2.2;
@@ -87,7 +87,7 @@ export function createStage(engine: Engine): Stage {
     const st = v.state as RiderNetState & Partial<RiderState>, d = Math.hypot(st.x - eye[0], st.y - eye[1], st.z - eye[2]), more = riders; if (d > 700) return;
     if (st.flags & RiderFlags.Lamp && !(st.flags & RiderFlags.Crashed && Math.random() < 0.3)) {
       let l = more?.lamp(v.id) ?? null; if (!l) { const h = riders?.head(v.id); if (h) { const f: V3 = [Math.sin(st.yaw), 0, Math.cos(st.yaw)]; l = { p: v3.add(v3.mad(h, f, 0.14), [0, -0.10, 0]), d: v3.norm([f[0], st.vy / Math.max(3, Math.hypot(st.vx, st.vz)) - 0.10, f[2]]) }; } }
-      if (l) { const glare = Math.max(0, v3.dot(l.d, v3.norm(v3.sub(eye, l.p)))) ** 8; if (d < 160 || v.hero) lights.add(l.p, [1, 0.94, 0.84], v.hero ? 44 : 30, 78, l.d, 29); G.orb(l.p, 0.06 + 0.5 * glare, [1, 0.94, 0.84], 1.5 + 8 * glare); if (d < 90 && !v.hero) G.cone(l.p, l.d, 9, 1.7, [1, 0.94, 0.84], 0.035); }
+      if (l) { const glare = Math.max(0, v3.dot(l.d, v3.norm(v3.sub(eye, l.p)))) ** 8; if (d < 160 || v.hero) lights.add(l.p, [1, 0.94, 0.84], v.hero ? 44 : 30, 78, l.d, 29, !!v.hero); G.orb(l.p, 0.06 + 0.5 * glare, [1, 0.94, 0.84], 1.5 + 8 * glare); if (d < 90 && !v.hero) G.cone(l.p, l.d, 9, 1.7, [1, 0.94, 0.84], 0.035); }
     }
     if (st.flags & RiderFlags.Jet) for (const j of more?.jets(v.id) ?? []) {
       // seen from behind, along the flame, only the glow of the nozzle remains: all the light of the flame in one place would hide the rider

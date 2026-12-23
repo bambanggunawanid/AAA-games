@@ -3,7 +3,7 @@
 import type { Engine } from '../engine/engine.ts';
 import { type V3, quat, smooth, v3 } from '../engine/math.ts';
 
-interface Lamp { p: V3; d: V3; inner: number; outer: number; reach: number; power: number; rgb: number[]; kind: number; phase: number }
+interface Lamp { p: V3; d: V3; inner: number; outer: number; reach: number; power: number; rgb: number[]; kind: number; phase: number; /** The player's own: always first in the list and never dimmed. */ own?: boolean }
 /** `kind` of the lamps in dress.json. */
 const enum Kind { Street, Window, String, Fire, Beacon, Flood }
 const STREET = 42, DOWN: V3 = [0, -1, 0], RAD = Math.PI / 180;
@@ -19,7 +19,7 @@ export interface Lights {
   /** Starts the list of this frame. */
   begin(eye: V3, ahead: V3, time: number): void;
   /** Something that shines now. Without a direction it shines all around; `cone` is the half angle in degrees. */
-  add(p: V3, rgb: readonly number[], power: number, reach: number, d?: V3, cone?: number): void;
+  add(p: V3, rgb: readonly number[], power: number, reach: number, d?: V3, cone?: number, own?: boolean): void;
   /** Hands the lamps that matter to the engine. */
   end(): void;
 }
@@ -35,10 +35,10 @@ export function createLights(engine: Engine): Lights {
   const flicker = (l: Lamp) => (l.kind === Kind.Fire ? 0.78 + 0.16 * Math.sin(time * 11 + l.phase) + 0.12 * Math.sin(time * 23.7 + l.phase * 3) : 1);
   return {
     begin(e, a, t) { eye = e; ahead = a; time = t; moving.length = 0; },
-    add(p, rgb, power, reach, d, cone = 180) { moving.push(make(p, d ?? DOWN, d ? cone : 180, reach, power, rgb as number[], -1)); },
+    add(p, rgb, power, reach, d, cone = 180, own = false) { const l = make(p, d ?? DOWN, d ? cone : 180, reach, power, rgb as number[], -1); l.own = own; moving.push(l); },
     end() {
       near.length = 0; const night = engine.night, G = engine.glows; if (!whole && engine.enriched) { whole = true; standing.push(...later); }
-      const consider = (l: Lamp) => { const x = l.p[0] - eye[0], y = l.p[1] - eye[1], z = l.p[2] - eye[2], d = Math.hypot(x, y, z); if (d > 420 + l.reach || x * ahead[0] + y * ahead[1] + z * ahead[2] < -l.reach) return; near.push({ l, far: Math.max(0, d - l.reach * 0.8) - (l.kind < 0 ? 12 : 0) }); };
+      const consider = (l: Lamp) => { const x = l.p[0] - eye[0], y = l.p[1] - eye[1], z = l.p[2] - eye[2], d = Math.hypot(x, y, z); if (d > 420 + l.reach || x * ahead[0] + y * ahead[1] + z * ahead[2] < -l.reach) return; near.push({ l, far: l.own ? -1 : Math.hypot(x - ahead[0] * 4, y - ahead[1] * 4, z - ahead[2] * 4) / l.reach - (l.kind < 0 ? 0.15 : 0) }); };          // from where the player is, in reaches: the glow of a board beside him counts more than a head lamp forty metres away
       for (const l of moving) consider(l);
       if (night) for (const l of standing) {
         const d = Math.hypot(l.p[0] - eye[0], l.p[2] - eye[2]);
@@ -49,8 +49,8 @@ export function createLights(engine: Engine): Lights {
         if ((l.kind === Kind.Street || l.kind === Kind.Flood) && d < 130) G.cone(l.p, l.d, Math.min(7, l.reach * 0.5), 3.1, l.rgb, 0.028 * smooth(130, 80, d), 0.12);
         if (d < 420) consider(l);
       }
-      near.sort((a, b) => a.far - b.far); const n = Math.min(most, near.length);
-      for (let i = 0; i < n; i++) { const { l } = near[i], k = l.power * STREET * flicker(l) * (near.length > most ? smooth(near[most].far, near[most].far - 14, near[i].far) : 1); out.set([l.p[0], l.p[1], l.p[2], l.reach, l.rgb[0] * k, l.rgb[1] * k, l.rgb[2] * k, l.outer, l.d[0], l.d[1], l.d[2], l.inner], i * 12); }
+      near.sort((a, b) => a.far - b.far); const n = Math.min(most, near.length), edge = near.length > most ? near[most].far : 0;
+      for (let i = 0; i < n; i++) { const { l } = near[i], k = l.power * STREET * flicker(l) * (near.length > most && !l.own ? smooth(edge, edge - 0.15, near[i].far) : 1); out.set([l.p[0], l.p[1], l.p[2], l.reach, l.rgb[0] * k, l.rgb[1] * k, l.rgb[2] * k, l.outer, l.d[0], l.d[1], l.d[2], l.inner], i * 12); }
       engine.lamps(out, n);
     },
   };

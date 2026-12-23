@@ -28,8 +28,9 @@ const ROOM = 10, ROOM_LIGHT = 5, SAME_MS = 5;
 export interface Presses { skill: boolean; shove: boolean; fire: boolean }
 interface Mine extends Knock { sent: boolean; how: 'rocket' | 'zap' | 'shove' | 'quake' | 'well'; by: string; own: boolean }
 interface Shot { id: string; kind: 'rocket' | 'plasma' | 'zap'; from: string; to: string; t0: number; ms: number; n: number; hits: number; x: number; y: number; z: number; ex: number; ey: number; ez: number; done: number; blocked: boolean }
-/** What is known about a player's way over the line: last upright sample, race clock of the crossing, a guess that waits until then for the player's own word, and when he was last seen. */
-interface Crossing { s: number; t: number; at: number; guess: number; until: number; seen: number }
+/** What is known about a player's way over the line: last upright sample, race clock of the crossing, a guess that waits until then for the player's own word, when he was last seen,
+ *  and race clock and place of the newest state that really came from him. */
+interface Crossing { s: number; t: number; at: number; guess: number; until: number; seen: number; newsT: number; newsS: number }
 interface Pose { x: number; y: number; z: number; vx: number; vy: number; vz: number; s: number; flags: number; yaw: number }
 
 export interface ArenaHelp {
@@ -295,11 +296,11 @@ export function createArena({ track, ground, opt, rider, bots, near, lineOf, lea
 
   /* ---------- the result ---------- */
 
-  const crossing = (id: string): Crossing => { let c = crossed.get(id); if (!c) crossed.set(id, c = { s: -1, t: 0, at: Infinity, guess: Infinity, until: 0, seen: -Infinity }); return c; };
+  const crossing = (id: string): Crossing => { let c = crossed.get(id); if (!c) crossed.set(id, c = { s: -1, t: 0, at: Infinity, guess: Infinity, until: 0, seen: -Infinity, newsT: 0, newsS: 0 }); return c; };
   /** What the samples say about a player and the line. It is only a guess: he may lie on his back and be put back before it, and the samples on both sides
    *  can be a minute apart (hidden tab, lost connection). So his own word (`finishes`) is waited for, but not for ever. */
   function watch(p: OtherRider): void {
-    const o = p.state, t = o.t > 0 && Math.abs(o.t - now) < 5000 ? o.t : now, c = crossing(p.id); c.seen = now; if (c.at < Infinity) return;
+    const o = p.state, t = o.t > 0 && Math.abs(o.t - now) < 5000 ? o.t : now, c = crossing(p.id); c.seen = now; c.newsT = p.news ? p.news.t : t; c.newsS = (p.news ?? o).s; if (c.at < Infinity) return;
     if (o.flags & RiderFlags.Crashed) { c.guess = Infinity; return; }
     if (o.s < track.finish && !(o.flags & RiderFlags.Finished)) c.guess = Infinity;
     else if (c.guess === Infinity) { c.guess = c.s >= 0 && c.s < track.finish && o.s >= track.finish ? c.t + (t - c.t) * clamp01((track.finish - c.s) / Math.max(1e-6, o.s - c.s)) : t; c.until = now + FIGHT.word_MS; }
@@ -316,8 +317,8 @@ export function createArena({ track, ground, opt, rider, bots, near, lineOf, lea
     const first = Math.min(h, a, wiped); if (first + FIGHT.sure_MS > now) return; const lost = a < h && a < wiped;
     // somebody of the other side who is out of sight may have been quicker: a moment for the news to arrive, after a pause or while his line is silent
     if (first !== wiped) for (const id of order) if (id !== me && isAlien(whoOf(id)) !== lost) {
-      const c = crossed.get(id), quiet = now - (c?.seen ?? -Infinity); if ((c?.at ?? Infinity) < Infinity || quiet < 1000) continue;
-      if (now < awake + FIGHT.word_MS || c && quiet < 12_000 && now < first + FIGHT.word_MS && c.s + 45 * (first - c.t) / 1000 > track.finish) return;
+      const c = crossed.get(id); if (c && (c.at < Infinity || c.newsT >= first && c.newsS < track.finish)) continue;                    // his time is known, or he was still on the road
+      if (now < awake + FIGHT.word_MS || c && now - c.seen < 12_000 && now < first + FIGHT.word_MS && c.newsS + 45 * (first - c.newsT) / 1000 > track.finish) return;
     }
     view.won = lost ? 'aliens' : 'humans'; emit({ type: 'won', team: view.won, why: wiped === first ? 'wiped' : 'beach' });
   }

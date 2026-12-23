@@ -588,6 +588,7 @@ export function createMultiplayer(opts: MultiplayerOptions, find: () => Promise<
     sample(id, now, out: RiderNetState) {
       return peers.get(id)?.ride.sample(now, out, opts.lead && started ? startAt : undefined) ?? null;
     },
+    heard: id => peers.get(id)?.ride.last ?? null,
     on(ev, fn) {
       const own = ((...args: unknown[]) => (fn as (...a: unknown[]) => void)(...args)) as typeof fn;
       listeners[ev].add(own);

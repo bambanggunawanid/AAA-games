@@ -170,13 +170,15 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   };
   const need = (f: string) => { if (there.has(f)) return true; if (!asked.has(f)) { asked.add(f); void fetchModel(f); } return false; };
   let enriching: Promise<void> | null = null; const enrich = () => (enriching ??= enrichOnce());
+  /** Grass is a layer of its own and not one of the placed things: if its file only comes now, it is planted now. */
+  const plant = () => { if (away.has('grass') && there.has('grass')) { away.delete('grass'); layers[1] = createGrass(shared); layers[1].resize?.(shared); } };
   async function enrichOnce(): Promise<void> {
     let miss = [...away, ...LATER.filter(f => modelPath(files, f))]; const fetch1 = async () => { const left: string[] = []; for (const f of miss) { if (!await fetchModel(f)) left.push(f); await pause(60); } const news = left.length < miss.length; miss = left; return news; };
-    await fetch1(); if (late.length) await scene.fill(joinInstances(placed)); enriched = true;
+    await fetch1(); plant(); if (late.length) await scene.fill(joinInstances(placed)); enriched = true;
     // everybody who can be met on the road, so that no race has to wait for a face
     for (const f of ANYTIME) if (!there.has(f) && !asked.has(f)) { await fetchModel(f); await pause(60); }
     // what a bad connection kept away is tried again now and then
-    for (let wait = 15000; miss.length && wait < 400000; wait *= 2) { await pause(wait); if (await fetch1()) await scene.fill(joinInstances(placed)); }
+    for (let wait = 15000; miss.length && wait < 400000; wait *= 2) { await pause(wait); if (await fetch1()) { plant(); await scene.fill(joinInstances(placed)); } }
   }
   let enriched = false;
 

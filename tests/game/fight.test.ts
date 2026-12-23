@@ -2,9 +2,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ActionKind, RiderFlags, type RiderAction } from '../../src/net/types.ts';
 import type { Controls, GameEvent, OtherRider } from '../../src/game/types.ts';
+import { newNetState } from '../../src/game/bots.ts';
 import { random } from '../../src/game/math.ts';
 import { createShip } from '../../src/game/pattern.ts';
 import type { SessionPlus } from '../../src/game/session.ts';
+import { createPlayback } from '../../src/net/playback.ts';
 import { createDriver, createFighter, DECENT, EXPERT, NOVICE } from './drivers.ts';
 import { deed, FRAME, has, open, person, plain, ride } from './fights.ts';
 import { act, still } from './plain.ts';
@@ -157,6 +159,21 @@ describe('who wins', () => {
     expect(quiet(first + 1000)).toMatchObject({ won: { team: 'humans' } }); const never = quiet(Infinity); expect(never).toMatchObject({ won: { team: 'aliens' } }); expect(never.late).toBeLessThan(3300);       // his line was silent around the finish
     // somebody far behind who goes silent holds nothing up
     const p = person('p', made), s = against(o); let ms = 0, won: GameEvent | undefined; for (; ms < first + 9000 && !won; ms += 50) { p.put(made.finish * 0.4, 1, 0); p.state.t = ms; won = s.update(ms, still, ms < first - 3000 ? [p] : []).map(e => ({ ...e })).find(e => e.type === 'won'); } expect(won).toMatchObject({ team: 'aliens' }); expect(ms - first).toBeLessThan(700);
+  });
+  it('the same team while a friend cannot be heard for some seconds: his picture glides on, but it is known that this is a guess', () => {
+    const first = Math.min(...fight({ bots: 2 }, () => {}).s.bots.map(b => b.finishMs ?? Infinity)), o = { bots: 2, order: ['me', 'p'], whoOf: () => 0 };
+    // he crosses `lead` ms before the aliens; nothing arrives from `silent` to `back`, or this client sleeps in that time; all relative to the first alien
+    const run = (lead: number, silent: number, back: number, sleeps = false) => {
+      const at = first - lead, p = person('p', made), glide = createPlayback(), s = against(o); let won: GameEvent | undefined, ms = 0;
+      for (; ms < first + 9000 && !won; ms += 50) {
+        const off = ms > first + silent && ms < first + back; if (off && sleeps) continue; if (!off) { p.put(Math.min(made.finish + 40, made.finish + (ms - at) / 1000 * 20), 1, 20, ms > at ? RiderFlags.Finished : 0); glide.push([{ ...p.state, t: ms }], ms + 60); if (ms > at) s.finishes('p', at); }
+        const state = glide.sample(ms + 60, newNetState(), 60); won = s.update(ms, still, state ? [{ ...p, state, news: glide.last }] : []).map(e => ({ ...e })).find(e => e.type === 'won');
+      } return { team: won?.type === 'won' ? won.team : null, late: ms - first };
+    };
+    for (const [lead, silent, back] of [[1000, 0, 0], [1000, -1500, 1500], [1000, -2500, 1500], [500, -1500, 1000], [100, -400, 700], [3000, -8000, 1000]]) expect([lead, silent, back, run(lead, silent, back).team]).toEqual([lead, silent, back, 'humans']);
+    for (const [from, to] of [[-3000, 1500], [-6000, 1500], [-1500, 3000]]) expect([from, to, run(1000, from, to, true).team]).toEqual([from, to, 'humans']);
+    // somebody who is heard and still on the road, or lies there, holds nothing up; whoever is never heard again does so for three seconds at most
+    const behind = run(-2000, 0, 0); expect(behind.team).toBe('aliens'); expect(behind.late).toBeLessThan(700); const lost = run(1000, -1500, 99_000); expect(lost.team).toBe('aliens'); expect(lost.late).toBeGreaterThan(2900); expect(lost.late).toBeLessThan(3300);
   });
   it('the same team for somebody who looked away while a friend finished: the friend says when that was, and is waited for a moment', () => {
     const first = Math.min(...fight({ bots: 2 }, () => {}).s.bots.map(b => b.finishMs ?? Infinity)), at = first - 8000;

@@ -24,5 +24,15 @@ describe('lamps that throw shadows', () => {
     const { s } = run(4, [head, car, other]), a = run(4, [other, head, car], s, false).fu, b = run(4, [car, other, head], s, false).fu; for (let k = 0; k < 4; k++) expect(a[F.lamps + k * 12]).toBe(b[F.lamps + k * 12]);
     const c = run(4, [other], s, false).fu; expect(shining(c)).toEqual([1]);
   });
+  it('does not lose the shadows of a fast rider in a long frame, nor to somebody who follows close behind', () => {
+    // 28 m/s with one frame of 80 ms, and fifteen pictures a second with a second rider two metres behind
+    for (const [most, steps] of [[1, [16, 16, 16, 80, 16, 16]], [1, Array(12).fill(66)], [4, [16, 16, 80, 16]], [4, Array(12).fill(66)]] as [number, number[]][]) {
+      const s = createSpots(), fu = new Float32Array(FRAME_FLOATS), list = new Float32Array(24 * 12); let z = 0;
+      steps.forEach((ms, n) => {
+        z += 0.028 * ms; [lamp(0.3, 1.5, z - 2, 30, [0, -0.1, 0.995]), lamp(0, 1.5, z, 44, [0, -0.1, 0.995])].forEach((l, i) => list.set(l, i * 12)); s.place(fu, list, 2, most, [0, 2, z - 3], ahead, [0, 0, z], ms / 1000, n === 0);
+        expect([most, n, fu[F.lamps], fu[F.spot]]).toEqual([most, n, 0, 1]); if (most > 1) expect(fu[F.spot + 4]).toBe(1);
+      });
+    }
+  });
   it('costs nothing by day or when it is off', () => { const { fu, s } = run(0, [head, car]); expect(s.on.includes(true)).toBe(false); expect(shining(fu).sort()).toEqual([-2, 0]); expect(run(4, []).s.on.includes(true)).toBe(false); });
 });

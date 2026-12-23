@@ -214,7 +214,7 @@ export function createGame(p: Parts): Game {
     if (r.online) for (const row of r.done.values()) if (row.timeMs !== null) s.finishes(row.id, row.timeMs);
     if (r.online) for (const pl of net.players.values()) {
       if (pl.isSelf) continue; r.who.set(pl.id, pl.look.who); if (pl.finishMs !== null) s.finishes(pl.id, pl.finishMs); let o = r.people.get(pl.id); const state = net.sample(pl.id, now, o?.state ?? newNetState());
-      if (!state) { r.people.delete(pl.id); continue; } if (!o) r.people.set(pl.id, o = { id: pl.id, name: pl.name, state, bot: false }); o.state = state; o.name = pl.name; r.list.push(o);
+      if (!state) { r.people.delete(pl.id); continue; } if (!o) r.people.set(pl.id, o = { id: pl.id, name: pl.name, state, bot: false }); o.state = state; o.name = pl.name; o.news = net.heard(pl.id); r.list.push(o);
     }
     const act = m.paused || r.shown ? IDLE : controls;
     if (s.rider.crash && (act.slide || commands.includes('confirm'))) s.respawn();
