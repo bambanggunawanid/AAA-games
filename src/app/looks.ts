@@ -15,6 +15,8 @@ export const LOOKS: readonly Appearance[] = [
   look(0, 0x383634, 0x4c6084, 0x702a24, 0x8b8984, 0x472e21, 0x262220, 2, 0xf0b52f),
   look(1, 0x8f9d7c, 0x5a5f66, 0xe9e0cc, 0x8b5c37, 0xe6bd9d, 0x9c794a, 0, 0x2e2d2c),
 ];
-/** Rival number i; the first outfit is left to the player, who often wears it. */
-export const rivalLook = (i: number): Appearance => LOOKS[1 + (i % (LOOKS.length - 1))];
+/** Rival number i, never in a shirt that one of the players wears. The first outfit is left to the player, who often has it. */
+export function rivalLook(i: number, worn: Iterable<number> = []): Appearance {
+  const taken = new Set(worn), rest = LOOKS.slice(1), free = rest.filter(l => !taken.has(l.shirt)), list = free.length ? free : rest; return list[i % list.length];
+}
 export const NICKNAMES = ['Pelican', 'Breeze', 'Coyote', 'Juniper', 'Marlin', 'Poppy', 'Cedar', 'Drift', 'Clover', 'Banks', 'Dune', 'Heron', 'Rook', 'Sage', 'Tern', 'Wilder'];

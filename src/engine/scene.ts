@@ -43,7 +43,19 @@ export interface Scene {
 
 export async function loadInstances(files: Files): Promise<InstanceFile> { return files.json<InstanceFile>('world/instances.json'); }
 
+/** Parked cars stand on wheels too: four more objects for each of them, at its hubs. */
+function onWheels(f: InstanceFile, lib: Library): InstanceFile {
+  const out = { types: [...f.types], count: f.count, pos: [...f.pos], quat: [...f.quat], scale: [...f.scale], type: [...f.type], tint: [...f.tint] };
+  for (let i = 0; i < f.count; i++) for (const w of ['wheel_fl', 'wheel_fr', 'wheel_rl', 'wheel_rr']) {
+    const name = `${f.types[f.type[i]]}/${w}`, m = lib.models.get(name); if (!m) continue;
+    let t = out.types.indexOf(name); if (t < 0) t = out.types.push(name) - 1;
+    const q = f.quat.slice(i * 4, i * 4 + 4), at = quat.rot(quat.norm(q), m.pivot); out.count++; out.type.push(t); out.quat.push(...q); out.scale.push(f.scale[i]); out.tint.push(0xffffff); for (let a = 0; a < 3; a++) out.pos.push(f.pos[i * 3 + a] + at[a] * f.scale[i] / 10);
+  }
+  return out;
+}
+
 export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayout: GPUBindGroupLayout, shadowFormat: GPUTextureFormat): Scene {
+  file = onWheels(file, lib);
   const used = [...new Set(file.type)].map(t => file.types[t]).filter(n => lib.models.has(n)), index = new Map(used.map((n, i) => [n, i])), models = used.map(n => lib.models.get(n)!);
   const keep: number[] = []; for (let i = 0; i < file.count; i++) if (index.has(file.types[file.type[i]])) keep.push(i);
   const n = keep.length, data = new ArrayBuffer(Math.max(1, n) * 48), f = new Float32Array(data), u = new Uint32Array(data), per = new Uint32Array(Math.max(1, used.length)), rnd = rng(11);

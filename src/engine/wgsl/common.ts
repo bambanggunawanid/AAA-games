@@ -27,7 +27,7 @@ struct Frame {
   sh: array<vec4f, 9>,   // sky irradiance / pi
   ground: vec4f,     // light bounced off sunlit ground
   fogBeta: vec4f,    // extinction of clear air per metre
-  hero: vec4f,       // rider position, crease
+  hero: vec4f,       // rider position, least share of the newest frame while the history is short
   spare: array<vec4f, 3>,
 }
 @group(0) @binding(0) var<uniform> frame: Frame;

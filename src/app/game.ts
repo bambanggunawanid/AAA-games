@@ -56,7 +56,12 @@ export function createGame(p: Parts): Game {
   const sound = (c: Parameters<GameAudio['cue']>[0], o?: Parameters<GameAudio['cue']>[1]) => audio.cue(c, o);
   const music = (s: 'off' | 'title' | 'ride' | 'results') => { if (s !== mood) { mood = s; audio.music(s); } };
   const open = (s: UiModel['screen']) => { m.screen = s; m.paused = false; input.active = s === 'ride'; if (s !== 'ride') input.release(); };
-  const lookOf = (id: string): Appearance => { const pl = net.players.get(id); if (pl) return pl.look; return id.startsWith('bot') ? rivalLook(Number(id.slice(3)) || 0) : saved.look; };
+  /** What the rivals of this ride wear: chosen once, so that nobody changes clothes when a player comes or goes. */
+  const dressed = new Map<string, Appearance>();
+  const lookOf = (id: string): Appearance => {
+    const pl = net.players.get(id); if (pl) return pl.look; if (!id.startsWith('bot')) return saved.look; let l = dressed.get(id);
+    if (!l) dressed.set(id, l = rivalLook(Number(id.slice(3)) || 0, [saved.look.shirt, ...[...net.players.values()].map(p => p.look.shirt)])); return l;
+  };
   const distance = (metres: number) => (saved.settings.units === 'mph' ? `${Math.round(metres * FEET)} ft` : `${Math.round(metres)} m`);
 
   /* ---------- modes ---------- */
@@ -64,7 +69,7 @@ export function createGame(p: Parts): Game {
 
   function begin(o: { id: string; online: boolean; seed: number; bots: number; traffic: 0 | 1 | 2; grid: number; clock: number; intro: number; late?: number }): void {
     if (!o.online) m.lobby = null;                               // what an earlier attempt to join left behind
-    w.stage.clear(); const session = createSession(w.track, w.engine.shared.land, w.obstacles, { seed: o.seed, bots: o.bots, traffic: o.traffic, gridIndex: o.grid, assist: saved.settings.assist, solo: !o.online, lateMs: o.late });
+    dressed.clear(); w.stage.clear(); const session = createSession(w.track, w.engine.shared.land, w.obstacles, { seed: o.seed, bots: o.bots, traffic: o.traffic, gridIndex: o.grid, assist: saved.settings.assist, solo: !o.online, lateMs: o.late });
     ride = { id: o.id, online: o.online, seed: o.seed, session, camera: createChaseCamera(w.track, w.engine.shared.land), road: createRoadView(w.track), bots: o.bots, clock: o.clock, count: 9, intro: o.intro, over: 0, shown: false, best: false, slow: 1, crash: null, people: new Map(), done: new Map(), list: [], rows: [], rowsAt: 0 };
     spectator = null; coach.reset(); m.results = null; m.crash = null; m.hud.section = ''; cut = true; fade = 0; music('ride'); open('ride');
     if (saved.rides++ === 0 || saved.rides % 10 === 0) store.save();
@@ -229,7 +234,7 @@ export function createGame(p: Parts): Game {
   const place = (x: number, y: number, z: number) => { hero[0] = x; hero[1] = y; hero[2] = z; pace = 0; };
   function filmStep(dt: number): void {
     film ??= createFilm(w.track, w.engine.shared.land, 5, w.engine.shared.land.info.shots); Object.assign(pose, film.update(dt)); cut ||= film.cut; cars = film.cars;
-    views.length = 0; film.riders.forEach((b, i) => views.push({ id: b.id, look: i === film!.star ? saved.look : rivalLook(i), state: b.state, up: roadUp(b.state.s, b.state.x, b.state.z), hero: i === film!.star })); const st = film.riders[film.star].state; hero[0] = st.x; hero[1] = st.y; hero[2] = st.z; pace = Math.hypot(st.vx, st.vy, st.vz);
+    views.length = 0; film.riders.forEach((b, i) => views.push({ id: b.id, look: i === film!.star ? saved.look : rivalLook(i, [saved.look.shirt]), state: b.state, up: roadUp(b.state.s, b.state.x, b.state.z), hero: i === film!.star })); const st = film.riders[film.star].state; hero[0] = st.x; hero[1] = st.y; hero[2] = st.z; pace = Math.hypot(st.vx, st.vy, st.vz);
   }
 
   /* ---------- sound ---------- */

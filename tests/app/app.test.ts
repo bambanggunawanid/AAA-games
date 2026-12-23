@@ -6,6 +6,13 @@ import { openStore } from '../../src/app/store.ts';
 let kept: Record<string, string> = {};
 beforeEach(() => { kept = {}; vi.useFakeTimers(); vi.stubGlobal('window', globalThis); vi.stubGlobal('localStorage', { getItem: (k: string) => kept[k] ?? null, setItem: (k: string, v: string) => { kept[k] = v; } }); });
 
+describe('rivals', () => {
+  it('never wear a shirt that a player wears', () => {
+    for (const mine of LOOKS) { const pack = [0, 1, 2, 3, 4].map(i => rivalLook(i, [mine.shirt])); expect(pack.map(l => l.shirt)).not.toContain(mine.shirt); expect(new Set(pack.map(l => l.shirt)).size).toBe(5); }
+    expect(rivalLook(2, LOOKS.map(l => l.shirt))).toBeDefined();
+  });
+});
+
 describe('what is remembered', () => {
   it('starts with a name, an outfit and sensible settings', () => { const { data } = openStore(); expect(data.name.length).toBeGreaterThan(1); expect(LOOKS).toContainEqual(data.look); expect(data.settings.master).toBeGreaterThan(0); expect(data.best.timeMs).toBeNull(); });
   it('comes back as it was', () => { const a = openStore(); a.data.name = 'Mira'; a.data.settings.units = 'kmh'; a.data.best.timeMs = 201234; a.save(); vi.runAllTimers(); const b = openStore().data; expect([b.name, b.settings.units, b.best.timeMs]).toEqual(['Mira', 'kmh', 201234]); });

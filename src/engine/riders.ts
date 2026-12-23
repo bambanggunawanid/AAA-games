@@ -12,6 +12,8 @@ export interface Riders {
   head(id: string): V3 | null; glove(id: string): V3 | null; wheels(id: string): V3[] | null;
   /** The previous pose is not a neighbour of the next one (respawn, cut). */
   jump(id: string): void;
+  /** Everybody takes the pose of the moment at once. For pictures after a leap in time. */
+  settle(): void;
 }
 const F = { Pushing: 1, Crashed: 2, Airborne: 4, HandDown: 8, Finished: 16, Braking: 32 };
 const lin = (c: number): number[] => [c >> 16 & 255, c >> 8 & 255, c & 255].map(x => { x /= 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; });
@@ -124,7 +126,7 @@ export function createRiders(s: Shared): Riders | null {
       tick++; for (const v of views) { let o = actors.get(v.id); if (!o || o.kit !== kits[Math.min(v.look.body, kits.length - 1)]) actors.set(v.id, o = new Actor(v.look.body)); if (o.seen < tick - 1) o.fresh = true; o.seen = tick; o.update(v, dt, time, ground); o.submit(v, eye); }
       for (const [id, o] of actors) if (o.seen < tick - 600) actors.delete(id);
     },
-    head: id => actors.get(id)?.head ?? null, glove: id => actors.get(id)?.glove ?? null, wheels: id => actors.get(id)?.rear ?? null, jump(id) { const o = actors.get(id); if (o) o.fresh = true; },
+    head: id => actors.get(id)?.head ?? null, glove: id => actors.get(id)?.glove ?? null, wheels: id => actors.get(id)?.rear ?? null, jump(id) { const o = actors.get(id); if (o) o.fresh = true; }, settle() { tick += 2; },
   };
 }
 function quatOf(m: Mat4): Quat {

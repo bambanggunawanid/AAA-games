@@ -153,7 +153,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   }
   const halton = (i: number, b: number) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
 
-  let exposure = 1, target0 = 1; const meterBuf = [0, 1, 2].map(i => ({ b: dev.createBuffer({ label: `meter${i}`, size: METER, usage: U.copyDst | U.mapRead }), busy: false }));
+  let exposure = 1, target0 = 1, since = 0; const meterBuf = [0, 1, 2].map(i => ({ b: dev.createBuffer({ label: `meter${i}`, size: METER, usage: U.copyDst | U.mapRead }), busy: false }));
   /** How to copy the last bloom level, all of it whatever the shape of the screen. */
   const meterCopy = (x: GPUTexture) => { const row = Math.ceil(x.width * (hdr === 'rgba16float' ? 8 : 4) / 256) * 256; return { row, h: Math.min(64, x.height, Math.floor(METER / row)) }; };
   const ts = g.timestamps ? { set: dev.createQuerySet({ type: 'timestamp', count: 2 }), res: buffer(g, 'ts', 16, U.query | U.copySrc), read: dev.createBuffer({ size: 16, usage: U.copyDst | U.mapRead }), busy: false } : null; let gpuMs = 0, cpuMs = 0, slow = 0, fast = 0, lastAt = 0, gap = 0, raised = -1e9, patience = 0, work = 0, timing = false;
@@ -189,7 +189,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
     const k = 1 + (frame % (scale < 0.95 ? 32 : 16)), jx = (halton(k, 2) - 0.5) / w, jy = (halton(k, 3) - 0.5) / h; jp.set(proj); jp[8] -= jx * 2; jp[9] += jy * 2; m4.mul(vp, jp, view); m4.invert(inv, vp);
     if (f.cut || !valid) { prevVP.set(clean); prevEye[0] = eye[0]; prevEye[1] = eye[1]; prevEye[2] = eye[2]; prevTime = f.time; pj = [jx, jy]; }
     fu.set(vp, F.viewProj); fu.set(inv, F.invViewProj); fu.set(clean, F.cleanViewProj); fu.set(prevVP, F.prevViewProj); fu.set(view, F.view); fu.set([...eye, NEAR_PLANE], F.cam); fu.set([...prevEye, f.dt], F.prevCam); fu[F.sun + 3] = f.time; fu[F.sunE + 3] = prevTime;
-    fu.set([w, h, 1 / w, 1 / h, W, H, 1 / W, 1 / H, jx, jy, pj[0], pj[1], ...q.splits], F.res); fu.set([tx, ty, frame, exposure * (f.exposure ?? 1)], F.lens); fu.set([0.0011, 0.045, 150, 0.78], F.haze); fu[F.misc] = BOX; fu[F.misc + 1] = 1; fu[F.misc + 2] = f.speed; fu.set([...f.hero, 0], F.hero);
+    fu.set([w, h, 1 / w, 1 / h, W, H, 1 / W, 1 / H, jx, jy, pj[0], pj[1], ...q.splits], F.res); fu.set([tx, ty, frame, exposure * (f.exposure ?? 1)], F.lens); fu.set([0.0011, 0.045, 150, 0.78], F.haze); fu[F.misc] = BOX; fu[F.misc + 1] = 1; fu[F.misc + 2] = f.speed; since = frame === 0 || f.cut || !valid ? 0 : since + 1; fu.set([...f.hero, 1 / (since + 1)], F.hero);
     if (frame === 0 || f.cut || !valid) fu[F.lens + 2] = 0;
     frustumPlanes(clean, planes);
   }

@@ -84,7 +84,7 @@ fn past(uv: vec2f) -> vec3f {   // Catmull-Rom in five taps
   let now = sum / max(sw, 1e-4); let v = textureLoad(vel, bp, 0).rg; let was = i.uv - v; if (frame.lens.z < 1.0 || any(was < vec2f(0.0)) || any(was > vec2f(1.0))) { return vec4f(dec(now), 1.0); }
   let mean = m1 / 9.0; let dev = sqrt(max(m2 / 9.0 - mean * mean, vec3f(0.0))); let speed = length(v * frame.outRes.xy); let g = mix(1.35, 0.9, sat(speed / 24.0));
   var h = enc(past(was)); let a = max(min(lo, now), mean - dev * g); let b = min(max(hi, now), mean + dev * g); let mid = (a + b) * 0.5; let ext = (b - a) * 0.5 + 1e-4; let off = h - mid; let k = max(abs(off.x) / ext.x, max(abs(off.y) / ext.y, abs(off.z) / ext.z)); if (k > 1.0) { h = mid + off / k; }
-  let keep = sat(sw * 1.3); let alpha = clamp(mix(0.055, 0.14, sat(speed / 30.0)) * mix(0.35, 1.0, keep), 0.02, 1.0);
+  let keep = sat(sw * 1.3); let alpha = clamp(max(mix(0.055, 0.14, sat(speed / 30.0)) * mix(0.35, 1.0, keep), frame.hero.w * mix(0.5, 1.0, keep)), 0.02, 1.0);      // after a cut the first frames count alike
   return vec4f(dec(mix(h, now, alpha)), 1.0);
 }`;
 
