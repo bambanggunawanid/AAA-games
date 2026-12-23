@@ -20,13 +20,14 @@ import rider_lib as R
 from scipy.interpolate import PchipInterpolator
 
 BODY = os.environ.get("DK_BODY", S + "/rider/rider_a_body.npz")
-ROAD = -0.118
+ROAD, SKATE = -0.118, -0.095      # the road below the deck top, and below the soles on wheel shoes
 z = np.load(BODY)
 V, F, W = z["v"], z["f"], R.limit_influences(z["W"], 4)
 names, parent, M, L = [str(n) for n in z["names"]], z["parent"], z["M"], z["length"]
 ix = {n: i for i, n in enumerate(names)}
 H0 = M[:, :3, 3]
 rx, ry, rz = (lambda a: R.rot("x", a)), (lambda a: R.rot("y", a)), (lambda a: R.rot("z", a))
+smooth = lambda t: t * t * (3 - 2 * t)
 unit = lambda v: np.asarray(v, float) / max(1e-9, np.linalg.norm(v))
 CHEST0, PELVIS0 = 14.0, -4.0     # how far the rest pose already leans
 
@@ -73,8 +74,11 @@ GRIP = dict(relax=(20, 30, 20, 0, 6, 14), flat=(-8, -8, -6, 5, -8, -4), fist=(62
 
 def fingers(sd, grip, D):
     g = np.array(GRIP[grip] if isinstance(grip, str) else grip, float); f, ac, pm = HAND[sd]; hd = D[f"hand_{sd}"]
+    each = None
+    if len(g) == 15: each = g[:12].reshape(4, 3); g = np.array([0, 0, 0, *g[12:]])      # every finger on its own: 4 x 3 joints, spread, thumb in, thumb bend
     for k, n in enumerate(("index", "middle", "ring", "pinky")):
         more = (.80, 1.0, 1.10, 1.18)[k] if g[0] > 0 else 1.0; turn = np.eye(3)
+        if each is not None: g[:3] = each[k]; more = 1.0
         d = unit(H0[ix[f"{n}_02_{sd}"]] - H0[ix[f"{n}_01_{sd}"]]); curl = np.cross(d, pm)
         spread = about(pm, g[3] * (-1.2, -.25, .65, 1.6)[k] * (1 if sd == "l" else -1))
         for j in range(3):
@@ -113,20 +117,25 @@ def solve(P, info=None):
         ball = np.array([x, y, hb[2] + lift]) + Fz @ np.array([0, hb[1] - mid, 0]); T = ball + Ft @ (hf - hb)
         kn = P.get("knee_" + sd); pole = np.array(kn, float) if kn is not None else Fz @ np.array([0, -1., 0]) + D["pelvis"] @ np.array([0, -.45, 0]) + np.array([0, 0, .15])
         fr = float(P.get("free_" + sd, 0.)); T = T * (1 - fr) + np.array([x, y, lift]) * fr      # free: the foot hangs from the shin, x y lift is the ankle
-        T = ik(th, ca, fo, A, T, pole, "leg_" + sd); Ft = part(Ft, D[ca] @ rx(24), fr); D[fo] = Ft; D[ba] = part(Fz @ rx(P.get("toes_" + sd, 0.)), Ft, fr)
+        eg = P.get("edge_" + sd)
+        if eg is not None:      # a wheel shoe: the whole boot rolls (to the rider's own left) and tips (heel up) on its wheels
+            on = np.array([x, y, lift + SKATE]) + Fz @ np.array([0, -.115 if eg[1] > 0 else .115, 0]); turn = Fz @ rx(eg[1]) @ ry(eg[0]) @ Fz.T; T, Ft = on + turn @ (T - on), turn @ Ft
+        T = ik(th, ca, fo, A, T, pole, "leg_" + sd); Ft = part(Ft, D[ca] @ rx(24), fr); D[fo] = Ft; D[ba] = part(Fz @ rx(P.get("toes_" + sd, 0.)), Ft, fr) if eg is None else Ft
         shin = pos[ca] - pos[fo]; info["ankle_" + sd] = 90 - math.degrees(math.acos(unit(shin) @ (Ft @ np.array([0, -1., 0]))))
         # arm: the collar bone gives a little where the arm goes
         cl, ua, la, ha = (f"{b}_{sd}" for b in ("clavicle", "upperarm", "lowerarm", "hand")); place(cl); C = D["spine_03"]; sh = P.get("shrug_" + sd, (0., 0.))
         def shoulder(up, fore):
             D[cl] = C @ about([0, 1., 0], up * (-1 if sd == "l" else 1)) @ rz(-fore if sd == "l" else fore); return place(ua)
-        A = shoulder(*sh)
+        A = shoulder(*sh); held = P.get("hip_" + sd, P.get("rib_" + sd)); palm = P.get("palm_" + sd)
+        if held is not None:    # a hand that belongs to the hips or the chest: wrist, finger direction and palm in the axes of the rest pose, from that joint
+            bn = "pelvis" if P.get("hip_" + sd) is not None else "spine_03"; held = np.array(held, float); P = {**P, "hand_" + sd: pos[bn] + D[bn] @ held[:3]}; palm = np.concatenate([D[bn] @ held[3:6], D[bn] @ held[6:9]])
         T = np.array(P["hand_" + sd], float) if P.get("hand_" + sd) is not None else A + np.array(P["arm_" + sd], float)
         way = C.T @ unit(T - A); up = float(np.clip((way[2] + .55) * 17, -4, 24)); fore = float(np.clip((-way[1] - .15) * 14, -12, 12)); A = shoulder(sh[0] + up, sh[1] + fore)
         if P.get("hand_" + sd) is None: T = A + np.array(P["arm_" + sd], float)
         el = P.get("elbow_" + sd); pole = np.array(el, float) if el is not None else C @ (out * .55 + np.array([0, .9, 0])) + np.array([0, 0, -.35])
         ik(ua, la, ha, A, T, pole, "arm_" + sd); fore0 = D[la]; ax = unit(H0[ix[ha]] - H0[ix[la]])
-        if P.get("palm_" + sd) is not None:
-            q = np.array(P["palm_" + sd], float); f, ac, pm = HAND[sd]; hd = frame(q[:3], q[3:]) @ frame(f, pm).T
+        if palm is not None:
+            q = np.array(palm, float); f, ac, pm = HAND[sd]; hd = frame(q[:3], q[3:]) @ frame(f, pm).T
         else:
             fl, dv, tw = P.get("wrist_" + sd, (0., 0., 0.)); f, ac, pm = HAND[sd]; s = 1 if sd == "l" else -1
             hd = fore0 @ about(ax, tw * s) @ about(np.cross(f, pm), fl) @ about(pm, dv * s)
@@ -222,6 +231,9 @@ ACTIONS = {     # name: (seconds, pose at phase 0..1)
     "cheer": (1.5, through(CHEER, loop=True)),
     "idle": (3.0, sway(IDLE_P, p=((.012, .004, -.002), 1, 0), pelvis=((1.5, 0, 1.0), 1, 0), chest=[((2., 0, -1.2), 1, .05), ((0, -1.1, 0), 1, .5)], head=[((13, 0, 0), 1, .85), ((3, 2, 0), 2, .2)], arm_l=((.006, .008, 0), 1, .15), arm_r=((.004, -.008, 0), 1, .2))),
 }
+
+import rider_poses2 as more       # chapter two: wheel shoes, hoverboard, launcher, shoves, how everybody stands
+ACTIONS.update(more.clips(sys.modules[__name__]))
 
 
 # ---------------------------------------------------------------- looking at it
@@ -324,7 +336,7 @@ def build():
     ob.data.materials.append(dk.material("none", color=(.5, .5, .5))); ob.parent = rig; md = ob.modifiers.new("rig", "ARMATURE"); md.object = rig; rig.animation_data_create(); at0 = Matrix(M[1].tolist())
     for b in rig.pose.bones: b.rotation_mode = "QUATERNION"
     for name, (T, f) in ACTIONS.items():
-        act = bpy.data.actions.new(name); act.use_fake_user = True; rig.animation_data.action = act; n = round(T * 30); step = 1 if name in ("push", "bail") else 3 if n % 3 == 0 else 1; frames = np.arange(0, n + 1, step); Q, P = [], []
+        act = bpy.data.actions.new(name); act.use_fake_user = True; rig.animation_data.action = act; n = round(T * 30); step = 1 if name in ("push", "bail", *more.QUICK) else 3 if n % 3 == 0 else 1; frames = np.arange(0, n + 1, step); Q, P = [], []
         for fr in frames:
             G = solve(f(fr / n)); q = local(G); q = q if not Q else q * np.where((q * Q[-1]).sum(1) < 0, -1, 1)[:, None]; Q.append(q)
             up = Matrix(G[0].tolist()) @ Matrix(M[0].tolist()); rel = (Matrix(M[0].tolist()).inverted() @ at0).inverted() @ (up.inverted() @ (Matrix(G[1].tolist()) @ at0)); P.append(rel.to_translation())
@@ -334,7 +346,7 @@ def build():
             for k, fr in enumerate(frames):
                 pb.rotation_quaternion = Q[k, i]; pb.keyframe_insert("rotation_quaternion", frame=float(fr))
                 if b == "pelvis": pb.location = P[k]; pb.keyframe_insert("location", frame=float(fr))
-    rig.animation_data.action = bpy.data.actions["cruise"]; dk.export_glb("rider_anim.glb", [rig, ob], animations=True); dk.save_blend("rider_anim.blend")
+    rig.animation_data.action = bpy.data.actions["cruise"]; path = dk.export_glb("rider_anim.glb", [rig, ob], animations=True); more.tidy(path, {k: a[0] for k, a in ACTIONS.items()}); dk.save_blend("rider_anim.blend")
 
 
 if __name__ == "__main__":
