@@ -133,7 +133,7 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
   const pipe = (kind: 'inst' | 'dyn' | 'skin', m: Material, shadow: boolean) => {
     const key = `${kind}${shadow ? 's' : 'g'}${m.cutout ? 'c' : ''}${m.twoSided ? '2' : ''}${m.rock ? 'r' : ''}`; let p = cache.get(key);
     if (!p) cache.set(key, p = g.device.createRenderPipeline({
-      label: `objects ${key}`, layout: shadow ? pl : plLit, ...(shadow ? {} : look_.samples(m.cutout)), vertex: { module, entryPoint: `vs_${kind}${shadow ? '_s' : ''}`, buffers: [VERTEX_LAYOUT, ...(kind === 'inst' ? [idLayout] : kind === 'skin' ? [SKIN_LAYOUT] : [])] },
+      label: `objects ${key}`, layout: shadow ? pl : plLit, ...(shadow ? {} : look_.samples()), vertex: { module, entryPoint: `vs_${kind}${shadow ? '_s' : ''}`, buffers: [VERTEX_LAYOUT, ...(kind === 'inst' ? [idLayout] : kind === 'skin' ? [SKIN_LAYOUT] : [])] },
       fragment: shadow ? (m.cutout ? { module, entryPoint: 'fs_s', targets: [] } : undefined) : { module, entryPoint: 'fs', targets: look_.opaque, constants: { CUT: m.cutout ? 1 : 0, ROCK: m.rock ? 1 : 0 } },
       primitive: { topology: 'triangle-list', cullMode: m.twoSided || shadow ? 'none' : 'back' },
       depthStencil: shadow ? { format: shadowFormat, depthCompare: 'less', depthWriteEnabled: true, depthBias: 1, depthBiasSlopeScale: 1.5 } : { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: true },

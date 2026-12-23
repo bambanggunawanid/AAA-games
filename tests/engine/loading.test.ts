@@ -6,6 +6,7 @@ import { ANYTIME, FIRST, LATER } from '../../src/engine/engine.ts';
 import { joinInstances, type InstanceFile } from '../../src/engine/scene.ts';
 import { patch } from '../../src/engine/surface.ts';
 import { GROUND } from '../../src/engine/wgsl/gbuffer.ts';
+import { OBJECTS } from '../../src/engine/wgsl/objects.ts';
 import { CHARACTERS } from '../../src/game/roster.ts';
 
 const dir = join(import.meta.dirname, '../../public/assets/models');
@@ -26,6 +27,7 @@ describe('the light way', () => {
   it('leaves thin kinds of ground out, but never all of them', () => {
     const c = patch(GROUND); expect(GROUND).toContain('w[k] < 0.03'); expect(c).not.toContain('w[k] < 0.03'); expect(c.match(/w\[k\] < 0\.11/g)!.length).toBe(GROUND.match(/w\[k\] < 0\.03/g)!.length);
     expect(c.indexOf('{ w[0] = 0.11; }')).toBeGreaterThan(0); expect(c.indexOf('{ w[0] = 0.11; }')).toBeLessThan(c.indexOf('w[k] < 0.11'));
+    const o = patch(OBJECTS); expect(o).toContain('@builtin(sample_mask)'); expect(o).toContain('return Shared('); expect(o).not.toContain('fadeOut(i.tint.a');                  // detail levels share the samples of a pixel
     expect(() => patch(GROUND.replace('if (w[3] > 0.5)', 'if (w[3] > 0.6)'))).toThrow();
   });
 });

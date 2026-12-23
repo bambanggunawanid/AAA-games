@@ -92,6 +92,22 @@ fn over(c: vec4f) -> vec4f { if (c.a <= 0.0) { return vec4f(lenc(c.rgb), 0.0); }
 fn put(c: vec4f, frag: vec4f, prev: vec4f) -> Out { return Out(over(c)); }
 `;
 
+/** The light way has no history that would average a dither away, but four samples in every pixel: two detail levels that change places share
+ *  them, so that together they always cover all four, and soft edges of leaves take as many as they need. */
+const SHARING = `struct Shared { @location(0) c: vec4f, @builtin(sample_mask) mask: u32 }
+fn share(f: f32, a: f32, frag: vec4f) -> u32 {
+  let n = ign(frag.xy, 0.0); var m = 0u;
+  for (var s = 0u; s < 4u; s++) {
+    let t = (f32(s) + n) * 0.25; if ((f >= 0.0 && t < f) || (f < 0.0 && t >= -f - 0.001) || (f32((s + 2u) & 3u) + n) * 0.25 >= a) { continue; } m |= 1u << s;
+  }
+  return m;
+}
+`, SWAPS: [string, string][] = [
+  ['@fragment fn fs(i: VO, @builtin(front_facing) front: bool) -> GOut {', `${SHARING}@fragment fn fs(i: VO, @builtin(front_facing) front: bool) -> Shared {`],
+  ['  if (i.tint.a != 0.0 && fadeOut(i.tint.a, i.pos)) { discard; }\n', '  var mask = 15u; if (CUT || i.tint.a != 0.0) { mask = share(i.tint.a, here, i.pos); if (mask == 0u) { discard; } }\n'],
+  ['return covered(gOut(', 'let out = gOut('], [', i.pos, i.prev), here);\n', ', i.pos, i.prev); return Shared(vec4f(out.c.rgb, 1.0), mask);\n'],
+];
+
 /** After this line of `groundAt` the shares of all kinds of ground are known. */
 const SHARES = '  if (w[3] > 0.5) { w[0] *= 0.6; w[1] *= 0.6; }\n';
 /** Rewrites a shader for the light way. Noise comes from a small repeating picture instead of being computed. */
@@ -110,6 +126,7 @@ export function patch(code: string): string {
     // one kind always remains, or the ground would be black where all are thin
     c = c.replace(SHARES, `${SHARES}  if (max(max(w[0], w[1]), max(w[2], max(w[3], w[4]))) < 0.11) { w[0] = 0.11; }\n`).replaceAll('w[k] < 0.03', 'w[k] < 0.11');
   }
+  if (c.includes('fn fadeOut(')) for (const [a, b] of SWAPS) { if (!c.includes(a)) throw new Error(`the fading of objects is not where it was: ${a.trim()}`); c = c.replace(a, b); }
   const surface = c.includes(GBUFFER); if (surface) c = c.replace(GBUFFER, code.includes(GROUND) ? LIT_GROUND : LIT_OBJECT);
   if (c.includes(BLENDED)) c = c.replace(BLENDED, (surface ? '' : ENCODE) + LITE_BLENDED);
   return c;

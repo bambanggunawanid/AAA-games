@@ -55,11 +55,14 @@ class Maker:
         m["v"] = v
         if extend:                                                       # a long shirt goes on below the hips as a free tube
             loops = [q for q in R.boundary_loops(m["f"])]; L0 = max(loops, key=lambda q: -m["p0"][q, 2].mean()); a = m["v"][L0]; out = a - a.mean(0); out[:, 2] = 0; out /= np.linalg.norm(out, axis=1, keepdims=True); n = int(extend / 0.014); a = a * [1, 1, 0] + [0, 0, a[:, 2].mean()] ; a = 0.6 * a + 0.2 * (np.roll(a, 1, 0) + np.roll(a, -1, 0)); m["v"][L0] = a
-            G = np.stack([a + (0, 0, -extend * i / n) + out * 0.10 * extend * i / n for i in range(n + 1)]); q = m["p0"][L0]; P = np.stack([q + (0, 0, -extend * i / n) for i in range(n + 1)]); g = grid(G, True, uvbox=(2.0, 0.0, 2.75, 0.18), p0=P); g["ed"] = np.repeat(extend * (1 - np.arange(n + 1) / n), len(L0)); f0 = g["f"][0]; 
+            G = np.stack([a + (0, 0, -extend * i / n) + out * 0.10 * extend * i / n for i in range(n + 1)]); c = a[:, :2].mean(0); leg = np.vstack([self.skin_solid[0]] + [s_[0] for s_ in solids])
+            for i in range(1, n + 1):                                    # clear of hips and thighs from the start
+                w = leg[(np.abs(leg[:, 2] - G[i, 0, 2]) < 0.012) & (np.linalg.norm(leg[:, :2] - c, axis=1) < 0.30)]; d_ = G[i, :, :2] - c; r_ = np.linalg.norm(d_, axis=1); pr = polar(w, c) + 0.016; pr = np.maximum(pr, 0.5 * (np.roll(pr, 2) + np.roll(pr, -2))); need = np.interp(np.arctan2(d_[:, 1], d_[:, 0]), (np.arange(72) + .5) / 72 * 2 * math.pi - math.pi, pr, period=2 * math.pi); r2 = np.maximum(r_, need); r2 = np.maximum(r2, np.linalg.norm(G[i - 1, :, :2] - c, axis=1) * 0.995); G[i, :, :2] = c + d_ * (r2 / r_)[:, None]
+            q = m["p0"][L0]; P = np.stack([q + (0, 0, -extend * i / n) for i in range(n + 1)]); g = grid(G, True, uvbox=(2.0, 0.0, 2.75, 0.18), p0=P); g["ed"] = np.repeat(extend * (1 - np.arange(n + 1) / n), len(L0)); f0 = g["f"][0]; 
             if np.cross(g["v"][f0[1]] - g["v"][f0[0]], g["v"][f0[2]] - g["v"][f0[0]]) @ out[f0[0] % len(L0)] < 0: g["f"] = g["f"][:, ::-1]; g["uv"] = g["uv"][:, ::-1]
             m = K.weld(merge([m, g]))
         if sim:
-            pin = None
+            pin = ss(self.S[2] - 0.075 * k, self.S[2] - 0.030 * k, m["p0"][:, 2]) if armhole else None
             if tight_hem: pin = ss(0.05, 0.03, m["p0"][:, 2] - hem) * (np.maximum(m["wr"], m["wl"]) < 0.02) * 1.0; pin = np.maximum(pin, (cuff > 0) * ss(cuff, cuff - 0.01, sleeve - self.along(m["p0"])[0]) * (np.maximum(m["wr"], m["wl"]) > 0.6))
             m["v"] = K.drape(m, [self.skin_solid, *solids], frames, pin, bend=bend, wind=tuple(8 * np.array(wind)), grow=grow)
         for q in ([self.skin_solid] + list(solids)): m["v"] = K.push_out(m["v"], R.Surface(*q), 0.003)
@@ -119,25 +122,29 @@ class Maker:
             if self.spec["hat"] in ("cap", "bucket", "flatcap"): t = np.where(q[:, 2] > 0.030, np.minimum(t, 0.007), t); no_ = no * ss(0.040, 0.020, q[:, 2])
             t = t + no_ * 0.55 * cl; line = np.interp(q[:, 1], self.LINE[0], lines) - fr * ss(-0.045, -0.075, q[:, 1]) * (0.75 + 0.35 * np.sin(q[:, 0] * 90 + seed))
             if style in ("afro",): t = t * ss(-0.118, -0.070, q[:, 1]) + 0.012; line = line - 0.004
-            t = t * np.sqrt(np.clip((q[:, 2] - line) / dict(afro=0.050, mop=0.012, fringe=0.012).get(style, 0.020), 0, 1)); edge = line - q[:, 2] + 0.003 * N(q, 0.012, 3); D = np.maximum(d - t, edge * 0.75); D = smin(D, D + 0.0, 0.001) if False else D; D = np.maximum(D, -(d + 0.006))
+            t = t * np.sqrt(np.clip((q[:, 2] - line) / dict(afro=0.050, mop=0.012, fringe=0.012).get(style, 0.020), 0, 1)); edge = line - q[:, 2] + 0.003 * N(q, 0.012, 3); D = np.maximum(d - t, edge * 0.75); D = smin(D, D + 0.0, 0.001) if False else D;
             if style == "bald": D = np.maximum(D, q[:, 2] - 0.045)
             if style == "bun": D = smin(D, ellipsoid_d(q, (0, 0.098, 0.066), (0.036, 0.032, 0.034)) + 0.004 * np.sin(q[:, 2] * 260 + q[:, 0] * 160) * 0.6, 0.010)
             if style == "pony":
                 p = np.array([(0, .078, .060), (0.002, .112, .066), (0.010, .138, .030), (0.026, .142, -.030), (0.046, .132, -.090), (0.060, .118, -.140), (0.066, .110, -.172)]); D = smin(D, tube_d(q, p, [.014, .017, .024, .027, .023, .015, .004]) + 0.0035 * np.sin(np.arctan2(q[:, 0] - .03, q[:, 1] - .13) * 9 + q[:, 2] * 60), 0.006)
             return D * hs
-        lo = self.C0 + np.array([-0.15, -0.16, -0.20 if style == "pony" else -0.13]) * hs; hi = self.C0 + np.array([0.15, 0.20, 0.21 if style == "afro" else 0.175]) * hs; m = K.biggest(marching(field, lo, hi, 0.0042 * hs, 0.9), 0.06); return self.head_out(m)
+        lo = self.C0 + np.array([-0.15, -0.16, -0.20 if style == "pony" else -0.13]) * hs; hi = self.C0 + np.array([0.15, 0.20, 0.21 if style == "afro" else 0.175]) * hs; return self.head_out(self.shell(marching(field, lo, hi, 0.0042 * hs, 0.9), S, 0.30 if style == "bald" else 0.06))
+
+    def shell(self, m, S, least=0.3):
+        """Only what lies outside the skull (or just under the skin) is worth triangles."""
+        d = S.signed(m["v"])[2]; return K.biggest(take(m, np.where((d > -0.004 * self.hs)[m["f"]].any(1))[0]), least)
 
     def beard(self):
         B, hs = self.B, self.hs; v, f = B.v0[:B.nb], R.tri_of(B.f[~B.inner]); S = R.Surface(v, f); N = lambda q, sc, sd: K.X.noise3(q, sc, sd, 2)
         def field(P):
             q = self.rel(P); c, n, d = S.signed(P); d /= hs; x, y, z = np.abs(q[:, 0]), q[:, 1], q[:, 2]; line = np.interp(x, [0, 0.022, 0.030, 0.045, 0.060, 0.075, 0.09], [-0.054, -0.056, -0.062, -0.050, -0.022, 0.0, 0.004]); lips = 1 - np.sqrt((x / 0.026) ** 2 + ((z + 0.074) / 0.0125) ** 2)
-            t = (0.0095 + 0.010 * ss(-0.075, -0.105, z) * ss(0.05, 0.02, x)) * (1 + 0.3 * N(q, 0.010, 5)); D = np.maximum.reduce([d - t, (z - line) * 0.8, lips * 0.012, y + 0.018 + 0.2 * (z + 0.05), -0.128 - z, -(d + 0.006)]); return D * hs
-        lo = self.C0 + np.array([-0.10, -0.15, -0.14]) * hs; hi = self.C0 + np.array([0.10, 0.02, 0.02]) * hs; return self.head_out(K.biggest(marching(field, lo, hi, 0.0036 * hs, 0.8)))
+            t = (0.0095 + 0.010 * ss(-0.075, -0.105, z) * ss(0.05, 0.02, x)) * (1 + 0.3 * N(q, 0.010, 5)); D = np.maximum.reduce([d - t, (z - line) * 0.8, lips * 0.012, y + 0.018 + 0.2 * (z + 0.05), -0.128 - z]); return D * hs
+        lo = self.C0 + np.array([-0.10, -0.15, -0.14]) * hs; hi = self.C0 + np.array([0.10, 0.02, 0.02]) * hs; return self.head_out(self.shell(marching(field, lo, hi, 0.0036 * hs, 1.2), S))
 
     def mustache(self):
         hs = self.hs; S = R.Surface(self.B.v0[:self.B.nb], R.tri_of(self.B.f[~self.B.inner]))
         def field(P): q = self.rel(P); c, n, d = S.signed(P); x = np.abs(q[:, 0]); z = q[:, 2] - (-0.0565 - 0.20 * x - 5 * x * x); return np.maximum.reduce([d / hs - 0.0085 * ss(0.040, 0.020, x) - 0.001, np.abs(z) - 0.0065 * ss(0.044, 0.018, x) - 0.001, x - 0.038, q[:, 1] + 0.05]) * hs
-        lo = self.C0 + np.array([-0.05, -0.15, -0.09]) * hs; hi = self.C0 + np.array([0.05, -0.05, -0.03]) * hs; return self.head_out(marching(field, lo, hi, 0.0022 * hs, 0.8))
+        lo = self.C0 + np.array([-0.05, -0.15, -0.09]) * hs; hi = self.C0 + np.array([0.05, -0.05, -0.03]) * hs; return self.head_out(self.shell(marching(field, lo, hi, 0.0022 * hs, 1.2), S))
 
     def ring(self, th, e, z, kx=1.0): H, hs = self.B.H, self.hs; return np.stack([(H.sx + e * hs) * kx * np.sin(th), H.cy - (H.sy + e * hs) * np.cos(th), H.eye[2] + np.broadcast_to(z, th.shape) * hs], -1)         # angle 0 = forehead
 
@@ -159,7 +166,7 @@ class Maker:
         elif style == "bucket":
             G = [self.ring(th, e, z + tilt(th) + 0.006 * np.sin(th * 3 + 1) * w) for e, z, w in ((0.072, -0.004, 1.0), (0.040, 0.018, 0.5), (0.016, 0.040, 0))]; D = dome(0.042, top + 0.020, 0.015, r, 4.2); ms = [grid(np.concatenate([np.array(G), D]), True, False, (0, 0, 1, .8)), grid(np.array(G[:2] + [G[2]]) - (0, 0, 0.003 * hs), True, True, (0, .82, 1, 1))]
         elif style == "flatcap":
-            G = dome(0.030, top + 0.020, 0.016, r + 1, 3.0); c = np.array([0, self.B.H.cy, 0]); w = np.sin(np.linspace(0, 1, r + 1) * math.pi)[:, None]; G[..., 1] += -0.020 * hs * np.linspace(0, 1, r + 1)[:, None] * 1.0; G[..., :2] = c[:2] + (G[..., :2] - c[:2]) * (1 + 0.10 * w[..., None]); G[..., 2] += -0.020 * hs * np.clip(np.cos(th), 0, 1) * np.linspace(0, 1, r + 1)[:, None] * (1 - 0.3 * w); ms = [grid(G, True, False, (0, 0, 1, .5)), both(brim(-0.95, 0.95, bn, 0.040, 0.030, 0.014, 0.015, br), 0.004)]
+            G = dome(0.032, top + 0.013, 0.016, r + 1, 2.5); c = np.array([0, self.B.H.cy, 0]); w = np.sin(np.linspace(0, 1, r + 1) * math.pi)[:, None]; G[..., 1] += -0.020 * hs * np.linspace(0, 1, r + 1)[:, None] * 1.0; G[..., :2] = c[:2] + (G[..., :2] - c[:2]) * (1 + 0.07 * w[..., None]); G[..., 2] += -0.020 * hs * np.clip(np.cos(th), 0, 1) * np.linspace(0, 1, r + 1)[:, None] * (1 - 0.3 * w); ms = [grid(G, True, False, (0, 0, 1, .5)), both(brim(-0.95, 0.95, bn, 0.040, 0.030, 0.014, 0.015, br), 0.004)]
         m = merge(ms); c = self.C0 + (0, 0, 0.05 * hs); g = grid(np.zeros((2, 2, 3)))
         for x in ms:                                                       # outward winding of the closed parts
             pass
@@ -191,12 +198,12 @@ class Maker:
         def field(P):
             f1 = tube_d(P, L1, 0.021 * k); f2 = tube_d(P, L2, 0.019 * k); D = smin(f1, f2, 0.006)
             if tails:
-                for p in T: D = smin(D, tube_d(P, p, np.linspace(0.030, 0.040, 12) * k, ((0, 1, 0), 0.22)), 0.008)
-            return D + 0.0035 * np.sin(P[:, 2] * 210 + P[:, 0] * 60 + 3 * K.X.noise3(P, 0.06, 3, 2)) * 0.8
+                for p in T: D = smin(D, tube_d(P, p, np.linspace(0.032, 0.044, 12) * k, ((0, 1, 0), 0.20)), 0.008)
+            return D + 0.0016 * np.sin(P[:, 0] * 420 + P[:, 2] * 40 + 3 * K.X.noise3(P, 0.06, 3, 2)) + 0.0022 * K.X.noise3(P, 0.035, 4, 2)
         A = np.vstack([L1, L2] + (T if tails else [])); m = K.biggest(marching(field, A.min(0) - 0.05, A.max(0) + 0.05, 0.0065, 0.8)); return m
 
     def hood(self):
-        k = self.k; n = self.B.at("neck_01"); c = n + np.array([0, 0.006, 0.020]) * k; a = np.linspace(-math.pi, math.pi, 37); bk = 0.5 + 0.5 * np.cos(a); S = R.Surface(*self.solid_all()); p = c + np.stack([(0.082 + 0.030 * bk) * np.sin(a) * k, (0.074 + 0.030 * bk) * np.cos(a) * k - 0.012 * k * (1 - bk), (0.020 * bk - 0.034 * (1 - bk)) * k], 1); p = K.push_out(p, S, 0.012, 2); r = (0.012 + 0.026 * bk ** 1.5) * k; low = p + np.stack([0 * a, 0.030 * bk, -0.060 * bk], 1) * k
+        k = self.k; n = self.B.at("neck_01"); c = n + np.array([0, 0.006, 0.020]) * k; a = np.linspace(-math.pi, math.pi, 37); bk = 0.5 + 0.5 * np.cos(a); S = R.Surface(*self.solid_all()); p = c + np.stack([(0.082 + 0.030 * bk) * np.sin(a) * k, (0.074 + 0.030 * bk) * np.cos(a) * k - 0.012 * k * (1 - bk), (0.020 * bk - 0.046 * (1 - bk)) * k], 1); p = K.push_out(p, S, 0.012, 2); r = (0.010 + 0.027 * bk ** 1.4) * k; low = p + np.stack([0 * a, 0.030 * bk, -0.060 * bk], 1) * k
         def field(P): D = tube_d(P, p, r); D = smin(D, tube_d(P, low, r * 1.05, ((0, 0.6, 0.35), 0.8)), 0.03 * k); hollow = tube_d(P, p * 0.55 + (c + (0, 0.004, 0.034)) * 0.45, r * 0.8); D = np.maximum(D, -hollow); return D + 0.003 * np.sin(np.arctan2(P[:, 0] - c[0], P[:, 1] - c[1]) * 11) * ss(c[1], c[1] + 0.05, P[:, 1])
         return K.biggest(marching(field, p.min(0) - 0.09, p.max(0) + 0.09, 0.006, 0.9))
 
@@ -253,7 +260,7 @@ class Maker:
         shoes = {s: self.shoe(s, sp["shoes"]) for s in "lr"}; sh = [(m["v"], m["f"]) for m in shoes.values()]
         bt = sp["bottom"]
         if bt == "shorts": m = self.legs(0.300 * h0 if sp["shirt"] != "hawaii" else 0.285 * h0, 0.012, 0.030, frames=22); self.add("pants", "shorts", K.hems(m, 0.003, 0.03), 330)
-        elif bt == "skirt": m = self.skirt(self.B.at("spine_01")[2] + 0.02, 0.60 * k, 0.16, 9, 0.05, 30); self.add("skirt", "skirt", K.hems(m, 0.003, 0.02, lambda v: v[:, 2].mean() < 0.7 * k), 400)
+        elif bt == "skirt": m = self.skirt(self.B.at("spine_01")[2] + 0.02, 0.60 * k, 0.16, 9, 0.05, 30); self.add("skirt", "skirt", K.hems(m, 0.003, 0.02, lambda v: v[:, 2].mean() < 0.7 * k), 460)
         elif bt in ("jeans", "denim", "trousers"): e = dict(jeans=(0.007, 0.012), denim=(0.005, 0.010), trousers=(0.013, 0.022))[bt]; m = self.legs(0.052 * k if bt != "denim" else 0.105 * k, *e, solids=sh, frames=22, grow=0.035); self.add("pants", bt, K.hems(m, 0.003, 0.02), 400)
         if bt: p = self.pieces[-1]["m"]; low = [(p["v"], p["f"])]
         st = sp["shirt"]; S, L = self.S, np.linalg.norm(self.E - self.S); La = L + np.linalg.norm(self.Wr - self.E)
@@ -273,7 +280,7 @@ class Maker:
         for s in "lr": m = shoes[s]; m["wr"][:] = m["wl"][:] = 0; self.add("shoe_" + s, sp["shoes"], m, 95 if sp["shoes"] == "sneaker" else 40, 1.0)
         self.add("hair", "hair", self.hair(sp["hair"]), dict(short=110, grey=90, bald=90, pony=250, bun=220, mop=250, fringe=230, afro=230)[sp["hair"]], 1.1)
         if sp.get("fullbeard"): self.add("beard", "beard", self.beard(), 110, 1.3)
-        if sp.get("mustache"): self.add("mustache", "beard", self.mustache(), 24, 1.3, far=False)
+        if sp.get("mustache"): self.add("mustache", "beard", self.mustache(), 40, 1.3, far=False)
         if sp["hat"]: self.add("hat", "hat", self.hat(sp["hat"], 56), 0, 0.9, self.hat(sp["hat"], 14))
         if sp.get("glasses"): self.add("glasses", "glasses", self.glasses(sp["glasses"], True), 0, 1.6, self.glasses(sp["glasses"], False), far=sp["glasses"] == "sun")
         if sp.get("earrings"): m = self.earrings(); self.add("earrings", "gold", m, 0, 0.8, m, far=False)
@@ -291,7 +298,7 @@ class Maker:
         # crumbs of skin that only a gap between folds lets through
         import scipy.sparse as sp
         from scipy.sparse.csgraph import connected_components
-        ev = e[vis[e].all(1)]; lab = connected_components(sp.csr_matrix((np.ones(len(ev)), (ev[:, 0], ev[:, 1])), shape=(len(n),) * 2), directed=False)[1]; size = np.bincount(lab); vis &= size[lab] > 350; big = spread_rings(vis, e, 0.05, m["v"]); q = keep & (big < 0.026); f = m["f"]; out = dict(m); out["v"] = m["v"] - n * (0.004 * (~vis))[:, None]
+        ev = e[vis[e].all(1)]; lab = connected_components(sp.csr_matrix((np.ones(len(ev)), (ev[:, 0], ev[:, 1])), shape=(len(n),) * 2), directed=False)[1]; size = np.bincount(lab); vis &= size[lab] > 350; big = spread_rings(vis, e, 0.05, m["v"]); p = m["p0"]; throat = keep & (np.abs(p[:, 0]) < 0.085 * self.k) & (p[:, 2] > self.S[2] - 0.055 * self.k) & (self.armw < 0.2); q = keep & (big < 0.026) | throat; f = m["f"]; out = dict(m); out["v"] = m["v"] - n * (0.004 * (~vis))[:, None]
         ids = np.arange(len(n)); fs = q[f].all(1) & ~self.inner; o = take(out, fs); used = np.unique(f[fs]); extra = dict(headw=self.headw[used], handw=self.handw[used], n_under=(~vis)[used] * 1.0); mouth = take(m, self.inner); self.add("skin", "skin", o, 760 + (90 if self.spec["shoes"] == "sandal" else 0), 1.0, **extra); self.add("inner", "inner", mouth, 0, bake_only=True)
         for g in B.groups:
             x = B.extra(g); x["p0"] = self.rel(x["p0"]) if "eye" in g else x["p0"]; kind = "eye" if "eye" in g else "teeth" if "teeth" in g else "tongue"

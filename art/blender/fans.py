@@ -4,6 +4,7 @@
 
 Stages (each caches its result in $DK_WORK, so one can be redone alone):
     make   body from the MakeHuman data, pose, draped clothes, hair, shoes, hats, props as detailed meshes      (per letter)
+    touch  the same without clothes: skin, hair and hats again, into the stored garments                      (per letter)
     low    light meshes LOD0 and LOD2 with their own texture coordinates                                       (per letter)
     pack   the islands of one person into his ninth of the atlas; `far` does the LOD2 of all eight             (per letter)
     bake   occlusion, normals and painted surfaces of one person into the atlas                                (per letter)
@@ -41,6 +42,17 @@ def stage_make(c):
     v = np.vstack([p["m"]["v"] for p in ps]); log(c, "pieces", len(ps), "triangles", sum(len(p["m"]["f"]) for p in ps), "box", v.min(0).round(2), v.max(0).round(2), "shoulders", mk.B.at("upperarm_r").round(3), mk.B.at("upperarm_l").round(3))
 
 
+def stage_touch(c):
+    """Skin, hair, beard and hats alone, into the finished clothes of stage make."""
+    from fans_make import Maker, Piece
+    z = get(f"make_{c}"); mk = Maker(K.Body(CAST[c])); new = {"hair": lambda: mk.hair(mk.spec["hair"]), "beard": mk.beard, "mustache": mk.mustache}
+    for p in z["pieces"]:
+        if p["name"] in new: p["m"] = new[p["name"]]()
+        if p["name"] == "hat": p["m"], p["low"] = mk.hat(mk.spec["hat"], 56), mk.hat(mk.spec["hat"], 14)
+    mine = lambda p: p["kind"] in ("skin", "inner", "eye", "teeth", "tongue"); mk.pieces = [Piece(p) for p in z["pieces"] if p["kind"] in ("shirt", "bodice", "hood", "collar", "scarf", "shorts", "jeans", "denim", "trousers", "skirt", "dress_skirt")]; n = len(mk.pieces); mk.skin(mk.spec["prop"] == "foam"); z["pieces"] = [p for p in z["pieces"] if not mine(p)] + [dict(p) for p in mk.pieces[n:]]
+    put(f"make_{c}", z); log("touch", c, {p["name"]: len(p["m"]["f"]) for p in z["pieces"] if p["name"] in new})
+
+
 TONES = dict(skin=(.78, .55, .42), hair=(.2, .14, .1), shirt=(.75, .72, .66), bodice=(.75, .72, .66), dress_skirt=(.75, .72, .66), collar=(.8, .77, .7), hood=(.7, .67, .62), scarf=(.7, .4, .2), hat=(.6, .3, .2), glasses=(.05, .05, .05), sneaker=(.8, .78, .72), eye=(.95, .95, .95), teeth=(.95, .93, .88), inner=(.3, .08, .08), tongue=(.6, .2, .2), beard=(.6, .57, .54), foam=(.9, .65, .15))
 
 
@@ -70,7 +82,7 @@ def from_obj(o):
     out = K.mesh(v.reshape(-1, 3), f.reshape(-1, 3), uv.reshape(-1, 2)[li].reshape(-1, 3, 2)); bpy.data.objects.remove(o); return out
 
 
-def decimate(m, target, weight=None):
+def decimate(m, target, weight=None, factor=3.0):
     """Collapse to about `target` triangles; texture coordinates travel along. weight (per vertex, 0..1) keeps detail."""
     import bpy, dk
     if len(m["f"]) <= target: return dict(m)
@@ -78,7 +90,7 @@ def decimate(m, target, weight=None):
     if weight is not None:
         g = o.vertex_groups.new(name="w"); q = np.round(weight, 1)
         for w in np.unique(q): g.add(np.where(q == w)[0].tolist(), float(w), "REPLACE")
-        md.vertex_group = "w"; md.vertex_group_factor = 3.0
+        md.vertex_group = "w"; md.vertex_group_factor = factor
     dk.apply_mods(o); return from_obj(o)
 
 
@@ -136,7 +148,19 @@ def far_body(ps, target, neck):
         m = p["m"]; f = m["f"]; v = m["v"]; a = np.linalg.norm(np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]), axis=1) / 2; n = int(a.sum() / 0.006 ** 2 * 1.2) + 50; t = rng.choice(len(f), n, p=a / a.sum()); b = rng.dirichlet((1, 1, 1), n); P.append(np.einsum("nk,nkj->nj", b, v[f[t]]))
     P = np.vstack(P); h = 0.014; lo = P.min(0) - 0.06; n = np.ceil((P.max(0) + 0.06 - lo) / h).astype(int) + 1; near = np.ones(n, bool); near[tuple(np.round((P - lo) / h).astype(int).T)] = False; d = ndi.distance_transform_edt(near) * h; shell = d < 0.021; lab, _ = ndi.label(~shell); solid = lab != lab[0, 0, 0]; sd = ndi.distance_transform_edt(solid) - ndi.distance_transform_edt(~solid); D = ndi.gaussian_filter(-(sd * h - 0.015), 0.7); v, f, _, _ = marching_cubes(D, 0.0, spacing=(h,) * 3); v = v + lo
     if np.einsum("ij,ij->", v[f[:, 0]], np.cross(v[f[:, 1]], v[f[:, 2]])) < 0: f = f[:, ::-1]
-    m = K.biggest(K.mesh(v, f), 0.3); q = m["v"]; w = 0.12 + 0.88 * K.ss(neck, neck + 0.05, q[:, 2]) * (np.abs(q[:, 0]) < 0.17) * (q[:, 1] > -0.27); return decimate(m, target, w)
+    m = K.biggest(K.mesh(v, f), 0.3)
+    # the head gets its own little ball drawn over whatever is there (hair, hat), the rest is collapsed without it
+    from mathutils.bvhtree import BVHTree
+    from mathutils import Vector
+    q = m["v"]; box = lambda p: (np.abs(p[:, 0]) < 0.19) & (p[:, 1] > -0.27) & (p[:, 1] < 0.24); hd = q[box(q) & (q[:, 2] > neck + 0.02) & (np.linalg.norm(q - (0, -0.02, neck + 0.12), axis=1) < 0.30)]; c = np.array([0.5 * (hd[:, 0].min() + hd[:, 0].max()), -0.035, 0.5 * (neck + hd[:, 2].max()) + 0.01]); bvh = BVHTree.FromPolygons(m["v"].tolist(), m["f"].tolist(), all_triangles=True); G = []
+    for a in np.radians([-62, -30, 2, 34, 63]):
+        row = []
+        for t in np.linspace(0, 2 * np.pi, 7, endpoint=False):
+            d = np.array([np.sin(t) * np.cos(a), -np.cos(t) * np.cos(a), np.sin(a)]); h = bvh.ray_cast((c + d * 0.24).tolist(), (-d).tolist(), 0.20); row.append(c + d * (max(0.24 - h[3], 0.05) * 1.05 if h[3] is not None else 0.08))
+        G.append(row)
+    G = np.array(G); top = G[-1].mean(0); h = bvh.ray_cast((c + (0, 0, 0.30)).tolist(), (0, 0, -1), 0.28); top[2] = c[2] + 0.30 - h[3] if h[3] is not None else top[2] + 0.03; head = K.grid(G, True); n = len(G[0]); r = 7 * 4; cap = K.mesh(np.vstack([G[-1], top]), [[k, (k + 1) % n, n] for k in range(n)]); head = K.weld(K.merge([head, cap])); fc = np.cross(head["v"][head["f"][:, 1]] - head["v"][head["f"][:, 0]], head["v"][head["f"][:, 2]] - head["v"][head["f"][:, 0]])
+    if np.einsum("ij,ij->", fc, head["v"][head["f"]].mean(1) - c) < 0: head["f"] = head["f"][:, ::-1]; head["uv"] = head["uv"][:, ::-1]
+    s = np.where(box(q) & (np.linalg.norm(q - c, axis=1) < 0.32), neck + 0.035 - q[:, 2], 1.0); body = K.biggest(K.clip(m, s), 0.3); return K.merge([decimate(body, target - len(head["f"])), head])
 
 
 def planar(m, dens):
@@ -146,26 +170,32 @@ def planar(m, dens):
 
 def stage_low(c):
     import dk
+    from rider_skin import ray_hidden, spread_rings
     dk.reset(); z = get(f"make_{c}"); out = []
     with timer("low " + c):
-        for p in z["pieces"]:
-            if p.get("bake_only"): continue
+        use = [p for p in z["pieces"] if not p.get("bake_only")]; fixed = sum(len(p["low"]["f"]) for p in use if p["low"] is not None); room = min(1.0, (2385 - fixed) / sum(p["tris"] for p in use if p["low"] is None))
+        for p in use:
+            p["tris"] = int(p["tris"] * room)
             m = p["m"]; w = None
             if p["low"] is not None: lm = dict(p["low"])
             else:
                 if p["kind"] == "skin": m, z["lids"], z["mouth"], hw = fill_face(m, p["headw"]); front = (np.r_[m["p0"]][:, 1] < z["C0"][1] - 0.01); w = np.clip(0.15 + 0.85 * hw * front + 0.25 * np.r_[p["handw"], np.zeros(len(hw) - len(p["handw"]))], 0, 1)
-                lm = decimate(m, p["tris"], w)
+                elif p["name"] in ("pants", "skirt") and p["kind"] != "dress_skirt":        # nothing is kept that a shirt covers for good
+                    top = next(q for q in z["pieces"] if q["name"] == "shirt")["m"]; n = R.vertex_normals(m["v"], m["f"]); n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9); hid = ray_hidden(m["v"] - n * 0.004, n, [(top["v"], top["f"])], 0.14); far = spread_rings(~hid, R.edges_of(m["f"]), 0.06, m["v"]); keep = far < 0.045; m = dict(m); m["v"] = m["v"] - n * (0.006 * hid)[:, None]; m = K.take(m, np.where(keep[m["f"]].all(1))[0]); w = 0.35 + 0.65 * (m["ed"] < 0.004)
+                elif p["kind"] in OWN_UV: w = 0.15 + 0.85 * (m["ed"] < 0.004)           # hems keep their line
+                lm = decimate(m, p["tris"], w); k = 0
+                while len(lm["f"]) > 1.25 * p["tris"] and k < 5: k += 1; m = dict(m, v=R.smooth(m["v"], R.edges_of(m["f"]), 8, 0.5)); lm = decimate(m, p["tris"], w)          # rough curls resist collapsing
                 if p["kind"] not in OWN_UV: lm = unwrap(lm)
             d = p["dens"]
             if p["kind"] == "skin": q = R.Surface(m["v"], m["f"]); t, b, _ = q.query(lm["v"][lm["f"]].mean(1)); hd = q.interp(hw, t, b); d = 0.80 + 1.6 * (hd > 0.5)
             lm = to_metres(lm, d) if p["kind"] not in ("sign", "flag") else dict(lm, uv=lm["uv"] * (np.array([.66, .46]) if p["kind"] == "sign" else np.array([.40, .26])) * d + (0, 0)); 
             if p["kind"] in ("sign", "flag"): lm = to_metres(lm, d)
             out.append(dict(name=p["name"], kind=p["kind"], m=clean(lm), far=p.get("far", True)))
-        solid = [p for p in z["pieces"] if not p.get("bake_only") and p["name"] not in ("sign", "stick", "flag", "strap", "earrings", "glasses")]; far = planar(far_body(solid, 158 if c in "ad" else 176, float(np.mean(z["shoulder"], 0)[2]) + 0.05 * z["k"]), 0.30)
+        solid = [p for p in z["pieces"] if not p.get("bake_only") and p["name"] not in ("sign", "stick", "flag", "strap", "earrings", "glasses")]; far = planar(far_body(solid, 164 if c in "ad" else 180, float(np.mean(z["shoulder"], 0)[2]) + 0.05 * z["k"]), 0.30)
         for p in z["pieces"]:
             if p["name"] in ("sign", "flag"):
                 q = p["low"]; v = q["v"][q["f"][:, 0]]; g = p["m"]; nx = 25 if p["name"] == "sign" else 41; nz = 19 if p["name"] == "sign" else 25; k = [0, nx - 1, nx * nz - 1, nx * (nz - 1)]; a = g["v"][:nx * nz][k]; mid = g["v"][:nx * nz][[nx // 2, nx * (nz - 1) + nx // 2]]; fr = [[0, 4, 5], [0, 5, 3], [4, 1, 2], [4, 2, 5]]; V = np.vstack([a, mid]); W_ = (1, .7) if p["name"] == "sign" else (1, .65); u = np.array([(0, 0), (1, 0), (1, 1), (0, 1), (.5, 0), (.5, 1)], float) * W_; F = np.array(fr); nn = np.cross(V[F[0, 1]] - V[F[0, 0]], V[F[0, 2]] - V[F[0, 0]]); want = R.vertex_normals(g["v"], g["f"])[nx * (nz // 2) + nx // 2]; F = F if nn @ want > 0 else F[:, ::-1]
-                far = K.merge([far, to_metres(K.mesh(V, F, u[F]), .42), to_metres(K.mesh(V, F[:, ::-1], u[F[:, ::-1]] + (3, 0)), .42)])
+                far = K.merge([far, to_metres(K.mesh(V, F, u[F]), .42), to_metres(K.mesh(V - want * 0.006, F[:, ::-1], u[F[:, ::-1]] + (3, 0)), .42)])
         far = clean(far); put(f"make_{c}", z); put(f"low_{c}", dict(pieces=out, far=far)); log(c, {p["name"]: len(p["m"]["f"]) for p in out}, "LOD0", sum(len(p["m"]["f"]) for p in out), "LOD2", len(far["f"]))
 
 
@@ -194,10 +224,10 @@ def stage_far():
 # ------------------------------------------------------------------------------------------------ baking
 
 
-def vertex_ao(m, reach=0.40, samples=40):
+def vertex_ao(m, reach=0.40, samples=14):
     """Cycles occlusion straight into the vertices of the detailed person."""
     import bpy, dk
-    dk.reset(); o = dk.mesh_from_arrays("ao", m["v"], m["f"]); at = o.data.color_attributes.new(name="ao", type="FLOAT_COLOR", domain="POINT"); o.data.color_attributes.active_color = at; bpy.ops.mesh.primitive_plane_add(size=6, location=(0, 0, -0.002)); s = bpy.context.scene; w = bpy.data.worlds.new("w"); s.world = w; w.light_settings.distance = reach; mt = bpy.data.materials.new("m"); mt.use_nodes = True; o.data.materials.append(mt); s.render.engine = "CYCLES"; s.cycles.samples = samples; s.render.bake.target = "VERTEX_COLORS"; dk.select(o); bpy.ops.object.bake(type="AO"); at = o.data.color_attributes["ao"]; a = np.empty(len(m["v"]) * 4, np.float32); at.data.foreach_get("color", a); a = np.clip(a.reshape(-1, 4)[:, 0].astype(float), 0, 1); return R.smooth(a, R.edges_of(m["f"]), 2, 0.5)
+    dk.reset(); o = dk.mesh_from_arrays("ao", m["v"], m["f"]); at = o.data.color_attributes.new(name="ao", type="FLOAT_COLOR", domain="POINT"); o.data.color_attributes.active_color = at; bpy.ops.mesh.primitive_plane_add(size=6, location=(0, 0, -0.002)); s = bpy.context.scene; w = bpy.data.worlds.new("w"); s.world = w; w.light_settings.distance = reach; mt = bpy.data.materials.new("m"); mt.use_nodes = True; o.data.materials.append(mt); s.render.engine = "CYCLES"; s.cycles.samples = samples; s.render.bake.target = "VERTEX_COLORS"; dk.select(o); bpy.ops.object.bake(type="AO"); at = o.data.color_attributes["ao"]; a = np.empty(len(m["v"]) * 4, np.float32); at.data.foreach_get("color", a); a = np.clip(a.reshape(-1, 4)[:, 0].astype(float), 0, 1); return R.smooth(a, R.edges_of(m["f"]), 5, 0.5)
 
 
 class High:
@@ -208,7 +238,7 @@ class High:
         self.z, self.sp, self.ps = z, CAST[c], ps; self.bvh = [BVHTree.FromPolygons(p["m"]["v"].tolist(), p["m"]["f"].tolist(), all_triangles=True) for p in ps]; self.n = []; self.names = [p["name"] for p in ps]
         for p in ps: n = R.vertex_normals(p["m"]["v"], p["m"]["f"]); self.n.append(n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12))
 
-    def shoot(self, P, D, front, back, idx):
+    def shoot(self, P, D, front, back, idx, nearest=True):
         """First surface met from outside, among the pieces idx: piece, triangle, point."""
         n = len(P); pi, tr, hit = -np.ones(n, int), np.zeros(n, int), P.copy(); O = (P + D * front).tolist(); Q = (-D).tolist(); L = front + back; tools = [(i, self.bvh[i].ray_cast) for i in idx]; near = [(i, self.bvh[i].find_nearest) for i in idx]; PL = P.tolist()
         for k in range(n):
@@ -216,7 +246,7 @@ class High:
             for i, ray in tools:
                 h, nn, t, d = ray(o, q, best)
                 if t is not None and d < best and nn[0] * q[0] + nn[1] * q[1] + nn[2] * q[2] < 0.05: best = d; pi[k] = i; tr[k] = t; hit[k] = h
-            if pi[k] < 0:
+            if pi[k] < 0 and nearest:
                 b2 = 9.0
                 for i, fn in near:
                     h, nn, t, d = fn(PL[k])
@@ -260,8 +290,12 @@ def stage_bake(c):
         with timer(f"bake {c} {tag}"):
             o = dk.mesh_from_arrays("low", m["v"], m["f"], uvs=uv.reshape(-1, 2)); o.data.shade_smooth(); fr = X.tangent_frame(o); ras = X.Raster(fr["uv"], SIZE, 0.75); P = ras.flat(fr["P"]).astype(float); D = ras.flat(fr["N"]).astype(float); D /= np.maximum(np.linalg.norm(D, axis=1, keepdims=True), 1e-9); n = len(P); pi, tr, hit = np.zeros(n, int), np.zeros(n, int), np.zeros((n, 3))
             if own is not None:
-                for i, (_, _, idx, (a, b)) in enumerate(parts): q = np.where(own[ras.t] == i)[0]; pi[q], tr[q], hit[q] = H.shoot(P[q], D[q], a, b, idx)
-            else: pi, tr, hit = H.shoot(P, D, .05, .09, range(len(ps)))
+                for i, (_, _, idx, (a, b)) in enumerate(parts): 
+                    q = np.where(own[ras.t] == i)[0]
+                    if len(idx) > 1:                                      # skin first; eyes, teeth and mouth only where it has a hole
+                        pi[q], tr[q], hit[q] = H.shoot(P[q], D[q], a, 0.010, idx[:1], False); q = q[pi[q] < 0]; idx = idx[1:]
+                    pi[q], tr[q], hit[q] = H.shoot(P[q], D[q], a, b, idx)
+            else: pi, tr, hit = H.shoot(P, D, .11, .12, range(len(ps)))
             col, tint, rough, h, nw, ao = H.surface(pi, tr, hit); nt = X.to_tangent(ras, fr, nw.astype(np.float32)); e1, e2 = fr["P"][:, 1] - fr["P"][:, 0], fr["P"][:, 2] - fr["P"][:, 0]; u1, u2 = fr["uv"][:, 1] - fr["uv"][:, 0], fr["uv"][:, 2] - fr["uv"][:, 0]; tx = (np.sqrt(np.linalg.norm(np.cross(e1, e2), axis=1) / np.maximum(np.abs(u1[:, 0] * u2[:, 1] - u1[:, 1] * u2[:, 0]), 1e-12)) / SIZE)[ras.t]
             if own is not None:
                 img = ras.image(nt.astype(np.float32)); img = X.add_height(img, ras.image(h.astype(np.float32)), np.maximum(ras.image(tx.astype(np.float32)), 5e-4), ras.mask); nt = img[ras.mask]
@@ -274,24 +308,26 @@ def stage_bake(c):
 def stage_build():
     import bpy, dk
     import rider_tex as X
+    from scipy.spatial import cKDTree
     dk.reset(); S = SIZE; col = np.zeros((S, S, 3), np.float32); nrm = np.zeros((S, S, 3), np.float32); nrm[..., 2] = 1; al, ro, ao = (np.zeros((S, S), np.float32) for _ in range(3)); mask = np.zeros((S, S), bool)
     for c in LETTERS:
         if not os.path.exists(cache(f"bake_{c}.npz")): log("no bake for", c); continue
         b = np.load(cache(f"bake_{c}.npz")); y, x = b["y"], b["x"]; col[y, x] = b["col"]; al[y, x] = b["tint"]; ro[y, x] = b["rough"]; ao[y, x] = np.sqrt(np.clip(b["ao"], .02, 1)); nrm[y, x] = b["nrm"]; mask[y, x] = True
     files = X.save_maps("crowd", col, nrm, ro, np.zeros_like(ro), ao, mask, al, q_base=86, q_normal=84, q_orm=80, orm_size=1024, px=10); mat = dk.material("crowd", *files, shader="crowd", tint=True, rough=1.0); objs = []
     for c in LETTERS:
-        z, L, pk, AO = get(f"make_{c}"), get(f"low_{c}"), get(f"pack_{c}") + [get("pack_far")[c]], get(f"ao_{c}") if os.path.exists(cache(f"ao_{c}.npy")) else None; vis = [p for p in z["pieces"] if not p.get("bake_only")]; hs = {p["name"]: (R.Surface(p["m"]["v"], p["m"]["f"]), p) for p in vis}; allm = K.merge([p["m"] for p in vis]); alls = R.Surface(allm["v"], allm["f"]); aoa = np.concatenate([AO[p["name"]] for p in vis]) if AO else np.ones(len(allm["v"]))
+        z, L, pk, AO = get(f"make_{c}"), get(f"low_{c}"), get(f"pack_{c}") + [get("pack_far")[c]], get(f"ao_{c}") if os.path.exists(cache(f"ao_{c}.npy")) else None; vis = [p for p in z["pieces"] if not p.get("bake_only")]; hs = {p["name"]: (cKDTree(p["m"]["v"]), p) for p in vis}; allm = K.merge([p["m"] for p in vis]); alls = cKDTree(allm["v"]); aoa = np.concatenate([AO[p["name"]] for p in vis]) if AO else np.ones(len(allm["v"]))
         def arms(m, name=None):
             if name is None: s, wr, wl, a = alls, allm["wr"], allm["wl"], aoa
             else: s, p = hs[name]; wr, wl, a = p["m"]["wr"], p["m"]["wl"], AO[name] if AO else np.ones(len(p["m"]["v"]))
-            t, b, _ = s.query(m["v"]); g = lambda q: np.clip(s.interp(q, t, b), 0, 1); return np.stack([g(wr), g(wl), np.sqrt(np.clip(g(a), .02, 1)), np.ones(len(m["v"]))], 1)
+            d, j = s.query(m["v"], k=3); w = 1 / (d + 1e-4); w /= w.sum(1, keepdims=True); g = lambda q: np.clip((q[j] * w).sum(1), 0, 1); return np.stack([g(wr), g(wl), np.sqrt(np.clip(g(a), .02, 1)), np.ones(len(m["v"]))], 1)
         lods = [[], [], []]
         for p, uv in zip(L["pieces"], pk):
             m = dict(p["m"], uv=uv); lods[0].append((m, p["name"])); n = len(m["f"])
             if p["name"] in ("earrings", "strap"): continue
             if p["name"] == "glasses" and p["kind"] == "glasses": k = 44 if CAST[c]["glasses"] == "sun" else 40
             else: k = dict(skin=.30, hair=.30, shirt=.28, pants=.28, skirt=.30, hood=.26, scarf=.30, foam=.32, beard=.32, hat=.42, sign=.6, stick=.5, flag=.6, phone=1.0).get(p["name"], .25) * n
-            lods[1].append((decimate(m, int(k)), p["name"]))
+            lods[1].append((m, p["name"], k))
+        room = min(1.0, 690 / sum(q[2] for q in lods[1])); lods[1] = [(decimate(m, int(k * room)), q) for m, q, k in lods[1]]
         lods[2] = [(dict(L["far"], uv=pk[-1]), None)]
         for i, ms in enumerate(lods):
             m = K.merge([a for a, _ in ms]); o = dk.mesh_from_arrays(f"fan_{c}_LOD{i}", m["v"], m["f"], uvs=m["uv"].reshape(-1, 2)); o.data.shade_smooth(); dk.set_colors_from_vertex(o.data, np.concatenate([arms(a, q) for a, q in ms])); dk.set_material(o, mat); objs.append(o); log(o.name, len(m["f"]), "size", np.ptp(m["v"], axis=0).round(2))
@@ -344,7 +380,8 @@ def stage_view(letters):
 def stage_check(letters):
     """One row per person: front, back, face, LOD1, LOD2."""
     import bpy, dk
-    shots = []; T = (200, 340)
+    from PIL import Image
+    shots = []; T = (200, 300)
     dk.reset(); dk.golden_hour(sun_azimuth=48, sun_elevation=16)
     for c in letters:
         for lod, views in ((0, ((0, 1.12, 11, 0, 4, 150), (0, 1.12, 11, 160, 6, 150), (1, 0, 3.2, 14, 3, 170))), (1, ((0, 1.12, 11, -20, 4, 150),)), (2, ((0, 1.12, 11, -20, 4, 150),))):
@@ -352,7 +389,7 @@ def stage_check(letters):
             for face, h, d, a, e, lens in views: shots.append(shot((0, -0.02, hz) if face else (0, 0, h), d, a, e, lens, T))
             for o in ks: bpy.data.objects.remove(o)
             bpy.context.view_layer.update()
-    sheet("check", shots, 5)
+    sheet("check", shots, 5); w = Image.open(cache("check.png")); half = 300 * 4; [w.crop((0, i, 1000, min(i + half, w.height))).save(cache(f"check{i // half}.png")) for i in range(0, w.height, half)]
 
 
 def stage_heads(letters): stage_shape(letters, ((-12, 2), (-60, 4), (150, 10)), "heads", 3.0, 0, (330, 330), 170, pick=1)
@@ -362,7 +399,7 @@ if __name__ == "__main__":
     letters = sys.argv[2] if len(sys.argv) > 2 else LETTERS
     for st in sys.argv[1].split(","):
         f = globals()["stage_" + st]
-        if st in ("make", "low", "pack", "bake"):
+        if st in ("make", "touch", "low", "pack", "bake"):
             import traceback
             for c in letters:
                 try: f(c)

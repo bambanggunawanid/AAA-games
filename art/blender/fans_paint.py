@@ -61,7 +61,7 @@ def skin(S, z, sp):
 
 
 def eye(S, z, sp):
-    p = S["p"]; r = np.hypot(p[:, 0], p[:, 2]); o = Out(len(p), (.90, .87, .84), 0, .18); a = np.arctan2(p[:, 2], p[:, 0]); iris = ss(.56, .50, r); c = rgb(sp["eye"]) * (0.80 + 0.35 * np.sin(a * 23) * 0.4)[:, None] * (1.15 - .5 * ss(.38, .54, r))[:, None]; o.col = o.col * (1 - iris[:, None]) + c * iris[:, None]; o.put(rgb((14, 12, 12)), ss(.26, .21, r)); o.col *= (1 - 0.42 * ss(.05, .50, p[:, 2]))[:, None]; o.put((1, 1, 1), 0.9 * ss(.10, .06, np.hypot(p[:, 0] + .20, p[:, 2] - .24))); return o
+    p = S["p"]; r = np.hypot(p[:, 0], p[:, 2]); o = Out(len(p), (.93, .91, .88), 0, .18); a = np.arctan2(p[:, 2], p[:, 0]); iris = ss(.56, .50, r); c = rgb(sp["eye"]) * (0.80 + 0.35 * np.sin(a * 23) * 0.4)[:, None] * (1.15 - .5 * ss(.38, .54, r))[:, None]; o.col = o.col * (1 - iris[:, None]) + c * iris[:, None]; o.put(rgb((14, 12, 12)), ss(.26, .21, r)); o.col *= (1 - 0.28 * ss(.12, .55, p[:, 2]))[:, None]; o.put((1, 1, 1), 0.9 * ss(.10, .06, np.hypot(p[:, 0] + .20, p[:, 2] - .24))); return o
 
 
 def flat(col, rough=.6, tint=0.0, amount=0.5):
@@ -123,7 +123,7 @@ def shirt(S, z, sp):
         o.put(rgb((236, 226, 196)), lf * .92, 0); d2, a2, r2, _ = cells(p + (.05, 0, .06), .118, 9); f = petals(d2, a2, .030 + .008 * r2, 5, .42); o.put(rgb((246, 238, 222)), f, 0); o.put(rgb((228, 142, 58)), ss(.012, .006, d2), 0); o.col *= (1 - .10 * f * np.abs(np.sin(a2 * 2.5)))[:, None]; hem_line(o, S, .02); b = front & (arm < .2); seam(o, np.where(b, p[:, 0] - .014, 9), .0016, .25); d = np.hypot(p[:, 0], (p[:, 2] / .085 % 1 - .5) * .085); o.put(rgb((60, 44, 34)), ss(.0066, .0050, np.where(b, d, 9)), 0)
     if st == "kurta":
         w = N(p * (1, 1, .12), .004, 51, 1) + N(p * (.12, .12, 1), .004, 52, 1); o.col *= (1 + .035 * w)[:, None]; hem_line(o, S, .022); zb = z["S"][2] - .30 * k; pl = np.where(front & (arm < .2) & (p[:, 2] > zb - .02), mid - .017, np.where(front & (np.abs(p[:, 2] - zb + .02) < .002), 0, 9)); seam(o, pl, .0018, .25); em = front & (arm < .2) & (mid < .034) & (p[:, 2] > zb - .035); t = ss(-.2, .2, np.sin(p[:, 2] * 2 * math.pi / .018 + np.sign(mid - .024) * 0) - np.abs(mid - .024) * 160 + .4); o.put(rgb((206, 172, 104)), em * (mid > .017) * t * .9, 0); d = np.hypot(p[:, 0], (p[:, 2] / .07 % 1 - .5) * .07); o.put(rgb((210, 190, 150)), ss(.0055, .0042, np.where(em, d, 9)), 0); cuff = (arm > .8) * ss(.030, .026, S["ed"]); o.put(rgb((206, 172, 104)), cuff * ss(-.1, .3, np.sin(S["ed"] * 900)) * .8, 0)
-    if st == "tank": hem_line(o, S, .012); b = ss(.0105, .0085, S["ed"]); o.put(CREAM, b * (p[:, 2] > z["waist"]), 0); w = np.abs(p[:, 2] - (z["S"][2] - .20 * k)); o.put(CREAM, ss(.012, .010, np.abs(w - .018)) * (arm < .9), 0)
+    if st == "tank": hem_line(o, S, .012); b = ss(.0065, .0050, S["ed"]); o.put(CREAM, b * (p[:, 2] > z["waist"]), 0); w = np.abs(p[:, 2] - (z["S"][2] - .20 * k)); o.put(CREAM, ss(.012, .010, np.abs(w - .018)) * (arm < .9), 0)
     wear(o, S, .9); return o
 
 
@@ -189,8 +189,8 @@ def sandal(S, z, sp): o = Out(len(S["p"]), rgb(sp["cloth"]["sole"]), 0, .85); o.
 # ------------------------------------------------------------------------------------------------ props
 def sign(S, z, sp):
     p = S["p"]; back = p[:, 1] > .5; edge = p[:, 1] > 1.5; q = np.stack([p[:, 0], 0 * p[:, 0], p[:, 2]], 1); card = rgb((186, 146, 98)); o = Out(len(p), card, 0, .92); o.col *= (1 + .05 * N(q, .05, 101, 3) + .025 * np.sin(p[:, 0] * 2 * math.pi / .0085))[:, None]
-    im = text((1024, 714), [("GO", .20, .52, .46, 7), ("GO", .515, .47, .50, -3), ("GO", .825, .53, .47, 5)]); wob = N(q, .02, 103, 2) * .003; u, w = (p[:, 0] + wob) / .66 + .5, p[:, 2] / .46 + .5; a = sample(im, u, w); fat = sample(np.asarray(Image.fromarray((im * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(17)).filter(ImageFilter.GaussianBlur(1.5)), float) / 255, u, w); f = ~back
-    o.put(CREAM, f * fat * .95); c = np.where((u < .355)[:, None], rgb((206, 60, 38)), np.where((u < .67)[:, None], rgb((30, 92, 138)), rgb((222, 128, 30)))); stroke = .86 + .14 * ss(-.6, .3, N(q * (1, 1, 3), .02, 105, 2)); o.put(c, f * a * stroke); un = np.abs(p[:, 2] + .175 + .012 * np.sin(p[:, 0] * 9)) - .008; o.put(rgb((40, 36, 36)), f * ss(.002, -.001, un) * (np.abs(p[:, 0]) < .28) * .9)
+    im = text((1024, 714), [("GO", .265, .275, .43, 6), ("GO", .735, .265, .43, -4), ("GO", .50, .725, .45, 3)]); wob = N(q, .02, 103, 2) * .003; u, w = (p[:, 0] + wob) / .66 + .5, p[:, 2] / .46 + .5; a = sample(im, u, w); fat = sample(np.asarray(Image.fromarray((im * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(17)).filter(ImageFilter.GaussianBlur(1.5)), float) / 255, u, w); f = ~back
+    o.put(CREAM, f * fat * .95); c = np.where((w < .50)[:, None], rgb((222, 128, 30)), np.where((u < .5)[:, None], rgb((206, 60, 38)), rgb((30, 92, 138)))); stroke = .86 + .14 * ss(-.6, .3, N(q * (1, 1, 3), .02, 105, 2)); o.put(c, f * a * stroke); un = np.min([np.abs(p[:, 2] + .10 + .035 * j + .25 * (np.abs(p[:, 0]) - .25) * (j - 1)) for j in range(3)], 0) - .006; o.put(rgb((40, 36, 36)), f * ss(.002, -.001, un) * (np.abs(np.abs(p[:, 0]) - .252) < .036) * .9)
     b = np.maximum(np.abs(p[:, 0]) - .33, np.abs(p[:, 2]) - .23); o.col *= (1 - .18 * ss(-.012, 0, b))[:, None]; o.put(card * .75, edge * 1.0); t = back & ~edge & (np.abs(p[:, 2] % .16 - .08) < .022) & (np.abs(p[:, 0]) < .11); o.put(rgb((168, 170, 168)), t * .9); return o
 
 
@@ -213,5 +213,5 @@ def foam(S, z, sp):
 def wood(S, z, sp): o = Out(len(S["v"]), rgb((190, 152, 104)), 0, .85); o.col *= (1 + .12 * N(S["v"] * (1, 1, .1), .004, 131, 2))[:, None]; return o
 
 
-KINDS = dict(skin=skin, eye=eye, teeth=flat((232, 224, 206), .3), inner=flat((92, 32, 32), .5), tongue=flat((172, 84, 84), .4), hair=hair, beard=beard, shirt=shirt, bodice=dress, dress_skirt=dress, hood=hood, collar=collar, shorts=pants, jeans=pants, denim=pants, trousers=pants, skirt=skirt, scarf=scarf, hat=hat,
+KINDS = dict(skin=skin, eye=eye, teeth=flat((240, 234, 220), .3, 0, .1), inner=flat((62, 22, 22), .5), tongue=flat((138, 62, 60), .45), hair=hair, beard=beard, shirt=shirt, bodice=dress, dress_skirt=dress, hood=hood, collar=collar, shorts=pants, jeans=pants, denim=pants, trousers=pants, skirt=skirt, scarf=scarf, hat=hat,
              glasses=glasses, gold=flat((212, 168, 84), .3), sneaker=sneaker, sandal=sandal, sign=sign, flag=flag, phone=phone, bell=bell, leather=flat((92, 60, 40), .7), foam=foam, wood=wood)

@@ -241,7 +241,13 @@ def drape(m, solids, frames=36, pin=None, stiff=8.0, bend=0.4, mass=0.25, wind=(
 
 def hems(m, thick=0.003, depth=0.020, only=None, inset=0.35):
     """Turns every open edge in: a lip of `thick`, then a band going back up inside, so that no edge is paper thin."""
-    v, f = m["v"], m["f"]; n = R.vertex_normals(v, f); n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9); ms = [m]; cen = {}
+    m = dict(m); m["v"] = v = m["v"].copy(); f = m["f"]
+    for L in R.boundary_loops(f):                                       # a sewn edge does not ripple like a torn one
+        if len(L) > 8 and (only is None or only(v[L])):
+            q = v[L]
+            for _ in range(10): q = 0.4 * q + 0.3 * (np.roll(q, 1, 0) + np.roll(q, -1, 0))
+            v[L] = q
+    v[:] = R.smooth(v, R.edges_of(f), 2, 0.5, (m["ed"] < 0.012) * 1.0); n = R.vertex_normals(v, f); n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9); ms = [m]; cen = {}
     fv = v[f].mean(1); acc = np.zeros_like(v); cnt = np.zeros(len(v))
     for k in range(3): np.add.at(acc, f[:, k], fv); np.add.at(cnt, f[:, k], 1)
     acc /= np.maximum(cnt, 1)[:, None]
@@ -263,7 +269,9 @@ def weld(m, eps=1e-6):
 
 
 def inflate(m, ease, it=6, S=None, gap=0.006, mask=None):
-    e = R.edges_of(m["f"]); v = R.smooth(m["v"], e, it, 0.5, mask); n = R.vertex_normals(v, m["f"]); n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9); n = R.smooth(n, e, 4, 0.5); v = v + n * np.broadcast_to(ease, (len(v),))[:, None]; v = R.smooth(v, e, 3, 0.5)
+    e = R.edges_of(m["f"]); v = m["v"]; u = np.zeros((len(v), 2)); u[m["f"].ravel()] = m["uv"].reshape(-1, 2); knot = np.max([ss(0.040, 0.022, np.linalg.norm(u - c, axis=1)) for c in ((.324, .698), (.436, .698), (.380, .566))], 0)
+    if knot.max() > 0: v = R.smooth(v, e, 60, 0.6, knot)              # nipples and navel do not belong into cloth
+    v = R.smooth(v, e, it, 0.5, mask); n = R.vertex_normals(v, m["f"]); n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9); n = R.smooth(n, e, 4, 0.5); v = v + n * np.broadcast_to(ease, (len(v),))[:, None]; v = R.smooth(v, e, 3, 0.5)
     return push_out(v, S, gap, 2) if S is not None else v
 
 
