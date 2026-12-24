@@ -28,7 +28,7 @@ export interface Options {
 const KINDS = { wagon: 0, pickup: 1, van: 2 } as const, CAR = 7, RIDER = 6;
 
 export async function createSound(ctx: BaseAudioContext, o: Options) {
-  const random = o.random ?? Math.random, get = o.get ?? (url => fetch(url));
+  const random = o.random ?? Math.random, get = o.get ?? (url => fetch(url, { cache: 'no-cache' }));      // asks whether a kept file is still the right one: sheet and tapes belong together
   const file = async (url: string) => { const r = await get(url); if (!r.ok) throw new Error(`${r.status} ${url}`); return r; };
   const json = <T>(url: string): Promise<T | null> => file(url).then(r => r.json() as Promise<T>).catch(() => null);
   const worklet = o.worklet !== false && await loadWorklet(ctx, o.base), desk = createDesk(ctx, worklet);

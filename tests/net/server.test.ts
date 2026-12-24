@@ -221,8 +221,9 @@ describe('the room server', () => {
     expect(await open(behind, '2.2.2.2')).toBe(true);
     expect(await open(behind, '9.9.9.9, 1.1.1.1')).toBe(false);                   // the first entry is what the client claims
     expect(await open(behind, '2001:db8:1:2:aaaa::1')).toBe(true);
-    expect(await open(behind, '2001:db8:1:2:bbbb::2')).toBe(false);               // same household
-    expect(await open(behind, '2001:db8:1:3::2')).toBe(true);
+    expect(await open(behind, '2001:db8:1:2:bbbb::2')).toBe(false);               // same home line
+    expect(await open(behind, '2001:db8:1:ff03::2')).toBe(false);
+    expect(await open(behind, '2001:db8:2:3::2')).toBe(true);
     const bare = (await serve({ limits: { perAddress: 1 } })).port;
     expect(await open(bare, '1.1.1.1')).toBe(true);
     expect(await open(bare, '2.2.2.2')).toBe(false);
@@ -280,6 +281,22 @@ describe('the room server', () => {
     expect((await get({ method: 'POST' })).status).toBe(405);
     const r = await get();
     expect([r.headers.get('content-type'), r.headers.get('access-control-allow-origin'), r.headers.get('cache-control')]).toEqual(['application/json', '*', 'no-store']);
+  });
+
+  it('stays up and keeps its list whatever people say about themselves', { timeout: LIMIT }, async () => {
+    const { port } = await serve({ limits: { listFor: 0, joinBurst: 1000, perAddress: 1000, silent: 60000 } });
+    const honest = raw(port), said = { h: 1, v: 2, n: 'Mira', r: { o: true, m: 0, n: 0, p: 'lobby' } }; await honest.join('honest', { p: said });
+    const odd: unknown[] = [{ toString: 1, valueOf: 1 }, { toJSON: 1, length: -1 }, [], [[1]], {}, null, true, '', '9', 1e308, -1, 0.5, 'x'.repeat(300)];
+    const lies = odd.flatMap((x) => [{ h: x }, { v: x }, { n: x }, { r: x }, { r: { o: x } }, { r: { o: true, m: x, n: x, p: x } }]);
+    const people = await Promise.all(lies.map(async (lie, i) => { const c = raw(port); await c.join(`odd-${i}`, { p: { ...said, ...lie } }); return c; }));
+    const list = async () => { const r = await fetch(`http://127.0.0.1:${port}/rooms`); expect(r.status).toBe(200); return (await r.json()).rooms; };
+    for (const row of await list()) expect(row).toEqual({ v: expect.any(Number), code: expect.any(String), host: expect.any(String), riders: 1, mode: expect.any(Number), time: expect.any(Number), phase: 'lobby' });
+    expect((await list()).filter((r: any) => r.code === 'honest')).toEqual([{ v: 2, code: 'honest', host: 'Mira', riders: 1, mode: 0, time: 0, phase: 'lobby' }]);
+    for (const [i, c] of people.entries()) c.say({ t: 'set', p: lies[(i + 7) % lies.length], x: odd[i % odd.length] });      // and later on in the same way
+    await wait(100); await list();
+    for (const [i, x] of odd.entries()) for (const m of [{ t: x }, { t: 'join', room: x, id: x, key: x, p: x }, { t: 'set', p: x, x }, { t: 'ping', c: x, q: x }]) people[i].say(m);
+    await wait(100); await list();
+    expect(honest.closed).toBe(0);
   });
 
   it('makes the list once a second, however many ask', { timeout: LIMIT }, async () => {

@@ -13,32 +13,32 @@ import { createTimes } from './times.mjs';
 
 export async function startServer({ port = 8787, host, dist = fileURLToPath(new URL('../dist', import.meta.url)), trustProxy = 0, limits, warm = true, data = '' } = {}) {
   const files = createStatic(dist), rooms = createRooms({ trustProxy, limits }), times = createTimes({ file: data && join(data, 'times.json') }), begun = Date.now();
-  const http = createServer((req, res) => {
+  const answer = async (req, res) => {
     // Browsers give the graphics card to https pages only. Cloudflare tells how a visitor came; whoever came without https is sent there.
     if (trustProxy > 0 && req.headers.host && /"scheme":\s*"http"/.test(req.headers['cf-visitor'])) {
       return files.reply(res, 308, 'This game needs https.\n', { Location: `https://${req.headers.host.replace(/:\d+$/, '')}${req.url}` });
     }
-    if (req.url?.split('?')[0] === '/health') {
-      return files.reply(res, 200, JSON.stringify({ ok: true, seconds: Math.round((Date.now() - begun) / 1000), ...rooms.stats() }), { 'Content-Type': 'application/json' });
-    }
-    if (req.url?.split('?')[0] === '/rooms') {
+    const path = req.url.split('?')[0];
+    if (path === '/health') return files.reply(res, 200, JSON.stringify({ ok: true, seconds: Math.round((Date.now() - begun) / 1000), ...rooms.stats() }), { 'Content-Type': 'application/json' });
+    if (path === '/rooms') {
       if (req.method !== 'GET' && req.method !== 'HEAD') return files.reply(res, 405, 'Only GET here.\n', { Allow: 'GET, HEAD' });
       // A game served from somewhere else may use the rooms here, so it may read the list as well.
       return files.reply(res, 200, rooms.list(), { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
     }
-    const wrong = (e) => {
+    if (path === '/times') return times.serve(req, new URL(req.url, 'http://host'), rooms.addressOf(req), (status, body) => files.reply(res, status, JSON.stringify(body), { 'Content-Type': 'application/json' }));
+    return files.serve(req, res);
+  };
+  /** What goes wrong with one request costs its own answer, and never the program. */
+  const http = createServer((req, res) => {
+    answer(req, res).catch((e) => {
       console.error(e);
       if (res.headersSent) res.destroy(); else files.reply(res, 500, 'Something went wrong.\n');
-    };
-    if (req.url?.split('?')[0] === '/times') {
-      return times.serve(req, new URL(req.url, 'http://host'), rooms.addressOf(req), (status, body) => files.reply(res, status, JSON.stringify(body), { 'Content-Type': 'application/json' })).catch(wrong);
-    }
-    files.serve(req, res).catch(wrong);
+    });
   });
   http.on('upgrade', (req, socket, head) => {
     socket.on('error', () => {});
-    if (req.url?.split('?')[0] === '/ws') rooms.upgrade(req, socket, head);
-    else socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+    if (req.url.split('?')[0] !== '/ws') return socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+    try { rooms.upgrade(req, socket, head); } catch (e) { console.error(e); socket.destroy(); }
   });
   await new Promise((done, fail) => { http.once('error', fail); http.listen(port, host, done); });
   if (warm) void files.warm().catch((e) => console.error(e));

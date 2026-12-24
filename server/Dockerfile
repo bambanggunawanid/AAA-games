@@ -8,7 +8,7 @@ RUN npm ci
 FROM tools AS assets
 COPY tools/*.mjs tools/
 COPY public dist
-RUN --mount=type=cache,target=/app/.cache npm run build:assets
+RUN npm run build:assets
 
 FROM tools AS program
 COPY index.html tsconfig.json vite.config.ts ./

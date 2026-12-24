@@ -10,9 +10,10 @@ export interface Files {
 }
 
 /** `manifest.json` (made by tools/manifest.mjs) lists path -> bytes, so progress is known before the first byte arrives. From our own server it is
- *  path -> [bytes, version]: with the version in its address a file may be kept for good, because a changed one has another address. */
+ *  path -> [bytes, version]: with the version in its address a file may be kept for good, because a changed one has another address.
+ *  Whoever knows the versions must not be old itself, so the list is always asked for again, whatever a proxy wrote on it. */
 export async function openFiles(base: string): Promise<Files> {
-  const list: Record<string, number | [number, string]> = await fetch(`${base}manifest.json`).then(r => (r.ok ? r.json() : {}), () => ({}));
+  const list: Record<string, number | [number, string]> = await fetch(`${base}manifest.json`, { cache: 'no-cache' }).then(r => (r.ok ? r.json() : {}), () => ({}));
   const entry = (p: string) => { const e = list[p] ?? 0; return typeof e === 'number' ? [e, ''] as const : e; }, url = (p: string) => { const [, v] = entry(p); return base + p + (v && `?v=${v}`); };
   const got = new Map<string, { n: number; of: number }>(), known = Object.keys(list).length > 0;
   let queue = 0; const waiting: (() => void)[] = [];

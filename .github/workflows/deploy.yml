@@ -24,6 +24,6 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - run: deploy/deploy.sh
+      - run: exec deploy/deploy.sh                   # with exec the script itself hears when the run is cancelled
         env:
           DUSKLINE_PORT: ${{ vars.DUSKLINE_PORT }}   # empty means 8787

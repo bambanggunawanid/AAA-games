@@ -4,12 +4,14 @@ Your machine builds the game from GitHub, tries it, and only then puts it in pla
 machine waits for new versions, and a **Cloudflare Tunnel** gives it an https address. Both only call out, so no port has to be open,
 and the machine may stand behind any router.
 
-It needs 64-bit Linux, on Intel, AMD or ARM, with 2 GB of memory and 5 GB of free disk. Below, `ride.example.com` stands for your own address.
+It needs 64-bit Linux with `sudo` and `curl`, on Intel, AMD or ARM, with 2 GB of memory and 5 GB of free disk. Below, `ride.example.com`
+stands for your own address.
 
 ## 1. Make the repository private
 
-Do this **before** the runner. A runner does what a workflow in the repository tells it, and in a public repository a stranger can send
-one with a pull request. GitHub advises using your own runners with private repositories only.
+Do this **before** the runner, and leave it so for as long as the runner exists. A runner does what a workflow in the repository tells
+it, and in a public repository a stranger can send one with a pull request. GitHub advises using your own runners with private
+repositories only.
 
 > **Settings → General → Danger Zone → Change repository visibility**
 
@@ -18,7 +20,8 @@ If it has to stay public: **Settings → Actions → General → Approval for ru
 
 ## 2. Docker and the runner
 
-On the machine, once:
+On the machine, once. Leave out the first line if Docker is already there, that is if `sudo docker compose version` and
+`sudo docker buildx version` both answer.
 
 ```sh
 curl -fsSL https://get.docker.com | sudo sh
@@ -27,11 +30,11 @@ sudo -iu runner
 ```
 
 You are now the user `runner`. On GitHub open **Settings → Actions → Runners → New self-hosted runner**, choose Linux and your processor, and
-run the commands from that page, all but the last one (`./run.sh`). Enter answers every question. Then make it a service, so that it
-also starts with the machine:
+run the commands from that page, all but the last one (`./run.sh`). Enter answers every question.
+
+Type `exit` to be yourself again. Then make the runner a service, so that it also starts with the machine:
 
 ```sh
-exit
 sudo sh -c 'cd /home/runner/actions-runner && ./svc.sh install runner && ./svc.sh start'
 ```
 
@@ -52,15 +55,21 @@ run the command it shows for Linux on the machine. Then, in the tunnel, **Routes
 Cloudflare makes the DNS record by itself. Its free certificate covers one level below the domain: `ride.example.com` works,
 `ride.games.example.com` would not.
 
-If cloudflared runs in Docker, `127.0.0.1` is its own container. Then let it into the network of the game after step 4, with
-`docker network connect duskline_default <name of its container>`, and use `http://game:8787`.
+Two kinds of tunnel need something else:
+
+* **It has a `config.yml` on the machine.** Then its routes are in there. Put `- hostname: ride.example.com` with
+  `service: http://127.0.0.1:8787` above the last rule, restart cloudflared, and run `cloudflared tunnel route dns <tunnel> ride.example.com` once.
+* **It runs in Docker.** Then `127.0.0.1` is its own container. After step 4, enter the network of the game in its compose file, with
+  `networks: [default, game]` at the service and `networks: { game: { name: duskline_default, external: true } }` at the end, and use
+  `http://game:8787` as the Service URL.
 
 ## 4. Start
 
 > **Actions → Deploy → Run workflow**
 
-The first time takes a few minutes, later ones seconds. When it is green, open your address. If every push should do the same from now on,
-add the variable `AUTO_DEPLOY` with the value `true` under **Settings → Secrets and variables → Actions → Variables**.
+The first time takes a few minutes. When it is green, open your address on two devices, open a room on one and join it on the other.
+If every push should do the same from now on, add the variable `AUTO_DEPLOY` with the value `true` under
+**Settings → Secrets and variables → Actions → Variables**.
 
 An update takes the game away for about a second. Riders in a room come back into it by themselves, and the fastest times stay.
 
@@ -82,13 +91,13 @@ Nobody gets an old file that way: a changed file has a new address. For friends 
 
 | | |
 |---|---|
-| Is it up? | `curl http://127.0.0.1:8787/health` on the machine |
-| What does it say? | `docker logs duskline-game-1` |
-| Is it all there? | `node tools/together.mjs --at https://ride.example.com/` on a computer with this repository: two browsers ride together |
+| Is it up? | `curl http://127.0.0.1:8787/health` on the machine, `https://ride.example.com/health` from anywhere |
+| What does it say? | `sudo docker logs duskline-game-1` |
 | The run waits for a runner | it is not there: `sudo systemctl status 'actions.runner.*'` |
-| `config.sh` misses Libicu | `sudo /home/runner/actions-runner/bin/installdependencies.sh`, then again |
-| A red run | the version that was running still runs. The log of the run says what is wrong |
-| Port 8787 is taken | add a variable `DUSKLINE_PORT` with another number, and put that number into the Service URL |
-| Back to an older version | **Run workflow** lets you choose a branch or tag |
-| Without GitHub | `git clone` the repository on the machine and call `deploy/deploy.sh`; for an update `git pull` and the same again |
-| Remove it | `docker compose -p duskline down`, and with `--volumes` the fastest times go as well |
+| `config.sh` misses Libicu | `exit`, then `sudo /home/runner/actions-runner/bin/installdependencies.sh`, then `sudo -iu runner`, `cd actions-runner` and the `./config.sh` line again |
+| A red run | its log says what is wrong, and the version from before is running. Only a port that is taken leaves nothing running |
+| Port 8787 is taken | add the variable `DUSKLINE_PORT` with another number, beside `AUTO_DEPLOY`, and put that number into the Service URL |
+| Back to an older version | open the last good run under **Actions** and choose **Re-run all jobs**, possible for 30 days. For an older one make a branch from that commit and choose it in **Run workflow** |
+| Without GitHub | `git clone` the repository on the machine and call `sudo deploy/deploy.sh`; for an update `git pull` and the same again. A port of your own is named each time: `sudo DUSKLINE_PORT=8788 deploy/deploy.sh` |
+| Remove the game | `sudo docker compose -p duskline down`; with `--volumes` the fastest times go as well |
+| Remove the runner | `sudo sh -c 'cd /home/runner/actions-runner && ./svc.sh stop && ./svc.sh uninstall'`, then remove it under **Settings → Actions → Runners**. Do this before the repository becomes public again |

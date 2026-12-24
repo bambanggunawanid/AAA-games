@@ -30,13 +30,13 @@ const random = (length) => Array.from(randomBytes(length), (b) => LETTERS[b % 32
 const depth = (v, most) => (typeof v !== 'object' || v === null ? true : most > 0 && Object.values(v).every((w) => depth(w, most - 1)));
 const REPLACED = 4001, REFUSED = 4003, BAD = 4004, TOO_FAST = 4008, RESTART = 1012;
 
-/** One household of IPv6 counts as one address. */
+/** With IPv6 a home line has many thousand addresses, so everything under one /48 counts as one. */
 function network(address) {
   const a = String(address).replace(/^::ffff:(?=\d+\.)/i, '');
   if (!a.includes(':')) return a;
   const [head, tail] = a.split('%')[0].toLowerCase().split('::').map((s) => s.split(':').filter(Boolean));
   const all = tail ? [...head, ...Array(Math.max(0, 8 - head.length - tail.length)).fill('0'), ...tail] : head;
-  return all.slice(0, 4).join(':');
+  return all.slice(0, 3).join(':');
 }
 
 export function createRooms({ trustProxy = 0, limits: given = {} } = {}) {
@@ -157,7 +157,9 @@ export function createRooms({ trustProxy = 0, limits: given = {} } = {}) {
       // Left on purpose, or the page was closed: gone. Anything else may be back in a moment.
       if (code === 1000 || code === 1001 || closing) remove(c); else c.heldUntil = clock() + limits.hold;
     });
-    ws.on('message', (data, binary) => {
+    /** What goes wrong with one message costs its sender the connection, and never the program. */
+    ws.on('message', (data, binary) => { try { hear(data, binary); } catch (e) { console.error(e); ws.close(BAD, 'not understood'); } });
+    function hear(data, binary) {
       if (ws.readyState !== ws.OPEN) return;
       const t = clock();
       c.tokens = Math.min(limits.burst, c.tokens + (t - c.tokensAt) * limits.rate / 1000) - 1; c.tokensAt = t; c.alive = 2;
@@ -170,7 +172,7 @@ export function createRooms({ trustProxy = 0, limits: given = {} } = {}) {
       else if (m.t === 'join') { if (c.room) ws.close(BAD, 'joined already'); else join(c, m); }
       else if (m.t === 'set' && c.room && !update(c, m.p ?? {}, m.x)) ws.close(BAD, 'bad presence');
       if (c.behind && c.room) deliver(c, t, '');
-    });
+    }
     ws.send('{"t":"hello","v":1}');
     if (address.open > limits.perAddress) return refuse(c, 'Too many connections from your network.', true);
     c.waiting = setTimeout(() => ws.close(BAD, 'join first'), limits.joinWait);
@@ -186,8 +188,8 @@ export function createRooms({ trustProxy = 0, limits: given = {} } = {}) {
     for (const c of room.clients.values()) {
       if (!c.ws) continue;
       riders++;
-      const h = c.fields.has('h') && now - c.tokensAt < limits.silent ? Number(read(c, 'h')) : 0;       // a host says something every second
-      if (h > term) { term = h; host = c; }
+      const h = now - c.tokensAt < limits.silent ? read(c, 'h') : 0;                // a host says something every second
+      if (typeof h === 'number' && h > term) { term = h; host = c; }               // anybody can say anything about himself
     }
     const race = host && Object(read(host, 'r'));
     if (race?.o !== true) return null;
