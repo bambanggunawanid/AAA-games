@@ -1,5 +1,6 @@
 /** Two riders in one room, headless: does everybody see everybody, start together and get the same rivals and cars?
- *    node tools/together.mjs [--server 1] [--seconds 20] [--fight aliens|rockets]     --server 1 plays through server/index.mjs, otherwise between tabs;
+ *    node tools/together.mjs [--server 1 | --at http://localhost:8787] [--seconds 20] [--fight aliens|rockets]
+ *    --server 1 plays through server/index.mjs, --at in the finished game wherever it is served, otherwise between tabs;
  *    --fight also shoots: at an alien that both have to see struck, or at the other rider
  *  Runs in real time because the network does; nothing is drawn. */
 import { spawn } from 'node:child_process';
@@ -15,7 +16,7 @@ const plugins = [{ name: 'stand-ins', enforce: 'pre', configureServer(s) { s.mid
   const url = decodeURIComponent((req.url ?? '').split('?')[0]), p = url.replace(/^\/assets\//, ''); if (p === url || p.includes('..')) return next();
   const f = [join(root, 'public/assets', p), overlay && join(resolve(overlay), p)].find(x => x && existsSync(x) && statSync(x).isFile()); if (!f) { res.statusCode = 404; return res.end(); } res.setHeader('content-length', statSync(f).size); createReadStream(f).pipe(res);
 }); }, resolveId: id => (id.endsWith('/audio/index.ts') && !existsSync(join(root, 'src/audio/index.ts')) ? '\0silence' : null), load: id => (id === '\0silence' ? 'export const createAudio = () => ({ unlock: async () => {}, update() {}, cue() {}, music() {}, volumes() {}, muted: false, mute() {}, dispose() {} });' : null) }];
-const vite = await createServer({ root, server: { port: 5400 + Math.floor(Math.random() * 300), hmr: false, watch: null }, logLevel: 'error', plugins }); await vite.listen(); const base = vite.resolvedUrls.local[0];
+const at = opt('at', ''), vite = at ? null : await createServer({ root, server: { port: 5400 + Math.floor(Math.random() * 300), hmr: false, watch: null }, logLevel: 'error', plugins }); await vite?.listen(); const base = at || vite.resolvedUrls.local[0];
 const { chromium } = createRequire(import.meta.url)('playwright'), browser = await chromium.launch({ args: ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--ignore-gpu-blocklist', '--enable-features=Vulkan,WebGPU', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'] });
 let failed = 0; const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; }, wait = ms => new Promise(r => setTimeout(r, ms));
 try {
@@ -56,6 +57,6 @@ try {
       const felt = await pages[1].evaluate(() => window.duskline.events.filter(e => ['fire', 'hurt', 'blocked', 'crash', 'blast'].includes(e.type)).map(e => e.type)); console.log('the target', felt.join(', ')); check(felt.includes('fire'), 'the other rider sees the rocket coming'); check(felt.includes('hurt') || felt.includes('blocked') || felt.includes('blast'), 'and it arrives');
     }
   }
-  await pages[1].close(); await wait(withServer ? 6500 : 14000); const alone = await pages[0].evaluate(() => ({ n: window.duskline.game.state.net.players.size, toasts: window.duskline.toasts })); check(alone.n === people - 1, `someone who leaves disappears (${alone.toasts.join(' / ')})`);
-} catch (e) { failed++; console.log(String(e.stack ?? e).slice(0, 2000)); } finally { await browser.close(); await vite.close(); relay?.kill(); }
+  await pages[1].close(); await wait(withServer || at ? 6500 : 14000); const alone = await pages[0].evaluate(() => ({ n: window.duskline.game.state.net.players.size, toasts: window.duskline.toasts })); check(alone.n === people - 1, `someone who leaves disappears (${alone.toasts.join(' / ')})`);
+} catch (e) { failed++; console.log(String(e.stack ?? e).slice(0, 2000)); } finally { await browser.close(); await vite?.close(); relay?.kill(); }
 console.log(failed ? `${failed} problem(s)` : 'all good'); process.exit(failed ? 1 : 0);

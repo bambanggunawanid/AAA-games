@@ -7,6 +7,9 @@ import { join } from 'node:path';
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startServer, type RunningServer } from '../../server/index.mjs';
+import { openFiles } from '../../src/engine/files.ts';
+// @ts-ignore a plain script of the build
+import { manifest } from '../../tools/manifest.mjs';
 import config from '../../vite.config.ts';
 
 const LIMIT = 10000, SECRET = 'the key to the van', MARK = 'export const fresh = 1;';
@@ -93,6 +96,27 @@ describe('files', () => {
     expect(await caching(`/${APP}/index-BxT3k9_a.js`)).toBe('public, max-age=31536000, immutable');
     for (const path of ['/', `/${APP}/licence.txt`, '/assets/rock-Boulder1.json', '/assets/sea.wgsl', '/assets/deep/folder/oak-Ab3dEf7h.glb']) expect([path, await caching(path)]).toEqual([path, 'no-cache']);
     expect((await ask('/missing.js')).headers['cache-control']).toBe('no-store');
+  });
+
+  it('are kept for good when the game asks for the version it knows', { timeout: LIMIT }, async () => {
+    const assets = join(dist, 'assets'), name = 'deep/folder/oak-Ab3dEf7h.glb';
+    manifest(assets, true);
+    const own = await startServer({ port: 0, host: '127.0.0.1', dist }), base = `http://127.0.0.1:${own.port}/assets/`;
+    const caching = async (url: string) => { const r = await fetch(url); await r.arrayBuffer(); return r.headers.get('cache-control'); };
+    const files = await openFiles(base), url = files.url(name);
+    expect(url).toMatch(/\/oak-Ab3dEf7h\.glb\?v=[\w-]{10}$/);
+    expect(Buffer.from(await files.bytes(name)).equals(model)).toBe(true);
+    expect([files.progress(), files.has('sky.webp'), files.has('other.webp')]).toEqual([1, true, false]);
+    expect(await caching(url)).toBe('public, max-age=31536000, immutable');
+    expect(await caching(url.replace(/.$/, (c) => (c === 'x' ? 'y' : 'x')))).toBe('no-cache');      // a page from before an update must not keep the new file under the old version
+    expect(await caching(files.url('manifest.json'))).toBe('no-cache');
+    manifest(assets);                                                               // sizes only, for places that serve the files in their own way
+    const plain = await openFiles(base);
+    expect(plain.url(name)).toBe(base + name);
+    expect(Buffer.from(await plain.bytes(name)).equals(model)).toBe(true);
+    await rm(join(assets, 'manifest.json'));
+    expect((await openFiles(base)).url(name)).toBe(base + name);
+    await own.close();
   });
 
   it('are not sent again while they are the same', { timeout: LIMIT }, async () => {

@@ -73,7 +73,7 @@ rocket launcher into every race and makes Zix and Brugg riders of yours.
 A room holds up to 16 riders. The host picks the ride, rivals or aliens, traffic, light, skills and rockets, and whether anybody may join, then starts the race.
 Rivals, aliens, cars and crates follow from the race's seed and clock, so everybody sees the same ones. **Quick match** joins the fullest open room.
 
-* **On the internet:** run it on any host with Node 22.12 or newer, `docker build -f server/Dockerfile -t duskline .` works too. One program serves the game and the rooms on one port. It has to sit behind HTTPS, because browsers only offer WebGPU on `https://` pages and on `localhost`; [`server/README.md`](server/README.md) has ready recipes, including a tunnel from your own computer.
+* **On the internet:** run it on any host with Node 22.12 or newer, `docker build -f server/Dockerfile -t duskline .` works too. One program serves the game and the rooms on one port. It has to sit behind HTTPS, because browsers only offer WebGPU on `https://` pages and on `localhost`; [`server/README.md`](server/README.md) has ready recipes, including a tunnel from your own computer, and [`deploy/README.md`](deploy/README.md) the way to a machine of your own that GitHub keeps up to date.
 * **As a hosted Claude artifact:** `npm run artifact -- --page <address of the page>` writes `dist-artifact/`, which uses the page's own rooms instead of a server.
 
 ## How it is made

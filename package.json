@@ -10,7 +10,9 @@
   },
   "scripts": {
     "dev": "vite --host",
-    "build": "tsc --noEmit && vite build && node tools/pack-models.mjs dist/assets && node tools/manifest.mjs dist/assets",
+    "build": "npm run build:program && npm run build:assets",
+    "build:program": "tsc --noEmit && vite build",
+    "build:assets": "node tools/pack-models.mjs dist/assets && node tools/manifest.mjs dist/assets --versions",
     "start": "node server/index.mjs",
     "play": "npm run build && npm start",
     "test": "vitest run",

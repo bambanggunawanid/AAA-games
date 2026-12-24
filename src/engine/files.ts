@@ -9,19 +9,21 @@ export interface Files {
   url(path: string): string;
 }
 
-/** `manifest.json` (made by tools/manifest.mjs) lists path -> bytes, so progress is known before the first byte arrives. */
+/** `manifest.json` (made by tools/manifest.mjs) lists path -> bytes, so progress is known before the first byte arrives. From our own server it is
+ *  path -> [bytes, version]: with the version in its address a file may be kept for good, because a changed one has another address. */
 export async function openFiles(base: string): Promise<Files> {
-  const sizes: Record<string, number> = await fetch(`${base}manifest.json`).then(r => (r.ok ? r.json() : {}), () => ({}));
-  const got = new Map<string, { n: number; of: number }>(), known = Object.keys(sizes).length > 0;
+  const list: Record<string, number | [number, string]> = await fetch(`${base}manifest.json`).then(r => (r.ok ? r.json() : {}), () => ({}));
+  const entry = (p: string) => { const e = list[p] ?? 0; return typeof e === 'number' ? [e, ''] as const : e; }, url = (p: string) => { const [, v] = entry(p); return base + p + (v && `?v=${v}`); };
+  const got = new Map<string, { n: number; of: number }>(), known = Object.keys(list).length > 0;
   let queue = 0; const waiting: (() => void)[] = [];
   const slot = async () => { if (queue >= 8) await new Promise<void>(r => waiting.push(r)); queue++; };
   const free = () => { queue--; waiting.shift()?.(); };
   const bytes = async (path: string) => {
-    const e = { n: 0, of: sizes[path] ?? 0 }; got.set(path, e); await slot();
+    const e = { n: 0, of: entry(path)[0] }; got.set(path, e); await slot();
     try {
       for (let attempt = 0; ; attempt++) {
         try {
-          const r = await fetch(base + path); if (!r.ok) throw new Error(`${path}: ${r.status}`);
+          const r = await fetch(url(path)); if (!r.ok) throw new Error(`${path}: ${r.status}`);
           if (!r.body) { const b = await r.arrayBuffer(); e.n = e.of = b.byteLength; return b; }
           e.of ||= Number(r.headers.get('content-length')) || 0;
           const parts: Uint8Array[] = [], rd = r.body.getReader(); e.n = 0;
@@ -33,7 +35,7 @@ export async function openFiles(base: string): Promise<Files> {
     } finally { free(); }
   };
   return {
-    has: p => !known || p in sizes, bytes, url: p => base + p,
+    has: p => !known || p in list, bytes, url,
     json: async p => JSON.parse(new TextDecoder().decode(await bytes(p))),
     progress() { let n = 0, of = 0; for (const e of got.values()) { n += Math.min(e.n, e.of || e.n); of += e.of || e.n; } return of ? n / of : 0; },
   };

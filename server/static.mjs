@@ -20,8 +20,9 @@ const TYPES = {
 const SHRINKS = new Set(['html', 'js', 'mjs', 'css', 'txt', 'wgsl', 'json', 'map', 'webmanifest', 'xml', 'svg', 'ico', 'glb', 'gltf', 'bin', 'wasm', 'hdr', 'ttf', 'wav']);
 const MEMORY = 128 * 1024 * 1024, RESCAN = 2000;
 
-/** The build writes its scripts and styles as app/name-<8 characters of hash>.ext (assetsDir in vite.config.ts). All other
- *  files, also those under assets/, keep their names when they change and must be asked for again. */
+/** The build writes its scripts and styles as app/name-<8 characters of hash>.ext (assetsDir in vite.config.ts), so these may be kept for good.
+ *  All other files keep their names when they change and must be asked for again, unless the address ends in ?v=<start of the file's hash>:
+ *  that is how the game asks for what lies under assets/, see tools/manifest.mjs. */
 const isHashed = (path) => /^\/app\/[^/]+-[\w-]{8}\.\w+$/.test(path);
 
 const squeeze = {
@@ -87,14 +88,14 @@ export function createStatic(root) {
     /** Answers GET and HEAD. */
     async serve(req, res) {
       if (req.method !== 'GET' && req.method !== 'HEAD') return reply(res, 405, 'Only GET here.\n', { Allow: 'GET, HEAD' });
-      let path;
-      try { path = decodeURIComponent(new URL(req.url, 'http://host').pathname); } catch { return reply(res, 400, 'Bad address.\n'); }
+      let path, version;
+      try { const url = new URL(req.url, 'http://host'); path = decodeURIComponent(url.pathname); version = url.searchParams.get('v'); } catch { return reply(res, 400, 'Bad address.\n'); }
       const f = await find(path === '/' ? '/index.html' : path);
       if (!f) return path === '/' ? reply(res, 503, 'The game is not built yet. Run "npm run build", then reload.\n') : reply(res, 404, 'Not found.\n');
       const accepted = String(req.headers['accept-encoding'] ?? ''), shrinks = SHRINKS.has(f.ext);
-      const head = {
-        'Content-Type': TYPES[f.ext] ?? 'application/octet-stream', ETag: await tagOf(f), 'X-Content-Type-Options': 'nosniff',
-        'Cache-Control': isHashed(path) ? 'public, max-age=31536000, immutable' : 'no-cache', ...(shrinks && { Vary: 'Accept-Encoding' }),
+      const tag = await tagOf(f), head = {
+        'Content-Type': TYPES[f.ext] ?? 'application/octet-stream', ETag: tag, 'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': isHashed(path) || version === tag.slice(3, 13) ? 'public, max-age=31536000, immutable' : 'no-cache', ...(shrinks && { Vary: 'Accept-Encoding' }),
       };
       const known = String(req.headers['if-none-match'] ?? '').split(',').map((s) => s.trim());
       if (known.includes('*') || known.some((t) => t && t.replace(/^W\//, '') === head.ETag.slice(2))) { res.writeHead(304, head); return res.end(); }

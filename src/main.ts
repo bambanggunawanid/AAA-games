@@ -63,6 +63,7 @@ async function load(): Promise<void> {
 }
 load().catch(e => {
   console.error(e); if (test) Object.assign(window, { dusklineFailed: String(e?.stack ?? e) });
-  if (e instanceof Unsupported) stop('', e.message === 'adapter' ? 'This browser knows WebGPU but found no graphics card it can use. Update the browser and the graphics driver, or turn on hardware acceleration in its settings.' : '');
+  if (e instanceof Unsupported) stop('', e.message === 'adapter' ? 'This browser knows WebGPU but found no graphics card it can use. Update the browser and the graphics driver, or turn on hardware acceleration in its settings.'
+    : isSecureContext ? '' : 'This page came without https, and then browsers do not let it use the graphics card. Open the same address with https:// in front.');
   else stop('The coast did not load', 'Part of the game could not be fetched. Check the connection and reload the page.');
 });

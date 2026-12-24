@@ -12,6 +12,7 @@ npm run play          # builds the game, then serves it on http://localhost:8787
 
 **WebGPU needs https.** Browsers only give the graphics card to pages from `https://` or from `localhost`. The program itself
 speaks plain http, so for everybody except yourself something in front of it has to add the certificate. Each recipe does that.
+Visitors who come through Cloudflare without https are sent on to it.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -32,6 +33,10 @@ the rows from `times.json` in `DATA`, and start it again.
 
 Run **one** instance. Rooms live in its memory, so two instances behind a load balancer would split friends up. A restart is
 harmless: everybody is back in the room with the same rider a few seconds later, and a race goes on.
+
+## Your own machine behind a Cloudflare Tunnel
+
+No open port and no public address needed, and GitHub can bring every update: [`deploy/README.md`](../deploy/README.md).
 
 ## Your own server with a domain (Caddy)
 

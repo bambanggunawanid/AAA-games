@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { get as httpGet, type IncomingMessage } from 'node:http';
 import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket as Client } from 'ws';
@@ -225,6 +226,19 @@ describe('the room server', () => {
     const bare = (await serve({ limits: { perAddress: 1 } })).port;
     expect(await open(bare, '1.1.1.1')).toBe(true);
     expect(await open(bare, '2.2.2.2')).toBe(false);
+  });
+
+  it('sends visitors on who came to Cloudflare without https, and nobody else', { timeout: LIMIT }, async () => {
+    const ask = async (port: number, scheme?: string) => {
+      const headers = { Host: 'ride.example.com:8080', ...(scheme && { 'CF-Visitor': `{"scheme":"${scheme}"}`, 'X-Forwarded-For': '1.1.1.1' }) };
+      const [res] = await once(httpGet({ port, host: '127.0.0.1', path: '/health?room=amber-gull-42', headers }), 'response') as [IncomingMessage]; res.resume();
+      return [res.statusCode, res.headers.location];
+    };
+    const behind = (await serve({ trustProxy: 1 })).port, bare = (await serve()).port;
+    expect(await ask(behind, 'http')).toEqual([308, 'https://ride.example.com/health?room=amber-gull-42']);
+    expect(await ask(behind, 'https')).toEqual([200, undefined]);
+    expect(await ask(behind)).toEqual([200, undefined]);
+    expect(await ask(bare, 'http')).toEqual([200, undefined]);                    // without a proxy anybody could claim it
   });
 
   it('takes rooms only on /ws, and no storms', { timeout: LIMIT }, async () => {

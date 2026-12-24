@@ -14,6 +14,10 @@ import { createTimes } from './times.mjs';
 export async function startServer({ port = 8787, host, dist = fileURLToPath(new URL('../dist', import.meta.url)), trustProxy = 0, limits, warm = true, data = '' } = {}) {
   const files = createStatic(dist), rooms = createRooms({ trustProxy, limits }), times = createTimes({ file: data && join(data, 'times.json') }), begun = Date.now();
   const http = createServer((req, res) => {
+    // Browsers give the graphics card to https pages only. Cloudflare tells how a visitor came; whoever came without https is sent there.
+    if (trustProxy > 0 && req.headers.host && /"scheme":\s*"http"/.test(req.headers['cf-visitor'])) {
+      return files.reply(res, 308, 'This game needs https.\n', { Location: `https://${req.headers.host.replace(/:\d+$/, '')}${req.url}` });
+    }
     if (req.url?.split('?')[0] === '/health') {
       return files.reply(res, 200, JSON.stringify({ ok: true, seconds: Math.round((Date.now() - begun) / 1000), ...rooms.stats() }), { 'Content-Type': 'application/json' });
     }

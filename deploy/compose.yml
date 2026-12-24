@@ -1,0 +1,27 @@
+# Duskline on one machine of your own. README.md beside this file has the steps, deploy.sh does the work.
+name: duskline
+
+services:
+  game:
+    image: duskline
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+      pull: true                                     # so that every update also brings the security fixes of Node and Alpine
+    restart: unless-stopped                          # also after the machine itself was restarted
+    ports:
+      - "127.0.0.1:${DUSKLINE_PORT:-8787}:8787"      # only this machine gets in, and the tunnel runs here
+    environment:
+      TRUST_PROXY: "1"                               # Cloudflare says who is visiting, so limits count per visitor
+    volumes:
+      - data:/app/server/data                        # the fastest times stay when the game is updated
+    # The program needs nothing else of your machine, so it gets nothing else.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    logging:
+      driver: local                                  # throws old lines away by itself
+
+volumes:
+  data:

@@ -1,0 +1,29 @@
+# Puts the game on your own machine, where a GitHub runner waits for it. The steps are in deploy/README.md.
+#
+# Never add pull_request here: it would let strangers run their code on that machine.
+name: Deploy
+
+on:
+  workflow_dispatch:                                 # by hand: Actions, Deploy, Run workflow
+  push:
+    branches: [main, claude/happy-newton-i6imry]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy                                      # one at a time
+
+jobs:
+  deploy:
+    # Pushes count once the repository has a variable AUTO_DEPLOY with the value true.
+    if: github.event_name == 'workflow_dispatch' || vars.AUTO_DEPLOY == 'true'
+    runs-on: self-hosted
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: deploy/deploy.sh
+        env:
+          DUSKLINE_PORT: ${{ vars.DUSKLINE_PORT }}   # empty means 8787
