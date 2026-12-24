@@ -7,11 +7,11 @@ are written for this game, and every model and texture is made by the **Blender*
 
 ![Pip on wheel shoes beside a station wagon, the sun low between the oaks](docs/pictures/ride.jpg)
 
-| ![Against the aliens: the launcher on the shoulder, the mothership's marks on the road](docs/pictures/aliens.jpg) | ![By night: head lamps, an oncoming car, fireflies in the grass](docs/pictures/night.jpg) |
+| ![Over the bridge, the sun low above the sea](docs/pictures/bridge.jpg) | ![By night: head lamps, an oncoming car, fireflies in the grass](docs/pictures/night.jpg) |
 |---|---|
-| ![The last metres under the bunting, crowds on both sides](docs/pictures/finish.jpg) | ![The sea below the old pier](docs/pictures/sea.jpg) |
+| ![The last metres under the bunting, crowds on both sides](docs/pictures/finish.jpg) | ![Against the aliens, the launcher on the shoulder](docs/pictures/aliens.jpg) |
 
-All of them come from the game itself, on Ultra (the aliens on High).
+All of them come from the game itself: ride and night on Ultra, bridge and finish on High, the aliens in the light picture for tablets.
 
 ## Play
 
