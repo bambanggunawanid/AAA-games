@@ -59,9 +59,10 @@ Two kinds of tunnel need something else:
 
 * **It has a `config.yml` on the machine.** Then its routes are in there. Put `- hostname: ride.example.com` with
   `service: http://127.0.0.1:8787` above the last rule, restart cloudflared, and run `cloudflared tunnel route dns <tunnel> ride.example.com` once.
-* **It runs in Docker.** Then `127.0.0.1` is its own container. After step 4, enter the network of the game in its compose file, with
-  `networks: [default, game]` at the service and `networks: { game: { name: duskline_default, external: true } }` at the end, and use
-  `http://game:8787` as the Service URL.
+* **It runs in Docker**, and not with `network_mode: host`. Then `127.0.0.1` is its own container, and the Service URL is `http://game:8787`.
+  After step 4, let it into the network of the game: `sudo docker network connect duskline_default <name of its container>`, and again
+  whenever that container is made anew. If it has a compose file, write it there for good: `networks: [default, game]` at the service and
+  `networks: { game: { name: duskline_default, external: true } }` at the end.
 
 ## 4. Start
 
