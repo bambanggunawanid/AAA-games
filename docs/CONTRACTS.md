@@ -8,7 +8,8 @@ If something here is impossible, change your own part to fit and say so in your 
 
 * Right-handed, **Y up, metres**. `+x` east, `-x` west (the sea), `+z` south, `-z` north. Sea level `y = 0`.
 * Near world: square `[-2048, 2048]` in x and z. Far world: square `[-16384, 16384]`, same centre.
-* Direction **to the sun** (constant): `S = (-0.932, 0.199, 0.303)`, elevation 11.5 degrees, over the sea.
+* Direction **to the sun** (constant): `SUN` in `src/engine/evening.ts`, elevation 5.5 degrees, over the sea (west, a little south: x -0.951, z 0.309 of its level part). The moon stands there at night.
+  After a change of the height run `art/world/evening.py`: `sunvis.png` and the shade in `light.png` are baked for it.
 * Moving along unit tangent `t`, **right = t x up**. Lateral offset `d > 0` is to the rider's right.
 * Traffic drives on the right (US): riders use `d > 0`, oncoming cars use `d < 0`.
 

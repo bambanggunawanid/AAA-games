@@ -13,7 +13,7 @@ from numba import njit, prange
 from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-SUN = np.array([-0.932, 0.199, 0.303]); SUN /= np.linalg.norm(SUN)
+SUN = np.array([-0.932, 0.199, 0.303]); SUN /= np.linalg.norm(SUN)          # 11.5 degrees: higher than in src/engine/evening.ts on purpose, lower down the clouds shade themselves and lose their glow
 RE = 6371e3
 
 

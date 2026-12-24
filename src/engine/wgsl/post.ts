@@ -1,6 +1,7 @@
 /** Screen-space passes: ambient occlusion, dust in the light, temporal filter with upscaling, motion blur, bloom, final grade. */
 import { FRAME, MATHS, POSITION, SKY } from './common.ts';
-import { SHADOW } from './light.ts';
+import { EVENING } from '../evening.ts';
+import { HILL_SUN, SHADOW } from './light.ts';
 
 /** Horizon-based ambient occlusion at half size. Out: occlusion, distance. */
 export const AO = /* wgsl */`${FRAME}${MATHS}
@@ -86,6 +87,7 @@ export const VOLUME = /* wgsl */`${FRAME}${MATHS}
 override STEPS = 18;
 ${POSITION}${SKY.replace(/fn cloudUv[^\n]*\n/, '')}${SHADOW}
 fn ground(x: vec2f) -> f32 { let n = 256.0; return textureLoad(heightTex, vec2i(clamp((x / 4096.0 + 0.5) * n, vec2f(0.0), vec2f(n - 1.0))), 3).r; }
+${HILL_SUN(4, 'ground(q)', '4096.0', '1.0')}
 @fragment fn fs(i: FS) -> @location(0) vec4f {
   let px = vec2i(i.uv * frame.res.xy); let depth = textureLoad(gDepth, px, 0); let dir = viewRay(i.uv); var far = frame.haze.z; if (depth > 0.0) { far = min(far, distance(worldAt(i.uv, depth), frame.cam.xyz)); }
   let noise = blue(vec2u(i.pos.xy)).x; let S = frame.sun.xyz; let cs = dot(dir, S); let phase = hg(cs, frame.haze.w) * 0.62 + hg(cs, 0.45) * 0.30 + 0.08 / (4.0 * PI);
@@ -93,7 +95,7 @@ fn ground(x: vec2f) -> f32 { let n = 256.0; return textureLoad(heightTex, vec2i(
   for (var k = 0; k < STEPS; k++) {
     let t1 = far * pow((f32(k) + 1.0) / f32(STEPS), 1.7); let dt = t1 - t0; let t = t0 + dt * noise; t0 = t1; let p = frame.cam.xyz + dir * t; let g = ground(p.xz); let h = max(p.y - g, 0.0);
     let lumps = 0.65 + 0.7 * vnoise(p.xz * 0.11 + frame.wind.xy * frame.sun.w * 0.35); let dens = frame.haze.x * exp(-h * frame.haze.y) * lumps * smoothstep(0.0, 4.0, t + 1.0);
-    var vis = 1.0; let c = cascadeOf(t); if (c < 4) { vis = shadowTap(c, p); } if (vis > 0.0) { let foot = p.xz - normalize(S.xz) * h * 4.83; vis *= textureSampleLevel(sunvisTex, sLinear, foot / 4096.0 + 0.5, 1.0).r; }
+    var vis = 1.0; let c = cascadeOf(t); if (c < 4) { vis = shadowTap(c, p); } if (vis > 0.0) { vis *= hillSun(p, h); }
     let e = exp(-dens * dt); light += through * (1.0 - e) * (frame.sunE.rgb * vis * phase + amb); through *= e;
   }
   return vec4f(light, through);
@@ -251,7 +253,7 @@ fn flare(uv: vec2f, sun: vec4f) -> vec3f {
   let rays = pow(abs(cos(a * 7.0 + 0.35)), 90.0) * 0.8 + pow(abs(cos(a * 7.0 + 0.35 + 0.224)), 240.0) * 0.45; var c = vec3f(1.0, 0.82, 0.55) * (rays * exp(-r * 7.5) * 0.50 + 0.008 / (r * r * 60.0 + 0.05));
   let axis = (vec2f(0.5) - sun.xy); let ghosts = array<vec4f, 5>(vec4f(0.55, 0.035, 0.030, 0.0), vec4f(0.9, 0.06, 0.018, 0.3), vec4f(1.35, 0.02, 0.035, 0.6), vec4f(1.62, 0.11, 0.010, 0.8), vec4f(2.05, 0.045, 0.016, 0.5));
   for (var k = 0; k < 5; k++) { let g = ghosts[k]; let q = length((uv - (sun.xy + axis * g.x)) * vec2f(asp, 1.0)) / g.y; let e = smoothstep(1.0, 0.86, q) * (0.35 + 0.65 * q * q); c += mix(vec3f(1.0, 0.55, 0.25), vec3f(0.4, 0.75, 0.65), g.w) * e * g.z; }
-  return c * sun.z * frame.sunE.rgb * 0.33;
+  return c * sun.z * frame.sunE.rgb * select(${EVENING.flare.toFixed(3)}, 0.33, frame.night.x > 0.5);
 }
 @fragment fn fs(i: V) -> @location(0) vec4f {
   let uv = i.uv; let q = uv - 0.5; let px = frame.outRes.zw; let ca = q * dot(q, q) * 0.0035;
@@ -263,7 +265,7 @@ fn flare(uv: vec2f, sun: vec4f) -> vec3f {
   let bl = textureSampleLevel(bloomTex, sLinear, uv, 0.0).rgb; c = mix(c, bl * vec3f(1.04, 0.99, 0.95), 0.042) + bl * vec3f(0.009, 0.005, 0.0025) + flare(uv, i.sun);
   c *= frame.lens.w * (1.0 - o.w * smoothstep(0.25, 1.05, length(q * vec2f(1.18, 1.0)) * 1.35));
   // grade: cool deep shadows, warm lights, highlights run towards white as film does
-  let l = luma(c); c = max(mix(vec3f(l), c, 1.10), vec3f(0.0)); c *= mix(vec3f(0.95, 1.0, 1.07), vec3f(1.035, 1.0, 0.955), smoothstep(0.02, 0.5, l)); let avg = (c.r + c.g + c.b) / 3.0; c = mix(c, vec3f(avg), 0.10 + 0.22 * smoothstep(0.7, 4.0, avg));
+  let l = luma(c); c = max(mix(vec3f(l), c, 1.10), vec3f(0.0)); c *= mix(vec3f(0.95, 1.0, 1.07), vec3f(1.035, 1.0, 0.955), smoothstep(0.02, 0.5, l)); let avg = (c.r + c.g + c.b) / 3.0; c = mix(c, vec3f(avg), 0.10 + select(${EVENING.white.toFixed(3)}, 0.22, frame.night.x > 0.5) * smoothstep(0.7, 4.0, avg));
   c = film(c); c = mix(vec3f(luma(c)), c, 1.09); c = max(c, vec3f(0.0)) * o.x;
   var s = select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3f(0.0031308));
   let bn = textureLoad(blueNoise, vec2i((vec2u(i.pos.xy) + vec2u(u32(frame.lens.z) * 53u, u32(frame.lens.z) * 31u)) & vec2u(127u)), 0).rg - 0.5; let y = luma(s); s += (bn.x * o.y * (0.35 + 0.65 * (1.0 - sq(2.0 * y - 1.0))) + bn.y / 255.0);

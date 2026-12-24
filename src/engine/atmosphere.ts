@@ -16,7 +16,9 @@ export interface SkyData {
   fogBeta: V3;                   // 1/m
 }
 
-export function computeSky(sun: V3, o: { haze?: number; brightness?: number } = {}): SkyData {
+export function computeSky(sun: V3, o: { haze?: number; brightness?: number } = {}): SkyData { const w = skyInPieces(sun, o); for (;;) { const r = w.next(); if (r.done) return r.value; } }
+/** The same as work that can be put down after every few milliseconds. */
+export function* skyInPieces(sun: V3, o: { haze?: number; brightness?: number } = {}): Generator<void, SkyData> {
   const haze = o.haze ?? 2.2, mieS = 3.996e-3 * haze, mieA = 0.44e-3 * haze, g = 0.8;
   const ext = (h: number, out: number[]) => {
     const r = Math.exp(-h / 8), m = Math.exp(-h / 1.2), z = Math.max(0, 1 - Math.abs(h - 25) / 15);
@@ -27,7 +29,7 @@ export function computeSky(sun: V3, o: { haze?: number; brightness?: number } = 
 
   // transmittance to space
   const TW = 128, TH = 48, trans = new Float32Array(TW * TH * 3), e = [0, 0, 0];
-  for (let j = 0; j < TH; j++) for (let i = 0; i < TW; i++) {
+  for (let j = 0; j < TH; j++, yield) for (let i = 0; i < TW; i++) {
     const h = (j / (TH - 1)) ** 2 * (R1 - R0), a = i / (TW - 1) * 2 - 1, mu = Math.sign(a) * a * a, r = R0 + h, L = toTop(r, mu), od = [0, 0, 0], N = 40;
     if (toGround(r, mu) > 0) continue;
     for (let k = 0; k < N; k++) { const t = ((k + 0.5) / N) ** 2 * L, dt = (((k + 1) / N) ** 2 - (k / N) ** 2) * L; ext(Math.sqrt(r * r + t * t + 2 * r * t * mu) - R0, e); for (let c = 0; c < 3; c++) od[c] += e[c] * dt; }
@@ -42,7 +44,7 @@ export function computeSky(sun: V3, o: { haze?: number; brightness?: number } = 
 
   // light scattered more than once, as an isotropic source per unit of sunlight
   const MW = 20, MH = 16, multi = new Float32Array(MW * MH * 3), t3 = [0, 0, 0];
-  for (let j = 0; j < MH; j++) for (let i = 0; i < MW; i++) {
+  for (let j = 0; j < MH; j++) for (let i = 0; i < MW; i++, yield) {
     const mus = i / (MW - 1) * 2 - 1, h = 0.01 + (j / (MH - 1)) ** 2 * 60, r = R0 + h, L2 = [0, 0, 0], F = [0, 0, 0], ND = 48;
     for (let d = 0; d < ND; d++) {
       const z = 1 - 2 * (d + 0.5) / ND, ph = d * 2.399963, s = Math.sqrt(1 - z * z), cs = s * Math.cos(ph) * Math.sqrt(1 - mus * mus) + z * mus;
@@ -83,7 +85,7 @@ export function computeSky(sun: V3, o: { haze?: number; brightness?: number } = 
   };
 
   const lut = new Float32Array(SKY_W * SKY_H * 4), hs = v3.norm([sun[0], 0, sun[2]]), side: V3 = [-hs[2], 0, hs[0]], L = [0, 0, 0];
-  for (let j = 0; j < SKY_H; j++) for (let i = 0; i < SKY_W; i++) {
+  for (let j = 0; j < SKY_H; j++, yield) for (let i = 0; i < SKY_W; i++) {
     const az = ((i + 0.5) / SKY_W) ** 2 * Math.PI, w = ((j + 0.5) / SKY_H) * 2 - 1, el = Math.sign(w) * w * w * Math.PI / 2;
     radiance(v3.add(v3.mul(v3.add(v3.mul(hs, Math.cos(az)), v3.mul(side, Math.sin(az))), Math.cos(el)), [0, Math.sin(el), 0]), L);
     const q = (j * SKY_W + i) * 4; lut[q] = L[0]; lut[q + 1] = L[1]; lut[q + 2] = L[2]; lut[q + 3] = 1;
@@ -91,7 +93,7 @@ export function computeSky(sun: V3, o: { haze?: number; brightness?: number } = 
 
   // project the upper half of the sky onto spherical harmonics
   const c = new Float32Array(27), zen: V3 = [0, 0, 0], NA = 48, NE = 24;
-  for (let j = 0; j < NE; j++) for (let i = 0; i < NA; i++) {
+  for (let j = 0; j < NE; j++, yield) for (let i = 0; i < NA; i++) {
     const y = (j + 0.5) / NE, s = Math.sqrt(1 - y * y), a = (i + 0.5) / NA * 2 * Math.PI, d: V3 = [s * Math.cos(a), y, s * Math.sin(a)]; radiance(d, L);
     const dw = 2 * Math.PI / (NA * NE), [X, Y, Z] = d, b = [0.282095, 0.488603 * Y, 0.488603 * Z, 0.488603 * X, 1.092548 * X * Y, 1.092548 * Y * Z, 0.315392 * (3 * Z * Z - 1), 1.092548 * X * Z, 0.546274 * (X * X - Y * Y)];
     for (let k = 0; k < 9; k++) for (let q = 0; q < 3; q++) c[k * 3 + q] += L[q] * b[k] * dw;

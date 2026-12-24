@@ -3,7 +3,8 @@ import type { Track, CameraPose } from '../game/types.ts';
 import { type Solid, collectObstacles } from '../game/obstacles.ts';
 import { type Gpu, type ScreenPass, T, U, bind, buffer, dataTexture, generateMips, layout, screenPass, screenPassLater, shadersReady, target, write } from './gpu.ts';
 import { type Files, decodePng, openFiles } from './files.ts';
-import { computeSky, halves, SKY_H, SKY_W, type SkyData } from './atmosphere.ts';
+import { computeSky, halves, SKY_H, SKY_W, type SkyData, skyInPieces } from './atmosphere.ts';
+import { EVENING, MOON, SUN, dusk } from './evening.ts';
 import { F, FRAME_FLOATS, MAX_LAMPS, MAX_SPOTS } from './wgsl/common.ts';
 import { DEPTH, G_FORMATS } from './wgsl/gbuffer.ts';
 import { LIGHT, PANORAMA } from './wgsl/light.ts';
@@ -26,7 +27,7 @@ import { type Mode, createPacer, jitterSteps } from './pace.ts';
 import { createSpots } from './spots.ts';
 import { type Mat4, type V3, clamp, frustumPlanes, m4, v3 } from './math.ts';
 
-export const SUN: V3 = v3.norm([-0.932, 0.199, 0.303]);
+export { SUN };
 const SHADOW_FORMAT: GPUTextureFormat = 'depth32float', NEAR_PLANE = 0.08, /** Mip levels finer than one picture alone could bear. */ FINER = 0.5, BOX = 900, METER = 512 * 64;
 
 /** Something that adds its own draws to the frame (grass, water, particles). */
@@ -111,7 +112,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const flat = (r: number, gg: number, b: number, a = 255) => () => bank.solid(r, gg, b, a);
   /** Smaller pictures where the chip cannot compress them. `keep`: skeletons and motion are asked for by name later. */
   const how = (m: string) => { const person = /^(rider|alien)/.test(m); return { maxTexture: g.pack ? q.maxTexture : Math.min(q.maxTexture, person ? 1024 : 512), keep: person || m === 'gear' || m === 'hover' || m === 'event' || m === 'street', fine: lite && person ? /shirt|skin/ : undefined, shrink: lite }; };
-  const sky = computeSky(SUN, { haze: 2 });
+  const sky = computeSky(SUN, { haze: EVENING.haze });
   const first = FIRST.map(m => optional(lib.add(m, how(m)), () => null));
   const more = Promise.all(['dress', 'crowd'].map(async n => (files.has(`world/${n}.json`) ? files.json<LateFile>(`world/${n}.json`).catch(() => null) : null)));
   const [land, instances, control, light, sunvis, tA, tN, aA, aN, cr, bn, cl] = await Promise.all([
@@ -150,13 +151,21 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
     if (lite) { const q2 = litGroups(g, surface, [fb, sAniso, sLinear, noise], [shadow.createView({ dimension: '2d-array' }), sShadow, skyLut, sunvis], [light, pano]); litGroup = q2.lit; groundGroup = q2.ground; } scene.setFrame(frameGroup, litGroup);
   };
   const ALB = [0.30, 0.215, 0.125], panoPass = screenPass(g, 'panorama', PANORAMA, ['rgba16float'], ['tex', 'tex'], [frameLayout]); let night = false;
+  /** The sky under the moon is worked out on the side (enrichOnce), or at once if somebody is quicker. */
+  const sketch = skyInPieces(MOON, { haze: 2 }); let moonlit: SkyData | null = null; const more1 = (ms: number): SkyData | null => { for (const until = performance.now() + ms; !moonlit && performance.now() < until;) { const r = sketch.next(); if (r.done) moonlit = r.value; } return moonlit; };
+  /** Where the light comes from, and what is right and up for somebody who looks from there. */
+  let toLight: V3 = SUN, sr: V3 = [0, 0, 0], su: V3 = [0, 0, 0];
   /** Sun and sky, or moon and stars. Moonlight is sunlight once more, only blue to our eyes and faint: one matrix turns the day into the night. */
   function daylight(on: boolean): void {
-    night = on; const L = (c: ArrayLike<number>, o = 0) => c[o] * 0.2126 + c[o + 1] * 0.7152 + c[o + 2] * 0.0722, dim = (c: ArrayLike<number>, k: number[], o = 0) => (on ? k.map(x => x * L(c, o)) : [c[o], c[o + 1], c[o + 2]]), MOON = [0.074, 0.100, 0.152], SKY = [0.029, 0.047, 0.092];
-    const sunE = dim(sky.sunE, MOON), zen = dim(sky.zenithE, SKY), lut = sky.lut.slice(); if (on) for (let i = 0; i < lut.length; i += 4) { const l = Math.min(L(lut, i), 1.1) ** 0.8, w = Math.min(1, l * 0.5); for (let k = 0; k < 3; k++) lut[i + k] = l * (SKY[k] * (1 - w) + MOON[k] * 0.62 * w) + [0.0011, 0.0019, 0.0042][k]; }
+    night = on; const L = (c: ArrayLike<number>, o = 0) => c[o] * 0.2126 + c[o + 1] * 0.7152 + c[o + 2] * 0.0722, dim = (c: ArrayLike<number>, k: number[], o = 0) => (on ? k.map(x => x * L(c, o)) : [c[o], c[o + 1], c[o + 2]]), PALE = [0.074, 0.100, 0.152], SKY = [0.029, 0.047, 0.092], now = on ? more1(1e9)! : sky; toLight = on ? MOON : SUN; sr = v3.norm(v3.cross([0, 1, 0], toLight)); su = v3.cross(toLight, sr);
+    const sunE = dim(on ? now.sunE : v3.mul(now.sunE, EVENING.beam), PALE), zen = dim(now.zenithE, SKY), lut = now.lut.slice(); if (on) for (let i = 0; i < lut.length; i += 4) { const l = Math.min(L(lut, i), 1.1) ** 0.8, w = Math.min(1, l * 0.5); for (let k = 0; k < 3; k++) lut[i + k] = l * (SKY[k] * (1 - w) + PALE[k] * 0.62 * w) + [0.0011, 0.0019, 0.0042][k]; }
+    // the shine around a low sun keeps its colour instead of burning out, and the sky gets the colours of dusk; rows and columns as in skyUv()
+    else for (let y = 0, i = 0; y < SKY_H; y++) { const w = (y + 0.5) / SKY_H * 2 - 1, el = Math.sign(w) * w * w * 90; for (let x = 0; x < SKY_W; x++, i += 4) {
+      const az = ((x + 0.5) / SKY_W) ** 2 * 180, tone = dusk(el, Math.hypot(az, el - EVENING.height)), l = L(lut, i), k = 1 / (1 + l * EVENING.roll); for (let j = 0; j < 3; j++) lut[i + j] = Math.max(0, (l + (lut[i + j] - l) * EVENING.rich) * k * tone[j]);
+    } }
     g.queue.writeTexture({ texture: skyLut }, halves(lut), { bytesPerRow: SKY_W * 8 }, [SKY_W, SKY_H]);
-    fu.set([...ALB.map((a, i) => a * (sunE[i] * 0.33 + zen[i]) / Math.PI), 0], F.ground); fu.set([...sky.fogBeta, 0], F.fogBeta); for (let k = 0; k < 9; k++) fu.set(dim(sky.sh, SKY, k * 3), F.sh + k * 4); if (on) for (let k = 0; k < 3; k++) fu[F.sh + k] += [0.0010, 0.0016, 0.0032][k];
-    fu.set([...SUN, 0], F.sun); fu.set([...sunE, 0], F.sunE); fu.set([0.93, 0.37, 0.8, 0], F.wind); fu.set([on ? 1 : 0, 0, 0.7, 0], F.night); write(g, fb, 0, fu);
+    fu.set([...ALB.map((a, i) => a * (sunE[i] * 0.33 + zen[i]) / Math.PI), 0], F.ground); fu.set([...now.fogBeta, 0], F.fogBeta); for (let k = 0; k < 9; k++) fu.set(dim(now.sh, SKY, k * 3), F.sh + k * 4); if (on) for (let k = 0; k < 3; k++) fu[F.sh + k] += [0.0010, 0.0016, 0.0032][k];
+    fu.set([...toLight, 0], F.sun); fu.set([...sunE, 0], F.sunE); fu.set([0.93, 0.37, 0.8, 0], F.wind); fu.set([on ? 1 : 0, 0, on ? 0.7 : 0.7 * EVENING.beam, 0], F.night); write(g, fb, 0, fu);
     const e = dev.createCommandEncoder(), r = e.beginRenderPass({ colorAttachments: [{ view: pano.createView({ baseMipLevel: 0, mipLevelCount: 1 }), loadOp: 'clear', storeOp: 'store' }] }); panoPass.draw(r, frameGroup, panoPass.bind([skyLut, cl])); r.end(); g.queue.submit([e.finish()]); generateMips(g, pano);
   }
   regroup(); daylight(false);
@@ -173,6 +182,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   /** Grass is a layer of its own and not one of the placed things: if its file only comes now, it is planted now. */
   const plant = () => { if (away.has('grass') && there.has('grass')) { away.delete('grass'); layers[1] = createGrass(shared); layers[1].resize?.(shared); } };
   async function enrichOnce(): Promise<void> {
+    while (!more1(3)) await pause(6);
     let miss = [...away, ...LATER.filter(f => modelPath(files, f))]; const fetch1 = async () => { const left: string[] = []; for (const f of miss) { if (!await fetchModel(f)) left.push(f); await pause(60); } const news = left.length < miss.length; miss = left; return news; };
     await fetch1(); plant(); if (late.length) await scene.fill(joinInstances(placed)); enriched = true;
     // everybody who can be met on the road, so that no race has to wait for a face
@@ -231,12 +241,11 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
 
   /* ---- camera and shadow boxes ---- */
   const proj = m4.make(), view = m4.make(), clean = m4.make(), vp = m4.make(), inv = m4.make(), prevVP = m4.make(), jp = m4.make(), planes = new Float32Array(24), boxes = Array.from({ length: CASCADES }, () => m4.make()), prevEye: V3 = [0, 0, 0]; let pj = [0, 0], prevTime = 0;
-  const sr = v3.norm(v3.cross([0, 1, 0], SUN)), su = v3.cross(SUN, sr);
   function fitBox(c: number, eye: V3, fwd: V3, tx: number, ty: number) {
     const near = c ? q.splits[c - 1] * 0.86 : 0.05, far = q.splits[c] * 1.04, k = tx * tx + ty * ty, cd = Math.min(far, (near + far) * 0.5 * (1 + k)), r = Math.ceil(Math.sqrt((far - cd) ** 2 + far * far * k) * 1.02 * 8) / 8, texel = 2 * r / q.shadow;
-    const at = v3.mad(eye, fwd, cd), sx = Math.round(v3.dot(at, sr) / texel) * texel, sy = Math.round(v3.dot(at, su) / texel) * texel, sz = v3.dot(at, SUN), o = v3.add(v3.add(v3.mul(sr, sx), v3.mul(su, sy)), v3.mul(SUN, sz + BOX / 2)), b = boxes[c];
+    const at = v3.mad(eye, fwd, cd), sx = Math.round(v3.dot(at, sr) / texel) * texel, sy = Math.round(v3.dot(at, su) / texel) * texel, sz = v3.dot(at, toLight), o = v3.add(v3.add(v3.mul(sr, sx), v3.mul(su, sy)), v3.mul(toLight, sz + BOX / 2)), b = boxes[c];
     // rows: right, up, towards the ground
-    b.set([sr[0] / r, su[0] / r, -SUN[0] / BOX, 0, sr[1] / r, su[1] / r, -SUN[1] / BOX, 0, sr[2] / r, su[2] / r, -SUN[2] / BOX, 0, -v3.dot(sr, o) / r, -v3.dot(su, o) / r, v3.dot(SUN, o) / BOX, 1]);
+    b.set([sr[0] / r, su[0] / r, -toLight[0] / BOX, 0, sr[1] / r, su[1] / r, -toLight[1] / BOX, 0, sr[2] / r, su[2] / r, -toLight[2] / BOX, 0, -v3.dot(sr, o) / r, -v3.dot(su, o) / r, v3.dot(toLight, o) / BOX, 1]);
     fu.set(b, F.shadow + c * 16); fu[F.texel + c] = texel;
   }
   const halton = (i: number, b: number) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
@@ -330,7 +339,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
       if (timed) { enc.resolveQuerySet(ts!.set, 0, 2, ts!.res, 0); enc.copyBufferToBuffer(ts!.res, 0, ts!.read, 0, 16); }
       const m = frame % 6 === 0 ? meterBuf.find(b => !b.busy) : undefined, last = light1?.meter ?? t!.bloom[5], mc = meterCopy(last); if (m) enc.copyTextureToBuffer({ texture: last }, { buffer: m.b, bytesPerRow: mc.row }, [last.width, mc.h]);
       g.queue.submit([enc.finish()]);
-      if (m) { m.busy = true; const lw = last.width, lh = last.height; m.b.mapAsync(1).then(() => { target0 = meter(new Uint32Array(m.b.getMappedRange()), lw, mc.h, lh, mc.row / 4, hdr); m.b.unmap(); m.busy = false; }, () => { m.busy = false; }); }
+      if (m) { m.busy = true; const lw = last.width, lh = last.height; m.b.mapAsync(1).then(() => { target0 = meter(new Uint32Array(m.b.getMappedRange()), lw, mc.h, lh, mc.row / 4, hdr, night); m.b.unmap(); m.busy = false; }, () => { m.busy = false; }); }
       if (timed) { ts!.busy = true; ts!.read.mapAsync(1).then(() => { const a = new BigUint64Array(ts!.read.getMappedRange()), ms = Number(a[1] - a[0]) / 1e6; if (ms > 0 && ms < 1000) card = ms; if (ms > 0 && ms < 1000) gpuMs = gpuMs ? gpuMs * 0.9 + ms * 0.1 : ms; ts!.read.unmap(); ts!.busy = false; }, () => { ts!.busy = false; }); }
       exposure += (target0 - exposure) * (f.cut || !valid ? 1 : 1 - Math.exp(-f.dt * 1.6)); prevVP.set(clean); prevEye[0] = f.camera.x; prevEye[1] = f.camera.y; prevEye[2] = f.camera.z; prevTime = f.time; pj = [fu[F.jitter], fu[F.jitter + 1]]; frame++; valid = true; cpuMs = cpuMs * 0.95 + (performance.now() - t0) * 0.05;
       // keep the frame time in range by trading resolution; without GPU timers the time until the work is reported done stands in for it
@@ -350,7 +359,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
     },
     async settle() {
       const last = light1?.meter ?? t!.bloom[5], mc = meterCopy(last), lw = last.width, lh = last.height, b = dev.createBuffer({ size: METER, usage: U.copyDst | U.mapRead }), e = dev.createCommandEncoder();
-      e.copyTextureToBuffer({ texture: last }, { buffer: b, bytesPerRow: mc.row }, [lw, mc.h]); g.queue.submit([e.finish()]); await b.mapAsync(1); exposure = target0 = meter(new Uint32Array(b.getMappedRange()), lw, mc.h, lh, mc.row / 4, hdr); b.destroy(); return exposure;
+      e.copyTextureToBuffer({ texture: last }, { buffer: b, bytesPerRow: mc.row }, [lw, mc.h]); g.queue.submit([e.finish()]); await b.mapAsync(1); exposure = target0 = meter(new Uint32Array(b.getMappedRange()), lw, mc.h, lh, mc.row / 4, hdr, night); b.destroy(); return exposure;
     },
     async capture() {
       const tex = target(g, 'still', W, H, 'rgba8unorm', T.target | T.copySrc), row = Math.ceil(W * 4 / 256) * 256, b = dev.createBuffer({ size: row * H, usage: U.copyDst | U.mapRead }), e = dev.createCommandEncoder();
@@ -371,11 +380,11 @@ function arrayOf(g: Gpu, px: number[][], srgb: boolean) {
   const t = g.device.createTexture({ size: [1, 1, px.length], format: srgb ? 'rgba8unorm-srgb' : 'rgba8unorm', usage: T.sampled | T.copyDst }); px.forEach((p, i) => g.queue.writeTexture({ texture: t, origin: [0, 0, i] }, new Uint8Array(p), { bytesPerRow: 4 }, [1, 1])); return t;
 }
 /** Exposure that brings the average of the last bloom level to a middle tone, with little freedom so that shade stays shade. */
-function meter(px: Uint32Array, w: number, rows: number, h: number, stride: number, format: GPUTextureFormat): number {
+function meter(px: Uint32Array, w: number, rows: number, h: number, stride: number, format: GPUTextureFormat, night: boolean): number {
   let sum = 0, n = 0; const f11 = (b: number, m: number) => { const e = b >> m, f = (b & ((1 << m) - 1)) / (1 << m); return e ? 2 ** (e - 15) * (1 + f) : f * 2 ** -14; }, f16 = (b: number) => { const e = (b >> 10) & 31, f = (b & 1023) / 1024; return e ? 2 ** (e - 15) * (1 + f) : f * 2 ** -14; };
   for (let y = 0; y < rows; y++) for (let x = 0; x < w; x++) {
     let r, g, b; if (format === 'rgba16float') { const a = px[y * stride + x * 2], c = px[y * stride + x * 2 + 1]; r = f16(a & 0xffff); g = f16(a >>> 16); b = f16(c & 0xffff); } else { const a = px[y * stride + x]; r = f11(a & 2047, 6); g = f11((a >> 11) & 2047, 6); b = f11(a >>> 22, 5); }
     const l = r * 0.2126 + g * 0.7152 + b * 0.0722, k = 1 - 0.5 * Math.abs(y / h - 0.6); sum += Math.log2(Math.min(l, 6) + 0.004) * k; n += k;
   }
-  return clamp(0.30 / 2 ** (sum / n), 0.62, 2.0);
+  const e = 2 ** (sum / n); return night ? clamp(0.30 / e, 0.62, 2.0) : clamp(EVENING.key / e, EVENING.least, EVENING.most);
 }

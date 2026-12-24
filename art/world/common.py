@@ -4,7 +4,7 @@ World frame (docs/CONTRACTS.md): Y up, metres, +x east, -x west (the sea), +z so
 row 0 is north, texel centres at -half + (i + 0.5) * size / n.
 """
 from __future__ import annotations
-import json, math, os, tempfile, time
+import json, math, os, re, tempfile, time
 import numpy as np
 import numba as nb
 from PIL import Image
@@ -19,7 +19,8 @@ os.makedirs(OUT, exist_ok=True); os.makedirs(WORK, exist_ok=True)
 
 HALF, N = 2048.0, 2048                       # near world
 FHALF, FN = 16384.0, 1024                    # far world
-SUN = np.array([-0.932, 0.199, 0.303]); SUN /= np.linalg.norm(SUN)
+with open(os.path.join(ROOT, "src", "engine", "evening.ts")) as _f: _up = math.radians(float(re.search(r"height: ([0-9.]+)", _f.read())[1]))      # the engine says how high the sun stands
+SUN = np.array([-0.932 / math.hypot(0.932, 0.303) * math.cos(_up), math.sin(_up), 0.303 / math.hypot(0.932, 0.303) * math.cos(_up)])
 SUN_H = SUN[[0, 2]] / np.hypot(SUN[0], SUN[2])      # horizontal direction to the sun, (x, z)
 SUN_TAN = SUN[1] / np.hypot(SUN[0], SUN[2])
 G = 9.81

@@ -1,14 +1,15 @@
 # Duskline: art direction
 
-**One line:** the last forty minutes of sun on a dry Californian coast road, filmed from a follow car with a long lens and a slow shutter.
+**One line:** the last half hour of sun on a dry Californian coast road, filmed from a follow car with a long lens and a slow shutter.
 
 Photoreal, not stylised. The camera sits low and close behind the rider, so the things that matter most are, in order:
 the rider's back, the board, the asphalt in the lower half of the frame, the grass and rock at the road edge, then trees, hills, sea and sky.
 
 ## Light
 
-* Sun 11.5 degrees above the sea, warm white going to amber. Shadows are long, soft at their far end, and blue.
-* Riding toward the sun: grass, leaves and the shirt edge glow, the asphalt turns to a bright sheet, dust hangs in the beams.
+* Sun 5.5 degrees above the sea, near sunset: a golden disc one can look at, orange around it, rosy at the rim opposite, deep blue with a little violet above. Clouds glow. Shadows are very long, soft at their far end, and blue.
+* It never dazzles (a player found the first version, with the sun at 11.5 degrees, too bright), and it is never gloomy: road, riders and obstacles are easy to see in the shade, too. All numbers are in `src/engine/evening.ts`.
+* Riding toward the sun: grass, leaves and the shirt edge glow, the asphalt takes on a soft golden sheen, dust hangs in the beams.
 * Riding away from it: gold hills, crisp rock, deep blue sky, saturated colour.
 * The contrast between warm light and cool shadow carries the image. Assets must not bake either into their base colour.
 

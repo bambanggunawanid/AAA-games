@@ -1,6 +1,7 @@
 /** The lighting pass: sun with soft shadows, sky and ground light, reflections, air. Also the precomputed sky panorama. */
 import { FRAME, MATHS, POSITION, SKY } from './common.ts';
 import { MODEL } from './gbuffer.ts';
+import { EVENING, SHADOW_LENGTH } from '../evening.ts';
 import { HEIGHT } from '../terrain.ts';
 
 const MODELS = Object.entries(MODEL).map(([k, v]) => `const M_${k.toUpperCase()} = ${v}.0;`).join(' ');
@@ -53,7 +54,7 @@ fn shade(q: Lit) -> vec3f {
   } else {
     diffuse = E * vis * diffCol * orenNayar(nl, nv, dot(S, v), 0.75 * sat(rough * 1.4 - 0.3)) / PI;
     // a sun half a degree wide softens the sharpest highlights
-    let as_ = max(a, 0.012); spec = E * vis * nl * ggx(nh, as_) * smith(nl, nv, as_) * schlick(f0, vh);
+    let as_ = max(a, 0.012); spec = E * vis * nl * ggx(nh, as_) * smith(nl, nv, as_) * schlick(f0, vh) * mix(1.0, select(${EVENING.gloss.toFixed(3)}, 1.0, frame.night.x > 0.5), smoothstep(0.7, 0.95, n.y));
     if (model == M_PAINT) { spec += E * vis * nl * ggx(nh, 0.008) * smith(nl, nv, 0.05) * schlick(vec3f(0.04), vh); }
   }
   let aoC = max(vec3f(ao), ((ao * (2.0404 * albedo - 0.3324) + (-4.7951 * albedo + 0.6417)) * ao + (2.7552 * albedo + 0.6903)) * ao);
@@ -132,11 +133,23 @@ fn traced(p: vec3f, r: vec3f, reach: f32, rough: f32, noise: f32, steps: i32) ->
 /** For what is drawn over the finished surfaces, whose motion is not known: as if everything stood still. */
 export const SEEN = 'past(w)';
 
+/** Whether the hills let the sun reach a point `above` the ground. sunvis knows that for the ground alone, so the ray of the sun is followed on, down to where it meets the land:
+ *  what lies there in the sun has it all along the ray. `land`: height of the ground at q, `size`: metres across the map, `mip` of sunvis. */
+export const HILL_SUN = (steps: number, land: string, size: string, mip: string) => /* wgsl */`
+fn hillSun(p: vec3f, above: f32) -> f32 {
+  let below = textureSampleLevel(sunvisTex, sLinear, p.xz / ${size} + 0.5, ${mip}).r; if (above < 0.5 || below > 0.99) { return below; }              // where the ground is lit, everything above it is
+  let on = -normalize(frame.sun.xz) * min(above, 14.0) * ${SHADOW_LENGTH} / ${steps}.0; let drop = min(above, 14.0) / ${steps}.0; var x = p.xz; var gap = above;
+  for (var i = 1; i <= ${steps}; i++) { let q = p.xz + on * f32(i); let now = p.y - drop * f32(i) - ${land}; if (now <= 0.0) { x = mix(x, q, gap / (gap - now)); gap = 0.0; break; } x = q; gap = now; }
+  // a ray that does not come down stands high above the land, where hills hardly ever reach; so do balloons and the bridge
+  return max(below, mix(textureSampleLevel(sunvisTex, sLinear, x / ${size} + 0.5, ${mip}).r, 1.0, max(smoothstep(2.0, 12.0, gap), smoothstep(14.0, 40.0, above))));
+}
+`;
+
 /** What stands in the sky: the sun, or at night the moon in the same place and the stars, and how clouds are lit. */
 export const HEAVEN = /* wgsl */`
 fn sunDisc(dir: vec3f) -> vec3f {
   let S = frame.sun.xyz; let c = dot(dir, S);
-  if (frame.night.x < 0.5) { return frame.sunE.rgb * (smoothstep(0.999955, 0.999975, c) * 900.0 + pow(sat(c), 2600.0) * 3.2 + pow(sat(c), 180.0) * 0.22); }
+  if (frame.night.x < 0.5) { return frame.sunE.rgb * (smoothstep(0.999955, 0.999975, c) * ${EVENING.disc.toFixed(1)} + pow(sat(c), 2600.0) * ${EVENING.ring.toFixed(3)} + pow(sat(c), 180.0) * ${EVENING.aureole.toFixed(3)}); }
   // the moon a little larger than life, with its dark seas
   let r = normalize(cross(vec3f(0.0, 1.0, 0.0), S)); let u = cross(S, r); let q = vec2f(dot(dir, r), dot(dir, u)) / 0.0125; let l = length(q); let edge = max(frame.lens.y * 160.0 * frame.res.w, 0.02);
   let seas = smoothstep(0.42, 0.68, vnoise(q * 1.7 + 4.2) * 0.6 + vnoise(q * 4.1 + 9.0) * 0.4); let face = (1.0 - smoothstep(1.0 - edge, 1.0 + edge, l)) * step(0.0, c) * (0.80 - 0.34 * seas) * (0.75 + 0.25 * sqrt(max(0.0, 1.0 - l * l)));
@@ -157,7 +170,7 @@ fn stars(dir: vec3f) -> vec3f {
 }
 fn clouds(dir: vec3f, sky: vec3f, k: vec3f) -> vec3f {
   let cs = dot(dir, frame.sun.xyz); let halo = 0.55 + 2.4 * pow(sat(cs), 9.0) + 0.35 * sat(-cs);
-  let lit = mix(frame.sunE.rgb, vec3f(luma(frame.sunE.rgb)), 0.28) * k.r * halo * 0.46 + frame.sh[0].rgb * k.g * 1.55; let far = exp(-max(0.0, 0.10 - dir.y) * 16.0);
+  let lit = mix(frame.sunE.rgb, vec3f(luma(frame.sunE.rgb)), select(${EVENING.clouds.toFixed(3)}, 0.28, frame.night.x > 0.5)) * k.r * halo * 0.46 + frame.sh[0].rgb * k.g * 1.55; let far = exp(-max(0.0, 0.10 - dir.y) * 16.0);
   return mix(sky, mix(airLight(dir), lit, 0.35 + 0.65 * far), k.b);
 }
 `;
@@ -187,7 +200,7 @@ ${POSITION}${SKY}${SHADOW}${BRDF}${HEIGHT.replace(/fn hFar[\s\S]*?\n\}\n/, '')}$
 fn panoUv(d: vec3f) -> vec2f { return vec2f(atan2(d.x, -d.z) / (2.0 * PI) + 0.5, acos(clamp(d.y, -1.0, 1.0)) / PI); }
 var<private> found: vec4f;                                          // what the search in the picture found for this pixel
 fn reflected(d: vec3f, rough: f32) -> vec3f { let sky = textureSampleLevel(skyPano, sAniso, panoUv(d), sqrt(rough) * 6.5).rgb; if (MIRROR > 0) { return mix(sky, found.rgb, found.a); } return sky; }
-${SHADE}${LAMPS.replace('metal: f32, trans: f32) -> vec3f {', 'metal: f32, trans: f32, noise: vec2f) -> vec3f {').replace('o += c.rgb * k *', 'var seen = 1.0; if (i < LAMP_SHADOWS && nl > -0.12 - through) { seen = lampSeen(i, p, n, l, noise); }\n    o += seen * c.rgb * k *')}${SPOTS}
+${HILL_SUN(8, 'textureLoad(heightTex, vec2i(clamp((q / NEAR + 0.5) * NEAR_N, vec2f(0.0), vec2f(NEAR_N - 1.0))), 0).r', 'NEAR', '0.0')}${SHADE}${LAMPS.replace('metal: f32, trans: f32) -> vec3f {', 'metal: f32, trans: f32, noise: vec2f) -> vec3f {').replace('o += c.rgb * k *', 'var seen = 1.0; if (i < LAMP_SHADOWS && nl > -0.12 - through) { seen = lampSeen(i, p, n, l, noise); }\n    o += seen * c.rgb * k *')}${SPOTS}
 ${HEAVEN}
 const DISC = array<vec2f, 12>(vec2f(0.0, 0.2041), vec2f(-0.3536, 0.0), vec2f(0.0, -0.4564), vec2f(0.5401, 0.0), vec2f(0.4330, 0.4330), vec2f(-0.4787, 0.4787), vec2f(-0.5204, -0.5204), vec2f(0.5590, -0.5590),
   vec2f(0.3221, 0.7776), vec2f(-0.8162, 0.3381), vec2f(-0.3536, -0.8536), vec2f(0.8847, -0.3665));
@@ -217,9 +230,11 @@ fn sunShadow(p: vec3f, n: vec3f, d: f32, noise: vec2f) -> f32 {
 fn contact(p: vec3f, n: vec3f, d: f32, noise: f32) -> f32 {
   if (d > 60.0) { return 1.0; }
   let len = 0.05 + 0.022 * d; let base = p + n * (0.004 + 0.0012 * d); var occ = 0.0;
+  // how much farther the next pixel lies on this surface: seen at a flat angle that is a lot, and a low sun runs along it so closely that the surface would shade itself
+  let nv = clamp(dot(n, normalize(frame.cam.xyz - p)), 0.04, 1.0); let least = 0.003 + 0.0006 * d + d * frame.lens.y * frame.res.w * 1.5 * sqrt(1.0 - nv * nv) / nv;
   for (var i = 0; i < 8; i++) {
     let q = base + frame.sun.xyz * len * (f32(i) + noise) / 8.0; let c = frame.viewProj * vec4f(q, 1.0); let uv = c.xy / c.w * vec2f(0.5, -0.5) + 0.5; if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { break; }
-    let zs = viewDist(textureLoad(gDepth, vec2i(uv * frame.res.xy), 0)); let dz = c.w - zs; if (dz > 0.003 + 0.0006 * d && dz < len * 0.7 + 0.03) { occ = 1.0 - f32(i) / 9.0; break; }
+    let zs = viewDist(textureLoad(gDepth, vec2i(uv * frame.res.xy), 0)); let dz = c.w - zs; if (dz > least && dz < len * 0.7 + 0.03) { occ = 1.0 - f32(i) / 9.0; break; }
   }
   return 1.0 - occ * smoothstep(60.0, 35.0, d);
 }
@@ -254,7 +269,7 @@ fn cloudShade(p: vec2f, d: f32) -> f32 {
 
   // big shadows of the hills come baked, for the ground below; a point in the air looks along the sun ray down to it
   let near = isNear(p.xz); var above = 0.0; if (near) { above = max(p.y - hNear(p.xz, 0), 0.0); }
-  let foot = p.xz - normalize(S.xz) * above * 4.83; let uvN = foot / NEAR + 0.5; var baked = 1.0; if (max(abs(foot.x), abs(foot.y)) < NEAR * 0.5 - 4.0) { baked = textureSampleLevel(sunvisTex, sLinear, uvN, 0.0).r; }
+  let uvN = p.xz / NEAR + 0.5; var baked = 1.0; if (near) { baked = hillSun(p, above); }
   let land = textureSampleLevel(lightTex, sLinear, p.xz / NEAR + 0.5, 0.0); let open = select(1.0, mix(land.r, 1.0, sat(above / 14.0)), near);
   var vis = baked;
   if (vis > 0.01 && (nl0 > -0.6 || trans > 0.0 || model == M_CLOTH)) {            // cloth lets light through, so its far side has to know what stands before the sun

@@ -1,6 +1,6 @@
 # Duskline
 
-A downhill race on a coast road, in the last hour of sun or under the moon, for one rider or a room full of friends:
+A downhill race on a coast road, near sunset or under the moon, for one rider or a room full of friends:
 on longboards, wheel shoes and jet boards, and against aliens on hoverboards.
 It runs in the browser on **WebGPU**, without a game engine: the renderer, the simulation, the sound and the online layer
 are written for this game, and every model and texture is made by the **Blender** scripts in `art/`.

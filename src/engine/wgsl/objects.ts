@@ -154,6 +154,8 @@ fn push(slot: u32, v: u32) { let n = atomicAdd(&counts[slot], 1u); list[base[slo
     if (cull.reach[s] == 0.0) { continue; }
     let q = cull.cascades[s] * vec4f(c, 1.0); let m = r * k.shadow * vec2f(length(vec3f(cull.cascades[s][0].x, cull.cascades[s][1].x, cull.cascades[s][2].x)), length(vec3f(cull.cascades[s][0].y, cull.cascades[s][1].y, cull.cascades[s][2].y)));
     if (any(abs(q.xy) > 1.0 + m) || q.z > 1.05) { continue; }
+    // whatever stands behind the place in question, seen from the sun, throws its shadow away from it. The second box keeps it in the full way: lamps use the same list
+    let box = cull.cascades[s]; let round = 1.0 / length(vec3f(box[0].x, box[1].x, box[2].x)); if ((s != 1u || cull.opts.y > 0.0) && q.z > 0.5 + (round + r + 2.0) * length(vec3f(box[0].z, box[1].z, box[2].z))) { continue; }
     push(slot + 4u + s * 4u + min(l + select(0u, 1u, s + u32(cull.opts.y) > 1u), k.n - 1u), i);
   }
 }`;
