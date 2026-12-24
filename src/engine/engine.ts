@@ -381,10 +381,10 @@ function arrayOf(g: Gpu, px: number[][], srgb: boolean) {
 }
 /** Exposure that brings the average of the last bloom level to a middle tone, with little freedom so that shade stays shade. */
 function meter(px: Uint32Array, w: number, rows: number, h: number, stride: number, format: GPUTextureFormat, night: boolean): number {
-  let sum = 0, n = 0; const f11 = (b: number, m: number) => { const e = b >> m, f = (b & ((1 << m) - 1)) / (1 << m); return e ? 2 ** (e - 15) * (1 + f) : f * 2 ** -14; }, f16 = (b: number) => { const e = (b >> 10) & 31, f = (b & 1023) / 1024; return e ? 2 ** (e - 15) * (1 + f) : f * 2 ** -14; };
+  let sum = 0, n = 0; const all: number[] = [], f11 = (b: number, m: number) => { const e = b >> m, f = (b & ((1 << m) - 1)) / (1 << m); return e ? 2 ** (e - 15) * (1 + f) : f * 2 ** -14; }, f16 = (b: number) => { const e = (b >> 10) & 31, f = (b & 1023) / 1024; return e ? 2 ** (e - 15) * (1 + f) : f * 2 ** -14; };
   for (let y = 0; y < rows; y++) for (let x = 0; x < w; x++) {
     let r, g, b; if (format === 'rgba16float') { const a = px[y * stride + x * 2], c = px[y * stride + x * 2 + 1]; r = f16(a & 0xffff); g = f16(a >>> 16); b = f16(c & 0xffff); } else { const a = px[y * stride + x]; r = f11(a & 2047, 6); g = f11((a >> 11) & 2047, 6); b = f11(a >>> 22, 5); }
-    const l = r * 0.2126 + g * 0.7152 + b * 0.0722, k = 1 - 0.5 * Math.abs(y / h - 0.6); sum += Math.log2(Math.min(l, 6) + 0.004) * k; n += k;
+    const l = r * 0.2126 + g * 0.7152 + b * 0.0722, k = 1 - 0.5 * Math.abs(y / h - 0.6); sum += Math.log2(Math.min(l, 6) + 0.004) * k; n += k; all.push(l);
   }
-  const e = 2 ** (sum / n); return night ? clamp(0.30 / e, 0.62, 2.0) : clamp(EVENING.key / e, EVENING.least, EVENING.most);
+  const e = 2 ** (sum / n); return night ? clamp(0.30 / e, 0.62, 2.0) : clamp(Math.min(EVENING.key / e, EVENING.calm / Math.max(1e-3, all.sort((a, b) => a - b)[Math.floor(all.length * 0.84)] ?? 0)), EVENING.least, EVENING.most);
 }
