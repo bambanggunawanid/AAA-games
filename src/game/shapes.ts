@@ -1,7 +1,8 @@
-/** What a car is to somebody who runs into it: how far a point is from its outside, and which way is out.
+/** What a car, a rock or a tree is to somebody who runs into it: how far a point is from its outside, and which way is out.
  *
  *  tools/bake-cars.mjs measures the drawn cars into public/assets/world/cars.png. The app reads it with decodePng() and hands the pixels to readShapes();
  *  without the file boxShapes() gives plain bodies of the same size, so that nothing else has to know the difference.
+ *  tools/bake-nature.mjs does the same with rocks and trees (nature.png, readNature()). They are only for bodies; whoever rides keeps out of plain cylinders (obstacles.ts), which also stand in without the file.
  *  A shape lives in the frame of its car: metres, front +Z, up +Y, left +X, y = 0 on the road; frameOf() puts that frame into the world as app/stage.ts draws it.
  *  Solid is what looks solid. The shape goes down to the road and on below it, so nothing slips underneath. */
 import type { CarView } from './types.ts';
@@ -19,8 +20,10 @@ export interface Shape {
   /** Height of its outside seen from above, order x, z; 0 beside it. */
   readonly top: Float32Array;
 }
-export type Shapes = Readonly<Record<CarKind, Shape>>;
+export type Shapes = Readonly<Record<CarKind, Shape>> & { /** Rocks and trees by the name of their model. */ readonly nature?: ReadonlyMap<string, Shape> };
 const KINDS: readonly CarKind[] = ['wagon', 'van', 'pickup'];
+/** What nature.png holds, in this order: LIST in tools/bake-nature.mjs. */
+export const NATURE: readonly string[] = [...'abcdef'].map(k => `rock_${k}`).concat('rock_mossy', 'outcrop_a', 'outcrop_b', 'oak_a', 'oak_b', 'oak_c', 'cypress_a', 'cypress_b', 'pine_a', 'pine_b', 'euca_a', 'euca_b');
 
 /** Bytes to metres, see tools/bake-cars.mjs. */
 const METRES = Float32Array.from({ length: 256 }, (_, b) => { const a = Math.abs(b - 128); return (b < 128 ? -1 : 1) * (a <= 64 ? a / 200 : 0.32 + (a - 64) * 0.015); });
@@ -43,6 +46,16 @@ export function readShapes(p: { w: number; h: number; data: ArrayLike<number> })
   if (u(0) !== 1 || u(1) !== KINDS.length || n[2] !== p.w || p.data.length < p.w + size * KINDS.length) return null;
   const at = [6, 7, 8].map(i => (u(i) - 32768) / 1000);
   return Object.fromEntries(KINDS.map((k, c) => { const f = new Float32Array(size), from = p.w + c * size; for (let i = 0; i < size; i++) f[i] = METRES[p.data[from + i]]; return [k, shape(f, n, u(2) / 1000, at)]; })) as Record<CarKind, Shape>;
+}
+
+/** Rocks and trees from the pixels of nature.png, or null when that is not what the picture holds. */
+export function readNature(p: { w: number; h: number; data: ArrayLike<number> }): ReadonlyMap<string, Shape> | null {
+  const u = (i: number) => p.data[i * 2] * 256 + p.data[i * 2 + 1], count = u(1), out = new Map<string, Shape>(); if (u(0) !== 1 || count !== NATURE.length) return null; let row = Math.ceil((2 + 7 * count) * 2 / p.w);
+  for (let c = 0; c < count; c++) {
+    const o = 2 + c * 7, n = [u(o + 1), u(o + 2), u(o + 3)], f = new Float32Array(n[0] * n[1] * n[2]); if (n[2] > p.w || (row + n[0] * n[1]) * p.w > p.data.length) return null;
+    for (let r = 0; r < n[0] * n[1]; r++, row++) for (let z = 0; z < n[2]; z++) f[r * n[2] + z] = METRES[p.data[row * p.w + z]]; out.set(NATURE[c], shape(f, n, u(o) / 1000, [4, 5, 6].map(i => (u(o + i) - 32768) / 1000)));
+  }
+  return out;
 }
 
 /** Bonnet, cabin and tail as boxes: half width, then height, back and front of each. */
@@ -92,9 +105,9 @@ export function frameOf(c: CarPose, m: Float64Array, at = 0): Float64Array {
 }
 
 const own = new Float64Array(3);
-/** The same for a point of the world and a car in its frame `m`; the way out is given in the world, too. */
-export function distanceTo(s: Shape, m: Float64Array, at: number, x: number, y: number, z: number, out: Float64Array): number {
-  const dx = x - m[at + 9], dy = y - m[at + 10], dz = z - m[at + 11];
+/** The same for a point of the world and a car in its frame `m`, or for a rock that is `k` times as large as its model; the way out is given in the world, too. */
+export function distanceTo(s: Shape, m: Float64Array, at: number, x: number, y: number, z: number, out: Float64Array, k = 1): number {
+  const dx = (x - m[at + 9]) / k, dy = (y - m[at + 10]) / k, dz = (z - m[at + 11]) / k;
   const d = probe(s, dx * m[at] + dy * m[at + 1] + dz * m[at + 2], dx * m[at + 3] + dy * m[at + 4] + dz * m[at + 5], dx * m[at + 6] + dy * m[at + 7] + dz * m[at + 8], own), a = own[0], b = own[1], c = own[2];
-  out[0] = a * m[at] + b * m[at + 3] + c * m[at + 6]; out[1] = a * m[at + 1] + b * m[at + 4] + c * m[at + 7]; out[2] = a * m[at + 2] + b * m[at + 5] + c * m[at + 8]; return d;
+  out[0] = a * m[at] + b * m[at + 3] + c * m[at + 6]; out[1] = a * m[at + 1] + b * m[at + 4] + c * m[at + 7]; out[2] = a * m[at + 2] + b * m[at + 5] + c * m[at + 8]; return d * k;
 }

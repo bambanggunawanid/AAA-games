@@ -140,8 +140,19 @@ describe.skipIf(!roadReady)('falls on the real road', () => {
     const all = trafficCases(w, crowd, shapes, 56, 5).map(c => { const r = run(c, shapes); sound(r, c.note); for (const m of r.mid) expect(pastRail(w, m[0], m[2], c.s), `past a rail: ${c.note}`).toBeLessThan(0); return r; });
     expect(all.filter(r => r.hit).length).toBeGreaterThan(45); expect(middle(all.map(r => r.rest), 0.95)).toBeLessThan(4);
   }, 60000);
+  it('rocks and trees are to him what is drawn: he lies on them and at them, never in them, also on stones that wheels roll over', () => {
+    const r = rng(12), list = w.solids.filter(o => o.form && shapes.nature?.has(o.form.model)), out = new Float64Array(3); expect(list.filter(o => o.low).length).toBeGreaterThan(300); let n = 0, met = 0, trees = 0, low = 0;
+    for (let k = 0; n < 45 && k < 9000; k++) {
+      const o = list[Math.floor(r() * list.length)], q = { s: 0, d: 0 }; let best = 1e9; if (n % 3 === 0 && o.kind !== 'tree' || n % 3 === 1 && !o.low) continue; for (let u = 60; u < 4200; u += 25) { const t = w.track.at(u), e = Math.hypot(t.x - o.x, t.z - o.z); if (e < best) { best = e; q.s = u; } }
+      w.track.projectTo(o.x, o.z, q.s, q); if (Math.abs(q.d) > 11 || q.s < 80) continue; const d = Math.sign(q.d) * Math.max(3.4, Math.abs(q.d) - 2.5), v = 6 + r() * 9, t = w.track.at(q.s - 5), l = 1 / Math.hypot(t.tx, t.tz), x = t.x - t.tz * l * d, z = t.z + t.tx * l * d; let on = false;
+      if (w.hazards.under(x, z).some(t => (!t.light || t.soft) && gap(t, x, z) < 1.3)) continue;                                 // he does not begin within a wall
+      const c = roadCase(w, crowd[n % 8], q.s - 5, d, v, (q.d - d) / 5 * v, r() * 2.5, ['cruise', 'tuck', 'airbrake'][n % 3], n, { spin: [(r() - 0.3) * 4, (r() - 0.5) * 4, (r() - 0.5) * 4], seconds: 6 }), note = `#${n} ${o.form!.model} at s ${q.s.toFixed(0)} d ${q.d.toFixed(1)}`;
+      const got = run({ ...c, every: f => { for (const t of f.touches) if (t.thing?.form) { on = true; if (t.thing.kind === 'tree') trees++; if (t.thing.low) low++; expect(Math.abs(distanceTo(shapes.nature!.get(t.thing.form.model)!, t.thing.form.frame, 0, t.x, t.y, t.z, out, t.thing.form.k)), `touches the air: ${note}`).toBeLessThan(0.1); } } }, shapes);
+      sound(got, note); expect(got.rest, note).toBeLessThan(5.6); if (on) met++; n++;
+    } expect(n).toBe(45); expect(met).toBeGreaterThan(20); expect(trees).toBeGreaterThan(5); expect(low).toBeGreaterThan(5);
+  }, 60000);
   it('falls of every kind: rails, the bridge, rocks, trees and parked cars hold him', () => {
-    const r = rng(8), firm = w.solids.filter(o => !o.light || o.soft), near = new Map<Solid, { s: number; d: number }>(); let n = 0;
+    const r = rng(8), firm = w.solids.filter(o => (!o.light || o.soft) && !o.low), near = new Map<Solid, { s: number; d: number }>(); let n = 0;
     for (let k = 0; n < 60 && k < 4000; k++) {
       let s = 60 + r() * 4100, d = (r() * 2 - 1) * 3.4, v = 6 + r() * 22, side = (r() - 0.5) * 14; const f = w.track.flagsAt(s), mode = n % 3;
       if (mode === 0) { if (!(f & 7)) continue; side = (f & 1 || f & 4 && r() < 0.5 ? -1 : 1) * (4 + r() * 6); }                    // at a rail or the parapet

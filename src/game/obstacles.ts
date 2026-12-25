@@ -1,5 +1,5 @@
 import type { Obstacle, Track } from './types.ts';
-import type { CarKind } from './shapes.ts';
+import { NATURE, type CarKind } from './shapes.ts';
 
 /** public/assets/world/instances.json, dress.json, crowd.json: centimetres, quaternion times 32767, scale times 1000. */
 export interface InstanceData {
@@ -19,10 +19,14 @@ export type Solid = Obstacle & {
   light?: Light;                               // is knocked; cones, posts and bushes let him through, bales and signs also hold him
   id?: number;                                 // index of the placed model, counted through all lists in the order they were given
   car?: { kind: CarKind; frame: Float64Array };                   // a parked car: what falls on it finds its real shape (shapes.ts), not the box
+  /** A rock or a tree: a body that falls finds what is drawn, `k` times the model, which reaches `reach` metres around (x, z). Riders keep out of the cylinder. */
+  form?: { model: string; frame: Float64Array; k: number; reach: number };
+  covered?: boolean;                           // another cylinder of something that has a form
+  low?: boolean;                               // a stone that wheels roll over: only somebody who lies there feels it
 };
 
 type Part = readonly [number, number, number?, number?];        // centre (x, z) in the model; with half sizes (x, z) it is a box, without a circle of radius r
-interface Shape { kind: Obstacle['kind']; h: number; r?: number; at?: readonly Part[]; what?: string; soft?: boolean; stuff?: Stuff; light?: Light }
+interface Shape { kind: Obstacle['kind']; h: number; r?: number; at?: readonly Part[]; what?: string; soft?: boolean; stuff?: Stuff; light?: Light; /** Metres around its middle that its form reaches. */ form?: number }
 const box = (hx: number, hz: number, x = 0, z = 0): readonly Part[] => [[x, z, hx, hz]];
 const house = (what: string, w: number, d: number, stuff: Stuff = 'wood', h = 5): Shape => ({ kind: 'wall', h, at: box(w / 2, d / 2), what, stuff });
 const wall = (what: string, stuff: Stuff, h: number, hx: number, hz: number, x = 0, z = 0): Shape => ({ kind: 'wall', h, at: box(hx, hz, x, z), what, stuff });
@@ -30,8 +34,8 @@ const prop = (what: string, stuff: Stuff, h: number, hx: number, hz: number, x =
 const post = (what: string, r: number, h: number, stuff: Stuff = 'steel', at?: readonly Part[]): Shape => ({ kind: 'pole', r, h, what, stuff, at });
 const sign = (what: string, h: number, at: readonly Part[], r = 0.06): Shape => ({ kind: 'sign', r, h, what, soft: true, light: 'sign', stuff: 'steel', at });
 const bush = (r: number, h: number): Shape => ({ kind: 'prop', r, h, what: 'the bushes', light: 'bush' });
-const tree = (r: number, h = 5): Shape => ({ kind: 'tree', r, h, stuff: 'wood' });
-const rock = (r: number, h: number, at?: readonly Part[]): Shape => ({ kind: 'rock', r, h, stuff: 'rock', at });
+const tree = (r: number, form = 3.1): Shape => ({ kind: 'tree', r, h: 5, stuff: 'wood', form });
+const rock = (r: number, h: number, at?: readonly Part[], form = 1.1): Shape => ({ kind: 'rock', r, h, stuff: 'rock', at, form });
 /** Cut faces lean out at the front (+Z); `face` is as far as their knees stick out below head height. */
 const cliff = (face: number): Shape => ({ kind: 'cliff', h: 5, stuff: 'rock', at: box(4.2, (face + 1.5) / 2, 0, (face - 1.5) / 2) });
 
@@ -39,7 +43,7 @@ const cliff = (face: number): Shape => ({ kind: 'cliff', h: 5, stuff: 'rock', at
 const SHAPES: readonly (readonly [RegExp, Shape])[] = [
   // the land
   [/^oak/, tree(0.45)], [/^cypress/, tree(0.34)], [/^pine_a$/, tree(0.4)], [/^pine_b$/, tree(0.32)], [/^euca_a$/, tree(0.5)], [/^euca_b$/, tree(0.38)], [/^palm/, tree(0.25)],
-  [/^rock_[abd]$/, rock(0.65, 0.75)], [/^rock_c$/, rock(0.72, 0.8)], [/^rock/, rock(0.6, 0.75)], [/^outcrop/, rock(1.9, 2.2, [[-0.7, 0], [0.7, 0]])],
+  [/^rock_[abd]$/, rock(0.65, 0.75)], [/^rock_c$/, rock(0.72, 0.8)], [/^rock/, rock(0.6, 0.75)], [/^outcrop/, rock(1.9, 2.2, [[-0.7, 0], [0.7, 0]], 3.3)],
   [/^cliff_a$/, cliff(1.74)], [/^cliff_c$/, cliff(1.86)], [/^cliff/, cliff(2)],
   [/^shrub_toyon/, bush(1, 2.2)], [/^shrub_coyote/, bush(0.75, 1.3)], [/^shrub_chamise/, bush(0.62, 1.4)], [/^shrub_(sage|dry)/, bush(0.55, 0.9)], [/^agave/, bush(0.5, 0.72)],
   [/^pampas/, bush(0.6, 1.6)], [/^ceanothus/, bush(0.8, 1.5)], [/^manzanita/, bush(0.75, 1.5)], [/^(fern|reeds)/, bush(0.4, 0.7)],
@@ -77,8 +81,8 @@ export const unruled = (types: readonly string[]): string[] => types.filter(t =>
 
 /** Farther than this from the asphalt nobody gets before they crash or stop. */
 const REACH = 16;
-/** Stones lower than this are ridden over, bushes lower than the second are only stalks. */
-const LOW = 0.26, LOW_BUSH = 0.5;
+/** Stones lower than this are ridden over, bushes lower than the second are only stalks. Lower than the third nobody feels a stone, not even in the ribs. */
+const LOW = 0.26, LOW_BUSH = 0.5, PEBBLE = 0.12;
 /** Nothing solid comes closer to the asphalt than this: what looks clear must be clear. */
 const CLEAR = 0.25;
 /** How far long and heavy things reach into the ground. */
@@ -101,19 +105,21 @@ function collect(list: InstanceData, types: readonly string[], track: Track, fir
   const beyond = (x: number, z: number, s: number) => { const p = track.project(x, z, s), road = track.at(p.s); return Math.abs(p.d) - (p.d < 0 ? road.hwl : road.hwr); };
   for (let i = 0; i < list.type.length; i++) {
     const t = list.type[i], shape = shapes[t], k = list.scale[i] / 1000;
-    if (!shape || shape.h * k < (shape.light === 'bush' ? LOW_BUSH : LOW)) continue;
+    if (!shape || shape.h * k < (shape.light === 'bush' ? LOW_BUSH : shape.kind === 'rock' ? PEBBLE : LOW)) continue; const low = shape.h * k < LOW && !shape.light;
     const x = list.pos[i * 3] / 100, y = list.pos[i * 3 + 1] / 100, z = list.pos[i * 3 + 2] / 100;
     const at = track.project(x, z, hint); hint = at.s;
     if (Math.abs(at.d) > REACH + 6 + size[t] * k) continue;
     const qx = list.quat[i * 4] / 32767, qy = list.quat[i * 4 + 1] / 32767, qz = list.quat[i * 4 + 2] / 32767, qw = list.quat[i * 4 + 3] / 32767;
     const xx = 1 - 2 * (qy * qy + qz * qz), xy = 2 * (qx * qy + qw * qz), xz = 2 * (qx * qz - qw * qy), zx = 2 * (qx * qz + qw * qy), zy = 2 * (qy * qz - qw * qx), zz = 1 - 2 * (qx * qx + qy * qy);
+    if (low && !NATURE.includes(types[t])) continue; const at0 = out.length, natural = shape.form && NATURE.includes(types[t]) ? { model: types[t], frame: Float64Array.of(xx, xy, xz, 2 * (qx * qy - qw * qz), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz + qw * qx), zx, zy, zz, x, y, z), k, reach: 0 } : null;
     for (const [cx, cz, px, pz] of shape.at ?? [[0, 0]]) {
       const wx = x + k * (xx * cx + zx * cz), wz = z + k * (xz * cx + zz * cz), over = beyond(wx, wz, at.s);
-      const o: Solid = { x: wx, y: y + k * (xy * cx + zy * cz), z: wz, r: (shape.r ?? 0) * k, h: shape.h * k, kind: shape.kind, what: shape.what, soft: shape.soft, stuff: shape.stuff, light: shape.light, id: first + i };
+      const o: Solid = { x: wx, y: y + k * (xy * cx + zy * cz), z: wz, r: (shape.r ?? 0) * k, h: shape.h * k, kind: shape.kind, what: shape.what, soft: shape.soft, stuff: shape.stuff, light: shape.light, id: first + i }; if (low) o.low = true;
       if (px === undefined || pz === undefined) {
         o.r = Math.min(o.r, over - CLEAR);
-        if (over <= REACH && o.r > 0.02) out.push(o);
-        continue;
+        if (over > REACH || o.r <= 0.02) continue;
+        if (natural && out.length === at0) { o.form = natural; natural.reach = shape.form! * k + Math.hypot(wx - x, wz - z); } else if (natural) o.covered = true;
+        out.push(o); continue;
       }
       // the heading of the longer side: upright things lean a little with the slope
       const long = px >= pz, ax = long ? xx : zz, az = long ? xz : -zx, l = Math.hypot(ax, az) || 1, ux = ax / l, uz = az / l;
@@ -133,6 +139,8 @@ export interface Hazards {
   hit(x: number, y: number, z: number, r: number): Solid | null;
   /** Everything within an arm's length of (x, z), in no order, some a little farther. */
   near(x: number, z: number): readonly Solid[];
+  /** The same for a body that falls: with the low stones. */
+  under(x: number, z: number): readonly Solid[];
 }
 
 const CELL = 8, MARGIN = 0.95, NONE: readonly Solid[] = [];
@@ -140,18 +148,16 @@ const key = (i: number, j: number) => (i + 4096) * 8192 + j + 4096;
 
 /** Uniform grid over the obstacles; every cell lists all that reach into it, so a query looks at one cell only. */
 export function createHazards(list: readonly Solid[]): Hazards {
-  const cells = new Map<number, Solid[]>();
-  for (const o of list) {
-    const b = o.box, rx = (b ? Math.abs(b.ux) * b.hx + Math.abs(b.uz) * b.hz : o.r) + MARGIN, rz = (b ? Math.abs(b.uz) * b.hx + Math.abs(b.ux) * b.hz : o.r) + MARGIN;
+  const cells = new Map<number, Solid[]>(), all = new Map<number, Solid[]>();
+  const put = (m: Map<number, Solid[]>, o: Solid, r: number): void => {
+    const b = o.box, rx = (b ? Math.abs(b.ux) * b.hx + Math.abs(b.uz) * b.hz : r) + MARGIN, rz = (b ? Math.abs(b.uz) * b.hx + Math.abs(b.ux) * b.hz : r) + MARGIN;
     for (let i = Math.floor((o.x - rx) / CELL); i <= Math.floor((o.x + rx) / CELL); i++)
-      for (let j = Math.floor((o.z - rz) / CELL); j <= Math.floor((o.z + rz) / CELL); j++) {
-        const k = key(i, j), c = cells.get(k);
-        if (c) c.push(o); else cells.set(k, [o]);
-      }
-  }
+      for (let j = Math.floor((o.z - rz) / CELL); j <= Math.floor((o.z + rz) / CELL); j++) { const k = key(i, j), c = m.get(k); if (c) c.push(o); else m.set(k, [o]); }
+  };
+  for (const o of list) { put(all, o, Math.max(o.r, o.form?.reach ?? 0)); if (!o.low) put(cells, o, o.r); }
   const near = (x: number, z: number) => cells.get(key(Math.floor(x / CELL), Math.floor(z / CELL))) ?? NONE;
   return {
-    near,
+    near, under: (x, z) => all.get(key(Math.floor(x / CELL), Math.floor(z / CELL))) ?? NONE,
     hit(x, y, z, r) {
       const c = near(x, z);
       let best: Solid | null = null, depth = 0;

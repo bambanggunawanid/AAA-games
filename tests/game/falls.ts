@@ -10,7 +10,7 @@ import { DECKS, PARENT, newPose, type Deck, type Plan, type Pose, type Start } f
 import { createFall, type CarHit, type Fall } from '../../src/game/fall.ts';
 import { collectObstacles, createHazards, gap, type Hazards, type InstanceData, type Solid } from '../../src/game/obstacles.ts';
 import { roadPlace, type Fence, type Place } from '../../src/game/place.ts';
-import { distanceTo, frameOf, readShapes, type CarKind, type Shapes } from '../../src/game/shapes.ts';
+import { distanceTo, frameOf, readNature, readShapes, type CarKind, type Shapes } from '../../src/game/shapes.ts';
 import { smooth } from '../../src/game/math.ts';
 import { createTrack, fenceAt, heightAt, type Road } from '../../src/game/track.ts';
 import { TrackFlag, type CarView, type Ground, type TrackData } from '../../src/game/types.ts';
@@ -36,7 +36,7 @@ export async function people(names: readonly string[] = NAMES, skates = 0): Prom
       skin: g.meshes[node.mesh].prims.map(p => ({ at: p.attrs.POSITION.data as Float32Array, bone: p.attrs.JOINTS_0.data, share: toFloat(p.attrs.WEIGHTS_0) })) });
   } return out;
 }
-export const carShapes = async (): Promise<Shapes> => readShapes(await decodePng(bytes('world/cars.png')))!;
+export const carShapes = async (): Promise<Shapes> => ({ ...readShapes(await decodePng(bytes('world/cars.png')))!, nature: there('world/nature.png') ? readNature(await decodePng(bytes('world/nature.png')))! : undefined });
 
 export const SOLE = 0.113;                                     // the top of the deck
 /** Somebody in the clip `clip` on his board at (x, y, z), heading yaw, leaning, on a road that falls by `pitch`: his bones, the matrix of his model and that of the board. */
@@ -176,6 +176,7 @@ export function run(c: Case, shapes: Shapes): Report {
       if (b < n) r.ground = Math.max(r.ground, d); else r.board = Math.max(r.board, d);
       if (b < n) for (const o of c.things?.(x, z) ?? []) {
         if (o.light && !o.soft) continue; if (o.car) { r.thing = Math.max(r.thing, q - distanceTo(shapes[o.car.kind], o.car.frame, 0, x, y, z, out)); continue; }
+        if (shapes.nature && o.covered) continue; if (shapes.nature && o.form) { r.thing = Math.max(r.thing, q - distanceTo(shapes.nature.get(o.form.model)!, o.form.frame, 0, x, y, z, out, o.form.k)); continue; }
         const p = gap(o, x, z), u = y - o.y - o.h, l = p > 0 && u > 0 ? Math.hypot(p, u) : Math.max(p, u); r.thing = Math.max(r.thing, q - l);
       }
     }
@@ -205,7 +206,7 @@ export const groundOf = (w: World3, s: number) => {
 /** Falls without a car on the real road: s and d on the road, speed along it and to its right, m/s. */
 export function roadCase(w: World3, who: Person, s: number, d: number, v: number, side: number, up: number, clip: string, seed: number, extra: Partial<Case> = {}, traffic: Place['traffic'] = null): Case {
   const t = w.track.at(s), l = 1 / Math.hypot(t.tx, t.tz), x = t.x - t.tz * l * d, z = t.z + t.tx * l * d, yaw = Math.atan2(t.tx, t.tz), h = 0.3;
-  return lifted({ who, place: roadPlace(w.track, w.land, w.hazards, traffic, s), ground: groundOf(w, s), things: (a, b) => w.hazards.near(a, b),
+  return lifted({ who, place: roadPlace(w.track, w.land, w.hazards, traffic, s), ground: groundOf(w, s), things: (a, b) => w.hazards.under(a, b),
     at: riding(who, clip, 0.3, x, w.track.surfaceY(s, d), z, yaw, 0, Math.asin(-t.grade), -Math.atan((w.track.surfaceY(s, d + h) - w.track.surfaceY(s, d - h)) / (2 * h))),
     v: [t.tx * v - t.tz * l * side, t.ty * v + up, t.tz * v + t.tx * l * side] as V3, seed, ...extra });
 }

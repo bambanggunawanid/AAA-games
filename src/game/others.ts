@@ -5,7 +5,7 @@ import type { CarView, GameEvent, Ground, OtherRider, SessionOptions, Track } fr
 import { MIDDLE } from './fall.ts';
 import { createFalls, tell, toldBlow, type Down, type Falls } from './fallen.ts';
 import { createManners, type Manners, type Passing } from './manners.ts';
-import type { Hazards } from './obstacles.ts';
+import type { Things } from './place.ts';
 import { gearFor, type GearId } from './roster.ts';
 import { asRoad } from './track.ts';
 import { createTraffic } from './traffic.ts';
@@ -54,7 +54,7 @@ export interface Watch {
   drawn(p: OtherRider, gear: GearId): RiderNetState;
   fallen(id: string): Down | null;
 }
-export function createWatch(given: Track, ground: Ground, hazards: Pick<Hazards, 'near'>, o: Pick<SessionOptions, 'seed' | 'traffic' | 'shapes' | 'figure' | 'whoOf' | 'gearOf'>): Watch {
+export function createWatch(given: Track, ground: Ground, hazards: Things, o: Pick<SessionOptions, 'seed' | 'traffic' | 'shapes' | 'figure' | 'whoOf' | 'gearOf'>): Watch {
   const track = asRoad(given), traffic = createTraffic(track, o.seed, o.traffic), manners = createManners(track, traffic), falls = createFalls(track, ground, hazards, { cars: traffic, shapes: o.shapes, figure: o.figure }), others = createOthers(falls, manners, o), events: GameEvent[] = [];
   let n = NaN, at = 0; const emit = (e: GameEvent) => { events.push(e); };
   return {

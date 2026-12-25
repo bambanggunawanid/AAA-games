@@ -63,7 +63,7 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
 
   const aliens = opt.mode === 1, events: GameEvent[] = [], emit = (e: GameEvent) => { events.push(e); if (e.type === 'thrown') { const c = cars[e.carId - 1]; if (c) c.shock = n * STEP_MS + SHOCK; } }, gear = gearFor(opt.who ?? 0, opt.gear ?? 0);
   const seen: Passing = { count: traffic.count, where: (i, ms) => (unseen(i, ms) ? -1 : traffic.where(i, ms)), pose: (i, ms, o) => !unseen(i, ms) && traffic.pose(i, ms, o) };
-  const manners = createManners(track, traffic, aliens, seen, opt.who), about = { near: (x: number, z: number) => solid.near(x, z) }, falls = createFalls(track, ground, about, { cars: seen, shapes: opt.shapes, figure: opt.figure }), company = createOthers(falls, manners, opt);
+  const manners = createManners(track, traffic, aliens, seen, opt.who), about = { near: (x: number, z: number) => solid.near(x, z), under: (x: number, z: number) => solid.under(x, z) }, falls = createFalls(track, ground, about, { cars: seen, shapes: opt.shapes, figure: opt.figure }), company = createOthers(falls, manners, opt);
   const q = {
     clock: 0, score: 0, top: 0, chain: 0, chainT: -1e9, started: false, clean: true, section: -1,
     rate: 1, honk: 0,

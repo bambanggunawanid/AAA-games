@@ -9,6 +9,7 @@ import { createRoadView, type RoadView } from '../game/ahead.ts';
 import { gridSpot, newNetState } from '../game/bots.ts';
 import { createChaseCamera, type ChaseCamera } from '../game/camera.ts';
 import { exactly, reshape, type Passing } from '../game/manners.ts';
+import { rehearse } from '../game/fallen.ts';
 import { createHazards, type Hazards } from '../game/obstacles.ts';
 import { createFilm, type Film } from '../game/film.ts';
 import type { Command, Input } from '../game/input.ts';
@@ -65,8 +66,14 @@ export function createGame(p: Parts): Game {
   const open = (s: UiModel['screen']) => { m.screen = s; m.paused = false; input.active = s === 'ride'; if (s !== 'ride') input.release(); };
   /** What stands beside the road. It grows once, when the rest of the land has arrived, also in the middle of a ride. */
   let solid: Hazards | null = null, solidOf: Obstacle[] | null = null; const firm = (): Hazards => { const o = w.obstacles; if (o !== solidOf) { solidOf = o; solid = createHazards(o); } return solid!; };
-  const beside: Hazards = { near: (x, z) => solid!.near(x, z), hit: (x, y, z, r) => solid!.hit(x, y, z, r) };
+  const beside: Hazards = { near: (x, z) => solid!.near(x, z), under: (x, z) => solid!.under(x, z), hit: (x, y, z, r) => solid!.hit(x, y, z, r) };
   /** A camera behind a rider that knows about it, and about the cars that come. */
+  let dry: Iterator<void, unknown> | null | undefined;
+  /** Goes on with the falls that nobody sees (rehearse), for `ms` milliseconds; false once they are over. */
+  function practise(ms: number): boolean {
+    if (dry === null) return false; if (!dry) { firm(); dry = rehearse(asRoad(w.track), w.engine.shared.land, beside, w.engine.shapes); }
+    for (const until = performance.now() + ms; performance.now() < until;) if (dry.next().done) { dry = null; return false; } return true;
+  }
   const follow = (cars?: Passing) => { firm(); return createChaseCamera(w.track, w.engine.shared.land, beside, cars); };
   /** What the rivals of this ride wear: chosen once, so that nobody changes clothes when a player comes or goes. */
   const dressed = new Map<string, Appearance>();
@@ -362,7 +369,7 @@ export function createGame(p: Parts): Game {
       if (saved.settings.quality === 'auto' && w.engine.struggling && (w.engine.quality.lite || saved.settings.upscaling === 'auto' || saved.settings.upscaling === 'performance')) { const now_ = w.engine.quality, next = ({ ultra: 'high', high: 'medium', medium: 'low' } as const)[now_.name as 'high'], q = next && qualityFor(next, '', p.mobile);
         if (q && q.lite === now_.lite) w.engine.setQuality(q); else if (q && !saved.light && saved.settings.smooth <= 60) { saved.light = true; store.save(); ui.toast('Reload the page for a lighter, smoother picture'); } }
       if (w.engine.quality.lite && w.engine.step !== saved.step && ride && ride.clock > 25000) { saved.step = w.engine.step; store.save(); }
-      const busy = w.stage.riders?.prepare(ride ? 2 : 4, !ride);                    // characters that have just arrived are measured in small pieces
+      const busy = w.stage.riders?.prepare(ride ? 2 : 4, !ride) || practise(ride ? 2 : 4);                    // characters that have just arrived are measured in small pieces
       if (ride) rideStep(ride, dt, input.controls, commands); else { time += dt; if (!busy && (idle += dt) > 1.2) { idle = 0; firm(); } if (m.screen === 'rider') studio(dt); else if (m.screen === 'lobby') waiting(dt); else filmStep(dt); }
       fade = Math.min(1, fade + dt / (cut ? 0.6 : 0.45)); if ((soundT += dt) > 0) { hear(soundT); soundT = 0; }
       m.touch = input.device === 'touch' || (p.mobile && input.device !== 'pad'); m.stats = m.settings.showStats ? `${dt ? Math.round(1 / Math.max(last = last ? last * 0.95 + dt * 0.05 : dt, 1e-4)) : 0} fps, ${w.engine.stats()}` : '';

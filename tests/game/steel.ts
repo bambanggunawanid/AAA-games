@@ -7,7 +7,7 @@ import type { SkinDraw } from '../../src/engine/scene.ts';
 import type { CarView, RiderState } from '../../src/game/types.ts';
 import { blankRider } from '../../src/game/rider.ts';
 import { usualLook, type GearId } from '../../src/game/roster.ts';
-import { boxShapes, readShapes, type Shapes } from '../../src/game/shapes.ts';
+import { boxShapes, readNature, readShapes, type Shapes } from '../../src/game/shapes.ts';
 import type { Road } from '../../src/game/track.ts';
 import type { RiderNetState } from '../../src/net/types.ts';
 
@@ -16,7 +16,7 @@ const RIDERS = ['rider_a', 'rider_b', 'rider_c', 'rider_d', 'rider_e', 'rider_f'
 export const drawable = [...RIDERS, ...KINDS].every(n => existsSync(new URL(`${n}.glb`, folder)));
 
 /** The shapes on which bodies fall, as the game loads them. */
-export const carShapes = async (): Promise<Shapes> => { const f = new URL('../world/cars.png', folder); return existsSync(f) ? readShapes(await decodePng(await files.bytes('../world/cars.png')))! : boxShapes(); };
+export const carShapes = async (): Promise<Shapes> => { const f = new URL('../world/cars.png', folder); const g = new URL('../world/nature.png', folder), nature = existsSync(g) ? readNature(await decodePng(await files.bytes('../world/nature.png')))! : undefined; return { ...(existsSync(f) ? readShapes(await decodePng(await files.bytes('../world/cars.png')))! : boxShapes()), nature }; };
 
 /* ---------- cars ---------- */
 
