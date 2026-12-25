@@ -344,14 +344,19 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
     C = { n: 0, id: new Int32Array(CARS), kind: [] as CarView['kind'][], a: f64(CARS * 12), b: f64(CARS * 12), m: f64(CARS * 12), v: f64(CARS * 12), hit: f64(CARS), hard: f64(CARS) };
 
   /** Fences and walls are thinner than an arm is long. Pushed out on the nearest way, an arm that has got halfway through would go to both sides at once and leap. So every part belongs where the joint is on which
-   *  it hangs, counted from the pelvis outward: 1 or -1. 0: that joint is above the wall or beside its end, there the nearest way out is right. */
-  const WALLS = 16, THIN = 0.3, PAST = 0.5, BELONGS = new Int8Array(WALLS * PARTS);
+   *  it hangs, counted from the pelvis outward: 1 or -1. 0: that joint is above the wall or beside its end, there the nearest way out is right.
+   *  And a leg may lie in a narrow sign lengthwise, with a knee at one end and the foot at the other. So a part whose joint is in line with the sign comes out at the end only from which the limb came in,
+   *  and something so narrow (REACHED: half as long as a leg) it leaves on its side only as long as it is within. */
+  const WALLS = 16, THIN = 0.3, PAST = 0.5, REACHED = 0.5, VAGUE = 0.15, BELONGS = new Int8Array(WALLS * PARTS), ENDS = new Int8Array(WALLS * PARTS), CAME = new Int8Array(WALLS * PARTS);
   function belong(): void {
     const l = around[0].things; for (let t = 0; t < l.length && t < WALLS; t++) {
       const o = l[t], box = o.box, thin = box && plain(o) && Math.min(box.hx, box.hz) <= THIN; for (let b = 0; b < PARTS; b++) {
-        if (!thin) { BELONGS[t * PARTS + b] = 0; continue; } const h = hang[b], i = b * 3; if (b) rot(b, h[0], h[1], h[2], 0); else T[0] = T[1] = T[2] = 0;
+        if (!thin) { BELONGS[t * PARTS + b] = ENDS[t * PARTS + b] = CAME[t * PARTS + b] = 0; continue; } const h = hang[b], i = b * 3; if (b) rot(b, h[0], h[1], h[2], 0); else T[0] = T[1] = T[2] = 0;
         const x = X[i] + T[0] - o.x, z = X[i + 2] + T[2] - o.z, u = x * box.ux + z * box.uz, v = z * box.ux - x * box.uz, along = box.hx > box.hz;
-        BELONGS[t * PARTS + b] = X[i + 1] + T[1] > o.y + o.h || Math.abs(along ? u : v) > (along ? box.hx : box.hz) + PAST ? 0 : (b ? BELONGS[t * PARTS + PARENT[b]] : 0) || ((along ? v : u) < 0 ? -1 : 1);
+        const far = along ? u : v, off = along ? v : u, half = along ? box.hx : box.hz, wide = along ? box.hz : box.hx, w = t * PARTS + b, up = t * PARTS + PARENT[b], past = Math.abs(far) > half; let own = off < 0 ? -1 : 1;
+        // in line with the wall and past its end that joint says nothing, limbs pass on either side: there the middle of the part does, once it is beside the wall
+        if (past && Math.abs(off) < wide + VAGUE) { const x = X[i] - o.x, z = X[i + 2] - o.z, u = x * box.ux + z * box.uz, v = z * box.ux - x * box.uz; own = Math.abs(along ? u : v) > half ? 0 : (along ? v : u) < 0 ? -1 : 1; }
+        BELONGS[w] = X[i + 1] + T[1] > o.y + o.h || Math.abs(far) > half + PAST ? 0 : (b ? BELONGS[up] : 0) || own; CAME[w] = (b ? CAME[up] : 0) || (past ? Math.sign(far) : 0); ENDS[w] = Math.abs(off) < wide + 0.05 ? CAME[w] : 0;
       }
     }
   }
@@ -381,13 +386,20 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
       }
       for (let t = 0; t < things.length; t++) {
         const o = things[t]; if (X[i + 1] - o.y - o.h > reach || X[i + 1] + reach < o.y - ROOTS || !plain(o) || gap(o, X[i], X[i + 2]) > reach) continue; const box = o.box;
-        const on = deck_ || t >= WALLS || !box ? 0 : BELONGS[t * PARTS + b], onU = on && box!.hx <= box!.hz ? on : 0, onV = on && !onU ? on : 0;
+        const on = deck_ || t >= WALLS || !box ? 0 : BELONGS[t * PARTS + b], end = on ? ENDS[t * PARTS + b] : 0, along = !!box && box.hx > box.hz;
         for (let k = from; k < to; k++) {
           rot(b, BL[k * 3], BL[k * 3 + 1], BL[k * 3 + 2], 0); const rx = T[0], ry = T[1], rz = T[2], r = BR[k], x = X[i] + rx - o.x, z = X[i + 2] + rz - o.z, up = X[i + 1] + ry - o.y - o.h; if (up >= r) continue;
           let d: number, nx: number, nz: number, ny = 0;
           if (box) {
-            const u = x * box.ux + z * box.uz, v = z * box.ux - x * box.uz, su = onU || (u < 0 ? -1 : 1), sv = onV || (v < 0 ? -1 : 1), eu = su * u - box.hx, ev = sv * v - box.hz; let nu = 0, nv = 0;
-            if (eu > 0 && ev > 0) { d = Math.sqrt(eu * eu + ev * ev); nu = su * eu / d; nv = sv * ev / d; } else if (eu > ev) { d = eu; nu = su; } else { d = ev; nv = sv; } nx = nu * box.ux - nv * box.uz;
+            const u = x * box.ux + z * box.uz, v = z * box.ux - x * box.uz; let nu = 0, nv = 0;
+            if (on) {                                          // f: along the wall, c: through it
+              const f = along ? u : v, c = along ? v : u, half = along ? box.hx : box.hz, ec = on * c - (along ? box.hz : box.hx), via = ec <= 0 ? end : 0; if (f * via < -half) continue;           // what looks out at the other end is free
+              const s = via || (f < 0 ? -1 : 1), ef = s * f - half; let nf = 0, nc = 0;
+              if (ef > 0 && ec > 0) { d = Math.sqrt(ef * ef + ec * ec); nf = s * ef / d; nc = on * ec / d; } else if (ef > ec && (via || ef > 0 || half > REACHED)) { d = ef; nf = s; } else { d = ec; nc = on; } nu = along ? nf : nc; nv = along ? nc : nf;
+            } else {
+              const su = u < 0 ? -1 : 1, sv = v < 0 ? -1 : 1, eu = su * u - box.hx, ev = sv * v - box.hz;
+              if (eu > 0 && ev > 0) { d = Math.sqrt(eu * eu + ev * ev); nu = su * eu / d; nv = sv * ev / d; } else if (eu > ev) { d = eu; nu = su; } else { d = ev; nv = sv; }
+            } nx = nu * box.ux - nv * box.uz;
             nz = nu * box.uz + nv * box.ux;
           }
           else { const l = Math.sqrt(x * x + z * z) || 1e-9; d = l - o.r; nx = x / l; nz = z / l; }

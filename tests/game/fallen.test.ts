@@ -1,5 +1,5 @@
 /** Falls in the game itself, judged by what is really drawn (steel.ts): nobody who lies there or flies is ever inside a car, on his own screen or on that of others, and a fall begins in the pose of the picture before. */
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RiderFlags as F, type RiderNetState } from '../../src/net/types.ts';
 import type { CarView, GameEvent, SessionOptions } from '../../src/game/types.ts';
 import { newNetState } from '../../src/game/bots.ts';
@@ -45,6 +45,9 @@ it('whoever a car throws stays in the picture of an upright window, too, however
   }
   for (const v of views) { expect(v.pictures).toBeGreaterThan(400); expect([v.aspect, v.gone / v.pictures]).toEqual([v.aspect, expect.closeTo(0, 1.7)]); }
 });
+
+/** Everybody's animation begins at a moment of its own, and out of the pose of that moment he falls. Here it is the same one every time, or a test would fail once in a hundred runs and nobody could look at it. */
+const chance = Math.random; beforeEach(() => { Math.random = random(7); }); afterEach(() => { Math.random = chance; });
 
 describe.skipIf(!drawable)('a fall in the picture', () => {
   it.each([[0, 1], [2, 2], [3, 3], [5, 4], [7, 5]])('is never driven through: whole rides of somebody who looks for cars and stays down until the game puts him back (who %i, seed %i)', (who, seed) => {
@@ -124,7 +127,7 @@ describe.skipIf(!drawable)('a fall in the picture', () => {
         const deep = stage.inside('you', o, mine.cars, b), most = Math.max(deep.body, deep.arms); pictures++; if (most > SEEN) bad++; if (most > body) { body = most; where = `who ${who} at ${(ms / 1000).toFixed(2)} s, ${gone} pictures after his fall began`; }
       }
     }
-    off.sort((a, b) => a - b); console.log(`  ${falls} falls seen ${(late * 1000).toFixed(0)} ms late at most, ${pictures} pictures with a car near, ${bad} with more than ${SEEN * 100} cm inside, deepest ${(body * 100).toFixed(1)} cm ${where}; at the end ${off[off.length >> 1].toFixed(2)} m from the truth in the middle, ${off[Math.floor(off.length * 0.9)].toFixed(2)} m for nine of ten, at most ${off.at(-1)!.toFixed(2)} m; at most ${(jump * 100).toFixed(1)} cm farther in one picture than his speed`);
+    off.sort((a, b) => a - b); console.log(`  ${falls} falls seen ${(late * 1000).toFixed(0)} ms late at most, ${(jump * 100).toFixed(3)} cm of a jerk, ${pictures} pictures with a car near, ${bad} with more than ${SEEN * 100} cm inside, deepest ${(body * 100).toFixed(1)} cm ${where}; at the end ${off[off.length >> 1].toFixed(2)} m from the truth in the middle, ${off[Math.floor(off.length * 0.9)].toFixed(2)} m for nine of ten, at most ${off.at(-1)!.toFixed(2)} m; at most ${(jump * 100).toFixed(1)} cm farther in one picture than his speed`);
     expect(falls).toBeGreaterThan(12); expect(late).toBeLessThan(0.35); expect(pictures).toBeGreaterThan(300); expect(bad / pictures).toBeLessThan(0.01); expect(body, where).toBeLessThan(0.12); expect(off[off.length >> 1]).toBeLessThan(1.2); expect(jump).toBeLessThan(0.12);
   });
   it('an alien whose board blows up flies off it, lies there for a moment among the cars and is gone', () => {

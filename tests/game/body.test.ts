@@ -109,6 +109,17 @@ describe.skipIf(!ready)('somebody hit by a car', () => {
       } }, shapes); sound({ ...r, ground: 0 }, note);
     } expect(bonnet).toBeGreaterThan(5);
   }, 60000);
+  it('a sign is narrower than a leg is long: nobody who lies there with a leg in it lengthwise is thrown about', () => {
+    let far = 0, where = '', touched = 0; for (const [k, c] of hitCases(crowd, shapes, 120, 37).entries()) {
+      // it shows him its edge, and he comes to lie around it because somebody else says that he does
+      const yaw = Math.PI / 2 + ((k * 5) % 11 - 5) * 0.04, ux = Math.cos(yaw), uz = -Math.sin(yaw), sign: Solid = { x: ((k % 5) - 2) * 0.03, y: 0, z: 1.2 + (k % 6) * 0.35, r: 0.255, h: 1.84, kind: 'sign', what: 'a sign', stuff: 'steel', soft: true, light: 'sign', box: { hx: 0.25, hz: 0.05, ux, uz } };
+      let last: number[] | null = null, was = 0, hit = false; const r = run({ ...c, place: evenPlace({ grade: 0, things: [sign] }), ground: () => 0, things: () => [sign], v: [((k * 7) % 5 - 2) * 0.2, 0.5, 2.5 + (k % 5)], every: (f, _, i) => {
+        f.lead(sign.x + ((k * 3) % 7 - 3) * 0.04, 0, sign.z + ((k % 3) - 1) * 0.55, 0, 0, 0); for (const t of f.touches) if (t.thing) hit = true;
+        const m = [...f.mid], v = Math.hypot(...f.vel); if (last && i > 6) { const d = Math.hypot(m[0] - last[0], m[1] - last[1], m[2] - last[2]) - Math.max(v, was) / 120; if (d > far) { far = d; where = `#${k} at ${(i / 120).toFixed(2)} s`; } } last = m; was = v;
+      } }, shapes); if (hit) touched++; expect(r.nan).toBe(false);
+    } if (process.env.TELL) process.stderr.write(`  ${touched} of 120 at the sign; at most ${(far * 100).toFixed(1)} cm farther in a step than his speed (${where})\n`);
+    expect(touched).toBeGreaterThan(60); expect(far, where).toBeLessThan(0.05);
+  }, 60000);
   it('a fence is thinner than an arm is long: no limb gets stuck in it, and none leaps out of it', () => {
     let fast = 0, stuck = 0, where = '', touched = 0; for (const [k, c] of hitCases(crowd, shapes, 150, 81).entries()) {
       const yaw = ((k * 5) % 11 - 5) * 0.17, ux = Math.cos(yaw), uz = -Math.sin(yaw), row: Solid[] = [-1, 0, 1].map(i => ({ x: i * 3.1 * ux, y: 0, z: 0.2 + (k % 4) * 0.25 + i * 3.1 * uz, r: 1.6, h: k % 3 ? 1.3 : 0.9, kind: 'prop', what: 'the fence', stuff: 'wood', box: { hx: 1.55, hz: k % 2 ? 0.08 : 0.28, ux, uz } })), q = row[1];
