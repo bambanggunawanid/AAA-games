@@ -119,5 +119,5 @@ Rebuilding art needs Blender 5.3 as a Python module (`pip install bpy numpy scip
 ## Credits
 
 Code, models, textures, sound and music are made for this project. The riders' anatomy starts from the MakeHuman base mesh
-(CC0, see `art/third_party`). Fonts: Barlow and Young Serif (SIL Open Font License, texts in `src/ui/fonts`).
+(CC0, see `art/third_party`). Fonts: Barlow and Young Serif (SIL Open Font License, texts in `public/assets/fonts`).
 The shader translator for WebGL is naga (MIT, texts in `public/assets/gl/licenses.txt`).

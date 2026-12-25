@@ -79,7 +79,7 @@ fn lampLight(p: vec3f, n: vec3f, v: vec3f, albedo: vec3f, rough: f32, metal: f32
     let nl = dot(n, l); let through = trans * 0.45 * sat(0.5 - nl); let h = normalize(l + v); let r = max(rough, 0.12); let e = r * r; let nh = sat(dot(n, h)); let g = nh * nh * (e * e - 1.0) + 1.0;
     // whoever stands right before a head lamp or carries a burning jet would burn out next to the dark road; eyes get used to that, so there is a soft ceiling, at what the picture shows: it opens up twice as far on a dark road.
     // Not for lamps on posts that shine down on the road, but well for whatever moves (its reach comes with a minus): a drone, or the lamp on the head of somebody who falls
-    let e0 = max(c.r, max(c.g, c.b)) * k0 * sat(nl) * frame.lens.w; let over = max(e0 - 2.5, 0.0); let k = k0 * select(1.0, (min(e0, 2.5) + over / (1.0 + 0.4 * over)) / max(e0, 1e-3), c.w <= -1.0 || b.y > -0.5 || a.w < 0.0);
+    let e0 = max(c.r, max(c.g, c.b)) * k0 * (sat((nl + 0.12) / 1.12) + through) * frame.lens.w; let over = max(e0 - 2.5, 0.0); let k = k0 * select(1.0, (min(e0, 2.5) + over / (1.0 + 0.4 * over)) / max(e0, 1e-3), c.w <= -1.0 || b.y > -0.5 || a.w < 0.0);
     o += c.rgb * k * (albedo * (1.0 - metal) * (sat((nl + 0.12) / 1.12) + through) + mix(vec3f(0.04), albedo, metal) * sat(nl) * e * e / (g * g * (0.3 + 0.7 * r) * 1.3 + 1e-4)) / PI;
   }
   return o;
