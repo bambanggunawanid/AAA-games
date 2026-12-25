@@ -4,7 +4,7 @@ import { choice, field, item, row, view, type View } from './controls.ts';
 import { keyed, watch } from './diff.ts';
 import { flag, h, shown, svg, text } from './dom.ts';
 import { alienSign } from './faces.ts';
-import { codeChars, gap, hex, inviteWords, phaseWords, pingText, placeWords, planWords, points, raceTime, rideWords, roomCode, roomWords, serverWords, speedIn, unitName, wonWords } from './format.ts';
+import { codeChars, gap, hex, inviteWords, phaseWords, pingText, placeWords, planWords, points, raceTime, rideWords, roomCode, roomWords, serverTitle, serverWords, speedIn, unitName, wonWords } from './format.ts';
 import type { NearbyRoom, ResultRow, UiActions, UiModel } from './types.ts';
 
 const LOOK_AGAIN = 6000;                        // ms between two looks at the open rooms while the screen is up
@@ -61,7 +61,7 @@ export function nearby(act: UiActions): View {
   const el = view('friends nearby', h('header', null, h('h1', null, 'Ride with friends'), note), h('div', { class: 'menu' }, open.el, address.el, there, code.el), rooms, item('Back', back, { back: true }).el);
   const put = (into: HTMLElement) => (l: ReturnType<typeof roomLine>, r: OpenRoom, i: number) => { if (into.children[i] !== l.el) into.insertBefore(l.el, into.children[i] ?? null); l.update(r); };
   const near = keyed<NearbyRoom, ReturnType<typeof roomLine>>(r => `${r.at} ${r.code}`, r => roomLine(c => { mine = ''; act.joinNearby(r.at, c); }), l => l.el.remove()), distant = keyed<OpenRoom, ReturnType<typeof roomLine>>(r => r.code, () => roomLine(c => { mine = ''; act.joinRoom(c); }), l => l.el.remove()), eachNear = put(list), eachFar = put(away);
-  const withServer = watch((at: string) => { server = at; address.input.value = at; for (const e of [there, far, away]) e.hidden = !at; code.show(!!at); setFar(`On ${at}`); if (at) look(); });
+  const withServer = watch((at: string) => { server = at; address.input.value = at; for (const e of [there, far, away]) e.hidden = !at; code.show(!!at); setFar(serverTitle(at)); if (at) look(); });
   const wait = watch((on: boolean) => { open.off(on); for (const b of el.querySelectorAll<HTMLButtonElement>('.menu .quiet')) b.disabled = on; rest.toggleAttribute('inert', on); });
   return {
     el, back, first: () => open.el, entered() { mine = ''; look(); },

@@ -86,6 +86,8 @@ export const planWords = (s: RaceSettings): string =>
 export const roomWords = (r: Pick<OpenRoom, 'riders' | 'mode' | 'time'>): string => `${count(r.riders, 'rider', 'riders')}, ${r.mode ? 'against the aliens' : 'race'} ${r.time ? 'at night' : 'at sunset'}`;
 /** What is sent to a friend: the link, and for a room on this phone also what it takes to get there. */
 export const inviteWords = (l: { code: string; link: string; phone?: { address: string } | null }): string => l.phone ? `Ride with me in Duskline, room ${l.code}. Join the Wi-Fi I am on, then open ${l.link}` : `Ride with me in Duskline: ${l.link}`;
+/** Over the rooms of a server. Its address may be longer than the list is wide, and then the end of a line belongs behind a slash. */
+export const serverTitle = (at: string): string => `On ${at.replaceAll('/', '/\u200b')}`;
 /** Instead of its rooms, when a server shows none. At home it is often the Wi-Fi that lets nobody through. */
 export const serverWords = (answers: boolean | null, at: string): string => answers === null ? 'Looking for rooms.' : answers ? 'No open room right now.'
   : `It does not answer.${/^[\d.]+(:\d+)?$/.test(at) ? ' Some Wi-Fis keep phones apart: then join the hotspot of the phone with the room.' : ''}`;

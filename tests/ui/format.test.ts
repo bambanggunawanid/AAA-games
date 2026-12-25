@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanName, codeChars, crashLine, forInput, gap, hex, inviteWords, ordinal, pingText, placeWords, points, raceTime, roomCode, serverWords, speedIn, unitName } from '../../src/ui/format.ts';
+import { cleanName, codeChars, crashLine, forInput, gap, hex, inviteWords, ordinal, pingText, placeWords, points, raceTime, roomCode, serverTitle, serverWords, speedIn, unitName } from '../../src/ui/format.ts';
 
 describe('times', () => {
   it('prints minutes, seconds and hundredths', () => {
@@ -96,6 +96,9 @@ describe('friends', () => {
   it('are told what it takes to get into a room on this phone', () => {
     expect(inviteWords({ code: 'amber-gull-42', link: 'https://ride.example.com/?room=amber-gull-42' })).toBe('Ride with me in Duskline: https://ride.example.com/?room=amber-gull-42');
     expect(inviteWords({ code: 'amber-gull-42', link: 'http://192.168.1.23:8787/?room=amber-gull-42', phone: { address: 'http://192.168.1.23:8787' } })).toBe('Ride with me in Duskline, room amber-gull-42. Join the Wi-Fi I am on, then open http://192.168.1.23:8787/?room=amber-gull-42');
+  });
+  it('read whose rooms these are, and a long address ends its line behind a slash', () => {
+    expect(serverTitle('ride.example.com')).toBe('On ride.example.com'); expect(serverTitle('games.example.com:8443/a/duskline').split('\u200b')).toEqual(['On games.example.com:8443/', 'a/', 'duskline']);
   });
   it('hear what may be wrong when a server does not answer, and at home that is the Wi-Fi', () => {
     expect([serverWords(null, 'ride.example.com'), serverWords(true, 'ride.example.com'), serverWords(false, 'ride.example.com')]).toEqual(['Looking for rooms.', 'No open room right now.', 'It does not answer.']);

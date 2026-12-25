@@ -248,7 +248,7 @@ html { font-size: clamp(13px, 7px + 1vh, 40px); }
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); column-gap: 2rem;
   .menu { gap: 0; margin-top: clamp(.7rem, 3vh, 1.6rem); } .lead { margin-bottom: .8rem; .item { font-size: min(3.3rem, 3.35vw); } }
   .code { column-gap: 1.2rem; .label { font: 600 1.1rem/1.4 Barlow, sans-serif; letter-spacing: 0; } input { width: 12.5rem; font-size: 1.3rem; } }
-  .roomlist > :is(p, h2) { margin: 0; padding: 0 .3rem; } .roomlist > h2 { font-size: 1.35rem; padding-top: .9rem; }
+  .roomlist > :is(p, h2) { margin: 0; padding: 0 .3rem; } .roomlist > h2 { font-size: 1.35rem; padding-top: .9rem; overflow-wrap: anywhere; }
   /* thumbs need more room than the words take up */
   .quiet { position: relative; &::after { content: ''; position: absolute; inset: -.35rem -.7rem; } }
 }
