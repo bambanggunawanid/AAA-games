@@ -26,7 +26,7 @@ export interface Traffic {
   pose(i: number, ms: number, out: CarView): boolean;
 }
 
-const newCar = (): CarView => ({ id: 0, kind: 'wagon', tint: 0, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, s: 0, d: 0, speed: 0, steer: 0, wheel: 0 });
+export const newCar = (): CarView => ({ id: 0, kind: 'wagon', tint: 0, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, s: 0, d: 0, speed: 0, steer: 0, wheel: 0 });
 
 export function createTraffic(track: Road, seed: number, density: 0 | 1 | 2): Traffic {
   const L = track.length, n = Math.floor(L) + 1;

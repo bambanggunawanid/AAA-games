@@ -2,6 +2,7 @@
 import type { BotView, CameraPose, CarView, Ground, Track } from './types.ts';
 import { createBots } from './bots.ts';
 import { PACK, titleShots, type TitleShot, type WorldShot } from './camera.ts';
+import { createLens, createManners } from './manners.ts';
 import { smooth } from './math.ts';
 import { asRoad } from './track.ts';
 import { createTraffic } from './traffic.ts';
@@ -25,7 +26,7 @@ export interface Film {
 const DIP = 0.4;
 
 export function createFilm(given: Track, ground: Ground, seed = 5, shots?: readonly WorldShot[] | null): Film {
-  const track = asRoad(given), list = titleShots(track, shots, ground), bots = createBots(track, seed, PACK.length), traffic = createTraffic(track, seed, 1);
+  const track = asRoad(given), list = titleShots(track, shots, ground), bots = createBots(track, seed, PACK.length), traffic = createTraffic(track, seed, 1), manners = createManners(track, traffic), lens = createLens(track, traffic), states = bots.views.map(b => b.state);
   const order = bots.views.map((_, i) => i).sort((a, b) => bots.views[b].skill - bots.views[a].skill), from = order.map(() => 0);
   const q = { index: -1, t: 0, clock: 26_000, fresh: true, cut: true, light: 0, star: order[2] };
   const pose: CameraPose = { x: 0, y: 0, z: 0, tx: 0, ty: 0, tz: 1, roll: 0, fov: 1, focus: 5, aperture: 0 };
@@ -43,9 +44,9 @@ export function createFilm(given: Track, ground: Ground, seed = 5, shots?: reado
       if (q.t >= list[q.index].seconds) begin();
       q.cut = q.fresh; q.fresh = false;
       for (let i = 0; i < from.length; i++) bots.at(i, from[i] + q.t * 1000, bots.views[i].state);
-      traffic.sample(q.clock);
+      traffic.sample(q.clock); manners.give(states, q.clock);
       q.light = smooth(0, DIP, q.t) * (1 - smooth(list[q.index].seconds - DIP, list[q.index].seconds, q.t));
-      return list[q.index].pose(q.t, bots.views[q.star].state, pose);
+      const star = states[q.star]; list[q.index].pose(q.t, star, pose); const by = lens.aside(q.clock, star.s, pose.x, pose.y, pose.z, star.vx, star.vz); pose.x += by.x; pose.z += by.z; return pose;
     },
     skip: begin,
   };
