@@ -36,7 +36,7 @@ function floorAt(track: Road, ground: Ground, x: number, z: number, at: { s: num
   return bridge && over < 2 ? track.surfaceY(at.s, at.d) : over < SHOULDER ? Math.max(track.surfaceY(at.s, at.d), bridge ? -1e9 : ground.height(x, z)) : ground.height(x, z);
 }
 
-/** Turns away from the wanted angle, nearest first, tried when something solid stands in the picture of a fallen rider. */
+/** Turns away from the wanted angle, tried when something solid stands in the picture of a fallen rider. */
 const TURNS = [0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9, 1.25, -1.25, 1.6, -1.6, 2, -2, 2.5, -2.5, 3];
 /** So far from him and so high above him the camera is that goes round him, m. */
 const AWAY = 4.3, ABOVE = 1.35;
@@ -97,8 +97,8 @@ export function createChaseCamera(given: Track, ground: Ground, solid?: Hazards,
       // a car that comes: over to where none is in the way, as long as there is time for it
       const soon = (turn: number) => lens?.trouble(r.t, r.s, q.x - Math.sin(a + turn) * AWAY, q.y + ABOVE, q.z - Math.cos(a + turn) * AWAY, q.x, q.y + 0.4, q.z) ?? Infinity, t = soon(q.turnTo);
       const bad = hides(q.turnTo); if (bad || t > TIME && t < Infinity) {
-        // the nearest view that is clear and stays so, or else the one with the least in the way; but not from one bad view to another that is hardly better
-        let least = bad + (t < Infinity ? CAR : 0) - 0.2; for (const turn of TURNS) { let c = hides(turn); if (c < least && soon(turn) < Infinity) c += CAR; if (c >= least) continue; least = c; q.turnTo = turn; if (!c) break; }
+        // the nearest view from here that is clear and stays so, or else the one with the least in the way; but not from one bad view to another unless only half as much is in the way there
+        let least = 0.5 * (bad + (t < Infinity ? CAR : 0)); for (const turn of [...TURNS].sort((u, v) => Math.abs(u - q.turn) - Math.abs(v - q.turn))) { let c = hides(turn); if (c < least && soon(turn) < Infinity) c += CAR; if (c >= least) continue; least = c; q.turnTo = turn; if (!c) break; }
       }
       q.turn += clamp((q.turnTo - q.turn) * k(0.3), -3.5 * dt, 3.5 * dt);
     } else q.turn -= q.turn * k(0.5);
