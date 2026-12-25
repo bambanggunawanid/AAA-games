@@ -1,5 +1,17 @@
 package id.bambanggunawan.duskline;
 
+import android.app.Activity;
+import android.net.ConnectivityManager;
+import android.net.LinkAddress;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.RouteInfo;
+import android.net.nsd.NsdManager;
+import android.net.wifi.WifiManager;
+import android.os.Handler;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebMessagePort;
+import android.webkit.WebView;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FilterInputStream;
@@ -8,8 +20,11 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.PrintStream;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.net.BindException;
+import java.net.Inet4Address;
 import java.net.InetAddress;
+import java.net.NetworkInterface;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -19,12 +34,16 @@ import java.nio.file.Paths;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 
-/** The parts of the app that know nothing of Android, on a computer and for the tests. Every line that comes in is one JSON object with `do` and `id`, and so is every line that goes out; serve.ts is the other end. */
+/** The app's rooms on a computer, for the tests: the parts that know nothing of Android, and Nearby.java in an Android made of cardboard, see android.txt. Every line that comes in is one JSON object with `do` and
+ *  `id`, and so is every line that goes out; serve.ts is the other end. */
 public final class Desk {
   private static PrintStream out;
   static synchronized void say(String line) { out.println(line); out.flush(); }
@@ -62,12 +81,44 @@ public final class Desk {
     @Override public void route(SocketChannel c, InetAddress to) { wish("route", to.getHostAddress()); }
     @Override public void busy(boolean on) { wish("busy", on); }
   }
+  /** A whole phone: Nearby.java as it is, in the Android made of cardboard. It has the addresses it is told, or those of this computer. */
+  static final class Home {
+    final int id; volatile List<String> told; Activity activity; Nearby nearby; WebView web; volatile WebMessagePort page;
+    Home(int id, List<String> told) {
+      this.id = id; this.told = told;
+      onMain(() -> { activity = new Activity(); nearby = new Nearby(activity) { @Override public List<String> addresses() { List<String> t = Home.this.told; return t == null ? super.addresses() : t; } }; load(); });
+    }
+    /** A page in a new web view, which asks for the way out as src/net/native-socket.ts does. */
+    void load() { web = new WebView(); web.page = m -> { page = m.getPorts()[0]; page.page = t -> say("{\"id\":" + id + ",\"events\":" + t + "}"); say("{\"id\":" + id + ",\"hello\":" + Json.text(m.getData()) + "}"); }; nearby.attach(web); }
+    void open() throws ReflectiveOperationException {
+      Object door = web.doors.get("DusklineNearby"); Method m = door.getClass().getMethod("open"); m.setAccessible(true); if (m.getAnnotation(JavascriptInterface.class) == null) throw new IllegalStateException("not for pages"); m.invoke(door);
+    }
+    /** The network it is in now: of which kind, over which of its interfaces, at which address, behind whom. */
+    void in(Map<String, Object> m) throws IOException {
+      ConnectivityManager net = activity.getSystemService(ConnectivityManager.class); if (m == null) { net.set(); return; }
+      Network n = new Network(Boolean.TRUE.equals(m.get("mobile")) ? NetworkCapabilities.TRANSPORT_CELLULAR : NetworkCapabilities.TRANSPORT_WIFI); n.properties.name = Json.string(m.get("name"));
+      String at = Json.string(m.get("at")), behind = Json.string(m.get("behind")); if (at != null) n.properties.addresses.add(new LinkAddress(InetAddress.getByName(at), 24));
+      if (behind != null) n.properties.routes.add(new RouteInfo(InetAddress.getByName(behind))); net.set(n);
+    }
+    String how() {
+      int threads = 0; for (Thread t : Thread.getAllStackTraces().keySet()) if (t.getName().startsWith("duskline")) threads++; WifiManager w = activity.getSystemService(WifiManager.class);
+      LinkedHashMap<String, Object> o = new LinkedHashMap<>(); o.put("open", activity.getSystemService(NsdManager.class).open()); o.put("ears", w.ears.isHeld()); o.put("pace", w.pace.isHeld());
+      o.put("watching", activity.getSystemService(ConnectivityManager.class).watching()); o.put("threads", threads); return Json.text(o);
+    }
+  }
+  private static void onMain(Runnable r) { CountDownLatch done = new CountDownLatch(1); new Handler(null).post(() -> { r.run(); done.countDown(); }); try { done.await(); } catch (InterruptedException e) { throw new IllegalStateException(e); } }
   /** Reads the two numbers of a server for so many ms without a pause. Rooms without riders and riders without a room are the halves of different moments. */
   private static void pairs(int id, RoomServer s, double ms) {
     new Thread(() -> {
       int changes = 0, torn = 0; int[] was = {0, 0}; for (double end = Loop.now() + ms; Loop.now() < end; ) { int[] n = s.stats(); if (n[0] == was[0] && n[1] == was[1]) continue; was = n; changes++; if ((n[0] == 0) != (n[1] == 0)) torn++; }
       say("{\"id\":" + id + ",\"changes\":" + changes + ",\"torn\":" + torn + "}");
     }).start();
+  }
+  /** The addresses of this computer that only mean something in its own network. It answers under them itself, also while the interface they belong to is down. */
+  private static List<Object> places() throws IOException {
+    ArrayList<Object> all = new ArrayList<>();
+    for (NetworkInterface i : Collections.list(NetworkInterface.getNetworkInterfaces())) for (InetAddress a : Collections.list(i.getInetAddresses())) if (a instanceof Inet4Address && a.isSiteLocalAddress()) all.add(a.getHostAddress());
+    return all;
   }
   private static List<String> strings(Object o) { ArrayList<String> out = new ArrayList<>(); if (o instanceof List) for (Object x : Json.list(o)) out.add(Json.string(x)); return out; }
 
@@ -84,7 +135,8 @@ public final class Desk {
 
   public static void main(String[] args) throws Exception {
     out = new PrintStream(System.out, false, "UTF-8"); System.setOut(System.err);
-    HashMap<Integer, RoomServer> servers = new HashMap<>(); HashMap<Integer, Bridge> bridges = new HashMap<>(); HashMap<Integer, Dummy> dummies = new HashMap<>(); BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+    HashMap<Integer, RoomServer> servers = new HashMap<>(); HashMap<Integer, Bridge> bridges = new HashMap<>(); HashMap<Integer, Dummy> dummies = new HashMap<>(); HashMap<Integer, Home> homes = new HashMap<>();
+    BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
     Thread watch = new Thread(() -> {
       HashMap<Integer, String> told = new HashMap<>();
       for (;;) {
@@ -95,7 +147,7 @@ public final class Desk {
     }); watch.setDaemon(true); watch.start();
     for (String line; (line = in.readLine()) != null; ) {
       Map<String, Object> m = Json.object(line); if (m == null) { say("{\"id\":0,\"error\":\"not understood\"}"); continue; }
-      int id = (int) Json.num(m.get("id")); Bridge bridge = bridges.get(id);              // gone once it was stopped, and a page may still have been talking to it
+      int id = (int) Json.num(m.get("id")); Bridge bridge = bridges.get(id); Home home = homes.get(id);             // gone once it was stopped, and a page may still have been talking to it
       switch (String.valueOf(m.get("do"))) {
         case "start": try { RoomServer s = new RoomServer(options(m));
           synchronized (servers) { servers.put(id, s); } say("{\"id\":" + id + ",\"port\":" + s.port() + "}"); } catch (BindException e) { say("{\"id\":" + id + ",\"error\":\"EADDRINUSE\"}"); } break;
@@ -109,10 +161,21 @@ public final class Desk {
         case "begin": if (bridge != null) bridge.begin(events -> say("{\"id\":" + id + ",\"events\":" + events + "}")); break;
         case "hear": if (bridge != null) bridge.hear(Json.string(m.get("text"))); break;
         case "addresses": dummies.get(id).addresses = strings(m.get("addresses")); if (bridge != null) bridge.changed(); break;
-        case "found": { ArrayList<Bridge.Found> all = new ArrayList<>(); for (Object o : Json.list(m.get("found"))) all.add(new Bridge.Found(Json.string(Json.map(o).get("name")), Json.string(Json.map(o).get("at"))));
-          if (bridge != null) bridge.found(all); break; }
+        case "found": if (bridge != null) bridge.found(strings(m.get("names")), m.get("gateway") == null ? "" : Json.string(m.get("gateway"))); break;
         case "stop": if (bridges.remove(id) != null) bridge.stop(() -> say("{\"id\":" + id + ",\"stopped\":true}")); break;
         case "json": { String text; try { text = Json.text(Json.parse(Json.string(m.get("text")))); } catch (Json.Bad e) { text = null; } say("{\"id\":" + id + ",\"text\":" + Json.text(text) + "}"); break; }
+        case "places": say("{\"id\":" + id + ",\"places\":" + Json.text(places()) + "}"); break;
+        case "home": homes.put(id, new Home(id, m.get("addresses") == null ? null : strings(m.get("addresses")))); homes.get(id).open(); break;
+        case "home hears": home.page.say(Json.string(m.get("text"))); break;
+        case "home loads": onMain(home::load); home.open(); break;
+        case "home has": home.told = strings(m.get("addresses")); break;
+        case "home in": home.in(Json.map(m.get("net"))); break;
+        case "home pauses": onMain(home.nearby::onPause); break;
+        case "home resumes": onMain(home.nearby::onResume); break;
+        case "home ends": onMain(home.nearby::onDestroy); break;
+        case "how": onMain(() -> { }); say("{\"id\":" + id + ",\"how\":" + home.how() + "}"); break;
+        case "air": for (String n : strings(m.get("come"))) NsdManager.come(n); for (String n : strings(m.get("go"))) NsdManager.go(n); if (m.get("busy") != null) NsdManager.busy = (int) Json.num(m.get("busy"));
+          say("{\"id\":" + id + ",\"air\":" + Json.text(NsdManager.air()) + "}"); break;
         default: say("{\"id\":" + id + ",\"error\":\"unknown\"}");
       }
     }

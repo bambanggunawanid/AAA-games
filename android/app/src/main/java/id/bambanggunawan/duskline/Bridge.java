@@ -8,6 +8,7 @@ import java.nio.ByteBuffer;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -33,9 +34,9 @@ class Bridge {
   interface Phone {
     /** Under which addresses others on the same Wi-Fi or hotspot reach this phone, the best first. */
     List<String> addresses();
-    /** Tells the others about the server on this port. Port 0 takes that back. */
+    /** Lets the others hear this name, for the server on this port and in place of the name before. Port 0: there is none any more. */
     void announce(String name, int port);
-    /** Looks for others until told otherwise; what it finds goes to `found`. */
+    /** Listens for such names of others until told otherwise. They go to `found`. */
     void look(boolean on);
     /** Sends a connection over the network in which this address lies. That need not be the one Android prefers: a hotspot without internet is not. */
     void route(SocketChannel c, InetAddress to) throws IOException;
@@ -44,8 +45,6 @@ class Bridge {
     /** One sentence for the player about what stands in the way of all this, or "". */
     default String obstacle() { return ""; }
   }
-  /** Another phone with a server, as far as one can tell before asking it. */
-  static final class Found { final String name, at; Found(String name, String at) { this.name = name; this.at = at; } }
   /** Takes what the page is to hear. Called on the bridge's own thread. */
   interface Page { void hear(String events); }
 
@@ -53,11 +52,15 @@ class Bridge {
   private static final int LINES = 8, QUESTIONS = 16, LONGEST = 1 << 20, ANSWER = 1 << 18, PATIENCE = 4000;      // at once; bytes of one message and of one answer; ms for an answer or a goodbye
   private static final int LINGER = 120_000;                                                                    // ms the server here outlives its last rider while somebody still loads the game from it
   private static final int MARK = 1 << 18, UNREAD = 8;                                                          // letters between two marks, and marks the page may be behind before nobody listens any more
-  private static final Pattern URL = Pattern.compile("(ws|http)://(\\d{1,3}(?:\\.\\d{1,3}){3}|\\[[0-9A-Fa-f:.]{2,45}(?:%[\\w.-]{1,20})?\\])(?::(\\d{1,5}))?(/[\\w./?=&%+~-]{0,300})?");
+  private static final int LOOK = 3;                                                                            // s between two looks at the own addresses while there is a server here
+  private static final String NUMBER = "\\d{1,3}(?:\\.\\d{1,3}){3}";
+  private static final Pattern URL = Pattern.compile("(ws|http)://(" + NUMBER + "|\\[[0-9A-Fa-f:.]{2,45}(?:%[\\w.-]{1,20})?\\])(?::(\\d{1,5}))?(/[\\w./?=&%+~-]{0,300})?");
+  private static final Pattern SIGN = Pattern.compile("(" + NUMBER + "(?:," + NUMBER + ")*):(\\d{1,5})(?: (.*))?", Pattern.DOTALL);
 
   private final Phone phone; private final RoomServer.Files files; private final File data; private final Loop loop;
   private Page page = events -> { }; private final HashMap<Integer, Talk> talks = new HashMap<>(); private final HashMap<Integer, Question> questions = new HashMap<>();
-  private RoomServer server; private boolean leaving, busy, watching, over; private String problem = ""; private List<Found> found = Collections.emptyList();
+  private RoomServer server; private boolean leaving, busy, watching, over; private int seconds; private String problem = "";
+  private volatile List<String> here = Collections.emptyList(); private String name = "", said = "", gateway = ""; private Collection<String> names = Collections.emptyList();      // here: the own addresses
   private final StringBuilder batch = new StringBuilder(); private long since; private int marks, seen; private boolean held;
 
   Bridge(Phone phone, RoomServer.Files files, File data) throws IOException { this.phone = phone; this.files = files; this.data = data; loop = new Loop("duskline-page"); }
@@ -72,8 +75,8 @@ class Bridge {
     });
   }
   void hear(String text) { loop.soon(() -> { if (!over) try { obey(Json.list(Json.parse(text))); } catch (Json.Bad | RuntimeException e) { System.err.println("Not understood: " + (text.length() > 100 ? text.substring(0, 100) : text)); } }); }
-  /** Other phones that offer rooms, as they come and go. */
-  void found(List<Found> all) { loop.soon(() -> { found = all; tellState(); }); }
+  /** All the names that other phones give themselves at the moment, and the address of the phone whose hotspot this one is on, or "". */
+  void found(Collection<String> all, String hotspot) { loop.soon(() -> { names = all; gateway = hotspot; tellState(); }); }
   /** Something about the network has changed. */
   void changed() { loop.soon(this::tellState); }
   /** Says goodbye to everybody. `then` runs when that is done. */
@@ -81,7 +84,7 @@ class Bridge {
     loop.soon(() -> {
       if (over) return; over = true; page = events -> { }; forget();
       Runnable end = () -> loop.after(200, () -> { loop.stop(); if (then != null) then.run(); });
-      phone.look(false); phone.busy(false); if (server == null) end.run(); else { phone.announce("", 0); server.close(() -> loop.soon(end)); server = null; }
+      phone.look(false); phone.busy(false); if (server == null) end.run(); else { RoomServer s = server; server = null; announce(); s.close(() -> loop.soon(end)); }
     });
   }
 
@@ -116,13 +119,12 @@ class Bridge {
 
   /** Opens the server on this phone if there is none yet: on the usual port, or on one after it. */
   private void host(String name) {
-    leaving = false; problem = "";
+    leaving = false; problem = ""; this.name = name == null || name.trim().isEmpty() ? "Duskline" : name.trim();
     if (server == null) {
       RoomServer.Options o = new RoomServer.Options(); o.files = files; o.data = data; IOException why = null;
       for (int i = 0; i <= 10 && server == null; i++) { o.port = i < 10 ? PORT + i : 0; try { server = new RoomServer(o); } catch (IOException e) { why = e; } }
       if (server == null) problem = "This phone could not open a room: " + (why == null ? "" : why.getMessage());
     }
-    if (server != null) phone.announce(name == null || name.trim().isEmpty() ? "Duskline" : name.trim(), server.port());
     watch(); tellState();
   }
   /** Once a second for as long as there is anything: is anybody still in the rooms here, and has the Wi-Fi work to do? */
@@ -131,8 +133,39 @@ class Bridge {
     watching = false; if (over) return;
     int riders = server == null ? 0 : server.players(); boolean now = riders > 0 || !talks.isEmpty();
     if (now != busy) { busy = now; phone.busy(now); }
-    if (server != null && leaving && riders == 0 && server.quiet() > LINGER) { RoomServer s = server; server = null; phone.announce("", 0); s.close(null); tellState(); }
+    if (server != null && leaving && riders == 0 && server.quiet() > LINGER) { RoomServer s = server; server = null; s.close(null); tellState(); }
+    if (server != null && ++seconds % LOOK == 0) announce();
     if (server != null || now) watch();
+  }
+
+  /* ---------- names on the network ---------- */
+
+  /** Tells the others where the server here is, and tells them again when that changes: somebody walks into another Wi-Fi, or switches on the hotspot, of which Android says nothing. */
+  private void announce() {
+    here = phone.addresses(); String now = server == null || here.isEmpty() ? "" : sign(here, server.port(), name);
+    if (!now.equals(said)) { said = now; phone.announce(now, now.isEmpty() ? 0 : server.port()); }
+  }
+  /** "192.168.1.23:8787 Mira". A name is the one thing that Android passes on without being asked. For the address behind it one has to ask, and there it is easy to get stuck: when a phone has gone
+   *  without a word nobody answers, up to Android 13 no other question is taken for as long as the app lives, later ones allow ten open ones, and old ones know only one address, perhaps a useless one.
+   *  So the address stands in the name, and nothing has to be asked. */
+  static String sign(List<String> at, int port, String name) {
+    String s = String.join(",", at.subList(0, Math.min(3, at.size()))) + ":" + port + " " + name.replaceAll("[\\x00-\\x1f\\x7f]", " ");
+    while (s.getBytes(StandardCharsets.UTF_8).length > 60) s = s.substring(0, s.offsetByCodePoints(s.length(), -1));                        // such names have 63 bytes at most, and may get a number behind them
+    return s;
+  }
+  /** What another phone says of itself, as address and name. A phone with a hotspot on a Wi-Fi has two addresses: the one that looks most like an own one lies in the same network. */
+  private void read(String sign, Map<String, String> into) {
+    Matcher m = SIGN.matcher(sign); if (!m.matches()) return; int port = Integer.parseInt(m.group(2)), most = -1; String best = null; if (port < 1 || port > 65535) return;
+    for (String at : m.group(1).split(",")) try {
+      InetAddress a = address(at); if (here.contains(at) || !near(a)) continue;                                 // it is this phone itself, or nothing for us
+      int like = 0; for (String own : here) like = Math.max(like, alike(a, address(own))); if (like > most) { most = like; best = at; }
+    } catch (IOException e) { /* no address */ }
+    if (best != null) into.putIfAbsent(best + ":" + port, m.group(3) == null ? "" : m.group(3));
+  }
+  /** With how many equal bits two addresses begin. */
+  static int alike(InetAddress x, InetAddress y) {
+    byte[] a = x.getAddress(), b = y.getAddress(); int n = 0; if (a.length != b.length) return 0;
+    while (n < 8 * a.length && ((a[n >> 3] ^ b[n >> 3]) >> (7 - (n & 7)) & 1) == 0) n++; return n;
   }
 
   /* ---------- telling it ---------- */
@@ -143,9 +176,10 @@ class Bridge {
     if (since > MARK) { since = 0; batch.append(",[\"mark\",").append(++marks).append(']'); if (marks - seen >= UNREAD && !held) { held = true; for (Talk t : talks.values()) if (t.wire != null) t.wire.pause(); } }
   }
   private void tellState() {
-    LinkedHashMap<String, Object> s = new LinkedHashMap<>(); ArrayList<Object> others = new ArrayList<>();
-    for (Found f : found) { LinkedHashMap<String, Object> o = new LinkedHashMap<>(); o.put("name", f.name); o.put("at", f.at); others.add(o); }
-    s.put("port", server == null ? 0 : server.port()); s.put("addresses", new ArrayList<Object>(phone.addresses())); s.put("found", others); s.put("problem", problem.isEmpty() ? phone.obstacle() : problem); say("[\"state\"," + Json.text(s) + "]");
+    announce(); LinkedHashMap<String, Object> s = new LinkedHashMap<>(); LinkedHashMap<String, String> all = new LinkedHashMap<>(); ArrayList<Object> others = new ArrayList<>();
+    for (String n : names) read(n, all); if (!gateway.isEmpty()) all.putIfAbsent(gateway + ":" + PORT, "");
+    for (Map.Entry<String, String> e : all.entrySet()) { LinkedHashMap<String, Object> o = new LinkedHashMap<>(); o.put("name", e.getValue()); o.put("at", e.getKey()); others.add(o); }
+    s.put("port", server == null ? 0 : server.port()); s.put("addresses", new ArrayList<Object>(here)); s.put("found", others); s.put("problem", problem.isEmpty() ? phone.obstacle() : problem); say("[\"state\"," + Json.text(s) + "]");
   }
 
   /* ---------- lines to others ---------- */

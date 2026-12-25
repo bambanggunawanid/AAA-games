@@ -30,13 +30,11 @@ import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.net.SocketException;
 import java.nio.channels.SocketChannel;
-import java.nio.charset.StandardCharsets;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeMap;
@@ -49,7 +47,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *  In the manifest: INTERNET, ACCESS_NETWORK_STATE, ACCESS_WIFI_STATE, CHANGE_WIFI_MULTICAST_STATE, and WAKE_LOCK, without which the Wi-Fi naps between two messages. No clear text traffic has to
  *  be allowed for this: these lines are plain sockets, the web view itself never opens an address without https.
  *  All state in here belongs to the main thread, except for what Bridge asks on its own (addresses, route). */
-final class Nearby implements Bridge.Phone {
+class Nearby implements Bridge.Phone {
   private static final String PAGE = "https://appassets.androidplatform.net", TYPE = "_duskline._tcp", HELLO = "duskline-nearby";
   /** From target SDK 37 on Android asks the player before an app may talk to others on the Wi-Fi. */
   private static final String LOCAL = "android.permission.ACCESS_LOCAL_NETWORK";
@@ -58,8 +56,8 @@ final class Nearby implements Bridge.Phone {
   private final Activity activity; private final Handler main = new Handler(Looper.getMainLooper());
   private final ConnectivityManager net; private NsdManager nsd; private final WifiManager.MulticastLock ears; private final WifiManager.WifiLock pace;
   private Bridge bridge; private WebView web; private WebMessagePort port;
-  /** wanted: the page is looking for others. waiting: for the player's answer. open: port of the server on this phone. */
-  private boolean away, over, wanted; private volatile boolean waiting; private volatile int open; private String name = "";
+  /** wanted: the page is looking for others. waiting: for the player's answer. open: port of the server on this phone, which others know as `name`. */
+  private boolean away, over, wanted; private volatile boolean waiting; private int open; private String name = "";
   private Announcement announcement; private Search search;
 
   Nearby(Activity activity) {
@@ -129,12 +127,7 @@ final class Nearby implements Bridge.Phone {
 
   /* ---------- what the bridge asks for, on its own thread ---------- */
 
-  @Override public void announce(String name, int port) {
-    main.post(() -> {
-      if (announcement != null && port == open && name.equals(this.name)) return;                                        // said already
-      this.name = name; open = over ? 0 : port; if (open > 0 && !allowed()) ask(); announce(); ears();
-    });
-  }
+  @Override public void announce(String name, int port) { main.post(() -> { this.name = name; open = over ? 0 : port; if (open > 0 && !allowed()) ask(); announce(); ears(); }); }
   /** Asked for again it begins anew: a search that began before the Wi-Fi was there may have missed something. */
   @Override public void look(boolean on) { main.post(() -> { wanted = on && !over; if (wanted && !allowed()) ask(); if (search != null) { search.end(); search = null; } look(); ears(); }); }
   @Override public void busy(boolean on) { main.post(() -> hurry(on && !over)); }
@@ -143,16 +136,14 @@ final class Nearby implements Bridge.Phone {
   /** Others reach this phone under the address it has in its Wi-Fi, or under the one it gives itself as a hotspot. Android names no network for the latter, so all interfaces are
    *  looked at, without those that lead to a mobile network or through a tunnel. If there is a hotspot it comes first: somebody has switched it on for his friends. */
   @Override public List<String> addresses() {
-    Set<String> stations = new HashSet<>(), outside = new HashSet<>(); TreeMap<Integer, String> found = new TreeMap<>(); int count = 0;
-    try {
-      for (Network n : networks()) { LinkProperties p = net.getLinkProperties(n); String at = p == null ? null : p.getInterfaceName(); if (at != null) (local(n) ? stations : outside).add(at); }
-      Enumeration<NetworkInterface> all = NetworkInterface.getNetworkInterfaces(); if (all == null) return new ArrayList<>();
-      for (NetworkInterface i : Collections.list(all)) {
-        String at = i.getName(); if (!i.isUp() || i.isLoopback() || i.isPointToPoint() || outside.contains(at) || at.matches("(?:v4-|clat|tun|ppp|ipsec|dummy|p2p|rmnet|r_rmnet|rev_rmnet|ccmni|ccemni|pdp|seth|wwan).*")) continue;
-        int rank = stations.contains(at) ? 100 : at.matches("(?:ap|swlan|softap|wlan|wifi).*") ? 0 : 200;
-        for (InetAddress a : Collections.list(i.getInetAddresses())) if (a instanceof Inet4Address && a.isSiteLocalAddress()) found.put(rank + count++, a.getHostAddress());
-      }
-    } catch (SocketException | RuntimeException e) { /* then there are none */ }
+    Set<String> stations = new HashSet<>(), outside = new HashSet<>(); TreeMap<Integer, String> found = new TreeMap<>(); int count = 0; Enumeration<NetworkInterface> all = null;
+    for (Network n : networks()) try { LinkProperties p = net.getLinkProperties(n); String at = p == null ? null : p.getInterfaceName(); if (at != null) (local(n) ? stations : outside).add(at); } catch (RuntimeException e) { /* not to be known */ }
+    try { all = NetworkInterface.getNetworkInterfaces(); } catch (SocketException e) { /* then there are none */ }
+    if (all != null) for (NetworkInterface i : Collections.list(all)) try {
+      String at = i.getName(); if (!i.isUp() || i.isLoopback() || i.isPointToPoint() || outside.contains(at) || at.matches("(?:v4-|clat|tun|ppp|ipsec|dummy|p2p|rmnet|r_rmnet|rev_rmnet|ccmni|ccemni|pdp|seth|wwan).*")) continue;
+      int rank = stations.contains(at) ? 100 : at.matches("(?:ap|swlan|softap|wlan|wifi).*") ? 0 : 200;
+      for (InetAddress a : Collections.list(i.getInetAddresses())) if (a instanceof Inet4Address && a.isSiteLocalAddress()) found.put(rank + count++, a.getHostAddress());
+    } catch (SocketException e) { /* it has gone in this very moment, the others are still there */ }
     return new ArrayList<>(found.values());
   }
   /** A Wi-Fi without internet, a friend's hotspot for example, is not what Android sends connections over by itself. So the line is tied to the network in which the address lies. */
@@ -161,12 +152,11 @@ final class Nearby implements Bridge.Phone {
     for (Network n : networks()) {
       LinkProperties p = local(n) ? net.getLinkProperties(n) : null; if (p == null) continue;
       for (LinkAddress a : p.getLinkAddresses()) {
-        if (!(a.getAddress() instanceof Inet4Address) || !same(a.getAddress().getAddress(), to.getAddress(), a.getPrefixLength())) continue;
+        if (!(a.getAddress() instanceof Inet4Address) || Bridge.alike(a.getAddress(), to) < a.getPrefixLength()) continue;
         try { n.bindSocket(c.socket()); } catch (IOException | RuntimeException e) { /* it may work without */ } return;
       }
     }
   }
-  private static boolean same(byte[] a, byte[] b, int bits) { for (int i = 0; i < bits; i++) if (((a[i >> 3] ^ b[i >> 3]) >> (7 - (i & 7)) & 1) != 0) return false; return true; }
   @SuppressWarnings("deprecation")                       // the newer way tells of changes, but not of what is there now
   private Network[] networks() { try { return net == null ? new Network[0] : net.getAllNetworks(); } catch (RuntimeException e) { return new Network[0]; } }
   /** A Wi-Fi, or the cable of a tablet. */
@@ -190,14 +180,13 @@ final class Nearby implements Bridge.Phone {
   private void announce() {
     if (announcement != null) { try { nsd().unregisterService(announcement); } catch (RuntimeException e) { /* it had failed already */ } announcement = null; }
     if (open == 0 || !allowed()) return;
-    String n = name; while (n.getBytes(StandardCharsets.UTF_8).length > 60) n = n.substring(0, n.offsetByCodePoints(n.length(), -1));               // such names have 63 bytes at most
-    NsdServiceInfo i = new NsdServiceInfo(); i.setServiceName(n); i.setServiceType(TYPE); i.setPort(open);
+    NsdServiceInfo i = new NsdServiceInfo(); i.setServiceName(name); i.setServiceType(TYPE); i.setPort(open);
     announcement = new Announcement(); try { nsd().registerService(i, NsdManager.PROTOCOL_DNS_SD, announcement); } catch (RuntimeException e) { announcement = null; }
   }
-  /** Where announcing fails friends still get in with the address that the lobby shows. */
+  /** Where announcing fails it is tried again. Until then friends get in with the address that the lobby shows. */
   private final class Announcement implements NsdManager.RegistrationListener {
     @Override public void onServiceRegistered(NsdServiceInfo i) { }
-    @Override public void onRegistrationFailed(NsdServiceInfo i, int code) { main.post(() -> { if (announcement == this) { announcement = null; ears(); } }); }
+    @Override public void onRegistrationFailed(NsdServiceInfo i, int code) { main.postDelayed(() -> { if (announcement == this) { announce(); ears(); } }, 5000); }
     @Override public void onServiceUnregistered(NsdServiceInfo i) { }
     @Override public void onUnregistrationFailed(NsdServiceInfo i, int code) { }
   }
@@ -209,11 +198,11 @@ final class Nearby implements Bridge.Phone {
     if (now) (search = new Search()).start(); else { search.end(); search = null; }
   }
 
-  /** One round of looking. Android tells names first, and an address only when asked for one name after the other. */
+  /** One round of looking. A name is all that has to be found, because it says where its phone is, see Bridge.sign. Android is never asked for more: it may not answer, and then answers nothing else either. */
   private final class Search implements NsdManager.DiscoveryListener {
-    private final LinkedHashMap<String, String> found = new LinkedHashMap<>(); private final ArrayDeque<NsdServiceInfo> names = new ArrayDeque<>(); private NsdServiceInfo asking; private int turn; private String gateway = "";
+    private final LinkedHashSet<String> names = new LinkedHashSet<>(); private String gateway = "";
     private void start() { guess(); try { nsd().discoverServices(TYPE, NsdManager.PROTOCOL_DNS_SD, this); } catch (RuntimeException e) { e.printStackTrace(); } }
-    private void end() { try { nsd().stopServiceDiscovery(this); } catch (RuntimeException e) { /* it had not begun */ } if (bridge != null) bridge.found(Collections.emptyList()); }
+    private void end() { try { nsd().stopServiceDiscovery(this); } catch (RuntimeException e) { /* it had not begun */ } if (bridge != null) bridge.found(Collections.emptyList(), ""); }
     private boolean on() { return search == this; }
 
     /** On a friend's hotspot that friend is the gateway, and worth a try even where nothing is announced. Everywhere else nobody answers there. */
@@ -221,42 +210,17 @@ final class Nearby implements Bridge.Phone {
       gateway = "";
       for (Network n : networks()) {
         LinkProperties p = local(n) ? net.getLinkProperties(n) : null; if (p == null) continue;
-        for (RouteInfo r : p.getRoutes()) { InetAddress a = r.isDefaultRoute() ? r.getGateway() : null; if (a instanceof Inet4Address && a.isSiteLocalAddress()) gateway = a.getHostAddress() + ":" + Bridge.PORT; }
+        for (RouteInfo r : p.getRoutes()) { InetAddress a = r.isDefaultRoute() ? r.getGateway() : null; if (a instanceof Inet4Address && a.isSiteLocalAddress()) gateway = a.getHostAddress(); }
       }
       tell();
     }
-    private void tell() {
-      if (bridge == null) return; ArrayList<Bridge.Found> all = new ArrayList<>(); for (String n : found.keySet()) all.add(new Bridge.Found(n, found.get(n)));
-      if (!gateway.isEmpty() && !found.containsValue(gateway)) all.add(new Bridge.Found("", gateway)); bridge.found(all);
-    }
-    /** Asks for the next address. Some Androids forget to answer, and none answers two questions at once. */
-    @SuppressWarnings("deprecation")                     // the newer way is there from Android 14 on, this one everywhere
-    private void next() {
-      if (!on() || asking != null || (asking = names.poll()) == null) return; int mine = ++turn; NsdServiceInfo about = asking;
-      try {
-        nsd().resolveService(about, new NsdManager.ResolveListener() {
-          @Override public void onServiceResolved(NsdServiceInfo i) { InetAddress a = address(i); int p = i.getPort(); main.post(() -> { if (a != null && p > 0 && on() && !own(a, p)) add(about.getServiceName(), a, p); done(mine); }); }
-          @Override public void onResolveFailed(NsdServiceInfo i, int code) { main.post(() -> { if (on() && code == NsdManager.FAILURE_ALREADY_ACTIVE) main.postDelayed(() -> { names.add(about); done(mine); }, 700); else done(mine); }); }
-        });
-      } catch (RuntimeException e) { main.post(() -> done(mine)); }
-      main.postDelayed(() -> done(mine), 6000);
-    }
-    private void done(int which) { if (which != turn || asking == null) return; asking = null; next(); }
-    private void add(String name, InetAddress a, int p) { if (found.size() >= 40 && !found.containsKey(name)) return; String host = a.getHostAddress(); found.put(name, (a instanceof Inet4Address ? host : "[" + host + "]") + ":" + p); tell(); }
-    private boolean own(InetAddress a, int p) { return p == open && addresses().contains(a.getHostAddress()); }
+    private void tell() { if (bridge != null) bridge.found(new ArrayList<>(names), gateway); }
 
-    @Override public void onServiceFound(NsdServiceInfo i) { main.post(() -> { if (!on() || names.size() > 30) return; names.removeIf(o -> o.getServiceName().equals(i.getServiceName())); names.add(i); next(); }); }
-    @Override public void onServiceLost(NsdServiceInfo i) { main.post(() -> { if (found.remove(i.getServiceName()) != null && on()) tell(); }); }
+    @Override public void onServiceFound(NsdServiceInfo i) { main.post(() -> { if (on() && names.size() < 40 && names.add(i.getServiceName())) tell(); }); }
+    @Override public void onServiceLost(NsdServiceInfo i) { main.post(() -> { if (on() && names.remove(i.getServiceName())) tell(); }); }
     @Override public void onStartDiscoveryFailed(String type, int code) { main.postDelayed(() -> { if (on()) { search = null; look(); } }, 3000); }
     @Override public void onDiscoveryStarted(String type) { }
     @Override public void onDiscoveryStopped(String type) { }
     @Override public void onStopDiscoveryFailed(String type, int code) { }
-  }
-  /** Where a phone answers: the plain kind of address if it has one, otherwise one that is good for this network. */
-  @SuppressWarnings("deprecation")
-  private static InetAddress address(NsdServiceInfo i) {
-    List<InetAddress> all = Build.VERSION.SDK_INT >= 34 ? i.getHostAddresses() : i.getHost() == null ? Collections.emptyList() : Collections.singletonList(i.getHost());
-    InetAddress best = null; for (InetAddress a : all) if (a instanceof Inet4Address) { if (!(best instanceof Inet4Address)) best = a; } else if (best == null && Wire.near(a)) best = a;
-    return best;
   }
 }

@@ -1,0 +1,205 @@
+As much of Android as Nearby.java touches, made of cardboard, so that it runs on a computer as it is. serve.ts cuts this into one file for each class, at the lines that begin with ===.
+All phones of a test live in one program, share one main thread and are on one network. Whoever breaks a rule that Android has is told so in the same way, and what nobody catches ends the program, as it ends an app.
+
+=== android/os/Build.java
+package android.os;
+public class Build { public static class VERSION { public static int SDK_INT = 30; } }
+
+=== android/os/Looper.java
+package android.os;
+public class Looper { private static final Looper MAIN = new Looper(); public static Looper getMainLooper() { return MAIN; } }
+
+=== android/os/Handler.java
+package android.os;
+import java.util.concurrent.*;
+public class Handler {
+  private static volatile Thread main; private static final ScheduledExecutorService QUEUE = Executors.newSingleThreadScheduledExecutor(r -> { Thread t = new Thread(r, "main"); t.setDaemon(true); return main = t; });
+  public Handler(Looper l) { }
+  public static void check() { if (Thread.currentThread() != main) throw new IllegalStateException("not on the main thread"); }
+  private static Runnable safely(Runnable r) { return () -> { try { r.run(); } catch (Throwable e) { System.err.println("The app has crashed."); e.printStackTrace(); Runtime.getRuntime().halt(1); } }; }
+  public boolean post(Runnable r) { QUEUE.execute(safely(r)); return true; }
+  public boolean postDelayed(Runnable r, long ms) { QUEUE.schedule(safely(r), ms, TimeUnit.MILLISECONDS); return true; }
+}
+
+=== android/content/Context.java
+package android.content;
+import java.util.*;
+public class Context {
+  private final HashMap<Class<?>, Object> services = new HashMap<>();
+  public Context getApplicationContext() { return this; }
+  public synchronized <T> T getSystemService(Class<T> c) { return c.cast(services.computeIfAbsent(c, k -> { try { return k.getDeclaredConstructor().newInstance(); } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); } })); }
+  public android.content.res.AssetManager getAssets() { return new android.content.res.AssetManager(); }
+  public java.io.File getFilesDir() { return null; }
+  public android.content.pm.ApplicationInfo getApplicationInfo() { return new android.content.pm.ApplicationInfo(); }
+  public int checkSelfPermission(String name) { return android.content.pm.PackageManager.PERMISSION_GRANTED; }
+}
+
+=== android/content/pm/ApplicationInfo.java
+package android.content.pm;
+public class ApplicationInfo { public int targetSdkVersion = 36; }
+
+=== android/content/pm/PackageManager.java
+package android.content.pm;
+public class PackageManager { public static final int PERMISSION_GRANTED = 0; }
+
+=== android/content/res/AssetManager.java
+package android.content.res;
+import java.io.*;
+public class AssetManager { public static final int ACCESS_STREAMING = 2; public InputStream open(String name, int mode) throws IOException { throw new FileNotFoundException(name); } }
+
+=== android/app/Activity.java
+package android.app;
+public class Activity extends android.content.Context { public void requestPermissions(String[] names, int code) { android.os.Handler.check(); } }
+
+=== android/net/Uri.java
+package android.net;
+public class Uri { private final String all; private Uri(String all) { this.all = all; } public static Uri parse(String all) { return new Uri(all); } @Override public String toString() { return all; } }
+
+=== android/net/LinkAddress.java
+package android.net;
+public class LinkAddress {
+  private final java.net.InetAddress at; private final int bits; public LinkAddress(java.net.InetAddress at, int bits) { this.at = at; this.bits = bits; }
+  public java.net.InetAddress getAddress() { return at; } public int getPrefixLength() { return bits; }
+}
+
+=== android/net/RouteInfo.java
+package android.net;
+public class RouteInfo { private final java.net.InetAddress by; public RouteInfo(java.net.InetAddress by) { this.by = by; } public boolean isDefaultRoute() { return true; } public java.net.InetAddress getGateway() { return by; } }
+
+=== android/net/LinkProperties.java
+package android.net;
+import java.util.*;
+public class LinkProperties {
+  public String name; public final List<LinkAddress> addresses = new ArrayList<>(); public final List<RouteInfo> routes = new ArrayList<>();
+  public String getInterfaceName() { return name; } public List<LinkAddress> getLinkAddresses() { return addresses; } public List<RouteInfo> getRoutes() { return routes; }
+}
+
+=== android/net/Network.java
+package android.net;
+public class Network {
+  public final LinkProperties properties = new LinkProperties(); public final int kind; public Network(int kind) { this.kind = kind; }
+  public void bindSocket(java.net.Socket s) throws java.io.IOException { if (s.isConnected()) throw new java.net.SocketException("Socket is connected"); }
+}
+
+=== android/net/NetworkCapabilities.java
+package android.net;
+public class NetworkCapabilities {
+  public static final int TRANSPORT_CELLULAR = 0, TRANSPORT_WIFI = 1, TRANSPORT_ETHERNET = 3, TRANSPORT_VPN = 4;
+  private final int kind; NetworkCapabilities(int kind) { this.kind = kind; } public boolean hasTransport(int t) { return t == kind; }
+}
+
+=== android/net/NetworkRequest.java
+package android.net;
+public class NetworkRequest { public static class Builder { public Builder addTransportType(int t) { return this; } public NetworkRequest build() { return new NetworkRequest(); } } }
+
+=== android/net/ConnectivityManager.java
+package android.net;
+import java.util.*; import java.util.concurrent.*;
+public class ConnectivityManager {
+  public static class NetworkCallback { public void onLinkPropertiesChanged(Network n, LinkProperties p) { } public void onLost(Network n) { } }
+  private final Set<NetworkCallback> watching = ConcurrentHashMap.newKeySet(); private volatile Network[] all = {};
+  public void registerNetworkCallback(NetworkRequest r, NetworkCallback c) { if (!watching.add(c)) throw new IllegalArgumentException("NetworkCallback was already registered"); }
+  public void unregisterNetworkCallback(NetworkCallback c) { if (!watching.remove(c)) throw new IllegalArgumentException("NetworkCallback was not registered"); }
+  public Network[] getAllNetworks() { return all; } public LinkProperties getLinkProperties(Network n) { return n.properties; } public NetworkCapabilities getNetworkCapabilities(Network n) { return new NetworkCapabilities(n.kind); }
+  /** For the tests. */
+  public void set(Network... now) { all = now; for (NetworkCallback c : watching) c.onLinkPropertiesChanged(null, null); }
+  public int watching() { return watching.size(); }
+}
+
+=== android/net/wifi/WifiManager.java
+package android.net.wifi;
+public class WifiManager {
+  public static final int WIFI_MODE_FULL_HIGH_PERF = 3, WIFI_MODE_FULL_LOW_LATENCY = 4; public volatile MulticastLock ears; public volatile WifiLock pace;
+  static class Lock {
+    private volatile boolean held; public boolean isHeld() { return held; } public void setReferenceCounted(boolean yes) { }
+    public void acquire() { held = true; } public void release() { if (!held) throw new RuntimeException("under-locked"); held = false; }
+  }
+  public static class MulticastLock extends Lock { } public static class WifiLock extends Lock { }
+  public MulticastLock createMulticastLock(String name) { return ears = new MulticastLock(); } public WifiLock createWifiLock(int mode, String name) { return pace = new WifiLock(); }
+}
+
+=== android/net/nsd/NsdServiceInfo.java
+package android.net.nsd;
+public class NsdServiceInfo {
+  private String name, type; private int port; public NsdServiceInfo() { } NsdServiceInfo(String name) { this.name = name; type = "_duskline._tcp."; }
+  public void setServiceName(String s) { name = s; } public String getServiceName() { return name; } public void setServiceType(String s) { type = s; } public String getServiceType() { return type; } public void setPort(int p) { port = p; }
+  /** Only somebody who has asked for it is told more than the name. */
+  public int getPort() { return port; }
+}
+
+=== android/net/nsd/NsdManager.java
+package android.net.nsd;
+import java.util.*; import java.util.concurrent.*;
+/** Names reach everybody who listens, each on its own. What lies behind a name is never told, however often one asks: that is what a phone does that has gone without a word, and the question stays open, as on real
+ *  phones. An app may have ten things open at once, and use a listener for one thing only. */
+public class NsdManager {
+  public static final int PROTOCOL_DNS_SD = 1, FAILURE_INTERNAL_ERROR = 0, FAILURE_MAX_LIMIT = 4; private static final int MOST = 10;
+  public interface DiscoveryListener {
+    void onStartDiscoveryFailed(String t, int c); void onStopDiscoveryFailed(String t, int c); void onDiscoveryStarted(String t); void onDiscoveryStopped(String t); void onServiceFound(NsdServiceInfo i); void onServiceLost(NsdServiceInfo i);
+  }
+  public interface RegistrationListener { void onRegistrationFailed(NsdServiceInfo i, int c); void onUnregistrationFailed(NsdServiceInfo i, int c); void onServiceRegistered(NsdServiceInfo i); void onServiceUnregistered(NsdServiceInfo i); }
+  public interface ResolveListener { void onResolveFailed(NsdServiceInfo i, int c); void onServiceResolved(NsdServiceInfo i); }
+  private static final Executor TELL = Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r, "NsdManager"); t.setDaemon(true); return t; });
+  private static final LinkedHashMap<Object, String> AIR = new LinkedHashMap<>(); private static final LinkedHashSet<DiscoveryListener> EARS = new LinkedHashSet<>();
+  private final HashSet<Object> open = new HashSet<>();
+
+  private void begin(Object l) { if (!open.add(l)) throw new IllegalArgumentException("listener already in use"); }
+  private void end(Object l) { if (!open.remove(l)) throw new IllegalArgumentException("listener not registered"); }
+  private static void put(Object by, String name) { AIR.put(by, name); for (DiscoveryListener e : EARS) TELL.execute(() -> e.onServiceFound(new NsdServiceInfo(name))); }
+  private static void take(Object by) { String name = AIR.remove(by); if (name != null) for (DiscoveryListener e : EARS) TELL.execute(() -> e.onServiceLost(new NsdServiceInfo(name))); }
+
+  public void discoverServices(String type, int kind, DiscoveryListener l) { synchronized (AIR) {
+    begin(l); if (open.size() > MOST) { open.remove(l); TELL.execute(() -> l.onStartDiscoveryFailed(type, FAILURE_MAX_LIMIT)); return; }
+    EARS.add(l); TELL.execute(() -> l.onDiscoveryStarted(type)); for (String name : AIR.values()) TELL.execute(() -> l.onServiceFound(new NsdServiceInfo(name)));
+  } }
+  public void stopServiceDiscovery(DiscoveryListener l) { synchronized (AIR) { end(l); EARS.remove(l); TELL.execute(() -> l.onDiscoveryStopped("")); } }
+  public void registerService(NsdServiceInfo i, int kind, RegistrationListener l) { synchronized (AIR) {
+    if (i.getServiceName() == null || i.getServiceName().isEmpty() || i.getServiceName().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 63 || i.getPort() <= 0) throw new IllegalArgumentException("bad service");
+    begin(l); if (open.size() > MOST || busy-- > 0) { open.remove(l); TELL.execute(() -> l.onRegistrationFailed(i, FAILURE_INTERNAL_ERROR)); return; } put(l, i.getServiceName()); TELL.execute(() -> l.onServiceRegistered(i));
+  } }
+  public void unregisterService(RegistrationListener l) { synchronized (AIR) { end(l); take(l); TELL.execute(() -> l.onServiceUnregistered(new NsdServiceInfo(""))); } }
+  public void resolveService(NsdServiceInfo i, ResolveListener l) { synchronized (AIR) { begin(l); } }
+
+  /** For the tests. `busy`: so many announcements fail. */
+  public static int busy;
+  public static void come(String name) { synchronized (AIR) { put(name, name); } }
+  public static void go(String name) { synchronized (AIR) { take(name); } }
+  public static List<String> air() { synchronized (AIR) { return new ArrayList<>(AIR.values()); } }
+  public int open() { synchronized (AIR) { return open.size(); } }
+}
+
+=== android/webkit/JavascriptInterface.java
+package android.webkit;
+import java.lang.annotation.*;
+@Retention(RetentionPolicy.RUNTIME) @Target(ElementType.METHOD) public @interface JavascriptInterface { }
+
+=== android/webkit/WebMessage.java
+package android.webkit;
+public class WebMessage {
+  private final String data; private final WebMessagePort[] ports; public WebMessage(String data) { this(data, null); } public WebMessage(String data, WebMessagePort[] ports) { this.data = data; this.ports = ports; }
+  public String getData() { return data; } public WebMessagePort[] getPorts() { return ports; }
+}
+
+=== android/webkit/WebMessagePort.java
+package android.webkit;
+import android.os.Handler;
+public class WebMessagePort {
+  public static abstract class WebMessageCallback { public void onMessage(WebMessagePort p, WebMessage m) { } }
+  WebMessagePort other; private WebMessageCallback callback; private Handler handler; private boolean closed; /** The page's side: hears what the app says. */ public java.util.function.Consumer<String> page;
+  public void setWebMessageCallback(WebMessageCallback c, Handler h) { Handler.check(); callback = c; handler = h; }
+  public void postMessage(WebMessage m) { Handler.check(); if (closed) throw new IllegalStateException("Port is already closed"); if (other.page != null) other.page.accept(m.getData()); }
+  public void close() { Handler.check(); closed = true; }
+  /** The page says something at its side. */
+  public void say(String text) { WebMessagePort app = other; new Handler(null).post(() -> { if (!app.closed && app.callback != null) app.callback.onMessage(app, new WebMessage(text)); }); }
+}
+
+=== android/webkit/WebView.java
+package android.webkit;
+import android.os.Handler; import java.util.*;
+public class WebView {
+  public final HashMap<String, Object> doors = new HashMap<>(); public java.util.function.Consumer<WebMessage> page;
+  public void addJavascriptInterface(Object o, String name) { Handler.check(); doors.put(name, o); }
+  public String getUrl() { Handler.check(); return "https://appassets.androidplatform.net/index.html"; }
+  public WebMessagePort[] createWebMessageChannel() { Handler.check(); WebMessagePort a = new WebMessagePort(), b = new WebMessagePort(); a.other = b; b.other = a; return new WebMessagePort[] { a, b }; }
+  public void postWebMessage(WebMessage m, android.net.Uri to) { Handler.check(); if (!to.toString().equals("https://appassets.androidplatform.net")) throw new IllegalArgumentException("another page"); page.accept(m); }
+}

@@ -72,7 +72,7 @@ describe('a line that the app opens', () => {
 describe('the phone around the page', () => {
   it('opens a server for friends, says so on the network, and ends it when nobody is left', { timeout: 15000 }, async () => {
     const { native, phone, told } = app(); native.host('Mira'); await until(() => told.at(-1)?.port); const { port, addresses } = native.state; expect(addresses).toEqual(['192.168.1.23']);
-    expect(phone.wishes.find((w) => w[0] === 'announce')).toEqual(['announce', 'Mira', port]);
+    expect(phone.wishes.filter((w) => w[0] === 'announce')).toEqual([['announce', `192.168.1.23:${port} Mira`, port]]);
     const friend = new native.WebSocket(`ws://127.0.0.1:${port}/ws`); friend.onopen = () => friend.send('{"t":"join","room":"x","p":{"v":3,"n":"Mira","h":1,"r":{"o":true,"p":"lobby"}}}'); let id = '';
       friend.onmessage = (e) => { id ||= JSON.parse(e.data).id ?? ''; }; await until(() => id);
     native.leave(); await wait(2200); expect(JSON.parse((await native.ask(`http://127.0.0.1:${port}/rooms`))!.text)).toEqual({ rooms: [{ v: 3, code: 'x', host: 'Mira', riders: 1, mode: 0, time: 0, phase: 'lobby' }] });      // somebody is still in it
@@ -82,10 +82,32 @@ describe('the phone around the page', () => {
   });
 
   it('is told about other phones, and takes nobody at his word', async () => {
-    const { native, phone, told } = app(); phone.found([{ name: '<b>Teo</b>', at: '192.168.1.5:8787' }, { name: 'x'.repeat(500), at: '192.168.1.6:8788' }, { name: 'evil', at: 'evil.example.com:80' }, { name: 'evil', at: '192.168.1.7:8787/x' }]);
+    const { native, phone, told } = app(); phone.found(['192.168.1.5:8787 <b>Teo</b>', `192.168.1.6:8788 ${'x'.repeat(500)}`, 'evil.example.com:80 evil', '192.168.1.7:8787/x evil']);
       await until(() => told.at(-1)?.found.length);
     expect(native.state.found.map((f) => [f.name.length, f.at])).toEqual([[10, '192.168.1.5:8787'], [64, '192.168.1.6:8788']]);
     phone.addresses([]); await until(() => native.state.addresses.length === 0); native.look(true); native.refresh(); await until(() => phone.wishes.some((w) => w[0] === 'look' && w[1] === true));
+  });
+
+  it.runIf(JAVA)('knows from their names where others are, and gives its own room such a name', { timeout: 15000 }, async () => {
+    // Nobody has to be asked for an address: up to Android 13 a phone that has gone without a word would keep all others from being found.
+    const { native, phone, told } = app({ addresses: ['192.168.1.23'] }), said = () => phone.wishes.filter((w) => w[0] === 'announce').map((w) => w.slice(1));
+    const after = async (n: number, what: () => void) => { const was = told.length; what(); await until(() => told.length >= was + n); };
+    const seen = async (names: string[], own: string[], gateway?: string) => { await after(2, () => { phone.addresses(own); phone.found(names, gateway); }); return native.state.found.map((f) => `${f.name}@${f.at}`); };
+    await until(() => told.length); const two = '192.168.43.1,192.168.1.30:8788 Teo';                        // his phone is in a Wi-Fi and has its hotspot on
+    expect(await seen([two], ['192.168.1.23'])).toEqual(['Teo@192.168.1.30:8788']); expect(await seen([two], ['192.168.43.57'])).toEqual(['Teo@192.168.43.1:8788']); expect(await seen([two], ['10.0.0.7'])).toEqual(['Teo@192.168.43.1:8788']);
+    expect(await seen([two], ['192.168.43.1', '192.168.1.23'])).toEqual(['Teo@192.168.1.30:8788']);          // every old hotspot has the same address, so this one is not his alone
+    expect(await seen([two, '192.168.1.23:8787 Mira', '192.168.1.23,10.0.0.3:8787 Mira (2)'], ['192.168.1.23', '10.0.0.3'])).toEqual(['Teo@192.168.1.30:8788']);               // the others are this phone itself
+    expect(await seen(['192.168.43.1:8787 Teo', '192.168.43.9:8787'], ['192.168.43.57'], '192.168.43.1')).toEqual(['Teo@192.168.43.1:8787', '@192.168.43.9:8787']);
+    expect(await seen([], ['192.168.43.57'], '192.168.43.1')).toEqual(['@192.168.43.1:8787']);              // the phone with the hotspot, which has said nothing yet
+    const odd = ['Teo', '', '8.8.8.8:8787 far', '192.168.1.999:8787 none', '192.168.1.30:0 none', '192.168.1.30:70000 none', '192.168.1.30 none', '192.168.1.30:8787Teo', 'x 192.168.1.30:8787 Teo', '8.8.8.8,192.168.1.31:8787 half'];
+    expect(await seen(odd, ['192.168.1.23'])).toEqual(['half@192.168.1.31:8787']);
+    // The own room follows the phone from one Wi-Fi to the next, and out of it.
+    native.host('Mira'); await until(() => native.state.port); const { port } = native.state; expect(said()).toEqual([[`192.168.1.23:${port} Mira`, port]]);
+    for (const own of [['192.168.43.1', '192.168.1.23'], [], ['10.1.2.3'], ['10.1.2.3']]) await after(1, () => phone.addresses(own));
+    expect(said().slice(1)).toEqual([[`192.168.43.1,192.168.1.23:${port} Mira`, port], ['', 0], [`10.1.2.3:${port} Mira`, port]]);
+    // However long the name is, the address stays whole.
+    await after(2, () => { phone.addresses(['192.168.143.201', '192.168.143.202', '192.168.143.203', '192.168.143.204']); native.host(`\u20ac\n${'\u{1f6f9}'.repeat(16)}`); }); const long = said().at(-1)![0] as string;
+      expect(long.startsWith(`192.168.143.201,192.168.143.202,192.168.143.203:${port} \u20ac`)).toBe(true); expect(long).not.toMatch(/[\u0000-\u001f\ufffd]|[\ud800-\udbff]$/); expect(Buffer.byteLength(long)).toBeLessThanOrEqual(60);
   });
 
   it('forgets the lines of a page that is loaded anew, but not the friends who ride over it', { timeout: 15000 }, async () => {

@@ -127,7 +127,7 @@ describe('from phone to phone', () => {
     const [ann, bo, cy] = [person(), person(), person()], profile = (name: string) => ({ name, look: LOOK }); await ann.near.to(null, 'Ann'); await ann.mp.join(ann.near.code(), profile('Ann')); await until(() => ann.mp.isHost);
       ann.mp.setSettings({ open: true });
     const eyes = setInterval(() => { for (const p of [bo, cy]) p.near.step(p.mp.status === 'offline' ? 'friends' : 'lobby', performance.now()); }, 50); cleanup.push(() => clearInterval(eyes));
-    for (const p of [bo, cy]) p.phone.found([{ name: 'Ann', at: at(ann) }]); await until(() => bo.near.model.rooms.length && cy.near.model.rooms.length); const found = bo.near.model.rooms[0];
+    for (const p of [bo, cy]) p.phone.found([`${at(ann)} Ann`]); await until(() => bo.near.model.rooms.length && cy.near.model.rooms.length); const found = bo.near.model.rooms[0];
       expect(found).toMatchObject({ host: 'Ann', riders: 1, phase: 'lobby', at: at(ann) });
     for (const [i, p] of [bo, cy].entries()) { await p.near.to(found.at, ''); await p.mp.join(found.code, profile(['Bo', 'Cy'][i])); } await until(() => [ann, bo, cy].every((p) => p.mp.players.size === 3));
     ann.mp.startRace(); const ride = setInterval(() => { for (const { mp } of [ann, bo, cy]) if (mp.race.phase !== 'lobby') mp.sendState(weave(performance.now() - mp.race.startAt)); }, 16); cleanup.push(() => clearInterval(ride));

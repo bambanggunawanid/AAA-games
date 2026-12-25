@@ -2,9 +2,9 @@
  *  Both have to pass the same tests, so a friend who rides over somebody's phone notices no difference. */
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { RunningServer, ServerOptions as Options } from '../../server/index.mjs';
 
@@ -13,15 +13,19 @@ export type { RunningServer };
 export type ServerOptions = Options & { slow?: number };
 export const JAVA = !!process.env.JAVA_SERVER;
 
-const SOURCES = 'android/app/src/main/java/id/bambanggunawan/duskline', DESK = 'tests/net/phone/Desk.java';
-/** Everything in the app that knows nothing of Android, compiled once per state of the files, and with no more than Java 8 has: that is what old phones offer. */
+const SOURCES = 'android/app/src/main/java/id/bambanggunawan/duskline', DESK = 'tests/net/phone/Desk.java', ANDROID = 'tests/net/phone/android.txt';
+/** Everything in the app that needs no more of Android than there is of cardboard, compiled once per state of the files, and with no more than Java 8 has: that is what old phones offer. */
 function classes(): string {
-  const files = [...readdirSync(SOURCES).filter((f) => f.endsWith('.java')).map((f) => join(SOURCES, f)).filter((f) => !/^import (android|dalvik)\./m.test(readFileSync(f, 'utf8'))), DESK].sort();
-  const hash = createHash('sha256'); for (const f of files) hash.update(f).update(readFileSync(f));
+  const android = new Map(readFileSync(ANDROID, 'utf8').split(/^=== /m).slice(1).map((t) => [t.slice(0, t.indexOf('\n')).trim(), t.slice(t.indexOf('\n') + 1)] as const));
+  const known = (f: string) => [...readFileSync(f, 'utf8').matchAll(/^import ((?:android|dalvik)[\w.]+);/gm)].every((m) => android.has(`${m[1].replaceAll('.', '/')}.java`));
+  const files = [...readdirSync(SOURCES).filter((f) => f.endsWith('.java')).map((f) => join(SOURCES, f)).filter(known), DESK].sort();
+  const hash = createHash('sha256'); for (const f of [...files, ANDROID]) hash.update(f).update(readFileSync(f));
   const dir = join(tmpdir(), `duskline-java-${hash.digest('hex').slice(0, 16)}`); if (existsSync(dir)) return dir;
-  const made = mkdtempSync(join(tmpdir(), 'duskline-javac-'));
-  execFileSync('javac', ['--release', '8', '-Xlint:-options', '-encoding', 'UTF-8', '-d', made, ...files], { stdio: ['ignore', 'inherit', 'inherit'] });
-  try { renameSync(made, dir); } catch { rmSync(made, { recursive: true, force: true }); }      // another test was quicker
+  const work = mkdtempSync(join(tmpdir(), 'duskline-javac-')), made = join(work, 'classes'), cut = [...android].map(([name, text]) => { const f = join(work, name); mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, text); return f; });
+  try {
+    execFileSync('javac', ['--release', '8', '-Xlint:-options', '-encoding', 'UTF-8', '-d', made, ...files, ...cut], { stdio: ['ignore', 'inherit', 'inherit'] });
+    try { renameSync(made, dir); } catch { /* another test was quicker */ }
+  } finally { rmSync(work, { recursive: true, force: true }); }
   return dir;
 }
 

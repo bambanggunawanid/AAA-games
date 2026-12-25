@@ -91,7 +91,7 @@ Rivals, aliens, cars and crates follow from the race's seed and clock, so everyb
 ```bash
 npm run dev          # development server
 npm test             # tests of simulation, networking, sound and interface
-npm run test:phone   # the same network tests against the room server inside the Android app; needs a JDK
+npm run test:phone   # the same network tests against the room server inside the Android app, and how phones find each other; needs a JDK
 node tools/nearby.mjs   # two phones and a friend with only a browser ride together, headless, after "npm run build"
 npm run shot         # still pictures from the renderer, headless
 node tools/upscaling.mjs toy out && node tools/upscaling.mjs judge out     # how close the rebuilt picture comes to the truth
