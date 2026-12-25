@@ -189,8 +189,8 @@ export function createManners(track: Road, cars: Passing, aliens = false, seen: 
       r.by[k] = free < 1 ? (1 - free) * smooth(track.start + 5, track.start + 45, s) * soft(r.limit - r.d - r.vd * dt, 0.25) : 0; any ||= r.by[k] > 0;
     }
     // from left to right: who goes aside takes those beside him along, whoever rides right beside him all the way, others less, and not the one who only follows
-    if (any) for (let i = 0; i < near.length; i++) for (let j = i + 1; j < near.length; j++) {
-      const p = near[i], r = near[j], along = Math.abs(p.s - r.s + (p.vs - r.vs) * dt), across = r.d - p.d + (r.vd - p.vd) * dt; if (!p.by[k] || along > 3.4 || across < 0.1 || across > 2.2) continue;
+    if (any) for (let i = 0; i < near.length; i++) if (near[i].by[k]) for (let j = i + 1; j < near.length; j++) {
+      const p = near[i], r = near[j], along = Math.abs(p.s - r.s + (p.vs - r.vs) * dt); if (along > 3.4) continue; const across = r.d - p.d + (r.vd - p.vd) * dt; if (across < 0.1 || across > 2.2) continue;
       const share = p.by[k] * (1 - smooth(1.8, 3.4, along)) * smooth(0.1, 0.95, across) * (1 - smooth(0.95, 2.2, across)), room = r.wide - 0.8 - r.d - r.vd * dt - r.by[k];
       r.by[k] += Math.min(soft(share - r.by[k], Math.min(0.15, share / 2)), Math.max(0, room));
     }
