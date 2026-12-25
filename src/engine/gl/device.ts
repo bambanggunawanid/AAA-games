@@ -20,12 +20,14 @@ interface View { tex: Tex; mip: number; mips: number; layer: number; fbos: Map<V
 interface Samp { sampler: WebGLSampler }
 /** What lies behind a number of a group: `k` 0 uniform block, 1 texture, 2 table, 3 sampler. */
 interface Slot { k: number; at: number; buf: Buf | null; offset: number; bytes: number; view: View | null; samp: WebGLSampler | null }
-interface Group { slots: Slot[]; by: (Slot | undefined)[] }
+interface Group { by: (Slot | undefined)[] }
+/** Something a program reads: its number in the group, and the texture unit or uniform slot that belongs to it. */
+interface Use { at: number; to: number }
 interface Attr { loc: number; n: number; type: number; norm: boolean; int: boolean; at: number }
 interface Arrays { slots: { stride: number; each: number; attrs: Attr[] }[]; /** Some of it goes on once for every instance. */ many: boolean; made: Vao[]; last: Vao | null }
 interface Vao { vao: WebGLVertexArrayObject; b: (Buf | null)[]; ib: Buf | null; at: number[] }
 interface Pipe {
-  label: string; program: WebGLProgram; vs: WebGLShader; fs: WebGLShader; stages: [Stage | null, Stage | null]; open: boolean; images: { unit: number; group: number; sb: number }[]; first: WebGLUniformLocation | null; firstIs: number; arrays: Arrays; mode: number;
+  label: string; program: WebGLProgram; vs: WebGLShader; fs: WebGLShader; stages: [Stage | null, Stage | null]; open: boolean; images: { unit: number; group: number; sb: number }[]; /** By group. */ uses: Use[][]; first: WebGLUniformLocation | null; firstIs: number; arrays: Arrays; mode: number;
   test: number; mask: boolean; cull: boolean; ccw: boolean; bias: number; slope: number; blend: number[] | null; colour: number; cover: boolean;
 }
 /** What the engine may ask beyond WebGPU. */
@@ -149,13 +151,13 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
 
   /* ---------- groups ---------- */
   function createBindGroup({ entries }: { entries: Iterable<{ binding: number; resource: { buffer?: Buf; offset?: number; size?: number } | Buf | Tex | View | Samp }> }): Group {
-    const slots: Slot[] = [], by: (Slot | undefined)[] = [];
+    const by: (Slot | undefined)[] = [];
     for (const e of entries) {
       const r = e.resource as Partial<Buf & Tex & View & Samp & { buffer: Buf; offset: number }>, s: Slot = { k: 0, at: e.binding, buf: null, offset: 0, bytes: 0, view: null, samp: null };
       if (r.sampler) { s.k = 3; s.samp = r.sampler; } else if (r.buffer) { s.buf = r.buffer; s.k = r.buffer.table ? 2 : 0; s.offset = r.offset ?? 0; s.bytes = (r as { size?: number }).size ?? r.buffer.size; } else if (r.tex) { s.k = 1; s.view = r as View; } else if (r.createView) { s.k = 1; s.view = r.createView(); } else throw new Error('what is this to bind?');
-      slots.push(s); by[e.binding] = s;
+      by[e.binding] = s;
     }
-    return { slots, by };
+    return { by };
   }
 
   /* ---------- pipelines ---------- */
@@ -183,7 +185,7 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
     const vs = stageOf(v.module as unknown as Module, true, v.entryPoint!, v.constants as Record<string, number>, screen), fs = f ? stageOf(f.module as unknown as Module, false, f.entryPoint!, f.constants as Record<string, number>, false) : null, none = fs ? null : empty ??= compile(gl.FRAGMENT_SHADER, '#version 300 es\nprecision mediump float;\nvoid main() {}'), key = `${vs.key}|${fs?.key ?? ''}`;
     let program = programs.get(key); if (!program) { program = gl.createProgram()!; gl.attachShader(program, vs.gl); gl.attachShader(program, fs?.gl ?? none!); gl.linkProgram(program); programs.set(key, program); }
     const b = to?.blend, p: Pipe = {
-      label: d.label ?? '', program, vs: vs.gl, fs: fs?.gl ?? none!, stages: [vs.stage, fs?.stage ?? null], open: false, images: [], first: null, firstIs: 0, arrays: a, mode: d.primitive?.topology === 'triangle-strip' ? gl.TRIANGLE_STRIP : gl.TRIANGLES, test: z ? COMPARE[z.depthCompare ?? 'always'] : 0, mask: z?.depthWriteEnabled ?? false, cull: d.primitive?.cullMode === 'back', ccw: d.primitive?.frontFace !== 'cw', bias: z?.depthBias ?? 0, slope: z?.depthBiasSlopeScale ?? 0,
+      label: d.label ?? '', program, vs: vs.gl, fs: fs?.gl ?? none!, stages: [vs.stage, fs?.stage ?? null], open: false, images: [], uses: [[], [], [], []], first: null, firstIs: 0, arrays: a, mode: d.primitive?.topology === 'triangle-strip' ? gl.TRIANGLE_STRIP : gl.TRIANGLES, test: z ? COMPARE[z.depthCompare ?? 'always'] : 0, mask: z?.depthWriteEnabled ?? false, cull: d.primitive?.cullMode === 'back', ccw: d.primitive?.frontFace !== 'cw', bias: z?.depthBias ?? 0, slope: z?.depthBiasSlopeScale ?? 0,
       blend: b ? [BLEND[b.color.srcFactor ?? 'one'], BLEND[b.color.dstFactor ?? 'zero'], BLEND[b.alpha.srcFactor ?? 'one'], BLEND[b.alpha.dstFactor ?? 'zero']] : null, colour: to ? to.writeMask ?? 15 : 0, cover: d.multisample?.alphaToCoverageEnabled ?? false,
     };
     opening.push(p); return p;
@@ -194,8 +196,8 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
     if (!gl.getProgramParameter(p.program, gl.LINK_STATUS)) { if (gone || gl.isContextLost()) return false; const say = `${p.label}: ${[gl.getShaderInfoLog(p.vs), gl.getShaderInfoLog(p.fs), gl.getProgramInfoLog(p.program)].filter(Boolean).join('\n').slice(0, 1500) || 'did not link'}`; bad.push(say); onError(`WebGL: ${say}`, false); return false; }
     const was = program; if (program !== p.program) gl.useProgram(program = p.program);
     p.stages.forEach(s => { if (!s) return;
-      for (const b of s.blocks) { const i = gl.getUniformBlockIndex(p.program, b.name); if (i !== gl.INVALID_INDEX) gl.uniformBlockBinding(p.program, i, b.group); }
-      for (const m of s.images) { const u = UNITS[m.group] + m.binding, at = gl.getUniformLocation(p.program, m.name); if (!at) continue; gl.uniform1i(at, u); const had = p.images.find(x => x.unit === u); if (!had) p.images.push({ unit: u, group: m.sg, sb: m.sb }); else if (had.group < 0) { had.group = m.sg; had.sb = m.sb; } }
+      for (const b of s.blocks) { const i = gl.getUniformBlockIndex(p.program, b.name); if (i === gl.INVALID_INDEX) continue; gl.uniformBlockBinding(p.program, i, b.group); if (!p.uses[b.group].some(x => x.at === b.binding)) p.uses[b.group].push({ at: b.binding, to: b.group }); }
+      for (const m of s.images) { const u = UNITS[m.group] + m.binding, at = gl.getUniformLocation(p.program, m.name); if (!at) continue; gl.uniform1i(at, u); const had = p.images.find(x => x.unit === u); if (!had) { p.images.push({ unit: u, group: m.sg, sb: m.sb }); p.uses[m.group].push({ at: m.binding, to: u }); } else if (had.group < 0) { had.group = m.sg; had.sb = m.sb; } }
       if (s.first) p.first = gl.getUniformLocation(p.program, 'naga_vs_first_instance');
     });
     p.stages = [null, null]; if (was && was !== p.program) gl.useProgram(program = was); return true;
@@ -214,11 +216,12 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
     blendOn = turn(gl.BLEND, blendOn, p.blend !== null); if (p.blend && p.blend !== blending) { const [a, b, c, d] = blending = p.blend; gl.blendFuncSeparate(a, b, c, d); }
     if (colour !== p.colour) { colour = p.colour; gl.colorMask(!!(colour & 1), !!(colour & 2), !!(colour & 4), !!(colour & 8)); } coverOn = turn(gl.SAMPLE_ALPHA_TO_COVERAGE, coverOn, p.cover);
   }
-  function bindGroup(i: number, g: Group): void {
-    for (const s of g.slots) {
-      if (s.k === 0) { const b = s.buf!.gl; if (blocks[i] !== b || blockAt[i] !== s.offset) { if (s.offset) gl.bindBufferRange(gl.UNIFORM_BUFFER, i, b, s.offset, s.bytes); else gl.bindBufferBase(gl.UNIFORM_BUFFER, i, b); blocks[i] = b; blockAt[i] = s.offset; } }
-      else if (s.k === 1) { const v = s.view!, t = v.tex; if (t.lo !== v.mip || t.hi !== v.mip + v.mips - 1) levels(t, v.mip, v.mip + v.mips - 1); texture(UNITS[i] + s.at, t.target, t.gl); }
-      else if (s.k === 2) texture(UNITS[i] + s.at, gl.TEXTURE_2D, s.buf!.table![s.buf!.now]);
+  function bindGroup(g: Group, uses: readonly Use[]): void {
+    for (const { at, to } of uses) {
+      const s = g.by[at]!;
+      if (s.k === 0) { const b = s.buf!.gl; if (blocks[to] !== b || blockAt[to] !== s.offset) { if (s.offset) gl.bindBufferRange(gl.UNIFORM_BUFFER, to, b, s.offset, s.bytes); else gl.bindBufferBase(gl.UNIFORM_BUFFER, to, b); blocks[to] = b; blockAt[to] = s.offset; } }
+      else if (s.k === 1) { const v = s.view!, t = v.tex; if (t.lo !== v.mip || t.hi !== v.mip + v.mips - 1) levels(t, v.mip, v.mip + v.mips - 1); texture(to, t.target, t.gl); }
+      else texture(to, gl.TEXTURE_2D, s.buf!.table![s.buf!.now]);
     }
   }
   function vertices(a: Arrays, indexed: boolean): void {
@@ -233,9 +236,9 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
   }
   /** Brings everything the next draw needs into the context; false if its program does not work. */
   function ready(indexed: boolean, first: number): boolean {
-    const p = pipe!; let fresh = false; if (p !== live) { if (!p.open && !openPipe(p)) return false; settle(p); live = p; fresh = true; }
-    if (stale) { bound.fill(null); stale = false; } for (let i = 0; i < 4; i++) { const g = wanted[i]; if (g && g !== bound[i]) { bindGroup(i, g); bound[i] = g; fresh = true; } }
-    if (fresh) for (const m of p.images) sampler(m.unit, m.group < 0 ? null : wanted[m.group]!.by[m.sb]!.samp);
+    const p = pipe!; let fresh = stale, other = stale; stale = false; if (p !== live) { if (!p.open && !openPipe(p)) return false; settle(p); live = p; fresh = other = true; }
+    for (let i = 0; i < 4; i++) { const g = wanted[i]; if (g && (fresh || g !== bound[i])) { bindGroup(g, p.uses[i]); if (i < 2 && g !== bound[i]) other = true; bound[i] = g; } }                 // samplers lie in the first two groups only
+    if (other) for (const m of p.images) sampler(m.unit, m.group < 0 ? null : wanted[m.group]!.by[m.sb]!.samp);
     if (p.first && p.firstIs !== first) gl.uniform1ui(p.first, p.firstIs = first); vertices(p.arrays, indexed); return true;
   }
   const DEPTH_ONLY = [gl.DEPTH_ATTACHMENT], COLOUR_ONLY = [gl.COLOR_ATTACHMENT0]; let upside = true, open: { into: View | null; depth: boolean; keep: boolean } | null = null;

@@ -79,7 +79,7 @@ function onWheels(f: InstanceFile, lib: Library): InstanceFile {
 }
 
 /** Sorts the members of a kind into squares of 80 m. */
-function squares(own: number[], f: Float32Array, size: number): { members: Uint32Array; cells: Float32Array } {
+export function squares(own: number[], f: Float32Array, size: number): { members: Uint32Array; cells: Float32Array } {
   const by = new Map<number, number[]>(); for (const i of own) { const key = Math.floor(f[i * 12] / 80 + 512) * 1024 + Math.floor(f[i * 12 + 2] / 80 + 512), a = by.get(key); if (a) a.push(i); else by.set(key, [i]); }
   const members = new Uint32Array(own.length), cells = new Float32Array(by.size * 8); let n = 0, c = 0;
   for (const list of by.values()) {
@@ -123,8 +123,9 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
     facts.push({ ...squares(own[k], f, m.radius + Math.hypot(m.center[0], m.center[1], m.center[2])), reach: m.radius, off: Math.hypot(m.center[0], m.center[1], m.center[2]), lod, levels: L, casts: !flat, stretch: sh, groups, bits: 0, all, center: m.center, radius: m.radius, small: few });
   }
   const facts_ = { file, used, n, instBuf, items, facts, glass, fresh: true, slot: new Map(keep.map((i, k) => [i, k])), sizes: f, draws: draws.length / 4 };
-  // solid before cut-out, near levels before far ones
-  if (soft) return { ...facts_, cull: createCull(facts, f, n), order: items.slice(0, 3).map(v => v.slice().sort((a, b) => a.prim.mat.order - b.prim.mat.order || a.list % 4 - b.list % 4 || a.list - b.list)), gone: [instBuf], list: null!, counts: null!, args: null!, zero: null!, cg: null!, ag: null! };
+  // solid before cut-out, then everything of one material: with WebGL a change of material costs more than what a better order would hide
+  const looks = new Map<Material, number>(); if (soft) for (const it of items[0]) if (!looks.has(it.prim.mat)) looks.set(it.prim.mat, looks.size); const nth = (it: Item) => it.prim.mat.order * 4096 + (looks.get(it.prim.mat) ?? 0);
+  if (soft) return { ...facts_, cull: createCull(facts, f, n), order: items.slice(0, 3).map(v => v.slice().sort((a, b) => nth(a) - nth(b) || a.list - b.list)), gone: [instBuf], list: null!, counts: null!, args: null!, zero: null!, cg: null!, ag: null! };
   const list = buffer(g, 'visible', Math.max(4, total * 4), U.storage | U.vertex), counts = buffer(g, 'counts', slots * 4, U.storage), args = buffer(g, 'args', Math.max(20, draws.length / 4 * 20), U.storage | U.indirect | U.copySrc), zero = new Uint32Array(slots);
   const cg = cullPass.bind([cub, instBuf, buffer(g, 'kinds', new Uint8Array(kinds), U.storage), buffer(g, 'bases', base, U.storage), counts, list]), ag = argPass.bind([buffer(g, 'draws', new Uint32Array(draws.length ? draws : [0, 0, 0, 0]), U.storage), counts, args]);
   return { ...facts_, cull: null!, order: null!, list, counts, args, zero, cg, ag, gone: [instBuf, list, counts, args] };

@@ -1,5 +1,6 @@
 /** Chooses in JavaScript what CULL (wgsl/objects.ts) chooses on the graphics card: which of the things that stand still each view draws, and how finely. Same rules, same result.
- *  Things of a kind are sorted into squares of 80 m, and whole squares are left out first, so that what is far away costs next to nothing. No clock, no graphics card in here. */
+ *  The land is divided into squares of 80 m. A square that nobody sees costs one look, whatever stands in it; and where all things of a kind in a square are seen at the same
+ *  level, which is most of what is far away, they are taken together. No clock, no graphics card in here. */
 
 export interface Kind {
   /** Sphere around the model, distances where its levels end (the last one: where it vanishes), number of levels. */ center: ArrayLike<number>; radius: number; lod: ArrayLike<number>; levels: number;
@@ -9,52 +10,72 @@ export interface Kind {
 /** Lists of a kind: camera and two shadow boxes, four levels each. */
 export const LISTS = 12;
 export interface Cull {
-  /** `sizes`: twelve numbers for each thing as in the shader's table: place, scale, turn, -, -, seed, -. */
+  /** `scale` stretches all distances, `density` is the share of small things that is drawn. */
   run(planes: Float32Array, boxes: readonly Float32Array[], active: readonly boolean[], eye: ArrayLike<number>, scale: number, density: number): void;
   /** Numbers of the things, list after list, with the fade between two levels in their upper bits as the vertex shader wants it. */ readonly ids: Uint32Array; readonly used: number;
   /** Where the list of kind * 12 + view * 4 + level begins, and how long it is. */ readonly start: Uint32Array; readonly count: Uint32Array;
   /** Takes a thing out (scale 0) or puts it back. */ hide(thing: number, scale: number): void;
 }
 
+/** `sizes`: twelve numbers for each thing as in the shader's table: place, scale, turn, -, -, seed, -. */
 export function createCull(kinds: readonly Kind[], sizes: Float32Array, n: number): Cull {
-  const total = kinds.reduce((a, k) => a + k.members.length, 0), at = new Uint32Array(n), P = new Float32Array(total * 4), S = new Float32Array(total * 2), who = new Uint32Array(total), from = new Uint32Array(kinds.length), most = kinds.reduce((a, k) => Math.max(a, k.members.length), 1); let t = 0;
-  kinds.forEach((k, i) => { from[i] = t; for (const m of k.members) {
-    const o = m * 12, s = sizes[o + 3], qx = sizes[o + 4], qy = sizes[o + 5], qz = sizes[o + 6], qw = sizes[o + 7], x = k.center[0] * s, y = k.center[1] * s, z = k.center[2] * s, a = 2 * (qy * z - qz * y), b = 2 * (qz * x - qx * z), c = 2 * (qx * y - qy * x);
-    P[t * 4] = sizes[o] + x + qw * a + (qy * c - qz * b); P[t * 4 + 1] = sizes[o + 1] + y + qw * b + (qz * a - qx * c); P[t * 4 + 2] = sizes[o + 2] + z + qw * c + (qx * b - qy * a); P[t * 4 + 3] = k.radius * s; S[t * 2] = s; S[t * 2 + 1] = sizes[o + 10]; who[t] = m; at[m] = t++;
-  } });
-  const start = new Uint32Array(kinds.length * LISTS), count = new Uint32Array(kinds.length * LISTS), lists = Array.from({ length: LISTS }, () => new Uint32Array(most)), len = new Uint32Array(LISTS); let ids = new Uint32Array(8192), used = 0;
+  // groups: the things of one kind in one square, all groups of a square one after the other
+  const groups: { square: number; kind: number; c: number }[] = []; kinds.forEach((k, kind) => { for (let c = 0; c < k.cells.length; c += 8) { const o = k.members[k.cells[c + 6]] * 12; groups.push({ square: Math.floor(sizes[o] / 80 + 512) * 1024 + Math.floor(sizes[o + 2] / 80 + 512), kind, c }); } }); groups.sort((a, b) => a.square - b.square || a.kind - b.kind);
+  const total = kinds.reduce((a, k) => a + k.members.length, 0), at = new Uint32Array(n), P = new Float32Array(total * 4), S = new Float32Array(total), seed = new Float32Array(total), who = new Uint32Array(total);
+  const G = new Float32Array(groups.length * 6), first = new Uint32Array(groups.length), last = new Uint32Array(groups.length), end = new Uint32Array(groups.length), kindOf = new Uint16Array(groups.length), boxes_: number[] = [], from: number[] = []; let t = 0;
+  groups.forEach((g, i) => {
+    const k = kinds[g.kind], C = k.cells, own = k.members.slice(C[g.c + 6], C[g.c + 7]).sort((a, b) => sizes[a * 12 + 10] - sizes[b * 12 + 10]); kindOf[i] = g.kind; first[i] = t; for (let a = 0; a < 6; a++) G[i * 6 + a] = C[g.c + a];
+    for (const m of own) { // the middle of the model where it stands, turned and scaled
+      const o = m * 12, s = sizes[o + 3], qx = sizes[o + 4], qy = sizes[o + 5], qz = sizes[o + 6], qw = sizes[o + 7], x = k.center[0] * s, y = k.center[1] * s, z = k.center[2] * s, a = 2 * (qy * z - qz * y), b = 2 * (qz * x - qx * z), c = 2 * (qx * y - qy * x);
+      P[t * 4] = sizes[o] + x + qw * a + (qy * c - qz * b); P[t * 4 + 1] = sizes[o + 1] + y + qw * b + (qz * a - qx * c); P[t * 4 + 2] = sizes[o + 2] + z + qw * c + (qx * b - qy * a); P[t * 4 + 3] = k.radius * s; S[t] = s; seed[t] = sizes[o + 10]; who[t] = m; at[m] = t++;
+    }
+    last[i] = end[i] = t; const [X, Y, Z, R] = G.subarray(i * 6), b = i && groups[i - 1].square === g.square ? boxes_.length - 6 : -1;
+    if (b < 0) { from.push(i); boxes_.push(X - R, Y - R, Z - R, X + R, Y + R, Z + R); } else for (let a = 0; a < 3; a++) { const v = [X, Y, Z][a]; boxes_[b + a] = Math.min(boxes_[b + a], v - R); boxes_[b + 3 + a] = Math.max(boxes_[b + 3 + a], v + R); }
+  });
+  const B = new Float32Array(boxes_), squares = from.length, start_ = new Uint32Array([...from, groups.length]), start = new Uint32Array(kinds.length * LISTS), count = new Uint32Array(kinds.length * LISTS), len = new Uint32Array(kinds.length * LISTS), lists: Uint32Array[] = Array.from({ length: kinds.length * LISTS }, () => new Uint32Array(8)); let ids = new Uint32Array(8192), used = 0, few = 1;
+  const room = (l: number, more: number) => { const a = lists[l]; if (len[l] + more <= a.length) return a; const b = new Uint32Array((len[l] + more) * 2); b.set(a); return lists[l] = b; }, put = (l: number, v: number) => { room(l, 1)[len[l]] = v; len[l]++; };
   /** For each shadow box: how long its rows are, and how deep a thing may lie in it. */
   const across = new Float64Array(2), along = new Float64Array(2), high = new Float64Array(2), round = new Float64Array(2);
   return {
-    start, count, get ids() { return ids; }, get used() { return used; }, hide(thing, scale) { if (thing < n) S[at[thing] * 2] = scale; },
+    start, count, get ids() { return ids; }, get used() { return used; }, hide(thing, scale) { if (thing < n) S[at[thing]] = scale; },
     run(planes, boxes, active, eye, scale, density) {
-      const ex = eye[0], ey = eye[1], ez = eye[2], views = Math.min(2, boxes.length); used = 0;
+      if (density !== few) { few = density; for (let i = 0; i < groups.length; i++) { let e = last[i]; if (kinds[kindOf[i]].small) while (e > first[i] && seed[e - 1] > density) e--; end[i] = e; } }
+      const ex = eye[0], ey = eye[1], ez = eye[2], views = Math.min(2, boxes.length); len.fill(0); used = 0;
       for (let b = 0; b < views; b++) { const m = boxes[b]; across[b] = Math.hypot(m[0], m[4], m[8]); high[b] = Math.hypot(m[1], m[5], m[9]); along[b] = Math.hypot(m[2], m[6], m[10]); round[b] = 1 / across[b]; }
-      for (let k = 0; k < kinds.length; k++) {
-        const K = kinds[k], C = K.cells, base = from[k], levels = K.levels, l0 = K.lod[0], l1 = K.lod[1], l2 = K.lod[2], gone = K.lod[3], few = K.small && density < 1, stretch = K.stretch; len.fill(0);
-        for (let c = 0; c < C.length; c += 8) {
-          const X = C[c], Y = C[c + 1], Z = C[c + 2], R = C[c + 3], far = Math.sqrt((X - ex) * (X - ex) + (Y - ey) * (Y - ey) + (Z - ez) * (Z - ez)); if (far - R > gone * scale * C[c + 5]) continue;
-          // the whole square: outside of what the camera sees, partly in it, or all of it inside; and which shadow boxes it can touch
-          let seen = 2; for (let p = 0; p < 24; p += 4) { const s = planes[p] * X + planes[p + 1] * Y + planes[p + 2] * Z + planes[p + 3]; if (s < -R) { seen = 0; break; } if (s < R) seen = 1; }
-          let cast = 0; if (K.casts) for (let b = 0; b < views; b++) { if (!active[b]) continue; const m = boxes[b], w = R * stretch; if (Math.abs(m[0] * X + m[4] * Y + m[8] * Z + m[12]) <= 1 + w * across[b] && Math.abs(m[1] * X + m[5] * Y + m[9] * Z + m[13]) <= 1 + w * high[b] && m[2] * X + m[6] * Y + m[10] * Z + m[14] <= 0.5 + (round[b] + 2 * R + 2) * along[b]) cast |= 1 << b; }
+      for (let q = 0; q < squares; q++) {
+        // the whole square: outside of what the camera sees, partly in it, or all of it inside; and which shadow boxes it can touch
+        const x0 = B[q * 6], y0 = B[q * 6 + 1], z0 = B[q * 6 + 2], x1 = B[q * 6 + 3], y1 = B[q * 6 + 4], z1 = B[q * 6 + 5]; let all = 2;
+        for (let p = 0; p < 24; p += 4) { const a = planes[p], b = planes[p + 1], c = planes[p + 2], w = planes[p + 3]; if (a * (a > 0 ? x1 : x0) + b * (b > 0 ? y1 : y0) + c * (c > 0 ? z1 : z0) + w < 0) { all = 0; break; } if (a * (a > 0 ? x0 : x1) + b * (b > 0 ? y0 : y1) + c * (c > 0 ? z0 : z1) + w < 0) all = 1; }
+        let shade = 0; for (let b = 0; b < views; b++) {
+          if (!active[b]) continue; const m = boxes[b], x = (x0 + x1) / 2, y = (y0 + y1) / 2, z = (z0 + z1) / 2, hx = (x1 - x0) / 2, hy = (y1 - y0) / 2, hz = (z1 - z0) / 2, W = Math.max(hx, hz) * 0.2;                 // room for what stretches a shadow: a tenth of the size
+          if (Math.abs(m[0] * x + m[4] * y + m[8] * z + m[12]) <= 1 + Math.abs(m[0]) * hx + Math.abs(m[4]) * hy + Math.abs(m[8]) * hz + W * across[b] && Math.abs(m[1] * x + m[5] * y + m[9] * z + m[13]) <= 1 + Math.abs(m[1]) * hx + Math.abs(m[5]) * hy + Math.abs(m[9]) * hz + W * high[b]) shade |= 1 << b;
+        }
+        if (!all && !shade) continue;
+        for (let g = start_[q], ge = start_[q + 1]; g < ge; g++) {
+          const kind = kindOf[g], K = kinds[kind], X = G[g * 6], Y = G[g * 6 + 1], Z = G[g * 6 + 2], R = G[g * 6 + 3], gone = K.lod[3], far = Math.sqrt((X - ex) * (X - ex) + (Y - ey) * (Y - ey) + (Z - ez) * (Z - ez)), near = (far - R) / (scale * G[g * 6 + 5]); if (near > gone) continue;
+          let seen = all; if (seen === 1) { seen = 2; for (let p = 0; p < 24; p += 4) { const s = planes[p] * X + planes[p + 1] * Y + planes[p + 2] * Z + planes[p + 3]; if (s < -R) { seen = 0; break; } if (s < R) seen = 1; } }
+          let cast = 0; if (shade && K.casts) for (let b = 0; b < views; b++) { if (!(shade & 1 << b)) continue; const m = boxes[b], w = R * K.stretch; if (Math.abs(m[0] * X + m[4] * Y + m[8] * Z + m[12]) <= 1 + w * across[b] && Math.abs(m[1] * X + m[5] * Y + m[9] * Z + m[13]) <= 1 + w * high[b] && m[2] * X + m[6] * Y + m[10] * Z + m[14] <= 0.5 + (round[b] + 2 * R + 2) * along[b]) cast |= 1 << b; }
           if (!seen && !cast) continue;
-          for (let i = base + C[c + 6], end = base + C[c + 7]; i < end; i++) {
-            if (few && S[i * 2 + 1] > density) continue; const x = P[i * 4], y = P[i * 4 + 1], z = P[i * 4 + 2], r = P[i * 4 + 3], dx = x - ex, dy = y - ey, dz = z - ez, d = Math.max(Math.sqrt(dx * dx + dy * dy + dz * dz) - r * 0.5, 0) / (scale * S[i * 2]); if (!(d <= gone)) continue;
-            let l = d > l2 ? 3 : d > l1 ? 2 : d > l0 ? 1 : 0; if (l > levels - 1) l = levels - 1; let on = seen > 0;
-            if (seen === 1) for (let p = 0; p < 24; p += 4) if (planes[p] * x + planes[p + 1] * y + planes[p + 2] * z + planes[p + 3] < -r) { on = false; break; }
-            if (on) {
+          const levels = K.levels, l0 = K.lod[0], l1 = K.lod[1], l2 = K.lod[2], base = kind * LISTS, i0 = first[g], i1 = end[g];
+          if (seen === 2 && !cast) { // all of them at one level, and none about to change?
+            const away = (far + R) / (scale * G[g * 6 + 4]), l = Math.min(near > l2 ? 3 : near > l1 ? 2 : near > l0 ? 1 : 0, levels - 1); if (away < 0.9 * (l + 1 < levels ? K.lod[l] : gone)) { const list = room(base + l, i1 - i0); let m = len[base + l]; for (let i = i0; i < i1; i++) list[m++] = who[i]; len[base + l] = m; continue; }
+          }
+          const stretch = K.stretch; for (let i = i0; i < i1; i++) {
+            const x = P[i * 4], y = P[i * 4 + 1], z = P[i * 4 + 2], r = P[i * 4 + 3], dx = x - ex, dy = y - ey, dz = z - ez, d = Math.max(Math.sqrt(dx * dx + dy * dy + dz * dz) - r * 0.5, 0) / (scale * S[i]); if (!(d <= gone)) continue;
+            const l = Math.min(d > l2 ? 3 : d > l1 ? 2 : d > l0 ? 1 : 0, levels - 1); let on = seen > 0; if (seen === 1) for (let p = 0; p < 24; p += 4) if (planes[p] * x + planes[p + 1] * y + planes[p + 2] * z + planes[p + 3] < -r) { on = false; break; }
+            if (on) { // over the last tenth of its range a level fades into the next one
               const f = (d / (l + 1 < levels ? K.lod[l] : gone) - 0.9) * 10;
-              if (f <= 0) lists[l][len[l]++] = who[i]; else { const q = who[i] | (f >= 1 ? 255 : Math.floor(f * 255)) << 20; if (f < 1) lists[l][len[l]++] = q; if (l + 1 < levels) lists[l + 1][len[l + 1]++] = q | 1 << 28; }
+              if (f <= 0) put(base + l, who[i]); else { const v = who[i] | (f >= 1 ? 255 : Math.floor(f * 255)) << 20; if (f < 1) put(base + l, v); if (l + 1 < levels) put(base + l + 1, v | 1 << 28); }
             }
             if (cast) for (let b = 0; b < views; b++) {
               if (!(cast & 1 << b)) continue; const m = boxes[b], w = r * stretch, depth = m[2] * x + m[6] * y + m[10] * z + m[14];
               if (Math.abs(m[0] * x + m[4] * y + m[8] * z + m[12]) > 1 + w * across[b] || Math.abs(m[1] * x + m[5] * y + m[9] * z + m[13]) > 1 + w * high[b] || depth > 1.05 || depth > 0.5 + (round[b] + r + 2) * along[b]) continue;
-              const s = 4 + b * 4 + Math.min(l + b, levels - 1); lists[s][len[s]++] = who[i];                 // already the second box takes the next coarser level
+              put(base + 4 + b * 4 + Math.min(l + b, levels - 1), who[i]);                                    // already the second box takes the next coarser level
             }
           }
         }
-        for (let s = 0; s < LISTS; s++) { const m = len[s], o = k * LISTS + s; count[o] = m; if (!m) continue; if (used + m > ids.length) { const more = new Uint32Array((used + m) * 2); more.set(ids); ids = more; } start[o] = used; const list = lists[s]; for (let i = 0; i < m; i++) ids[used + i] = list[i]; used += m; }
       }
+      for (let l = 0; l < len.length; l++) { const m = count[l] = len[l]; if (!m) continue; if (used + m > ids.length) { const more = new Uint32Array((used + m) * 2); more.set(ids); ids = more; } start[l] = used; const a = lists[l]; for (let i = 0; i < m; i++) ids[used + i] = a[i]; used += m; }
     },
   };
 }

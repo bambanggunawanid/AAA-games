@@ -29,6 +29,7 @@ let failed = 0; const t0 = Date.now(), at = () => `${((Date.now() - t0) / 1000).
 try {
   const page = await browser.newPage({ viewport: { width: 400, height: 300 } }); page.setDefaultTimeout(limit * 1000);
   page.on('console', m => { const t = m.text(); if ((m.type() === 'error' || m.type() === 'warning') && !/404 \(Not Found\)|Error while parsing WGSL|left out: models|is invalid due to a previous error/.test(t)) console.log(`[${m.type()}] ${t.slice(0, 1800)}`); }); page.on('pageerror', e => console.log('[page]', e.stack ?? e));
+  await page.addInitScript(() => { let s = 7; Math.random = () => (s = s * 16807 % 2147483647) / 2147483647; });                        // the same picture every time, for comparing
   await page.goto(url); await page.waitForFunction(() => window.dk || window.dkFailed, null, { timeout: limit * 1000 });
   const bad = await page.evaluate(() => window.dkFailed); if (bad) throw new Error(bad);
   console.log(`ready after ${at()}: ${await page.evaluate(() => window.dk.engine.stats())}`);

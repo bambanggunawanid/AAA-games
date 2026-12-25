@@ -33,7 +33,7 @@ export interface Meadow {
 export function createMeadow(f: Fields): Meadow {
   const plants = new Float32Array(PLANTS * PLANT), sway = new Float32Array(PLANTS), tx = new Int32Array(TILES).fill(1 << 30), tz = new Int32Array(TILES), low = new Float32Array(TILES), high = new Float32Array(TILES), first = new Uint8Array(TILES * (KINDS + 1)), fresh: number[] = [];
   const lists = Array.from({ length: KINDS * PARTS }, () => new Uint32Array(256)), len = new Uint32Array(KINDS * PARTS), start = new Uint32Array(KINDS * PARTS), count = new Uint32Array(KINDS * PARTS); let ids = new Uint32Array(8192), used = 0, spacing = 0, missing = 0;
-  const put = (list: number, id: number) => { let a = lists[list]; const n = len[list]; if (n === a.length) { const b = new Uint32Array(n * 2); b.set(a); a = lists[list] = b; } a[n] = id; len[list] = n + 1; };
+  const room = (l: number, more: number) => { const a = lists[l]; if (len[l] + more <= a.length) return a; const b = new Uint32Array((len[l] + more) * 2); b.set(a); return lists[l] = b; }, put = (l: number, id: number) => { room(l, 1)[len[l]] = id; len[l]++; };
 
   /** One of the two smooth noises, as the card reads them: between four texels of a picture that repeats every 64 units. */
   const noise = (x: number, y: number, c: number): number => {
@@ -80,22 +80,25 @@ export function createMeadow(f: Fields): Meadow {
   }
 
   /* ---------- choosing ---------- */
-  function choose(o: Look, t: number, inner: number, reach: number, inside: boolean, seen: boolean, near: number, wide: number): void {
-    const ex = o.eye[0], ey = o.eye[1], ez = o.eye[2], base = t * PER, fk = t * (KINDS + 1), dy0 = Math.max(low[t] - ey, ey - high[t], 0), dy1 = Math.max(Math.abs(low[t] - ey), Math.abs(high[t] - ey)), close = Math.sqrt(near * near + dy0 * dy0), away = Math.sqrt(wide * wide + dy1 * dy1), shade = close < o.cast;
-    if (!seen && !shade) return;
-    if (inside && !shade && near >= inner && wide < reach) { // nothing divides this tile
-      const l = close * 0.9 >= o.lod1 ? 2 : close * 0.9 >= o.lod0 && away * 1.1 < o.lod1 ? 1 : -1; if (l >= 0) { for (let k = 0; k < KINDS; k++) for (let i = first[fk + k], end = first[fk + k + 1]; i < end; i++) put(k * PARTS + l, base + i); return; }
+  /** Half the size of each shadow box in its own units, with room for a tuft that sways. */
+  const wide0 = new Float64Array(2), wide1 = new Float64Array(2), unit0 = new Float64Array(2), unit1 = new Float64Array(2);
+  function choose(o: Look, t: number, inner: number, reach: number, inside: boolean, seen: boolean, near: number, wide: number, mx: number, mz: number, half: number): void {
+    const ex = o.eye[0], ey = o.eye[1], ez = o.eye[2], base = t * PER, fk = t * (KINDS + 1), lo = low[t], hi = high[t], dy0 = Math.max(lo - ey, ey - hi, 0), dy1 = Math.max(Math.abs(lo - ey), Math.abs(hi - ey)), close = Math.sqrt(near * near + dy0 * dy0), away = Math.sqrt(wide * wide + dy1 * dy1);
+    let cast = 0; if (close < o.cast) for (let b = 0; b < 2; b++) { const m = o.boxes[b], my = (lo + hi) / 2, r = half + (hi - lo) / 2; if (m && Math.abs(m[0] * mx + m[4] * my + m[8] * mz + m[12]) <= wide0[b] + r * unit0[b] && Math.abs(m[1] * mx + m[5] * my + m[9] * mz + m[13]) <= wide1[b] + r * unit1[b]) cast |= 1 << b; }
+    if (!seen && !cast) return;
+    if (inside && !cast && near >= inner && wide < reach) { // nothing divides this tile
+      const l = close * 0.9 >= o.lod1 ? 2 : close * 0.9 >= o.lod0 && away * 1.1 < o.lod1 ? 1 : away * 1.1 < o.lod0 ? 0 : -1; if (l >= 0) { for (let k = 0; k < KINDS; k++) { const i0 = first[fk + k], i1 = first[fk + k + 1]; if (i1 > i0) { const q = k * PARTS + l, a = room(q, i1 - i0); let m = len[q]; for (let i = i0; i < i1; i++) a[m++] = base + i; len[q] = m; } } return; }
     }
-    const P = plants, V = o.planes; for (let k = 0; k < KINDS; k++) for (let i = first[fk + k], end = first[fk + k + 1]; i < end; i++) {
-      const id = base + i, q = id * PLANT, x = P[q], y = P[q + 1], z = P[q + 2], dx = x - ex, dy = y - ey, dz = z - ez, flat = dx * dx + dz * dz; if (flat >= reach * reach || flat < inner * inner) continue; const d = Math.sqrt(flat + dy * dy);
-      if (d < o.cast && k !== 3) for (let b = 0; b < o.boxes.length; b++) { const m = o.boxes[b]; if (m && Math.abs(m[0] * x + m[4] * y + m[8] * z + m[12]) <= 1 + 1.6 * Math.hypot(m[0], m[4], m[8]) && Math.abs(m[1] * x + m[5] * y + m[9] * z + m[13]) <= 1 + 1.6 * Math.hypot(m[1], m[5], m[9])) put(k * PARTS + 3 + b, id); }
-      if (!seen) continue; let on = true; if (!inside) { const r = -P[q + 3] - 1.6; for (let p = 0; p < 24; p += 4) if (V[p] * x + V[p + 1] * (y + 0.4) + V[p + 2] * z + V[p + 3] < r) { on = false; break; } } if (!on) continue;
-      const j = d * sway[id]; put(k * PARTS + (j < o.lod0 ? 0 : j < o.lod1 ? 1 : 2), id);
+    const P = plants, V = o.planes, r2 = reach * reach, i2 = inner * inner, c2 = o.cast * o.cast; for (let k = 0; k < KINDS; k++) for (let i = first[fk + k], end = first[fk + k + 1]; i < end; i++) {
+      const id = base + i, q = id * PLANT, x = P[q], y = P[q + 1], z = P[q + 2], dx = x - ex, dy = y - ey, dz = z - ez, flat = dx * dx + dz * dz; if (flat >= r2 || flat < i2) continue; const d2 = flat + dy * dy;
+      if (cast && d2 < c2 && k !== 3) for (let b = 0; b < 2; b++) { if (!(cast & 1 << b)) continue; const m = o.boxes[b]!; if (Math.abs(m[0] * x + m[4] * y + m[8] * z + m[12]) <= wide0[b] && Math.abs(m[1] * x + m[5] * y + m[9] * z + m[13]) <= wide1[b]) put(k * PARTS + 3 + b, id); }
+      if (!seen) continue; if (!inside) { const r = -P[q + 3] - 1.6; let on = true; for (let p = 0; p < 24; p += 4) if (V[p] * x + V[p + 1] * (y + 0.4) + V[p + 2] * z + V[p + 3] < r) { on = false; break; } if (!on) continue; }
+      const j = Math.sqrt(d2) * sway[id]; put(k * PARTS + (j < o.lod0 ? 0 : j < o.lod1 ? 1 : 2), id);
     }
   }
-  /** 0 outside of the picture, 1 partly in it, 2 inside; with some room, because the lists may serve for two pictures. */
+  /** 0 outside of the picture, 1 partly in it, 2 inside; with some room for the size of a tuft, and because the lists may serve for two pictures. */
   function within(V: Float32Array, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): number {
-    let all = 2; for (let p = 0; p < 24; p += 4) { const a = V[p], b = V[p + 1], c = V[p + 2], w = V[p + 3] + 2.4; if (a * (a > 0 ? x1 : x0) + b * (b > 0 ? y1 : y0) + c * (c > 0 ? z1 : z0) + w < 0) return 0; if (a * (a > 0 ? x0 : x1) + b * (b > 0 ? y0 : y1) + c * (c > 0 ? z0 : z1) + w < 0) all = 1; } return all;
+    let all = 2; for (let p = 0; p < 24; p += 4) { const a = V[p], b = V[p + 1], c = V[p + 2], w = V[p + 3]; if (a * (a > 0 ? x1 : x0) + b * (b > 0 ? y1 : y0) + c * (c > 0 ? z1 : z0) + w < -3.7) return 0; if (a * (a > 0 ? x0 : x1) + b * (b > 0 ? y0 : y1) + c * (c > 0 ? z0 : z1) + w < -1.6) all = 1; } return all;
   }
   /** All tiles around the eye. `rest`: what is neither seen nor throws a shadow is planted too, for later. */
   function walk(o: Look, may: () => boolean, rest: boolean): void {
@@ -109,7 +112,7 @@ export function createMeadow(f: Fields): Meadow {
         let lo = 0, hi = 0; if (there) { if (!first[t * (KINDS + 1) + KINDS]) continue; lo = low[t] - 0.3; hi = high[t] + 1.6; } else { const at = (v: number) => Math.min(NEAR_N - 1, Math.max(0, Math.floor((v / NEAR + 0.5) * NEAR_N))), h = f.near[at((z0 + z1) / 2) * NEAR_N + at((x0 + x1) / 2)]; lo = h - tile; hi = h + tile; }
         const seen = within(o.planes, x0, lo, z0, x1, hi, z1); if (!seen && near >= o.cast) continue;
         if (!there) { if (!may()) { missing++; continue; } plant(t, ring, ti, tj); if (!first[t * (KINDS + 1) + KINDS]) continue; }
-        choose(o, t, inner, reach, seen === 2, seen > 0, near, wide);
+        choose(o, t, inner, reach, seen === 2, seen > 0, near, wide, (x0 + x1) / 2, (z0 + z1) / 2, (x1 - x0) * 0.7072);
       }
     }
   }
@@ -117,6 +120,7 @@ export function createMeadow(f: Fields): Meadow {
     plants, fresh, start, count, get ids() { return ids; }, get used() { return used; }, get missing() { return missing; },
     update(o, may) {
       if (o.spacing !== spacing) { spacing = o.spacing; tx.fill(1 << 30); }                                  // another picture quality: everything anew
+      for (let b = 0; b < 2; b++) { const m = o.boxes[b]; if (!m) continue; unit0[b] = Math.hypot(m[0], m[4], m[8]); unit1[b] = Math.hypot(m[1], m[5], m[9]); wide0[b] = 1 + 1.6 * unit0[b]; wide1[b] = 1 + 1.6 * unit1[b]; }
       len.fill(0); used = missing = 0; walk(o, may, false);
       for (let l = 0; l < KINDS * PARTS; l++) { const m = count[l] = len[l], a = lists[l]; if (!m) continue; if (used + m > ids.length) { const more = new Uint32Array((used + m) * 2); more.set(ids); ids = more; } start[l] = used; for (let i = 0; i < m; i++) ids[used + i] = a[i]; used += m; }
       walk(o, may, true);
