@@ -10,8 +10,9 @@ npm run play          # builds the game, then serves it on http://localhost:8787
 
 `npm start` serves an existing build. For a room, one person creates it and sends the code or the link to the others.
 
-**WebGPU needs https.** Browsers only give the graphics card to pages from `https://` or from `localhost`. The program itself
-speaks plain http, so for everybody except yourself something in front of it has to add the certificate. Each recipe does that.
+**WebGPU needs https.** Browsers only offer it to pages from `https://` or from `localhost`; elsewhere the
+game draws its light picture with WebGL 2. The program itself speaks plain http, so for everybody except yourself something in front
+of it has to add the certificate. Each recipe does that.
 Visitors who come through Cloudflare without https are sent on to it.
 
 | Variable | Default | Meaning |

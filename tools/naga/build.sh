@@ -5,5 +5,5 @@ set -e; cd "$(dirname "$0")"
 out=${CARGO_TARGET_DIR:-target}
 rustup target add wasm32-unknown-unknown
 cargo build --release --locked --target wasm32-unknown-unknown
-mkdir -p ../../public/assets/gl; cp "$out/wasm32-unknown-unknown/release/duskline_naga.wasm" ../../public/assets/gl/naga.wasm
+mkdir -p ../../public/assets/gl; install -m 644 "$out/wasm32-unknown-unknown/release/duskline_naga.wasm" ../../public/assets/gl/naga.wasm
 ls -l ../../public/assets/gl/naga.wasm
