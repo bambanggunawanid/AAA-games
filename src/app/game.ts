@@ -21,6 +21,7 @@ import { USUAL } from '../net/protocol.ts';
 import { cleanName, cleanRoomCode, createMultiplayer, makeRoomCode, onlineAvailability } from '../net/index.ts';
 import { RiderFlags, type Appearance, type Multiplayer, type RaceSettings, type RiderNetState } from '../net/types.ts';
 import type { GameUi, ResultRow, Settings, UiActions, UiModel } from '../ui/types.ts';
+import { cleanAddress, type Nearby } from './nearby.ts';
 import { createClip, type Clip } from './clip.ts';
 import { createCoach } from './coach.ts';
 import { type Team, createEar, fightHud, teamOf, tell } from './fight.ts';
@@ -28,10 +29,10 @@ import { host } from './host.ts';
 import { rivalLook } from './looks.ts';
 import type { Stage } from './stage.ts';
 import type { Saved } from './store.ts';
-import { createTimes } from './times.ts';
+import { createTimes, served } from './times.ts';
 
 export interface World { engine: Engine; stage: Stage; track: Track; /** Longer once the later part of the land is in the picture. */ readonly obstacles: Obstacle[] }
-export interface Parts { canvas: HTMLCanvasElement; ui: GameUi; audio: GameAudio & { stream?(): MediaStream | null }; input: Input; model: UiModel; store: { data: Saved; save(): void }; mobile: boolean }
+export interface Parts { canvas: HTMLCanvasElement; ui: GameUi; audio: GameAudio & { stream?(): MediaStream | null }; input: Input; model: UiModel; store: { data: Saved; save(): void }; mobile: boolean; /** Inside the Android app: rooms on phones. */ nearby?: Nearby | null }
 export interface Game {
   actions: UiActions;
   /** The world is loaded: open the title, or the room the link leads to. */
@@ -49,7 +50,7 @@ const FEET = 3.2808, IDLE: Controls = { steer: 0, tuck: false, brake: false, sli
 const RIVALS = 3, LATE = 60000, LAST_CALL = 150000, FULL = 16;
 
 export function createGame(p: Parts): Game {
-  const { ui, audio, input, model: m, store } = p, saved = store.data, net = createMultiplayer({ lead: true, stragglersMs: LAST_CALL }), coach = createCoach(saved.learned, store.save), times = createTimes(() => { m.fastest = times.top; }), calm = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
+  const { ui, audio, input, model: m, store, nearby } = p, saved = store.data, net = createMultiplayer({ lead: true, stragglersMs: LAST_CALL, transport: nearby?.transport }), coach = createCoach(saved.learned, store.save), times = createTimes(() => { m.fastest = times.top; }, nearby ? c => served(c, nearby.times, true) : undefined), calm = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
   let w: World, film: Film | null = null, ride: Ride | null = null, spectator: { camera: ChaseCamera; state: RiderState; id: string } | null = null;
   let time = 30, now = performance.now(), last = 0, hudOn = true, stood = 0, skipped = '', notice = '', joining = false, inRoom = false, soundT = 0, fade = 0, cut = true, sea = 0.3, trees = 0, mood = '';
   const pose: CameraPose = { x: 0, y: 0, z: 0, tx: 0, ty: 0, tz: 1, roll: 0, fov: 1, focus: 6, aperture: 0 }, views: RiderView[] = [], hero: V3 = [0, 0, 0]; let cars: readonly CarView[] = [], pace = 0, frameDt = 0;
@@ -109,15 +110,15 @@ export function createGame(p: Parts): Game {
 
   /* ---------- rooms ---------- */
   function lobbyModel(): void {
-    const link = page && net.kind === 'artifact' ? `${page}#${net.room}` : `${location.origin}${location.pathname}?room=${net.room}`, me = net.players.get(net.selfId);
-    m.lobby = { code: net.room, link, status: net.status, kind: net.kind, players: [...net.players.values()], isHost: net.isHost, selfReady: me?.status === 'ready', settings: net.race.settings, phase: net.race.phase, canStart: net.status === 'online' && (net.race.phase === 'lobby' || net.race.phase === 'results'), notice: notice || (net.kind === 'local' ? 'No game server answered, so this room only connects tabs of this browser.' : '') };
+    const link = nearby ? nearby.link(net.room) : page && net.kind === 'artifact' ? `${page}#${net.room}` : `${location.origin}${location.pathname}?room=${net.room}`, me = net.players.get(net.selfId);
+    m.lobby = { code: net.room, link, phone: nearby?.phone, status: net.status, kind: net.kind, players: [...net.players.values()], isHost: net.isHost, selfReady: me?.status === 'ready', settings: net.race.settings, phase: net.race.phase, canStart: net.status === 'online' && (net.race.phase === 'lobby' || net.race.phase === 'results'), notice: notice || (net.kind === 'local' ? 'No game server answered, so this room only connects tabs of this browser.' : '') };
   }
-  const address = (room: string) => { if (net.kind === 'artifact') return; try { const u = new URL(location.href); if (room) u.searchParams.set('room', room); else u.searchParams.delete('room'); history.replaceState(null, '', u); } catch { /* embedded pages keep their address */ } };
-  /** `mine`: how the room is set when nobody else is in it. Without that it would go on with the settings of the last one. */
-  async function enterRoom(code: string, mine: RaceSettings): Promise<void> {
+  const address = (room: string) => { if (nearby) { if (!room) nearby.leave(); return; } if (net.kind === 'artifact') return; try { const u = new URL(location.href); if (room) u.searchParams.set('room', room); else u.searchParams.delete('room'); history.replaceState(null, '', u); } catch { /* embedded pages keep their address */ } };
+  /** `mine`: how the room is set when nobody else is in it. Without that it would go on with the settings of the last one. `at`: in the app, on which phone it is, null = on this one. */
+  async function enterRoom(code: string, mine: RaceSettings, at: string | null = ''): Promise<void> {
     if (joining) return; joining = true; notice = ''; m.lobby = { code, link: '', status: 'connecting', kind: 'server', players: [], isHost: false, selfReady: false, settings: { ...USUAL }, phase: 'lobby', canStart: false, notice: '' }; if (!isIn('friends')) open('friends');
-    try { await net.join(code, { name: saved.name, look: saved.look }); inRoom = true; skipped = ''; address(net.room); if (net.isHost) net.setSettings(mine); lobbyModel(); toLobby(); sound('join'); }
-    catch (e) { m.lobby = null; m.onlineNote = ''; if ((e as Error).name !== 'AbortError') { ui.toast((e as Error).message || 'The room did not open'); if (isIn('friends')) m.lobby = { code: '', link: '', status: 'offline', kind: 'server', players: [], isHost: false, selfReady: false, settings: { ...USUAL }, phase: 'lobby', canStart: false, notice: (e as Error).message }; } }
+    try { if (nearby) { await nearby.to(at, saved.name); if (!isIn('friends')) throw Object.assign(new Error('Somewhere else by now.'), { name: 'AbortError' }); } await net.join(code, { name: saved.name, look: saved.look }); inRoom = true; skipped = ''; address(net.room); if (net.isHost) net.setSettings(mine); lobbyModel(); toLobby(); sound('join'); }
+    catch (e) { m.lobby = null; m.onlineNote = ''; if ((e as Error).name !== 'AbortError') { ui.toast((e as Error).message || 'The room did not open'); if (isIn('friends')) m.lobby = { code: '', link: '', status: 'offline', kind: 'server', players: [], isHost: false, selfReady: false, settings: { ...USUAL }, phase: 'lobby', canStart: false, notice: (e as Error).message }; } nearby?.leave(); }
     joining = false;
   }
   /** The search that is going on. Whoever asks meanwhile gets the same answer. */
@@ -327,6 +328,12 @@ export function createGame(p: Parts): Game {
       if (s === 'friends') void online(); if (s === 'rider') { cut = true; fade = 0; w.stage.clear(); } else if (m.screen === 'rider') { cut = true; fade = 0; w.stage.clear(); film?.skip(); } open(s);
     },
     findRooms: () => void findRooms(), quickMatch: () => void quickMatch(),
+    openHere: (mode = m.mode, light = m.time) => { wish++; if (nearby) void enterRoom(nearby.code(), { ...USUAL, mode, open: true, time: light, bots: mode ? 4 : USUAL.bots }, null); },
+    joinNearby: (at, code) => { wish++; void enterRoom(code, { ...USUAL, open: true }, at); }, lookAround: () => nearby?.look(), share: t => nearby?.share(t),
+    server(text) {
+      const a = cleanAddress(text); if (!a && text.trim()) { ui.toast('That does not look like an address'); return; }
+      saved.server = nearby?.server(a?.at ?? '') ?? ''; store.save(); m.rooms = { list: [], busy: false }; void (looking ?? Promise.resolve()).then(findRooms); if (a?.room) actions.joinRoom(a.room);
+    },
     createRoom: (mode = m.mode, open = false, light = m.time) => { wish++; void enterRoom(makeRoomCode(), { ...USUAL, mode, open, time: light, bots: mode ? 4 : USUAL.bots }); }, joinRoom: code => { const c = cleanRoomCode(code); wish++; if (c) void enterRoom(c, { ...USUAL }); else ui.toast('That does not look like a room code'); }, leaveRoom() { leaveRoom(); toTitle(); open('friends'); },
     ready: on => net.setReady(on), start: () => net.startRace(), raceSettings: s => net.setSettings(s),
     again() { if (!ride?.online) solo(true); else if (!net.isHost) return; else if (net.race.phase === 'results') net.startRace(); else ui.toast('Wait until everybody is down'); },
@@ -336,7 +343,7 @@ export function createGame(p: Parts): Game {
     fullscreen() { try { if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => ui.toast('Full screen is not available here')); } catch { ui.toast('Full screen is not available here'); } },
     move: () => sound('ui_move'), confirm: () => sound('ui_ok'), back: () => sound('ui_back'), touch: c => input.touch(c),
   };
-  async function online(): Promise<void> { const a = await onlineAvailability(); m.canPlayOnline = a.canPlayOnline; m.onlineNote = a.reach === 'friends' ? '' : a.onlineNote; }
+  async function online(): Promise<void> { if (nearby) { nearby.server(saved.server ?? ''); m.nearby = nearby.model; m.canPlayOnline = true; m.onlineNote = ''; return; } const a = await onlineAvailability(); m.canPlayOnline = a.canPlayOnline; m.onlineNote = a.reach === 'friends' ? '' : a.onlineNote; }
 
   const game: Game = {
     actions, state: { get screen() { return m.screen; }, get ride() { return ride?.session ?? null; }, net, get clock() { return ride?.clock ?? 0; }, get film() { return film; } },
@@ -345,7 +352,7 @@ export function createGame(p: Parts): Game {
       settle({}); void online(); void times.open(); toTitle(); sky(); if (invited) void enterRoom(invited, { ...USUAL }); void w.engine.enrich(); },
     hidden() { if (ride && !ride.online && !ride.shown && m.screen === 'ride') { m.paused = true; input.active = false; } input.release(); },
     step(at, dt) {
-      now = at; dt = clamp(dt, 0, 0.1); frameDt = dt; const commands = input.update(dt);
+      now = at; nearby?.step(m.screen, at); dt = clamp(dt, 0, 0.1); frameDt = dt; const commands = input.update(dt);
       for (const c of commands) {
         if (c === 'mute') mute(); else if (c === 'clip') { if (clip.on || (ride && !ride.shown)) film1(); }
         else if (!ride || ride.shown) continue; else if (c === 'lamp') torch();

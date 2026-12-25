@@ -53,7 +53,7 @@ html { --safe-l: max(env(safe-area-inset-left, 0px), var(--cut-l, 0px)); --safe-
   background: linear-gradient(90deg, var(--fall)) 0 0, linear-gradient(270deg, var(--fall)) 100% 0, #fff;
   background-size: 72% 100%, 0% 100%; background-repeat: no-repeat; background-blend-mode: multiply;
   .dk:not([data-view=ride], [data-view=loading], [data-view=unsupported]) + & { opacity: 1; visibility: visible; transition-delay: 0s; }
-  .dk:is([data-view=lobby], [data-view=friends]) + & { background-size: 58% 100%, 54% 100%; }
+  .dk:is([data-view=lobby], [data-view=friends], [data-view=nearby]) + & { background-size: 58% 100%, 54% 100%; }
 }
 
 /* ---------- views, rows, words ---------- */
@@ -81,7 +81,7 @@ html { --safe-l: max(env(safe-area-inset-left, 0px), var(--cut-l, 0px)); --safe-
 }
 .dk[data-input=touch] .row::before { display: none; }
 
-.dk .entry { display: flex; align-items: baseline; gap: 1rem; --drop: .2rem; }
+.dk .entry { display: flex; align-items: baseline; gap: 1rem; --drop: .2rem; > :is(.item, .quiet) { flex: none; } }          /* what stands beside them makes room first */
 .dk .item { font: 400 2.1rem/1.32 'Young Serif', serif; letter-spacing: -.012em; padding: .06em 0; white-space: nowrap; }
 .dk .lead { --drop: .32rem; .item { font-size: 3.3rem; line-height: 1.16; letter-spacing: -.02em; } }
 .dk .note { font-size: 1.08rem; white-space: nowrap; }
@@ -252,6 +252,15 @@ html { --safe-l: max(env(safe-area-inset-left, 0px), var(--cut-l, 0px)); --safe-
   .waiting .state { opacity: 1; font-weight: 600; } .entry { display: block; }
   .room:focus-visible strong, .room:hover strong { text-decoration: underline var(--line) .13rem; text-underline-offset: .3em; }
 }
+/* the same screen inside the Android app: rooms on phones are the main thing, a server on the internet stands small below them */
+.dk .friends.nearby {
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); column-gap: 2rem;
+  .menu { gap: 0; margin-top: clamp(.7rem, 3vh, 1.6rem); } .lead { margin-bottom: .8rem; .item { font-size: min(3.3rem, 3.35vw); } }
+  .code { column-gap: 1.2rem; .label { font: 600 1.1rem/1.4 Barlow, sans-serif; letter-spacing: 0; } input { width: 12.5rem; font-size: 1.3rem; } }
+  .roomlist > :is(p, h2) { margin: 0; padding: 0 .3rem; } .roomlist > h2 { font-size: 1.35rem; padding-top: .9rem; overflow-wrap: anywhere; }
+  /* thumbs need more room than the words take up */
+  .quiet { position: relative; &::after { content: ''; position: absolute; inset: -.35rem -.7rem; } }
+}
 
 .dk .lobby {
   display: grid; grid-template: auto minmax(0, 1fr) / minmax(22rem, 1fr) minmax(0, 33rem); align-items: stretch; column-gap: 2.4rem;
@@ -260,7 +269,7 @@ html { --safe-l: max(env(safe-area-inset-left, 0px), var(--cut-l, 0px)); --safe-
   .code { font: 600 min(4.6rem, 145cqi / var(--n, 13))/1 Barlow, sans-serif; letter-spacing: .02em; text-transform: uppercase; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; pointer-events: auto; }
   header .entry { margin-top: .7rem; --drop: 0rem; .item { font: 600 1.2rem/1.5 Barlow, sans-serif; letter-spacing: 0; } }
   .link { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: all; -webkit-user-select: all; pointer-events: auto; opacity: .86; &::selection { background: var(--line); color: #1c1208; text-shadow: none; } }
-  .who { grid-area: 1 / 2 / 3 / 3; min-height: 0; display: flex; flex-direction: column; .say { margin-top: 1rem; } .greet { margin: .7rem 0 0 .3rem; } }
+  .who { grid-area: 1 / 2 / 3 / 3; min-height: 0; display: flex; flex-direction: column; .say { margin-top: 1rem; } .way { margin-top: .7rem; max-width: 27rem; text-wrap: pretty; user-select: text; -webkit-user-select: text; pointer-events: auto; } .greet { margin: .7rem 0 0 .3rem; } }
   .menu { grid-area: 2 / 1; align-self: end; min-height: 0; max-height: 100%; .label { width: 6rem; } .plan { margin-bottom: .6rem; max-width: 24rem; text-wrap: pretty; } }
   .rules { padding-block: .7rem .9rem; margin-bottom: .1rem; transition: opacity .2s; &.off { opacity: .4; } .field { min-height: 2.2rem; } .choice .set span { padding: .3rem 0; } }
   .menu .item { font-size: 1.8rem; } .menu .lead .item { font-size: 2.9rem; }
@@ -467,7 +476,7 @@ html { --safe-l: max(env(safe-area-inset-left, 0px), var(--cut-l, 0px)); --safe-
 /* ---------- low screens: a phone held sideways ---------- */
 
 @media (max-height: 480px) {
-  .dk:is([data-view=lobby], [data-view=results], [data-view=paused]) + .dk-shade { background-color: var(--f); background-size: 0% 100%; }
+  .dk:is([data-view=lobby], [data-view=nearby], [data-view=results], [data-view=paused]) + .dk-shade { background-color: var(--f); background-size: 0% 100%; }
   .dk h1 { font-size: 2.5rem; }
   .dk .lead .item { font-size: 2.7rem; } .dk .lead { --drop: .26rem; }
   .dk .title .help { margin-top: .5rem; }
@@ -486,7 +495,7 @@ html { --safe-l: max(env(safe-area-inset-left, 0px), var(--cut-l, 0px)); --safe-
   .dk:has(.warn.on) .flash { translate: 0 5rem; }
   /* news goes where these two views have room */
   .dk[data-view=lobby] .top { inset: auto 0 var(--foot); }
-  .dk[data-view=results] .top { inset: auto auto calc(var(--foot) + 8.2rem) var(--side); justify-items: start; text-align: left; }
+  .dk[data-view=results] .top { inset: auto auto calc(var(--foot) + 10rem) var(--side); justify-items: start; text-align: left; }
 }
 
 @media (max-height: 480px) and (max-width: 700px) {

@@ -32,14 +32,21 @@ async function hosted(host: { use(n: string): Promise<any> }, changed: () => voi
   return { self, rows: () => (own && !rows.some(r => r.id === self) ? [...rows, own] : rows), refresh: async () => {}, async put(r) { if (!mine) return; const old = cleanRow(self, (await mine.get()).data()), ms = Math.min(r.ms, old?.ms ?? Infinity); if (!old || r.ms < old.ms || r.name !== old.name) await mine.set({ ...r, ms, at: Date.now() }); own = { id: self, ...r, ms }; } };
 }
 
-/** Our own server, see server/times.mjs. The player is known by a random word in this browser. */
-async function served(changed: () => void): Promise<Store | null> {
-  let self = ''; try { self = localStorage.getItem(KEY) ?? ''; if (!/^[a-z0-9]{16,40}$/.test(self)) localStorage.setItem(KEY, self = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(36).padStart(2, '0')).join('')); } catch { self = ''; }
+/** The random word by which a server knows this browser again, '' where nothing can be kept. Whoever knows it can write in one's name, so servers of different people get different ones. */
+export function wordFor(key = KEY): string {
+  try { let w = localStorage.getItem(key) ?? ''; if (!/^[a-z0-9]{16,40}$/.test(w)) localStorage.setItem(key, w = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(36).padStart(2, '0')).join('')); return w; } catch { return ''; }
+}
+/** Asks a server for its list, or gives it a new time first. */
+export type AskTimes = (row?: { name: string; ms: number; color: number }) => Promise<Response>;
+const ownServer: AskTimes = row => { const me = wordFor(); return row ? fetch('./times', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ me, ...row }) }) : fetch(`./times${me ? `?me=${me}` : ''}`, { cache: 'no-store' }); };
+
+/** A server with server/times.mjs in it. `wanders`: in the app it is another one from ride to ride, or none, so nobody there does not mean nobody ever. */
+export async function served(changed: () => void, ask = ownServer, wanders = false): Promise<Store | null> {
   let rows: Row[] = []; const take = async (r: Response) => { if (!r.ok || !/json/.test(r.headers.get('content-type') ?? '')) return false; const list = (await r.json())?.times; if (!Array.isArray(list)) return false; rows = list.slice(0, 200).map((x: any) => cleanRow(x?.id, x)).filter(Boolean) as Row[]; changed(); return true; };
-  const ask = () => fetch(`./times${self ? `?me=${self}` : ''}`, { cache: 'no-store' });
-  try { if (!await take(await ask())) return null; } catch { return null; }
+  const again = async () => { try { return await take(await ask()); } catch { return false; } };
+  if (!await again() && !wanders) return null;
   // the server never tells anybody the words of others, and marks the own row with the name `me`
-  return { self: 'me', rows: () => rows, refresh: async () => { try { await take(await ask()); } catch { /* the old list stays */ } }, async put(r) { if (self) await take(await fetch('./times', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ me: self, ...r }) })); } };
+  return { self: 'me', rows: () => rows, refresh: async () => { if (!await again() && wanders) { rows = []; changed(); } }, async put(r) { if (wordFor()) await take(await ask(r)); } };
 }
 
 export function createTimes(changed: () => void = () => {}, find: (changed: () => void) => Promise<Store | null> = c => { const host = (globalThis as any).claude; return typeof host?.use === 'function' ? hosted(host, c) : served(c); }): TimeBoard {

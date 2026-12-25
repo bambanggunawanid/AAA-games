@@ -22,10 +22,10 @@ export async function startServer({ port = 8787, host, dist = fileURLToPath(new 
     if (path === '/health') return files.reply(res, 200, JSON.stringify({ ok: true, seconds: Math.round((Date.now() - begun) / 1000), ...rooms.stats() }), { 'Content-Type': 'application/json' });
     if (path === '/rooms') {
       if (req.method !== 'GET' && req.method !== 'HEAD') return files.reply(res, 405, 'Only GET here.\n', { Allow: 'GET, HEAD' });
-      // A game served from somewhere else may use the rooms here, so it may read the list as well.
+      // A game served from somewhere else, the Android app for example, may use the rooms here, so it may read the list as well. The same goes for the fastest times.
       return files.reply(res, 200, rooms.list(), { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
     }
-    if (path === '/times') return times.serve(req, new URL(req.url, 'http://host'), rooms.addressOf(req), (status, body) => files.reply(res, status, JSON.stringify(body), { 'Content-Type': 'application/json' }));
+    if (path === '/times') return times.serve(req, new URL(req.url, 'http://host'), rooms.addressOf(req), (status, body) => files.reply(res, status, JSON.stringify(body), { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }));
     return files.serve(req, res);
   };
   /** What goes wrong with one request costs its own answer, and never the program. */

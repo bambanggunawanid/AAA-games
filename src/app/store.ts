@@ -3,8 +3,10 @@ import type { Appearance } from '../net/types.ts';
 import type { Settings } from '../ui/types.ts';
 import { CHARACTERS, gearFor, isAlien } from '../game/roster.ts';
 import { LOOKS, NICKNAMES } from './looks.ts';
+import { cleanAddress } from './nearby.ts';
 
 export interface Saved { name: string; look: Appearance; settings: Settings; best: { timeMs: number | null; score: number }; learned: Record<string, number>; rides: number; unlocks: { rockets: boolean; aliens: boolean };
+  /** In the Android app: the server on the internet that the player has typed, '' for whichever this build is made for. */ server?: string;
   /** How many aliens come alone: one more after every win, one less after a defeat. */ duel: number;
   /** This device draws better the light way; and the step of it that ran smoothly last time. */ light: boolean; step: number }
 const KEY = 'duskline.1';
@@ -19,6 +21,7 @@ function defaults(): Saved {
 }
 /** Takes over what fits the present shape, so a file from an older version never breaks anything. */
 function merge(o: Saved, raw: any): Saved {
+  o.server = cleanAddress(raw?.server)?.at ?? '';
   if (typeof raw !== 'object' || !raw) return o;
   if (typeof raw.name === 'string' && raw.name.trim()) o.name = raw.name.slice(0, 16);
   for (const k of Object.keys(o.look) as (keyof Appearance)[]) if (Number.isInteger(raw.look?.[k]) && raw.look[k] >= 0 && raw.look[k] <= 0xffffff) (o.look as any)[k] = raw.look[k];

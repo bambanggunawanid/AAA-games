@@ -79,6 +79,7 @@ Rivals, aliens, cars and crates follow from the race's seed and clock, so everyb
 
 * **On the internet:** run it on any host with Node 22.12 or newer, `docker build -f server/Dockerfile -t duskline .` works too. One program serves the game and the rooms on one port. It has to sit behind HTTPS, because browsers only offer WebGPU on `https://` pages and on `localhost`; [`server/README.md`](server/README.md) has ready recipes, including a tunnel from your own computer, and [`deploy/README.md`](deploy/README.md) the way to a machine of your own that GitHub keeps up to date.
 * **As a hosted Claude artifact:** `npm run artifact -- --page <address of the page>` writes `dist-artifact/`, which uses the page's own rooms instead of a server.
+* **On the same Wi-Fi, without any server:** in the Android app one phone opens a room and the others find it, also on a phone's hotspot. Friends without the app, on a laptop or another phone, type the address from the lobby into their browser and get the whole game from that phone. Some guest networks keep devices apart; then join the hotspot of the phone with the room.
 
 ## How it is made
 
@@ -95,6 +96,8 @@ Rivals, aliens, cars and crates follow from the race's seed and clock, so everyb
 ```bash
 npm run dev          # development server
 npm test             # tests of simulation, networking, sound and interface
+npm run test:phone   # the same network tests against the room server inside the Android app, and how phones find each other; needs a JDK
+node tools/nearby.mjs   # two phones and a friend with only a browser ride together, headless, after "npm run build"
 npm run shot         # still pictures from the renderer, headless
 npm run android      # the app for Android, see android/README.md
 node tools/phone.mjs # every screen of the interface in the sizes of phones, and what does not fit

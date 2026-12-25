@@ -6,11 +6,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { startServer, type RunningServer } from '../../server/index.mjs';
 import { openFiles } from '../../src/engine/files.ts';
 // @ts-ignore a plain script of the build
 import { manifest } from '../../tools/manifest.mjs';
 import config from '../../vite.config.ts';
+import { JAVA, startServer, type RunningServer } from './serve.ts';
 
 const LIMIT = 10000, SECRET = 'the key to the van', MARK = 'export const fresh = 1;';
 const APP = config.build!.assetsDir!;                    // where the real build puts its hashed files, so that both cannot drift apart
@@ -76,19 +76,20 @@ describe('files', () => {
   });
 
   it('travel compressed where that helps', { timeout: LIMIT }, async () => {
+    const best = JAVA ? 'gzip' : 'br', open = JAVA ? gunzipSync : brotliDecompressSync;       // Java has no Brotli
     const br = await ask('/assets/sea.wgsl', { 'Accept-Encoding': 'gzip, deflate, br, zstd' });
-    expect([br.headers['content-encoding'], br.headers.vary]).toEqual(['br', 'Accept-Encoding']);
-    expect(brotliDecompressSync(br.body).toString()).toBe(text);
+    expect([br.headers['content-encoding'], br.headers.vary]).toEqual([best, 'Accept-Encoding']);
+    expect(open(br.body).toString()).toBe(text);
     const gz = await ask('/assets/sea.wgsl', { 'Accept-Encoding': 'gzip' });
     expect(gz.headers['content-encoding']).toBe('gzip');
     expect(gunzipSync(gz.body).toString()).toBe(text);
-    expect(brotliDecompressSync((await ask('/assets/deep/folder/oak-Ab3dEf7h.glb', { 'Accept-Encoding': 'br' })).body).equals(model)).toBe(true);
+    expect(open((await ask('/assets/deep/folder/oak-Ab3dEf7h.glb', { 'Accept-Encoding': best })).body).equals(model)).toBe(true);
     for (const how of ['', 'identity', 'br;q=0, gzip;q=0', 'deflate']) {
       const plain = await ask('/assets/sea.wgsl', { 'Accept-Encoding': how });
       expect([how, plain.headers['content-encoding'], plain.body.toString() === text]).toEqual([how, undefined, true]);
     }
-    for (const path of ['/assets/noise.bin', '/assets/sky.webp', '/assets/rock-Boulder1.json']) expect((await ask(path, { 'Accept-Encoding': 'br' })).headers['content-encoding']).toBeUndefined();
-    expect((await ask('/assets/noise.bin', { 'Accept-Encoding': 'br' })).body.equals(picture)).toBe(true);
+    for (const path of ['/assets/noise.bin', '/assets/sky.webp', '/assets/rock-Boulder1.json']) expect((await ask(path, { 'Accept-Encoding': best })).headers['content-encoding']).toBeUndefined();
+    expect((await ask('/assets/noise.bin', { 'Accept-Encoding': best })).body.equals(picture)).toBe(true);
   });
 
   it('are kept for good only if their name changes with their content', { timeout: LIMIT }, async () => {
@@ -129,9 +130,9 @@ describe('files', () => {
     expect((await ask('/assets/sea.wgsl', { 'If-None-Match': 'W/"other"' })).status).toBe(200);
     // A new build while the server runs: changed files are seen at once, new ones after a moment.
     await writeFile(join(dist, 'assets/sea.wgsl'), `${text}// deeper\n`); await utimes(join(dist, 'assets/sea.wgsl'), new Date(), new Date(Date.now() + 5000));
-    const next = await ask('/assets/sea.wgsl', { 'If-None-Match': tag, 'Accept-Encoding': 'br' });
+    const next = await ask('/assets/sea.wgsl', { 'If-None-Match': tag, 'Accept-Encoding': 'gzip' });
     expect(next.status).toBe(200);
-    expect(brotliDecompressSync(next.body).toString()).toContain('deeper');
+    expect(gunzipSync(next.body).toString()).toContain('deeper');
     await writeFile(join(dist, 'assets/new.json'), '{}');
     await new Promise((done) => { setTimeout(done, 2100); });
     expect((await ask('/assets/new.json')).status).toBe(200);

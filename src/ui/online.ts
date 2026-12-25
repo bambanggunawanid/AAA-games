@@ -4,8 +4,8 @@ import { amount, choice, field, item, row, view, type View } from './controls.ts
 import { keyed, watch } from './diff.ts';
 import { flag, h, shown, svg, text } from './dom.ts';
 import { alienSign } from './faces.ts';
-import { codeChars, gap, hex, phaseWords, pingText, placeWords, planWords, points, raceTime, rideWords, roomCode, roomWords, speedIn, unitName, wonWords } from './format.ts';
-import type { ResultRow, UiActions, UiModel } from './types.ts';
+import { codeChars, gap, hex, inviteWords, phaseWords, pingText, placeWords, planWords, points, raceTime, rideWords, roomCode, roomWords, serverTitle, serverWords, speedIn, unitName, wonWords } from './format.ts';
+import type { NearbyRoom, ResultRow, UiActions, UiModel } from './types.ts';
 
 const LOOK_AGAIN = 6000;                        // ms between two looks at the open rooms while the screen is up
 
@@ -44,6 +44,37 @@ export function friends(act: UiActions): View {
   };
 }
 
+/** The same screen inside the Android app, where any phone can be the server: first a room on this one, then the rooms on phones nearby, and only then a server on the internet. */
+export function nearby(act: UiActions): View {
+  const note = h('p', { class: 'say', role: 'status' }), say = text(note); let mode: 0 | 1 = 0, time: 0 | 1 = 0, asked = 0, mine = '', server = '';
+  const open = item('Open a room on this phone', () => { mine = ''; act.openHere(mode, time); }, { kind: 'lead' });
+  const address = field('Server on the internet', { max: 400, hint: 'ride.example.com', kind: 'code address', clean: t => t, done: () => { mine = ''; address.input.blur(); act.server(address.input.value); address.input.value ||= server; } }, h('button', { type: 'submit', class: 'quiet' }, 'Connect'));
+  for (const [k, v] of [['autocapitalize', 'none'], ['inputmode', 'url']]) address.input.setAttribute(k, v);
+  const quiet = (word: string, go: () => void) => h('button', { type: 'button', class: 'quiet', click: () => { mine = ''; go(); } }, word);
+  const there = row('entry small there', quiet('Quick match', () => act.quickMatch()), quiet('New room there', () => act.createRoom(mode, false, time)));
+  const join = () => { const c = roomCode(code.input.value); if (c) { mine = ''; act.joinRoom(c); } else { mine = 'Type the code your friend sent you.'; code.input.focus(); } };
+  const code = field('Join with a code', { max: 300, hint: 'Room code', kind: 'code', clean: t => /[:/?#=]/.test(t) ? t : codeChars(t), done: join }, h('button', { type: 'submit', class: 'quiet' }, 'Join'));
+  const look = () => { asked = performance.now(); if (server) act.findRooms(); };
+  const none = h('p'), setNone = text(none), list = h('div'), far = h('h2'), setFar = text(far), silent = h('p'), setSilent = text(silent), away = h('div'), isEmpty = shown(none), isSilent = shown(silent), rest = h('div', { class: 'roomlist' }, none, list, far, silent, away);
+  const rooms = h('section', { class: 'open' }, h('header', null, h('h2', null, 'Rooms nearby'), row('entry small', h('button', { type: 'button', class: 'quiet', click: () => { act.lookAround(); look(); } }, 'Look again'))), rest);
+  const back = () => act.open('title');
+  const el = view('friends nearby', h('header', null, h('h1', null, 'Ride with friends'), note), h('div', { class: 'menu' }, open.el, address.el, there, code.el), rooms, item('Back', back, { back: true }).el);
+  const put = (into: HTMLElement) => (l: ReturnType<typeof roomLine>, r: OpenRoom, i: number) => { if (into.children[i] !== l.el) into.insertBefore(l.el, into.children[i] ?? null); l.update(r); };
+  const near = keyed<NearbyRoom, ReturnType<typeof roomLine>>(r => `${r.at} ${r.code}`, r => roomLine(c => { mine = ''; act.joinNearby(r.at, c); }), l => l.el.remove()), distant = keyed<OpenRoom, ReturnType<typeof roomLine>>(r => r.code, () => roomLine(c => { mine = ''; act.joinRoom(c); }), l => l.el.remove()), eachNear = put(list), eachFar = put(away);
+  const withServer = watch((at: string) => { server = at; address.input.value = at; for (const e of [there, far, away]) e.hidden = !at; code.show(!!at); setFar(serverTitle(at)); if (at) look(); });
+  const wait = watch((on: boolean) => { open.off(on); for (const b of el.querySelectorAll<HTMLButtonElement>('.menu .quiet')) b.disabled = on; rest.toggleAttribute('inert', on); });
+  return {
+    el, back, first: () => open.el, entered() { mine = ''; look(); },
+    update(m) {
+      const n = m.nearby; if (!n) return; mode = m.mode; time = m.time; const busy = m.lobby?.status === 'connecting'; withServer(n.server); wait(busy);
+      say(busy ? 'Connecting.' : m.rooms.matching ? 'Looking for an open room.' : mine || m.lobby?.notice || n.note || 'Phones on the same Wi-Fi find each other.');
+      if (!busy && server && performance.now() - asked > LOOK_AGAIN) look();
+      near(n.rooms, eachNear); isEmpty(n.wifi && !n.rooms.length); setNone(n.looking ? 'Looking around.' : 'Nobody yet. Is a room missing here? Type the address from its lobby as the server.');
+      distant(n.server ? m.rooms.list : [], eachFar); isSilent(!!n.server && !m.rooms.list.length); setSilent(serverWords(n.answers, n.server));
+    },
+  };
+}
+
 function roomLine(join: (code: string) => void) {
   const host = h('strong', { class: 'name' }), what = h('span'), state = h('span', { class: 'state' }), btn = h('button', { type: 'button', class: 'room', click: () => join(code) }, host, state, what), el = row('entry', btn);
   const setHost = text(host), setWhat = text(what), setState = text(state), open = flag(el, 'waiting');
@@ -63,10 +94,11 @@ export function lobby(act: UiActions): View {
     copy.label(ok ? 'Link copied' : 'Copy it by hand'); copy.mark(ok);
     clearTimeout(later); later = window.setTimeout(() => { copy.label('Copy link'); copy.mark(false); }, 2200);
   });
-  copy.el.append(link);
+  const share = h('button', { type: 'button', class: 'quiet', click: () => act.share(invite) }, 'Share'), shares = shown(share); let invite = '';
+  copy.el.append(share, link);
   copy.btn.setAttribute('aria-live', 'polite');
   const list = h('ol', { class: 'riders' });
-  const status = h('p', { class: 'say', role: 'status' }), say = text(status);
+  const status = h('p', { class: 'say', role: 'status' }), say = text(status), way = h('p', { class: 'way' }), setWay = text(way), wayShown = shown(way);
   const rules = (s: Partial<RaceSettings>) => act.raceSettings(s);
   // a fight needs somebody to fight: with nobody set yet it starts with four
   const mode = choice<0 | 1>('Ride', [[0, 'Race'], [1, 'Against the aliens']], v => rules(v && !foes ? { mode: v, bots: 4 } : { mode: v }));
@@ -86,7 +118,7 @@ export function lobby(act: UiActions): View {
   })), company = shown(greet);
   const el = view('lobby',
     h('header', null, h('h1', null, h('small', null, 'Room'), code), copy.el),
-    h('div', { class: 'menu' }, set, plan, start.el, ready.el, leave.el), h('div', { class: 'who' }, list, status, greet));
+    h('div', { class: 'menu' }, set, plan, start.el, ready.el, leave.el), h('div', { class: 'who' }, list, status, way, greet));
   const people = keyed<PlayerView, ReturnType<typeof riderLine>>(p => p.id, () => { const r = riderLine(); list.append(r.el); return r; }, r => r.el.remove());
   const each = (r: ReturnType<typeof riderLine>, p: PlayerView) => r.update(p);
   const pressed = watch((v: boolean) => { ready.btn.setAttribute('aria-pressed', String(v)); ready.mark(v); });
@@ -99,7 +131,8 @@ export function lobby(act: UiActions): View {
       if (document.activeElement !== leave.btn) leaving = false; leave.mark(leaving);          // yellow: once more, and you are out
       if (!l) { say('Connecting.'); return; }
       url = l.link; on = l.selfReady; host = l.isHost;
-      if (setCode(l.code)) { had = false; code.style.setProperty('--n', String(Math.max(8, l.code.length))); } had ||= l.settings.rockets; setLink(l.link.replace(/^https?:\/\/(www\.)?/, '')); copy.show(!!l.link);
+      if (setCode(l.code)) { had = false; code.style.setProperty('--n', String(Math.max(8, l.code.length))); } had ||= l.settings.rockets; setLink(l.link.replace(/^https?:\/\/(www\.)?/, '')); copy.show(!!l.link); shares(!!m.nearby); if (m.nearby) invite = inviteWords(l);
+      wayShown(!!l.phone); if (l.phone) setWay(l.phone.address ? `Friends without the app: join the same Wi-Fi and open ${l.phone.address} in a browser.` : 'This phone is on no Wi-Fi any more. Nobody can reach the room until it is back, or until you switch on the hotspot.');
       people(l.players, each); company(l.players.length > 1 && l.status === 'online');
       const r = l.settings, riding = l.phase === 'racing' || l.phase === 'countdown'; foes = r.bots; waits = l.phase !== 'lobby';
       setShown(host); planShown(!host); set.toggleAttribute('inert', riding); set.classList.toggle('off', riding);
@@ -110,7 +143,7 @@ export function lobby(act: UiActions): View {
       start.show(host); start.off(!l.canStart); start.note(l.canStart ? '' : riding ? 'After the race that is going on' : 'Waiting for everyone');
       ready.show(!waits); pressed(on); ready.label(on ? 'Ready' : 'I am ready'); ready.note(on && !host ? 'Waiting for the host' : '');
       say(l.status === 'connecting' ? 'Connecting.' : l.status === 'reconnecting' ? 'Connection lost. Trying again.' : l.status === 'offline' ? l.notice || 'Not connected.'
-        : l.notice || (riding ? 'They are on the road. You ride in the next race.' : l.phase === 'results' ? host ? 'The race is over. Start the next one when you like.' : 'The race is over. The host starts the next one.' : l.players.length < 2 ? r.open ? 'Nobody else is here yet. Your room is on the list for everybody.' : 'Nobody else is here yet. Send the link.' : ''));
+        : l.notice || (riding ? 'They are on the road. You ride in the next race.' : l.phase === 'results' ? host ? 'The race is over. Start the next one when you like.' : 'The race is over. The host starts the next one.' : l.players.length < 2 ? l.phone && r.open ? 'Nobody else is here yet. Phones on the same Wi-Fi see this room when they choose \u201cRide with friends\u201d.' : r.open ? 'Nobody else is here yet. Your room is on the list for everybody.' : 'Nobody else is here yet. Send the link.' : ''));
     },
   };
 }
