@@ -242,7 +242,7 @@ final class Nearby implements Bridge.Phone {
       main.postDelayed(() -> done(mine), 6000);
     }
     private void done(int which) { if (which != turn || asking == null) return; asking = null; next(); }
-    private void add(String name, InetAddress a, int p) { String host = a.getHostAddress(); found.put(name, (a instanceof Inet4Address ? host : "[" + host + "]") + ":" + p); tell(); }
+    private void add(String name, InetAddress a, int p) { if (found.size() >= 40 && !found.containsKey(name)) return; String host = a.getHostAddress(); found.put(name, (a instanceof Inet4Address ? host : "[" + host + "]") + ":" + p); tell(); }
     private boolean own(InetAddress a, int p) { return p == open && addresses().contains(a.getHostAddress()); }
 
     @Override public void onServiceFound(NsdServiceInfo i) { main.post(() -> { if (!on() || names.size() > 30) return; names.removeIf(o -> o.getServiceName().equals(i.getServiceName())); names.add(i); next(); }); }

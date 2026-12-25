@@ -169,7 +169,7 @@ public final class RoomServer {
     Visit(String peer, boolean guest) { this.peer = peer; this.guest = guest; }
 
     @Override public void data(ByteBuffer in) {
-      while (!busy && !ending && in.hasRemaining()) {
+      while (!busy && !ending && in.hasRemaining() && !full()) {
         if (!started) { started = true; since = Loop.now(); }
         if (body != null) { if (!collect(in)) break; continue; }
         while (in.hasRemaining() && (in.get(in.position()) == '\r' || in.get(in.position()) == '\n')) in.get();         // some send an empty line too many
@@ -179,11 +179,13 @@ public final class RoomServer {
         asked = parse(take(in, end)); take(in, 4); if (asked == null) refuse(400, "Bad request.\n"); else try { answer(); } catch (RuntimeException e) { e.printStackTrace(); refuse(500, "Something went wrong.\n"); }
         if (wire.user != this) return;
       }
-      if (ending) in.position(in.limit()); else if (busy) wire.pause();
+      if (ending) in.position(in.limit()); else if (busy || full()) wire.pause();
     }
+    /** Whoever asks and asks without fetching the answers is not listened to any further, they would fill the memory. */
+    private boolean full() { return wire.waiting() > CHUNK; }
     /** Whether this has taken too long. As long as something is on its way to him, only standing still counts: a weak Wi-Fi is no offence. */
     boolean tired(double now) { double moved = Math.max(wire.movedAt, since); return busy || wire.waiting() > 0 ? now - moved > STUCK : ending ? now - moved > LAST : now - since > FIRST || (served && !started && now - moved > IDLE + 1000); }
-    @Override public void drained() { pump(); }
+    @Override public void drained() { pump(); if (!busy) wire.resume(); }
     @Override public void ended() { if (!busy) wire.end(); else ending = asked.last = true; }
     @Override public void closed() { visits.remove(this); shut(); gone(peer); }
     private void shut() { InputStream f = file; file = null; if (f != null) worker.execute(() -> { try { f.close(); } catch (IOException e) { /* only read */ } }); }
