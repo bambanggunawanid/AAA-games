@@ -37,7 +37,7 @@ function createPacker(g: Gpu): Packer {
     const W = Math.ceil(w / 4), H = Math.ceil(h / 4); if (!sheet || sheet.width < W || sheet.height < H) { const old = sheet; sheet = D.createTexture({ label: 'blocks', size: [Math.max(W, old?.width ?? 128), Math.max(H, old?.height ?? 128)], format: 'rgba32uint', usage: T.target }); old?.destroy(); }
     for (let i = 0; i < src.mipLevelCount; i++) {
       const e = D.createCommandEncoder(), p = e.beginRenderPass({ colorAttachments: [{ view: sheet.createView(), loadOp: 'load', storeOp: 'store' }] }); p.setViewport(0, 0, Math.max(1, (w >> i) + 3 >> 2), Math.max(1, (h >> i) + 3 >> 2), 0, 1); way.pass.draw(p, way.pass.bind([src.createView({ baseMipLevel: i, mipLevelCount: 1 })])); p.end(); gl!.blocks(sheet, t, i); g.queue.submit([e.finish()]);
-    } return t;
+    } if (sheet.width * sheet.height > 65536) { sheet.destroy(); sheet = null; } return t;                                   // only the maps of the land need a large one
   }
   /** What a shader sees of a texture, as bytes. */
   function look(t: GPUTexture, srgb: boolean): Uint8Array {
