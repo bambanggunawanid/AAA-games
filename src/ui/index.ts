@@ -9,6 +9,7 @@ import { createMessages } from './messages.ts';
 import { friends, lobby, results } from './online.ts';
 import { rider } from './rider.ts';
 import { createTouch } from './touch.ts';
+import { createTaps } from './taps.ts';
 import { createTurn } from './turn.ts';
 import type { View } from './controls.ts';
 import type { CreateUi, Screen, UiModel } from './types.ts';
@@ -25,10 +26,10 @@ export const createUi: CreateUi = (root, act) => {
     settings: settings(act, () => { if (inner) inner = false; else act.open('title'); }),
     paused: paused(act, () => { inner = true; }),
   };
-  const hud = createHud(), touch = createTouch(act), messages = createMessages(), turn = createTurn(), thumbs = flag(layer, 'thumbs');
+  const off = new AbortController(), hud = createHud(), touch = createTouch(act, off.signal), messages = createMessages(), turn = createTurn(), thumbs = flag(layer, 'thumbs');
   // the messages lie under the numbers and names: the shade behind them must not dim those
   layer.append(messages.el, hud.el, touch.tap, touch.el, ...Object.values(views).map(v => v.el), turn.el);
-  root.append(layer, shade);
+  root.append(layer, shade); createTaps(layer, off.signal);
   for (const font of ['400 1em "Young Serif"', '500 1em Barlow', '600 1em Barlow']) void document.fonts.load(font);
 
   let name: Name | null = null;
@@ -64,6 +65,6 @@ export const createUi: CreateUi = (root, act) => {
       focus.poll(t);
     },
     flash: messages.flash, toast: messages.toast, count: messages.count,
-    dispose() { focus.dispose(); hud.dispose(); layer.remove(); shade.remove(); },
+    dispose() { off.abort(); focus.dispose(); hud.dispose(); layer.remove(); shade.remove(); },
   };
 };
