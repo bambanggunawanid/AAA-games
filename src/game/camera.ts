@@ -102,7 +102,7 @@ export function createChaseCamera(given: Track, ground: Ground, solid?: Hazards,
     const yaw = q.yaw + q.orbit * (still > 0.001 ? 1 : 0) + q.turn, dist = lerp(q.dist, 4.3, still), high = lerp(q.high, lerp(1.35, 1.15, q.park), still);
     const fx = Math.sin(yaw), fz = Math.cos(yaw), aside = 0.2 * (1 - still) - 0.55 * q.park;              // he rides a little right of the middle
     let ex = q.x - fx * dist + fz * aside, ez = q.z - fz * dist - fx * aside, ey = q.y - q.slope * dist * (1 - still) + high;
-    if (lens) { const by = lens.aside(r.t, r.s, ex, ey, ez, r.vx, r.vz); ex += by.x; ez += by.z; }
+    if (lens) { const by = lens.aside(r.t, q.cut ? 9 : dt, r, ex, ey, ez); ex += by.x; ez += by.z; }
     at.s = r.s;
     const floor = floorAt(track, ground, ex, ez, at) + 0.38;
     q.floor = q.cut || floor > q.floor ? floor : q.floor + (floor - q.floor) * k(0.25);

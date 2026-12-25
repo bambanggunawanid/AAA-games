@@ -236,7 +236,7 @@ export function createGame(p: Parts): Game {
 
     /* who is in the picture */
     views.length = 0; views.push({ id: 'me', look: saved.look, state: rider, up: [rider.nx, rider.ny, rider.nz], hero: true });
-    const others: OtherRider[] = [...s.bots, ...r.list].filter(o => !(o.state.flags & RiderFlags.Gone)); for (const o of others) { const look = lookOf(o.id), state = o.bot ? o.state : s.beside(o, look.gear); if (!r.camera.blocked(state)) views.push({ id: o.id, look, state, up: roadUp(state.s, state.x, state.z) }); }
+    const others: OtherRider[] = [...s.bots, ...r.list.map(o => ({ ...o, state: s.beside(o, lookOf(o.id).gear) }))].filter(o => !(o.state.flags & RiderFlags.Gone)); for (const o of others) if (!r.camera.blocked(o.state)) views.push({ id: o.id, look: lookOf(o.id), state: o.state, up: roadUp(o.state.s, o.state.x, o.state.z) });
     cars = s.cars; hero[0] = rider.x; hero[1] = rider.y; hero[2] = rider.z; pace = rider.speed;
 
     /* display */

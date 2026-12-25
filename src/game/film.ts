@@ -46,7 +46,7 @@ export function createFilm(given: Track, ground: Ground, seed = 5, shots?: reado
       for (let i = 0; i < from.length; i++) bots.at(i, from[i] + q.t * 1000, bots.views[i].state);
       traffic.sample(q.clock); manners.give(states, q.clock);
       q.light = smooth(0, DIP, q.t) * (1 - smooth(list[q.index].seconds - DIP, list[q.index].seconds, q.t));
-      const star = states[q.star]; list[q.index].pose(q.t, star, pose); const by = lens.aside(q.clock, star.s, pose.x, pose.y, pose.z, star.vx, star.vz); pose.x += by.x; pose.z += by.z; return pose;
+      const star = states[q.star]; list[q.index].pose(q.t, star, pose); const by = lens.aside(q.clock, q.cut ? 9 : dt, star, pose.x, pose.y, pose.z); pose.x += by.x; pose.z += by.z; return pose;
     },
     skip: begin,
   };

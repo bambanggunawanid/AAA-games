@@ -47,15 +47,22 @@ export function into(x: number, y: number, z: number): { x: number; y: number; z
   p.x = dx * ax[0] + dy * ax[1] + dz * ax[2]; p.y = dx * ax[3] + dy * ax[4] + dz * ax[5]; p.z = dx * ax[6] + dy * ax[7] + dz * ax[8]; return p;
 }
 
+/** Somebody seen from that car: metres to its left, metres ahead of it, and how fast the two come together. Close to it that is measured in its own frame, farther off along the road:
+ *  beyond a hairpin a car is beside him in its frame and fifty metres away. (x, z): he in its frame; s, d: on the road. */
+const rel = { x: 0, z: 0, v: 0 };
+function meets(c: CarView, x: number, z: number, s: number, d: number, vx: number, vy: number, vz: number): void {
+  const gap = c.s - s, k = smooth(3, 7, Math.abs(gap)); rel.x = lerp(x, d - c.d, k); rel.z = lerp(z, gap, k); rel.v = c.speed + lerp(-vx * ax[6] - vy * ax[7] - vz * ax[8], Math.hypot(vx, vz), k);
+}
+
 /* ---------- a rider ---------- */
 
 export type Pose = Pick<RiderNetState, 'x' | 'y' | 'z' | 'yaw' | 'board' | 'lean' | 'crouch' | 'slide'>;
 /** How a body stands on what it rides, measured on what is drawn. Metres to the right of the middle at full lean to the left and to the right for chest, head and hips,
- *  the same for the front and the rear knee standing and tucked, and how much higher everything is standing, tucked and in a slide than on a board. */
+ *  the same for the front and the rear knee standing and tucked, how far head and hands are ahead of him standing and tucked, and how much higher everything is standing, tucked and in a slide than on a board. */
 const BUILD = {
-  board: { chest: [-0.31, 0.44], head: [-0.37, 0.52], hips: [-0.33, 0.4], front: [0.05, -0.31], rear: [0.2, 0.33], up: [0, 0, 0] },
-  shoes: { chest: [-0.5, 0.48], head: [-0.71, 0.7], hips: [-0.34, 0.34], front: [-0.23, -0.36], rear: [0.25, 0.37], up: [-0.09, 0, 0] },
-  hover: { chest: [-0.45, 0.6], head: [-0.47, 0.7], hips: [-0.44, 0.5], front: [0.1, -0.2], rear: [0.26, 0.38], up: [0.35, 0.22, 0.56] },
+  board: { chest: [-0.31, 0.44], head: [-0.37, 0.52], hips: [-0.33, 0.4], front: [0.05, -0.31], rear: [0.2, 0.33], ahead: [0.3, 0.52], up: [0, 0, 0] },
+  shoes: { chest: [-0.5, 0.48], head: [-0.71, 0.7], hips: [-0.34, 0.34], front: [-0.23, -0.36], rear: [0.25, 0.37], ahead: [0.32, 0.68], up: [-0.09, 0, 0] },
+  hover: { chest: [-0.45, 0.6], head: [-0.47, 0.7], hips: [-0.44, 0.5], front: [0.1, -0.2], rear: [0.26, 0.38], ahead: [0.56, 0.68], up: [0.35, 0.22, 0.56] },
 } as const;
 /** Somebody riding as balls, four numbers each: his place in the frame of the car that is looked at, and how thick he is there. Chest, head, hips, both knees, both ends of the board.
  *  Arms are left out, they fold when a car comes too near. */
@@ -69,14 +76,14 @@ export function stand(o: Pose, gear: GearId): void {
   // the way he goes and the way his board points, level with the car: a body that hangs into a slide turns with the board
   const axis = (w: number): [number, number] => { const sx = Math.sin(w), cx = Math.cos(w), fx = sx * ax[0] + cx * ax[2], fz = sx * ax[6] + cx * ax[8], l = 1 / (Math.hypot(fx, fz) || 1); return [fx * l, fz * l]; };
   const [ux, uz] = axis(o.yaw), [vx, vz] = shoes ? [ux, uz] : axis(o.yaw + o.board), s = (shoes ? 0.35 : 1) * clamp01(o.slide), left = Math.max(0, -o.lean), right = Math.max(0, o.lean), dir = o.lean < 0 ? -1 : 1;
-  const k = clamp01(o.crouch) * (1 - 0.5 * (left + right)), down = 0.25 * left + 0.14 * right, out = (p: readonly [number, number]) => p[0] * left + p[1] * right; let n = 0;
+  const k = clamp01(o.crouch) * (1 - 0.5 * (left + right)), down = 0.25 * left + 0.14 * right, out = ([to, fro]: readonly [number, number]) => to * left + fro * right; let n = 0;
   /** Riding: to his right, up, ahead; the same three in a slide, seen from the board; and how thick, with two fingers to spare. */
   const put = (r0: number, h0: number, f0: number, r1: number, h1: number, f1: number, thick: number) => {
     const r = r0 * (1 - s), f = f0 * (1 - s), e = r1 * s, g = f1 * s;
     ball[n++] = mx - r * uz + f * ux - e * vz + g * vx; ball[n++] = my + lerp(h0, h1, s); ball[n++] = mz + r * ux + f * uz + e * vx + g * vz; ball[n++] = thick;
   };
   put(0.03 + out(B.chest), lerp(1.18 - down + up0, 0.65 + up1, k), 0.1 + 0.15 * k, 0.49 * dir, 0.54 + up2, 0.12, 0.27);
-  put(0.1 + out(B.head), lerp(1.47 - down + up0, 0.79 + up1, k), 0.28 + 0.22 * k, 0.62 * dir, 0.72 + up2, 0.34, 0.17);
+  put(0.1 + out(B.head), lerp(1.47 - down + up0, 0.79 + up1, k), lerp(B.ahead[0], B.ahead[1], k), 0.62 * dir, 0.72 + up2, 0.34, 0.17);
   put(out(B.hips), lerp(0.92 - down + up0, 0.61 + up1, k), -0.05 * k, 0.33 * dir, 0.42 + up2, -0.08, 0.25);
   put(lerp(B.front[0], B.front[1], k) + out([-0.24, 0.25]), 0.6 - 0.05 * k + up1, 0.34, 0.38 * dir, 0.44 + 0.7 * up2, 0.38, 0.15);
   put(lerp(B.rear[0], B.rear[1], k) + out([-0.16, 0.18]), 0.52 - 0.1 * k + up1, -0.08, dir < 0 ? 0.02 : 0.38, 0.35 + 0.7 * up2, -0.05, 0.15);
@@ -111,7 +118,7 @@ const ROWS = 23, COLS = 29, NARROWS = 0.14, widths = new Map<CarView['kind'], [F
 function widthsOf(k: CarView['kind']): [Float32Array, Float32Array] {
   let w = widths.get(k); if (w) return w; const was = kind; kind = k;
   w = [-1, 1].map(side => {
-    const o = Float32Array.from({ length: ROWS * COLS }, (_, i) => flank(side, ((i / COLS) | 0) / 10, (i % COLS - 14) / 5, 0.08, 0));
+    const o = Float32Array.from({ length: ROWS * COLS }, (_, i) => flank(side, ((i / COLS) | 0) / 10, (i % COLS - 14) / 5, 0.04, 0));
     for (let i = 1; i < o.length; i++) if (i % COLS) o[i] = Math.max(o[i], o[i - 1] - NARROWS / 5); for (let i = o.length - 2; i >= 0; i--) if (i % COLS < COLS - 1) o[i] = Math.max(o[i], o[i + 1] - NARROWS / 5); return o;
   }) as [Float32Array, Float32Array]; kind = was; widths.set(k, w); return w;
 }
@@ -146,63 +153,51 @@ export type Manners = ReturnType<typeof createManners>;
 export function createManners(track: Road, cars: Passing, aliens = false, seen: Passing = cars) {
   const road = newSample(), at: RoadPos = { s: 0, d: 0 }, car = newCar(), hit: Hit = { lap: 0, nx: 0, nz: 0, depth: 0 }, move = { x: 0, z: 0 };
 
-  /** The farthest to the left that the middle of somebody may be beside a car at s: its lane, what it wanders in it, its mirrors, and its nose and tail, which stick out of the lane in a left bend. */
-  const edge = (s: number) => { const k = Math.max(0, -track.kappaAt(s)); return CAR.lane - (track.halfWidth(s, -1) - 3.9) * 0.4 + 0.12 + WIDE + LONG * LONG * k / (2 - 2 * k) + AIR; };
-
   /* rivals: how far each has gone aside is worked out anew from where all of them and the cars are at that moment, so that every client sees the same */
-  const MOST = 16, S0 = new Float64Array(MOST), D0 = S0.slice(), VS = S0.slice(), VD = S0.slice(), S = S0.slice(), D = S0.slice(), was = S0.slice(), is = S0.slice(), soon = S0.slice(), order: number[] = [], H = 0.1;
-  let n = 0;
-  function sway(ms: number, dt: number, by: Float64Array): boolean {
-    let any = false; order.length = 0;
-    for (let j = 0; j < n; j++) { S[j] = S0[j] + VS[j] * dt; D[j] = D0[j] + VD[j] * dt; by[j] = 0; is1[j] = 1; }
-    for (let i = 0; i < cars.count; i++) {
-      const s = cars.where(i, ms); if (s < 0) continue;
-      for (let j = 0; j < n; j++) { const g = s - S[j]; if (g < SEES && g > -BACK) is1[j] *= g > 0 ? smooth(READY, SEES, g) : smooth(PAST, BACK, -g); }
-    }
-    for (let j = 0; j < n; j++) {
+  const MOST = 16, H = 0.1, column = () => new Float64Array(MOST), C = column(), CV = column(), order: number[] = [], S0 = column(), D0 = column(), VS = column(), VD = column(), limit = column(), wide = column(), fx = column(), fz = column(), bend = column(), bank = column(), was = column(), is = column(), soon = column();
+  let n = 0, m = 0;
+  /** How far to the right each has to be `dt` seconds from now. */
+  function sway(dt: number, by: Float64Array): boolean {
+    let any = false;
+    for (const j of order) {
+      const s = S0[j] + VS[j] * dt; let free = 1; for (let k = 0; k < m; k++) { const g = C[k] + CV[k] * dt - s; if (g < SEES && g > -BACK) free *= g > 0 ? smooth(READY, SEES, g) : smooth(PAST, BACK, -g); }
       // cars stay away from the grid as long as somebody stands on it
-      const near = (1 - is1[j]) * smooth(track.start + 5, track.start + 45, S[j]); if (near > 0) { by[j] = near * soft(edge(S[j]) + ARMS[aliens ? 1 : 0] - D[j], 0.25); any ||= by[j] > 0; }
-      let k = order.length; while (k > 0 && D[order[k - 1]] > D[j]) k--; order.splice(k, 0, j);
+      by[j] = free < 1 ? (1 - free) * smooth(track.start + 5, track.start + 45, s) * soft(limit[j] - D0[j] - VD[j] * dt, 0.25) : 0; any ||= by[j] > 0;
     }
-    if (!any) return false;
-    // from left to right: who goes aside takes those beside him along
-    for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) {
-      const i = order[a], j = order[b], along = Math.abs(S[i] - S[j]), across = D[j] - D[i]; if (by[i] <= 0 || along > 3.4 || across < 0.1) continue;
-      // all of it for whoever rides right beside him, less the farther off he is, and nothing for the one who only follows
-      const share = by[i] * (1 - smooth(1.8, 3.4, along)) * smooth(0.1, 0.95, across) * (1 - smooth(0.95, 2.2, across)), more = soft(share - by[j], Math.min(0.15, share / 2));
-      by[j] += Math.min(more, Math.max(0, track.halfWidth(S[j], 1) - 0.8 - D[j] - by[j]));
+    // from left to right: who goes aside takes those beside him along, all the way whoever rides right beside him, less the farther off he is, and not the one who only follows
+    if (any) for (let a = 0; a < order.length; a++) for (let b = a + 1, i = order[a]; b < order.length && by[i] > 0; b++) {
+      const j = order[b], along = Math.abs(S0[i] - S0[j] + (VS[i] - VS[j]) * dt), across = D0[j] - D0[i] + (VD[j] - VD[i]) * dt; if (along > 3.4 || across < 0.1 || across > 2.2) continue;
+      const share = by[i] * (1 - smooth(1.8, 3.4, along)) * smooth(0.1, 0.95, across) * (1 - smooth(0.95, 2.2, across)); by[j] += Math.min(soft(share - by[j], Math.min(0.15, share / 2)), Math.max(0, wide[j] - 0.8 - D0[j] - VD[j] * dt - by[j]));
     }
-    return true;
+    return any;
   }
-  const is1 = S0.slice();
   /** Rivals and aliens go aside for cars: moves the states to where they are at race clock `ms`. */
   function give(list: readonly RiderNetState[], ms: number): void {
-    n = Math.min(MOST, list.length);
+    n = Math.min(MOST, list.length); m = order.length = 0; let first = Infinity, last = -Infinity; for (let j = 0; j < n; j++) { first = Math.min(first, list[j].s); last = Math.max(last, list[j].s); }
+    for (let i = 0; i < cars.count && m < MOST; i++) { const s = cars.where(i, ms); if (s < 0 || s < first - BACK - 5 || s > last + SEES + 5) continue; const next = cars.where(i, ms + H * 1000); C[m] = s; CV[m++] = next < 0 ? -8 : (next - s) / H; }
+    if (!m) return;
     for (let j = 0; j < n; j++) {
-      const o = list[j]; if (o.flags & RiderFlags.Gone) { S0[j] = -1e6; D0[j] = 99; VS[j] = VD[j] = 0; continue; }
-      track.projectTo(o.x, o.z, o.s, at); track.at(at.s, road); const l = 1 / Math.hypot(road.tx, road.tz);
-      S0[j] = at.s; D0[j] = at.d; VS[j] = (o.vx * road.tx + o.vz * road.tz) * l / (1 - road.kappa * at.d); VD[j] = (o.vz * road.tx - o.vx * road.tz) * l;
+      const o = list[j]; if (o.flags & RiderFlags.Gone) continue; let near = false; for (let k = 0; k < m; k++) { const g = C[k] - o.s; near ||= g < SEES + 5 && g > -BACK - 5; } if (!near) continue;
+      track.at(o.s, road); const l = 1 / Math.hypot(road.tx, road.tz), x = road.tx * l, z = road.tz * l, d = (o.z - road.z) * x - (o.x - road.x) * z, k = Math.max(0, -road.kappa);
+      S0[j] = o.s; D0[j] = d; VS[j] = (o.vx * x + o.vz * z) / (1 - road.kappa * d); VD[j] = o.vz * x - o.vx * z; fx[j] = x; fz[j] = z; bend[j] = road.kappa; bank[j] = Math.tan(road.bank); wide[j] = road.hwr;
+      // the farthest to the left that his middle may be beside a car: its lane, what it wanders in it, its mirrors, its nose and tail, which stick out of the lane in a left bend, his arms and some air
+      limit[j] = CAR.lane - (road.hwl - 3.9) * 0.4 + 0.12 + WIDE + LONG * LONG * k / (2 - 2 * k) + ARMS[aliens ? 1 : 0] + AIR;
+      let a = order.length; while (a > 0 && D0[order[a - 1]] > d) a--; order.splice(a, 0, j);
     }
-    const a = sway(ms - H * 1000, -H, was), b = sway(ms, 0, is), c = sway(ms + H * 1000, H, soon); if (!a && !b && !c) return;
-    for (let j = 0; j < n; j++) {
+    const a = sway(-H, was), b = sway(0, is), c = sway(H, soon); if (!a && !b && !c) return;
+    for (const j of order) {
       const by = is[j], rate = (soon[j] - was[j]) / (2 * H), push = (soon[j] - 2 * by + was[j]) / (H * H); if (!by && !rate) continue;
-      const o = list[j], s = S0[j], d = D0[j]; track.at(s, road); const l = 1 / Math.hypot(road.tx, road.tz), fx = road.tx * l, fz = road.tz * l, v = o.vx * fx + o.vz * fz, more = v * ((1 - road.kappa * (d + by)) / (1 - road.kappa * d) - 1);
-      o.x -= fz * by; o.z += fx * by; o.y += track.surfaceY(s, d + by) - track.surfaceY(s, d);
-      o.vx += more * fx - fz * rate; o.vz += more * fz + fx * rate; o.vy -= Math.tan(road.bank) * rate;
+      const o = list[j], s = S0[j], d = D0[j], x = fx[j], z = fz[j], v = o.vx * x + o.vz * z, more = v * ((1 - bend[j] * (d + by)) / (1 - bend[j] * d) - 1);
+      o.x -= z * by; o.z += x * by; o.y += track.surfaceY(s, d + by) - track.surfaceY(s, d); o.vx += more * x - z * rate; o.vz += more * z + x * rate; o.vy -= bank[j] * rate;
       o.yaw = wrap(o.yaw - Math.atan2(rate, Math.max(4, Math.abs(v)))); o.lean = clamp(o.lean + clamp(push / (T.overAsk * T.gripRoad * G), -0.3, 0.3), -1, 1);
     }
   }
 
-  /** How far somebody at (x along the car, his d on the road) is to the car's left: on the road as long as it is far off, because both follow the bend. */
-  const beside1 = (d: number, c: CarView) => lerp(mid.x, d - c.d, smooth(3, 7, Math.abs(mid.z)));
-  /** How fast car and somebody come toward each other. */
-  const closing = (c: CarView, vx: number, vy: number, vz: number) => c.speed - vx * ax[6] - vy * ax[7] - vz * ax[8];
-
   /** Somebody who cannot be hit goes aside in time: speed toward the car's left in m/s, 0 when it passes him, or he passes over it. */
   function flee(c: CarView, o: RiderState, gear: GearId): number {
-    look(c); stand(o, gear); const v = closing(c, o.vx, o.vy, o.vz), far = mid.z - LONG - 0.6; if (v < 1 || mid.z < -LONG - 0.6 || far > v * 0.9) return 0;
-    const t = Math.max(0, far / v), x = beside1(o.d, c); if (mid.y + (o.vy - c.speed * ax[7]) * t > TALL + 0.1) return 0;
-    const side = x > -0.4 ? 1 : -1, need = WIDE + reach(-side) + 0.06 - side * x; return need > 0 ? side * Math.min(9, need / Math.max(0.05, t - 0.06)) : 0;
+    look(c); stand(o, gear); meets(c, mid.x, mid.z, o.s, o.d, o.vx, o.vy, o.vz); const far = rel.z - LONG - 0.6; if (rel.v < 1 || rel.z < -LONG - 0.6 || far > rel.v * 0.9) return 0;
+    const t = Math.max(0, far / rel.v); if (!o.grounded && o.y - track.surfaceY(o.s, o.d) + (o.vy - ax[7] * c.speed) * t > TALL + 0.1) return 0;
+    const side = rel.x > -0.4 ? 1 : -1, need = WIDE + reach(-side) + 0.06 - side * rel.x; return need > 0 ? side * Math.min(9, need / Math.max(0.05, t - 0.06)) : 0;
   }
   /** What is still in the car then it pushes out at once: aside, and as long as he is in front of it also ahead of it. Metres in the world, or null. */
   function shove(c: CarView, o: RiderState, gear: GearId): { x: number; z: number } | null {
@@ -222,18 +217,19 @@ export function createManners(track: Road, cars: Passing, aliens = false, seen: 
   const shown = new Map<string, Shown>();
   /** Another player as he is drawn at race clock `ms`. The network may still show him riding on into a car that he has just hit on his own screen: until his fall arrives he is beside it. */
   function beside(id: string, o: RiderNetState, gear: GearId, ms: number): RiderNetState {
-    let e = shown.get(id), off = 0; const down = (o.flags & RiderFlags.Crashed) !== 0;
+    let e = shown.get(id), off = 0, placed = false; const down = (o.flags & RiderFlags.Crashed) !== 0, up = (o.flags & RiderFlags.Airborne) !== 0;
     for (let i = 0; i < seen.count; i++) {
       const s = seen.where(i, ms); if (s < 0 || Math.abs(s - o.s) > 45 || !seen.pose(i, ms, car)) continue;
-      look(car); stand(o, gear); const v = Math.max(2, closing(car, o.vx, o.vy, o.vz)), w = due((mid.z - LONG - 0.6) / v, (-mid.z - LONG - 0.6) / v, 0.5, 0.45); if (w <= 0 || mid.y > TALL) { if (e?.car === i) e.car = -1; continue; }
-      track.projectTo(o.x, o.z, o.s, at); const x = beside1(at.d, car); if (!e) shown.set(id, e = { state: { ...o }, car: -1, side: 1, off: 0 }); if (e.car !== i) { e.car = i; e.side = x > -0.5 ? 1 : -1; }
-      off += e.side * w * soft(WIDE + (down ? 0.9 : reach(-e.side)) + 0.05 - e.side * x, 0.12);
+      if (!placed) { placed = true; track.projectTo(o.x, o.z, o.s, at); track.at(at.s, road); }
+      look(car); stand(o, gear); meets(car, mid.x, mid.z, at.s, at.d, o.vx, o.vy, o.vz); const v = Math.max(2, rel.v), t = (rel.z - LONG - 0.6) / v, w = due(t, (-rel.z - LONG - 0.6) / v, 0.5, 0.45); if (w <= 0 || (up && mid.y > TALL)) { if (e?.car === i) e.car = -1; continue; }
+      if (!e) shown.set(id, e = { state: { ...o }, car: -1, side: 1, off: 0 }); if (e.car !== i) { e.car = i; e.side = rel.x + (o.vz * road.tx - o.vx * road.tz) * Math.max(0, t) > -0.4 ? 1 : -1; }
+      off += e.side * w * soft(WIDE + (down ? 0.9 : reach(-e.side)) + 0.05 - e.side * rel.x, 0.12);
     }
     if (!e) return o;
     // whoever lies there has been pushed aside for good
     if (down) { if (Math.abs(off) < Math.abs(e.off)) off = e.off; else e.off = off; } else e.off = 0;
     if (Math.abs(off) < 1e-3) return o;
-    track.projectTo(o.x, o.z, o.s, at); track.at(at.s, road); const l = 1 / Math.hypot(road.tx, road.tz), to = off > 0 ? Math.max(at.d, Math.min(at.d + off, track.halfWidth(at.s, 1) + 0.6)) : at.d + off, by = to - at.d, q = Object.assign(e.state, o);
+    if (!placed) { track.projectTo(o.x, o.z, o.s, at); track.at(at.s, road); } const l = 1 / Math.hypot(road.tx, road.tz), far = track.halfWidth(at.s, off) + 0.6, to = off > 0 ? Math.max(at.d, Math.min(at.d + off, far)) : Math.min(at.d, Math.max(at.d + off, -far)), by = to - at.d, q = Object.assign(e.state, o);
     q.x -= road.tz * l * by; q.z += road.tx * l * by; q.y += track.surfaceY(at.s, to) - track.surfaceY(at.s, at.d); return q;
   }
   return { give, flee, shove, meet, beside };
@@ -243,24 +239,34 @@ export function createManners(track: Road, cars: Passing, aliens = false, seen: 
 
 /** A lens keeps this far from a car: nearer than that the picture is cut open. */
 const GLASS = 0.38;
+/** Whom a camera is with. */
+export type Followed = Pick<RiderNetState, 'x' | 'y' | 'z' | 'vx' | 'vz' | 's' | 'flags'>;
 export interface Lens {
-  /** Where the lens has to go because of cars, metres in the world: aside before one is there, and back when it has gone. */
-  aside(ms: number, s: number, x: number, y: number, z: number, vx: number, vz: number): { x: number; z: number };
+  /** Where the lens at (x, y, z) has to go because of cars, metres in the world: aside before one is there, and back when it has gone. It passes a car on the same side as the rider `r` whom it follows.
+   *  `dt`: seconds since the last picture, a long time after a cut. */
+  aside(ms: number, dt: number, r: Followed, x: number, y: number, z: number): { x: number; z: number };
   /** What cars do within the next moments to a lens that stays where it is and looks at (tx, ty, tz): 0 nothing, 1 one hides him, 2 one drives through the lens. */
   trouble(ms: number, s: number, x: number, y: number, z: number, tx: number, ty: number, tz: number): 0 | 1 | 2;
 }
 export function createLens(track: Road, cars: Passing): Lens {
-  const car = newCar(), at: RoadPos = { s: 0, d: 0 }, by = { x: 0, z: 0 }, sides = new Map<number, number>();
+  const car = newCar(), road = newSample(), at: RoadPos = { s: 0, d: 0 }, by = { x: 0, z: 0 }, sides = new Map<number, number>(); let off = 0, pace = 0;
   return {
-    aside(ms, s, x, y, z, vx, vz) {
-      by.x = by.z = 0;
+    aside(ms, dt, r, x, y, z) {
+      const lies = (r.flags & RiderFlags.Crashed) !== 0; let want = 0, least = -Infinity, most = Infinity, near = false, his = 0, swing = 0, high = 0;
       for (let i = 0; i < cars.count; i++) {
-        const c = cars.where(i, ms); if (c < 0 || Math.abs(c - s) > 45 || !cars.pose(i, ms, car)) { sides.delete(i); continue; }
-        look(car); const q = into(x, y, z), v = Math.max(3, car.speed - vx * ax[6] - vz * ax[8]), w = due((q.z - LONG - 0.2) / v, (-q.z - LONG - 0.2) / v, 0.6, 0.5) * (1 - smooth(TALL + 0.1, TALL + 0.6, q.y)); if (w <= 0) { sides.delete(i); continue; }
-        const near = q.x, far = smooth(3, 7, Math.abs(q.z)); track.projectTo(x, z, s, at); const right = lerp(near, at.d - car.d, far); let side = sides.get(i); if (side === undefined) sides.set(i, side = right > -0.3 ? 1 : -1);
-        const go = side * w * soft(WIDE + GLASS - side * right, 0.15), l = 1 / Math.hypot(ax[0], ax[2]); by.x += ax[0] * l * go; by.z += ax[2] * l * go;
+        const c = cars.where(i, ms); if (c < 0 || Math.abs(c - r.s) > 60 || !cars.pose(i, ms, car)) { sides.delete(i); continue; }
+        if (!near) { near = true; track.projectTo(r.x, r.z, r.s, at); track.at(at.s, road); his = at.d; swing = r.vz * road.tx - r.vx * road.tz; track.projectTo(x, z, r.s, at); track.at(at.s, road); high = smooth(TALL + 0.1, TALL + 0.6, y - track.surfaceY(at.s, at.d)); }
+        look(car); const e = into(x, y, z); meets(car, e.x, e.z, at.s, at.d, r.vx, 0, r.vz); const v = Math.max(3, rel.v), t = (rel.z - LONG - 0.2) / v, w = due(t - 0.16, (-rel.z - LONG - 0.2) / v, 0.8, 0.7); if (w <= 0) { sides.delete(i); continue; }
+        // past the car on the side of the rider; if he changes his mind in time, the lens goes with him
+        const right = rel.x, he = lies ? right : his - car.d + swing * Math.max(0, t); let side = sides.get(i); if (side === undefined || (t > 0.2 && he * side < -0.3)) sides.set(i, side = he > -0.3 ? 1 : -1);
+        // too late for that: out on the side where the lens is
+        const here = Math.abs(rel.z) < LONG + 0.3 && high < 0.5; if (here && (right + off) * side < 0) sides.set(i, side = -side);
+        want += side * w * (1 - high) * soft(WIDE + GLASS - side * right, 0.15); if (here && side > 0) least = Math.max(least, WIDE + GLASS - 0.12 - right); if (here && side < 0) most = Math.min(most, 0.12 - WIDE - GLASS - right);
       }
-      return by;
+      // a damped spring, and never into the steel, however late it is
+      if (dt < 0.2) { const e = off - want, c = (pace + 14 * e) * dt, f = Math.exp(-14 * dt); off = want + (e + c) * f; pace = (pace - 14 * c) * f; } else { off = want; pace = 0; }
+      if (off < least) { off = least; pace = Math.max(0, pace); } if (off > most) { off = most; pace = Math.min(0, pace); }
+      if (Math.abs(off) < 1e-4) { by.x = by.z = 0; return by; } if (!near) { track.projectTo(x, z, r.s, at); track.at(at.s, road); } const l = off / Math.hypot(road.tx, road.tz); by.x = -road.tz * l; by.z = road.tx * l; return by;
     },
     trouble(ms, s, x, y, z, tx, ty, tz) {
       let hides = false;
@@ -275,4 +281,3 @@ export function createLens(track: Road, cars: Passing): Lens {
     },
   };
 }
-export const balls = () => ball;

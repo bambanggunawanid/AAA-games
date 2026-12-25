@@ -110,6 +110,14 @@ describe('whoever cannot be hit just now', () => {
     }
     expect(uses).toBeGreaterThan(20); expect(over).toBeGreaterThan(5);
   });
+  it.skipIf(!drawable)('waits beside the lane of the cars when he comes late, and is not found in a car after a pause', () => {
+    let met = 0; for (const gridIndex of [0, 1, 4, 5]) { const s = open({ seed: 2, solo: false, gridIndex, lateMs: 59_000 }); for (let ms = 13_000; ms < 58_000; ms += FRAME) { s.update(ms, still, []); expect(s.rider.speed).toBe(0); for (const c of s.cars) if (beside(c, s.rider, 9)) { met++; expect(from(c, s.rider).x).toBeGreaterThan(2); } } } expect(met).toBeGreaterThan(50);
+    let woke = 0; for (let seed = 1; seed < 9; seed++) {
+      const at = meet(0, seed, 60, -1.9); if (!at) continue; const { s } = at; let { ms } = at; const { s: here } = s.rider; let to = 0; for (let i = 0; i < s.traffic.count && !to; i++) for (let t = ms + 5000; t < ms + 60_000; t += 50) if (Math.abs(s.traffic.where(i, t) - here - 0.3) < 0.5) { to = t; break; } if (!to) continue; woke++;
+      for (ms = to; ms < to + 900; ms += FRAME) { expect(s.update(ms, still, []).some(e => e.type === 'crash')).toBe(false); expect(overlap(s)).toBe(0); }
+    }
+    expect(woke).toBeGreaterThan(3);
+  });
 });
 
 describe.skipIf(!drawable)('what is drawn', () => {

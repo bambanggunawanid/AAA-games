@@ -99,7 +99,7 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
   function toGrid(): void {
     if (used) arena.reset(); used = true; press.skill = press.shove = press.fire = false;
     const g = gridSpot(track, slot);
-    rider.place(g.s, g.d, 0);
+    rider.place(g.s, startMs > 0 ? Math.max(g.d, 0.6) : g.d, 0); aside = 0;                 // who comes late waits where cars drive again
     q.started = false; q.score = 0; q.top = 0; q.chain = 0; q.chainT = -1e9; q.clean = true; q.section = track.sectionAt(g.s).index; finished = null; slide.metres = 0; slide.link = 1;
     for (const r of rel) Object.assign(r, newRel());
     others.clear(); rider.forget();
@@ -312,7 +312,7 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
       for (const k of PRESSES) { const on = controls[k] === true; if (on && !down[k]) press[k] = true; down[k] = on; }             // kept until the next step takes it
       const goal = Math.ceil(clock / STEP_MS - 1e-6);
       // after a long pause (hidden tab) the rider goes on from where he was instead of riding blind
-      if (goal - n > 120) { if (opt.solo) for (let i = 0; i < lean.length; i++) lean[i] += (goal - 1 - n) * STEP_MS * (q.rate - 1); n = goal - 1; arena.woke(goal * STEP_MS); }
+      if (goal - n > 120) { if (opt.solo) for (let i = 0; i < lean.length; i++) lean[i] += (goal - 1 - n) * STEP_MS * (q.rate - 1); n = goal - 1; arena.woke(goal * STEP_MS); rider.q.safe = Math.max(rider.q.safe, 1); }        // a car may stand where he is by now
       while (n < goal) { if (n === goal - 1) copy(prev, live); advance(controls, people, clock); n++; }
       const f = clamp01(1 - (n * STEP_MS - clock) / STEP_MS);
       show(f); traffic.sample(clock, unseen);

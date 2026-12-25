@@ -215,7 +215,7 @@ export function makeLimbs(rig: Rig, body: Body): Limbs {
           const b = hx * nx + hy * ny + hz * nz, go = Math.sqrt(Math.max(0, b * b - hd * hd + r * r)) - b; if (go > 1e-3) hit = true; shove(p, u, u + 3, mass[m + g], mass[m + g + 1], hs, nx * go, ny * go, nz * go);
         }
         for (let g = 2; g < 4; g++) { const u = a + g * 3, y = floor(p[u], p[u + 2]) + thick[4] * 0.8; if (p[u + 1] < y && mass[m + g] > 0.5) { if (y - p[u + 1] > 1e-3) hit = true; p[u + 1] = y; } }
-        if (wall) for (let g = 1; g < 4; g++) { const u = a + g * 3, d = wall.deep(p[u], p[u + 1], p[u + 2]); if (d > 0) { if (d > 1e-3) hit = true; for (let i = 0; i < 3; i++) p[u + i] += wall.out[i] * d; } }
+        if (wall) for (let g = 1; g < 4; g++) { const u = a + g * 3, d = wall.deep(p[u], p[u + 1], p[u + 2]) + thick[4]; if (d > 0) { if (d > 1e-3) hit = true; for (let i = 0; i < 3; i++) p[u + i] += wall.out[i] * d; } }
       }
       // one arm against the other
       for (let g = 1; g < 3; g++) for (let h = 1; h < 3; h++) { const u = g * 3, v = 12 + h * 3; closest(p, u, u + 3, 0, 1, p, v, v + 3); const r = thick[g * 2] + (thick[g * 2 + 1] - thick[g * 2]) * hs + thick[h * 2] + (thick[h * 2 + 1] - thick[h * 2]) * ht; if (hd >= r) continue; const q = (r - hd) / 2 / (hd + 1e-6), s = hs, t = ht, dx = hx * q, dy = hy * q, dz = hz * q; if (r - hd > 1e-3) hit = true; shove(p, u, u + 3, mass[g], mass[g + 1], s, dx, dy, dz); shove(p, v, v + 3, mass[4 + h], mass[5 + h], t, -dx, -dy, -dz); }

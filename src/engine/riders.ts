@@ -130,8 +130,8 @@ export function createRiders(s: Shared, atOnce = false): Riders | null {
   const [near0, near1] = s.quality?.lite ? [2.5, 13] : [7, 22];
   const level = (v: RiderView, eye: V3): [number, number] => { const d = v3.len(v3.sub([v.state.x, v.state.y, v.state.z], eye)); return [d, v.hero || d < near0 ? 0 : d < near1 ? 1 : 2]; };
   const aiming = new Set<string>(); let tick = 0, traffic: readonly CarView[] = [];
-  /** The car that somebody at p has beside him or meets in a moment. */
-  const carAt = (p: V3): CarView | null => { for (const c of traffic) { if (Math.abs(c.x - p[0]) + Math.abs(c.z - p[2]) > 14) continue; look(c); const q = into(p[0], p[1], p[2]); if (Math.abs(q.x) < 2.8 && Math.abs(q.z) < LONG + 5 && q.y < 2.2) return c; } return null; };
+  /** The car that somebody at p has beside him, or will have in a moment. Right in front of one nobody folds his arms to the side. */
+  const carAt = (p: V3): CarView | null => { for (const c of traffic) { if (Math.abs(c.x - p[0]) + Math.abs(c.z - p[2]) > 14) continue; look(c); const q = into(p[0], p[1], p[2]); if (Math.abs(q.x) < 2.8 && Math.abs(q.z) < LONG + 5 && q.y < 2.2 && (Math.abs(q.z) < LONG || Math.abs(q.x) > 0.8)) return c; } return null; };
 
   class Actor {
     rig: Rig; pose: Pose; tmp: Pose; w: World; over: World; rows: Float32Array; was: Float32Array; seen = 0; fresh = true; near = false;
@@ -185,7 +185,7 @@ export function createRiders(s: Shared, atOnce = false): Riders | null {
       /* the frame the board stands in: up from the road, forward from the heading. Shoes go across by their clip, and what was recorded sideways on a board looks ahead on them */
       const stop = shoes ? smooth(0, 0.25, e.slide) * sat(Math.abs(st.board) / ACROSS) : 0, slam = stomp && !crashed ? during(stomp) : 0, askew = shoes && !crashed ? (names.has('sk_glide') ? Math.max(e.leap, e.struck, slam) : 1) * SIDEWAYS : 0, skew = st.board * (1 - (WALKS && stop && !crashed ? stop * ACROSS / Math.max(0.01, Math.abs(st.board)) : 0)) + askew;
       const up = v3.norm(v.up), yaw = st.yaw + skew, f0: V3 = [Math.sin(yaw), 0, Math.cos(yaw)], left = v3.norm(v3.cross(up, f0)), fwd = v3.cross(left, up), at: V3 = [st.x, st.y, st.z], base = m4.basis(m4.make(), left, up, fwd, at);
-      const car = crashed ? null : carAt(at); close ||= car !== null;
+      const car = crashed || away > 60 ? null : carAt(at); close ||= car !== null;
       const beside = names.has(`style_${this.who}`) || !shoes ? e.still : 0; e.high = go(e.high, crashed ? DECK : mix(shoes ? SHOES : hover ? HOVER : DECK, shoes ? SHOES + BESIDE : hover ? BESIDE : DECK, beside), 11); const mid = hover ? 0.28 : 0.07;
       if (crashed && this.crashT < 0) { this.crashT = 0; const in_ = ((st as { d?: number }).d ?? 1) < 0 ? -2 : 2; this.loose = shoes ? null : { p: v3.mad(at, up, mid), v: [st.vx * 1.14 + left[0] * in_, st.vy + 0.8, st.vz * 1.14 + left[2] * in_], q: quatOf(base), w: [3 + Math.random() * 5, 2 - Math.random() * 6, 6 + Math.random() * 7] }; }
       if (!crashed) { this.crashT = -1; this.loose = null; } else this.crashT = st.crash?.time ?? this.crashT + dt;
