@@ -110,7 +110,7 @@ describe('whoever cannot be hit just now', () => {
     expect(backs).toBeGreaterThan(40); expect(met).toBeGreaterThan(20);
   });
   it.skipIf(!drawable)('dashes and blinks along a car, never through it or into it', () => {
-    let uses = 0, met = 0; for (const who of [3, 6]) for (const gap of [6, 10, 16, 24, 34]) for (let seed = 1; seed < 5; seed++) for (const steer of [-1, 0, 1]) for (const lane of [1.7, -0.2]) {
+    let uses = 0, met = 0; for (const who of [3, 6]) for (const gap of [6, 8, 12, 18, 30]) for (let seed = 1; seed < 5; seed++) for (const steer of [-1, 0, 1]) for (const lane of [1.7, -0.2, -1.1]) {
       const at = meet(who, seed, gap, lane); if (!at) continue; const { s } = at; let { ms } = at; s.charge(1000); s.update(ms += FRAME, act({ steer }), []); uses++;
       for (const to = ms + 420; ms < to;) {
         const e = s.update(ms += FRAME, act({ steer, skill: true }), []); expect(e.filter(x => x.type === 'crash').map(() => `${who} ${gap} ${seed} ${steer} ${lane}`)).toEqual([]);
@@ -237,18 +237,21 @@ describe.skipIf(!drawable)('the camera', () => {
     }
     console.log(`  the lens had a car beside it in ${near} pictures, moved at most ${(jerk * 100).toFixed(0)} cm in one because of it`); expect(near).toBeGreaterThan(100); expect(jerk).toBeLessThan(0.35);
   });
-  it('circles somebody who lies on the road without a car driving through it, and none comes between when there is another view', () => {
-    const s = open({}), c = newCar(), cars: CarView[] = [], when = (i: number, at: number) => { for (let t = 20_000; t < 400_000; t += 200) { const q = s.traffic.where(i, t); if (q > at && q < at + 32) return t; } return -1; }; let views = 0, hidden = 0, passes = 0;
-    for (const d of [3.2, 2.2, 1.4, 0.6]) for (let i = 0; i < 10; i++) for (const turn of [-0.6, 0, 0.6]) {
-      // he falls when one car is thirty metres down the road
-      const at = 400 + i * 330, p = track.at(at), l = 1 / Math.hypot(p.tx, p.tz), t = when(i % s.traffic.count, at); if (t < 0) continue; passes++;
+  it('circles somebody who lies on or beside the road: no car drives through it or between them, and it never leaps', () => {
+    const s = open({}), c = newCar(), cars: CarView[] = [], when = (i: number, at: number, gap: number) => { for (let t = 20_000; t < 400_000; t += 200) { const q = s.traffic.where(i, t); if (q > at && q < at + gap) return t; } return -1; };
+    let views = 0, hidden = 0, falls = 0, quick = 0;
+    for (const d of [-5, -3.8, -0.6, 0.6, 1.4, 2.6]) for (let i = 0; i < 12; i++) for (const turn of [-0.8, 0, 0.8]) for (const gap of [12, 30]) {
+      // he falls when one car is that far down the road
+      const at = 300 + i * 290, p = track.at(at), l = 1 / Math.hypot(p.tx, p.tz), t = when(i % s.traffic.count, at, gap); if (t < 0) continue; falls++;
       const r = stateOf({ t, s: at, d, x: p.x - p.tz * l * d, y: track.surfaceY(at, d), z: p.z + p.tx * l * d, yaw: Math.atan2(p.tx, p.tz) + turn }), cam = createChaseCamera(track, ground, things, s.traffic);
-      cam.update(1 / 60, r, CALM); r.crash = { cause: 'car', time: 0, speed: 10, x: r.x, y: r.y, z: r.z, spin: 0 }; r.flags = F.Crashed;
+      let { x, z } = cam.update(1 / 60, r, CALM); r.crash = { cause: 'car', time: 0, speed: 10, x: r.x, y: r.y, z: r.z, spin: 0 }; r.flags = F.Crashed;
       for (let k = 0; k < 60 * 4; k++) {
-        r.t += FRAME; r.crash.time += 1 / 60; const q = cam.update(1 / 60, r, CALM); cars.length = 0; for (let j = 0; j < s.traffic.count; j++) if (Math.abs(s.traffic.where(j, r.t) - at) < 15 && s.traffic.pose(j, r.t, c)) cars.push({ ...c });
+        r.t += FRAME; r.crash.time += 1 / 60; const q = cam.update(1 / 60, r, CALM); quick = Math.max(quick, Math.hypot(q.x - x, q.z - z) * 60); x = q.x; z = q.z;
+        cars.length = 0; for (let j = 0; j < s.traffic.count; j++) if (Math.abs(s.traffic.where(j, r.t) - at) < 15 && s.traffic.pose(j, r.t, c)) cars.push({ ...c });
         expect(cut(q, cars), `lying at ${at}, ${d}`).toBe(false); if (cars.length) { views++; if (hides(q, r, cars)) hidden++; }
       }
     }
-    console.log(`  ${passes} times, ${views} pictures with a car near, one between lens and rider in ${hidden}`); expect(passes).toBeGreaterThan(60); expect(views).toBeGreaterThan(2000); expect(hidden / views).toBeLessThan(0.03);
+    console.log(`  ${falls} falls, ${views} pictures with a car near, one between lens and rider in ${hidden}; the lens moved at most at ${quick.toFixed(0)} m/s`);
+    expect(falls).toBeGreaterThan(200); expect(views).toBeGreaterThan(20_000); expect(hidden / views).toBeLessThan(0.01); expect(quick).toBeLessThan(20);
   });
 });

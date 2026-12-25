@@ -37,6 +37,8 @@ function floorAt(track: Road, ground: Ground, x: number, z: number, at: { s: num
 
 /** Turns away from the wanted angle, nearest first, tried when something solid stands in the picture of a fallen rider. */
 const TURNS = [0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9, 1.25, -1.25, 1.6, -1.6, 2, -2, 2.5, -2.5, 3];
+/** Seconds a camera needs to get to another place around him before a car is there. */
+const TIME = 0.8;
 
 /** `solid`: poles, trunks and rocks, so that none of them ends up between the lens and a fallen rider. `cars`: none of them drives through the lens, and if that can be helped none hides him. */
 export function createChaseCamera(given: Track, ground: Ground, solid?: Hazards, cars?: Passing): ChaseCamera {
@@ -78,9 +80,10 @@ export function createChaseCamera(given: Track, ground: Ground, solid?: Hazards,
     q.orbit += dt * (0.2 * q.down * q.swing + 0.17 * q.park);
     if (lying) {
       const a = q.yaw + q.orbit, view = (turn: number) => open(a + turn, 4.3) && open(a + turn + 0.25 * q.swing, 4.3);
-      const passes = (turn: number) => lens?.trouble(r.t, r.s, q.x - Math.sin(a + turn) * 4.3, q.y + 1.35, q.z - Math.cos(a + turn) * 4.3, q.x, q.y + 0.4, q.z) ?? 0, now = passes(q.turnTo);
-      if (now || !view(q.turnTo)) q.turnTo = TURNS.find(t => view(t) && !passes(t)) ?? (now < 2 && view(q.turnTo) ? q.turnTo : TURNS.find(t => view(t) && passes(t) < 2) ?? TURNS.find(view) ?? TURNS.find(t => open(a + t, 4.3)) ?? 0);
-      q.turn += (q.turnTo - q.turn) * k(0.3);
+      // a car that comes: over to where none is in the way, as long as there is time for it
+      const soon = (turn: number) => lens?.trouble(r.t, r.s, q.x - Math.sin(a + turn) * 4.3, q.y + 1.35, q.z - Math.cos(a + turn) * 4.3, q.x, q.y + 0.4, q.z) ?? Infinity, clear = (turn: number) => view(turn) && soon(turn) === Infinity;
+      if (!view(q.turnTo)) q.turnTo = TURNS.find(clear) ?? TURNS.find(view) ?? TURNS.find(t => open(a + t, 4.3)) ?? 0; else { const t = soon(q.turnTo); if (t > TIME && t < Infinity) q.turnTo = TURNS.find(clear) ?? q.turnTo; }
+      q.turn += clamp((q.turnTo - q.turn) * k(0.3), -3.5 * dt, 3.5 * dt);
     } else q.turn -= q.turn * k(0.5);
 
     // body language: lower in a tuck and lower still when the glove is down

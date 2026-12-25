@@ -260,8 +260,8 @@ export interface Lens {
   /** Where the lens at (x, y, z) has to go because of cars, metres in the world: aside before one is there, and back when it has gone. It passes a car on the side of the rider `r` whom
    *  it follows. `dt`: seconds since the last picture, a long time after a cut. */
   aside(ms: number, dt: number, r: Followed, x: number, y: number, z: number): { x: number; z: number };
-  /** What cars do within the next moments to a lens that stays where it is and looks at (tx, ty, tz): 0 nothing, 1 one hides him, 2 one drives through the lens. */
-  trouble(ms: number, s: number, x: number, y: number, z: number, tx: number, ty: number, tz: number): 0 | 1 | 2;
+  /** In how many seconds a car drives through a lens that stays where it is, or hides what it looks at, (tx, ty, tz). Infinity: none within the next two. */
+  trouble(ms: number, s: number, x: number, y: number, z: number, tx: number, ty: number, tz: number): number;
 }
 export function createLens(track: Road, cars: Passing): Lens {
   const car = newCar(), road = newSample(), at: RoadPos = { s: 0, d: 0 }, by = { x: 0, z: 0 }, sides = new Map<number, number>(); let off = 0, pace = 0;
@@ -276,29 +276,29 @@ export function createLens(track: Road, cars: Passing): Lens {
         }
         look(car); const e = into(x, y, z); meets(car, e.x, e.z, at.s, at.d, r.vx, 0, r.vz);
         const v = Math.max(3, rel.v), t = (rel.z - LONG - 0.2) / v, w = due(t - 0.16, (-rel.z - LONG - 0.2) / v, 0.8, 0.7); if (w <= 0) { sides.delete(i); continue; }
-        // past the car on the side of the rider; if he changes his mind in time, the lens goes with him, and if it is too late for that, out on the side where the lens is
-        const right = rel.x, he = lies ? right : his - car.d + swing * Math.max(0, t), here = Math.abs(rel.z) < LONG + 0.3 && high < 0.5; let side = sides.get(i);
-        if (side === undefined || (t > 0.2 && he * side < -0.3)) side = he > -0.3 ? 1 : -1; if (here && (right + off) * side < 0) side = -side; sides.set(i, side);
+        // past the car on the side of the rider; if he changes his mind in time, the lens goes with him, and if it is too late for that, out on the side where the lens is.
+        // Around somebody who lies there it lets the car pass before it crosses over
+        const right = rel.x, he = lies ? right : his - car.d + swing * Math.max(0, t), over = Math.abs(rel.z) - LONG - 0.3, here = over < 2.5 && high < 0.5; let side = sides.get(i);
+        if (side === undefined || (!lies && t > 0.2 && he * side < -0.3)) side = he > -0.3 ? 1 : -1; if (here && (right + off) * side < 0) side = -side; sides.set(i, side);
         want += side * w * (1 - high) * soft(WIDE + GLASS - side * right, 0.15);
-        if (here && side > 0) least = Math.max(least, WIDE + GLASS - 0.12 - right); if (here && side < 0) most = Math.min(most, 0.12 - WIDE - GLASS - right);
+        const steel = WIDE + GLASS - 0.12 - 0.45 * Math.max(0, over); if (here && side > 0) least = Math.max(least, steel - right); if (here && side < 0) most = Math.min(most, -steel - right);
       }
-      // a damped spring, and never into the steel, however late it is
+      // a damped spring, and never into the steel or the wedge of air before and behind it, however late it is
       if (dt < 0.2) { const e = off - want, c = (pace + 14 * e) * dt, f = Math.exp(-14 * dt); off = want + (e + c) * f; pace = (pace - 14 * c) * f; } else { off = want; pace = 0; }
       if (off < least) { off = least; pace = Math.max(0, pace); } if (off > most) { off = most; pace = Math.min(0, pace); }
       if (Math.abs(off) < 1e-4) { by.x = by.z = 0; return by; }
       if (!placed) { track.projectTo(x, z, r.s, at); track.at(at.s, road); } const l = off / Math.hypot(road.tx, road.tz); by.x = -road.tz * l; by.z = road.tx * l; return by;
     },
     trouble(ms, s, x, y, z, tx, ty, tz) {
-      let hides = false;
+      let first = Infinity;
       for (let i = 0; i < cars.count; i++) {
-        const c = cars.where(i, ms); if (c < s - 12 || c > s + 40 || c < 0) continue;
-        for (let k = 0; k < 7; k++) {
-          if (!cars.pose(i, ms + k * 220, car)) break; look(car);
-          const q = into(x, y, z); if (Math.abs(q.z) < LONG + 0.5 && Math.abs(q.x) < WIDE + GLASS && q.y < TALL + 0.3) return 2;
-          for (let f = 1; f < 6 && !hides; f++) { const g = f / 6, e = into(lerp(x, tx, g), lerp(y, ty, g), lerp(z, tz, g)); hides = skin(kind, e.x, e.y, e.z) < 0.1; }
+        const c = cars.where(i, ms); if (c < s - 12 || c > s + 45 || c < 0) continue;
+        for (let t = 0; t < 2.1 && t < first && cars.pose(i, ms + t * 1000, car); t += 0.2) {
+          look(car); const q = into(x, y, z); if (Math.abs(q.z) < LONG + 0.5 && Math.abs(q.x) < WIDE + GLASS && q.y < TALL + 0.3) first = t;
+          for (let f = 1; f < 6 && t < first; f++) { const g = f / 6, e = into(lerp(x, tx, g), lerp(y, ty, g), lerp(z, tz, g)); if (skin(kind, e.x, e.y, e.z) < 0.1) first = t; }
         }
       }
-      return hides ? 1 : 0;
+      return first;
     },
   };
 }
