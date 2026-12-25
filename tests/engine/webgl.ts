@@ -3,6 +3,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { type Engine, createEngine } from '../../src/engine/engine.ts';
 import { createGl } from '../../src/engine/gl/device.ts';
+import type { Gpu } from '../../src/engine/gpu.ts';
 import { qualityFor } from '../../src/engine/quality.ts';
 import { createTrack } from '../../src/game/track.ts';
 import type { CameraPose, Track, TrackData } from '../../src/game/types.ts';
@@ -50,10 +51,11 @@ export function listen(f: FakeGl, device: GPUDevice): { asked: number[]; got: nu
 }
 
 export interface Bench { fake: FakeGl; engine: Engine; track: Track; errors: string[]; /** One picture from behind a place on the road. */ frame(s: number, cut?: boolean, dt?: number): void }
-export async function bench(models: readonly string[], extensions?: readonly string[], step = 2, broken: RegExp | null = null): Promise<Bench> {
+/** `prepare` gets hold of the device before the engine does. */
+export async function bench(models: readonly string[], extensions?: readonly string[], step = 2, broken: RegExp | null = null, prepare?: (g: Gpu) => void): Promise<Bench> {
   const fake = Object.assign(fakeGl(extensions), { broken }), errors: string[] = [], canvas = { width: 1, height: 1, clientWidth: 1280, clientHeight: 720, getContext: () => fake.gl, addEventListener() { /* never lost */ } } as unknown as HTMLCanvasElement, done = serve(models); let track!: Track;
   try {
-    const g = createGl(canvas, m => errors.push(m))!, engine = await createEngine(g, canvas, './assets/', async f => (track = createTrack(await f.json<TrackData>('world/track.json'))), qualityFor('low', '', true), () => { /* no loading screen */ }, false, step); engine.resize(1280, 720); let time = 20;
+    const g = createGl(canvas, m => errors.push(m))!; prepare?.(g); const engine = await createEngine(g, canvas, './assets/', async f => (track = createTrack(await f.json<TrackData>('world/track.json'))), qualityFor('low', '', true), () => { /* no loading screen */ }, false, step); engine.resize(1280, 720); let time = 20;
     const frame = (s: number, cut = false, dt = 1 / 60) => { const a = track.at(s - 5), b = track.at(s + 14), h = track.at(s), camera: CameraPose = { x: a.x, y: a.y + 1.9, z: a.z, tx: b.x, ty: b.y + 0.9, tz: b.z, roll: 0, fov: 0.95, focus: 6, aperture: 0 }; time += dt; engine.shared.scene.begin(); engine.glows.begin(); engine.render({ time, dt, camera, speed: 0.6, hero: [h.x, h.y, h.z], fade: 1, cut, motionBlur: 0 }); };
     return { fake, engine, track, errors, frame };
   } finally { done(); }

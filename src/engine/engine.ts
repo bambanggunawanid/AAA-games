@@ -97,7 +97,7 @@ export const ANYTIME: readonly string[] = ['gear', 'hover', 'alien_a', 'alien_b'
 export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: string, track: Track | ((f: Files) => Promise<Track>), quality: Quality, progress: (p: number, label: string) => void, offscreen = false, start = 1): Promise<Engine> {
   const files = await openFiles(base); if (g.gl) await g.gl.open(await files.bytes('gl/naga.wasm'));                                     // without WebGPU the shaders are translated first
   const bank = textureBank(g), lib = createLibrary(g, files, bank), dev = g.device; let q = quality;
-  const lite = q.lite, { gl } = g; if (lite) g.patch = gl ? c => gl.patch(patch(c)) : patch;
+  const lite = q.lite, { gl } = g; let coarser = 0; if (lite) g.patch = gl ? c => gl.patch(patch(c), coarser) : patch;
   progress(0, 'Looking at the map'); const tr = typeof track === 'function' ? await track(files) : track;
   const tick = setInterval(() => progress(files.progress() * 0.92, 'Fetching the coast'), 100);
   /** `most`: longest side in pixels on the light way, which has little memory and cannot always compress. */
@@ -114,8 +114,8 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const tiles = (s: string) => Promise.all(TILES.map(n => picture(`tex/${n}_${s}`, 512)));
   const flat = (r: number, gg: number, b: number, a = 255) => () => bank.solid(r, gg, b, a);
   /** Smaller pictures where the chip cannot compress them. `keep`: skeletons and motion are asked for by name later. */
-  const half = gl && !packerOf(g).able() ? 0.5 : 1;          // WebGL that cannot pack them either is an old phone with little memory
-  const how = (m: string) => { const person = /^(rider|alien)/.test(m); return { maxTexture: half * (g.pack ? q.maxTexture : Math.min(q.maxTexture, person ? 1024 : 512)), keep: person || m === 'gear' || m === 'hover' || m === 'event' || m === 'street', fine: lite && person ? /shirt|skin/ : undefined, shrink: lite }; };
+  const half = gl && !packerOf(g).able() ? 0.5 : 1; if (gl) coarser = Math.log2(1024 / (half * q.maxTexture));          // WebGL that cannot pack them either is an old phone with little memory
+  const how = (m: string) => { const person = /^(rider|alien)/.test(m); return { maxTexture: half * (g.pack ? q.maxTexture : Math.min(q.maxTexture, person ? 1024 : 512)), keep: person || m === 'gear' || m === 'hover' || m === 'event' || m === 'street', fine: lite && person ? /shirt|skin/ : undefined, cut: gl && !person ? half * q.maxTexture : undefined, shrink: lite }; };
   const sky = computeSky(SUN, { haze: EVENING.haze });
   const first = FIRST.map(m => optional(lib.add(m, how(m)), () => null));
   const more = Promise.all(['dress', 'crowd'].map(async n => (files.has(`world/${n}.json`) ? files.json<LateFile>(`world/${n}.json`).catch(() => null) : null)));

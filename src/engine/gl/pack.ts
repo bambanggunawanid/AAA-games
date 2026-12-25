@@ -10,9 +10,9 @@ const lifters = new WeakMap<Gpu, ScreenPass>();
  *  that is thinner than that would vanish between eighty and three hundred metres, where its picture is not yet made smaller. It gets twice the opacity. `at`: its place in the texture.
  *  Only cypress_b stays thin: its far cards lie below a third, and there the file has lost their colours (art/blender/trees.py takes them for background and paints over them). */
 export function lift(g: Gpu, t: GPUTexture, at: readonly number[]): void {
-  const [x0, y0, x1, y1] = [Math.floor(at[0] * t.width), Math.floor(at[1] * t.height), Math.ceil(at[2] * t.width), Math.ceil(at[3] * t.height)], most = opacity(g.gl!.read(t), t.width, x0, y0, x1, y1); if (most < 84 || most >= 117) return;
+  const [x0, y0, x1, y1] = [Math.floor(at[0] * t.width), Math.floor(at[1] * t.height), Math.ceil(at[2] * t.width), Math.ceil(at[3] * t.height)], w = x1 - x0, h = y1 - y0, most = opacity(g.gl!.read(t, x0, y0, w, h), w, 0, 0, w, h); if (most < 84 || most >= 117) return;
   let pass = lifters.get(g); if (!pass) lifters.set(g, pass = screenPass(g, 'lift', '@fragment fn fs(i: FS) -> @location(0) vec4f { return vec4f(0.0, 0.0, 0.0, 1.0); }', [{ format: t.format, writeMask: 8, blend: { color: { srcFactor: 'zero', dstFactor: 'one' }, alpha: { srcFactor: 'dst-alpha', dstFactor: 'one' } } }], []));
-  const e = g.device.createCommandEncoder(), p = e.beginRenderPass({ colorAttachments: [{ view: t.createView({ baseMipLevel: 0, mipLevelCount: 1 }), loadOp: 'load', storeOp: 'store' }] }); p.setViewport(x0, y0, x1 - x0, y1 - y0, 0, 1); pass.draw(p); p.end(); g.queue.submit([e.finish()]);
+  const e = g.device.createCommandEncoder(), p = e.beginRenderPass({ colorAttachments: [{ view: t.createView({ baseMipLevel: 0, mipLevelCount: 1 }), loadOp: 'load', storeOp: 'store' }] }); p.setViewport(x0, y0, w, h, 0, 1); pass.draw(p); p.end(); g.queue.submit([e.finish()]);
 }
 
 /** `srgb`: such pictures cannot be seen as plain numbers here, so what the card has made linear goes back. */

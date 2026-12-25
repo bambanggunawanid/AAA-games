@@ -1,7 +1,7 @@
 /**
  * Stills from the renderer, headless.   node tools/shot.mjs [views.json | '{"name":{...view}}'] [--out dir] [--w 960] [--h 540] [--q high] [--gl 1] [--overlay dir]
  * A view is {"s":200} (chase position at 200 m along the road) or {"at":[x,y,z],"to":[x,y,z],"above":true}; see tools/view.ts.
- * --gl 1 draws with WebGL 2 instead of WebGPU, --gl plain without the extensions that few phones have; both need --q low.
+ * --gl 1 draws with WebGL 2 instead of WebGPU, --gl plain without the extensions that few phones have; both need --q low. --pack none does without compressed textures, --pack mobile takes those of phones.
  * --overlay serves files from another folder in place of missing ones under public/assets.
  */
 import { createServer } from 'vite';

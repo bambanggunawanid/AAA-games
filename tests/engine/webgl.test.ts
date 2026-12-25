@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createGl, fromByte, repack, toHalf } from '../../src/engine/gl/device.ts';
 import { openTranslator } from '../../src/engine/gl/naga.ts';
 import { openFiles, parseGltf } from '../../src/engine/files.ts';
-import { opacity, packCode } from '../../src/engine/gl/pack.ts';
+import { opacity, packCode, packerOf } from '../../src/engine/gl/pack.ts';
 import { TABLE_WIDTH, patchGl } from '../../src/engine/gl/patch.ts';
 import { FULLSCREEN, U, Unsupported, createGpu } from '../../src/engine/gpu.ts';
 import { farCards } from '../../src/engine/models.ts';
@@ -75,6 +75,9 @@ describe('shaders for WebGL', () => {
   it('read tables from textures', () => { expect(c).not.toContain('var<storage'); expect(c).toContain('let o = insts_at(id & 0xfffffu);'); expect(c).toContain('fn insts_at(i: u32) -> Inst'); expect(c).not.toMatch(/\b(insts|dyns|joints)\[/); });
   it('leave out how things move', () => { expect(c).not.toContain('prevViewProj *'); expect(c).not.toContain('let pq ='); });
   it('say how many samples are covered, not which', () => { expect(c).not.toContain('sample_mask'); expect(c).toContain('return Shared(vec4f(out.c.rgb, mask));'); expect(() => patchGl(patch(OBJECTS).replace('var mask = 15u;', 'var mask = 7u;'))).toThrow(); });
+  it('cut the leaves as if their pictures were not smaller than with WebGPU', () => {
+    const line = 'let s = a * (1.0 + mip * keen);', now = 'let s = a * (1.0 + (mip + 1.0) * keen);'; expect(c).toContain(line); const small = patchGl(patch(OBJECTS), 1); expect(small).toContain(now); expect(small.replace(now, line)).toBe(c); expect(patchGl('fn other() {}', 1)).toBe('fn other() {}'); expect(() => patchGl(patch(OBJECTS).replace(line, 'let s = a;'), 1)).toThrow(/cut/);
+  });
   it('two levels that change places always cover a pixel together', () => {
     const count = (f: number, n: number) => Math.min(4, Math.max(0, Math.ceil(4 * Math.min(f < 0 ? -2 * f : 2 - 2 * f, 1) - n))); for (let f = 0.01; f < 1; f += 0.01) for (let n = 0; n < 1; n += 0.07) expect(Math.max(count(f, n), count(-f - 0.001, n)), `${f} ${n}`).toBe(4);
   });
@@ -111,6 +114,13 @@ describe.skipIf(!canServe)('the whole light way without WebGPU', () => {
   let b: Bench; beforeAll(async () => { b = await bench([...MODELS, 'event']); for (let i = 0; i < 12; i++) b.frame(300 + i * 0.4, i === 0); }, 60000); afterAll(() => b?.engine.destroy());
   it('runs without a complaint', () => { expect(b.errors).toEqual([]); expect(b.engine.quality.lite).toBe(true); expect(b.fake.calls.get('drawElementsInstanced')).toBeGreaterThan(300); expect(b.fake.calls.get('blitFramebuffer')).toBe(12); });
   it('takes textures of half the size where nothing packs them', () => { const m = b.engine.g.gl!.memory(), mb = (n: number) => n / 1048576; expect(mb(m.textures)).toBeLessThan(160); expect(mb(m.buffers)).toBeLessThan(85); expect(mb(m.targets)).toBeLessThan(50); });
+  it('leaves thin trunks and blades enough pixels: as many as with WebGPU, and where nothing packs textures half of them, cut by the same rule', async () => {
+    const look = async (able: boolean) => {
+      const wide = new Map<string, number>(), x = await bench([...MODELS, 'gull'], undefined, 2, null, g => { if (able) packerOf(g).able = () => true; const make = g.device.createTexture; g.device.createTexture = d => { wide.set(d.label!, (d.size as number[])[0]); return make(d); }; });
+      const all = ['oak_a/leaves/color-cut', 'shrubs/leaves/color-cut', 'grass/grass_blades/color-cut', 'gull/gull_wing/color-cut', 'rider_a/hair/color-cut', 'oak_a/bark/color', 'rider_a/shirt/color'].map(n => wide.get(n)), cut = x.fake.shaders.filter(s => /\bmip\w* \+ 1\.0\)/.test(s.code)).length; x.engine.destroy(); return [...all, cut > 0];
+    };
+    expect(await look(true)).toEqual([1024, 1024, 1024, 1024, 512, 512, 1024, false]); expect(await look(false)).toEqual([512, 512, 512, 512, 256, 256, 512, true]);
+  }, 60000);
   it('writes only what GLSL ES 3.00 knows', () => { expect(b.fake.shaders.length).toBeGreaterThan(30); for (const s of b.fake.shaders) { expect(s.code.startsWith('#version 300 es')).toBe(true); expect(s.code).not.toMatch(/gl_SampleMask|textureGather|\bbuffer\b|image2D|loop_init/); } });
   it('asks for no more than every device has', () => { const n = (c: string, r: RegExp) => (c.match(r) ?? []).length; for (const s of b.fake.shaders) { expect(n(s.code, /^uniform .*sampler.*;$/gm)).toBeLessThanOrEqual(16); expect(n(s.code, /^(smooth|flat) (in|out) /gm)).toBeLessThanOrEqual(15); expect(n(s.code, /^layout\(std140\) uniform /gm)).toBeLessThanOrEqual(12); } });
   it('makes nothing new from picture to picture', async () => {

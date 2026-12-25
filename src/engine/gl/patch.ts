@@ -50,7 +50,12 @@ function gather(code: string): string {
       let q0 = textureLoad(src, clamp(p0, vec2i(0), most), 0); let q1 = textureLoad(src, clamp(p0 + vec2i(1, 0), vec2i(0), most), 0); let q2 = textureLoad(src, clamp(p0 + vec2i(0, 1), vec2i(0), most), 0); let q3 = textureLoad(src, clamp(p0 + 1, vec2i(0), most), 0); ` + code.slice(line))
     .replace(/textureGather\((\d), src, s, i\.uv\)/g, 'vec4f(q0[$1], q1[$1], q2[$1], q3[$1])');
 }
-export const patchGl = (code: string): string => gather(share(still(heights(tables(code)))));
+/** Leaves and grass are cut less the farther away they are, by the level of their picture that is seen there. A picture of half the size is one level behind (`coarser`). It gets that one close by
+ *  as well, although a large picture would not: thin stems have been averaged with the air beside them, and would not pass otherwise. */
+function cut(code: string, coarser: number): string {
+  const line = 'let s = a * (1.0 + mip * keen);'; if (!coarser || !code.includes('fn cutAlpha(')) return code; if (!code.includes(line)) throw new Error('the cut of leaves has changed, see gl/patch.ts'); return code.replace(line, `let s = a * (1.0 + (mip + ${coarser.toFixed(1)}) * keen);`);
+}
+export const patchGl = (code: string, coarser = 0): string => gather(share(still(heights(tables(cut(code, coarser))))));
 
 /** `upright`: straight onto the screen, whose first row is the lowest one; all other pictures are drawn upside down, so that they lie in memory as they do with WebGPU.
  *  `clip`: depth runs from 0 to 1 as it does there (EXT_clip_control), so far things keep their fine steps. */

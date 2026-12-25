@@ -20,8 +20,9 @@ export interface Library {
   models: Map<string, Model>;                     // "oak_a", "wagon", "wagon/wheel_fl" ...
   gltf: Map<string, Gltf>;                        // by file name without extension, kept for skins and animations
   /** `fine`: the materials that deserve `maxTexture`, all others and every roughness picture get half of it. */
+  /** `cut`: the same as `maxTexture` for pictures with holes. Small ones lose thin stems and blades, and then the tree stands there without its trunk. */
   /** `shrink`: pictures are made small before they reach the graphics chip, for devices with little memory. */
-  add(file: string, o?: { maxTexture?: number; keep?: boolean; fine?: RegExp; shrink?: boolean }): Promise<Gltf | null>;
+  add(file: string, o?: { maxTexture?: number; keep?: boolean; fine?: RegExp; cut?: number; shrink?: boolean }): Promise<Gltf | null>;
   /** Uploads what has been added since the last call. */
   flush(): void;
   vertices(): GPUBuffer; skins(): GPUBuffer; indices(): GPUBuffer;
@@ -63,10 +64,10 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
     for (const x of h.add) { g.queue.writeBuffer(h.buf, h.used, x.buffer as ArrayBuffer, x.byteOffset, x.length); h.used += x.length; } h.add = [];
   }
 
-  async function material(m: GMaterial | undefined, src: Gltf, file: string, max: number, shared: Map<string, Promise<GPUTexture>>, fine?: RegExp, shrink = false): Promise<Material> {
+  async function material(m: GMaterial | undefined, src: Gltf, file: string, max: number, shared: Map<string, Promise<GPUTexture>>, fine?: RegExp, shrink = false, cut?: number): Promise<Material> {
     const load = (i: number, kind: TexKind, none: GPUTexture) => {                       // materials of one file may share an image
       if (i < 0) return none; const key = `${i} ${kind}`; let t = shared.get(key);
-      const most = fine && (kind === 'data' || !fine.test(m!.name)) ? max / 2 : max;
+      const most = cut && kind === 'color-cut' ? cut : fine && (kind === 'data' || !fine.test(m!.name)) ? max / 2 : max;
       if (!t) shared.set(key, t = src.images[i]().then(async im => {
         const k = most / Math.max(im.width, im.height); if (shrink && k < 1) { const big = im; im = await createImageBitmap(big, { resizeWidth: Math.max(4, Math.round(big.width * k)), resizeHeight: Math.max(4, Math.round(big.height * k)), resizeQuality: 'medium', premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); big.close(); }
         await turn(); const o = tex.upload(im, kind, `${file}/${m!.name}/${kind}`, most, kind === 'color-cut' ? farCards(src, m!) : null); im.close(); return o;
@@ -86,7 +87,7 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
     async add(file, o = {}) {
       const path = modelPath(files, file); if (!path) return null;
       let src: Gltf; try { src = await parseGltf(files, path); } catch (e) { console.warn(`model ${file} left out: ${(e as Error).message}`); return null; }
-      const seen = new Map<string, Promise<GPUTexture>>(), one = (m: GMaterial) => material(m, src, file, o.maxTexture ?? 4096, seen, o.fine, o.shrink), mats: Material[] = []; if (o.shrink || gentle) for (const m of src.materials) mats.push(await one(m)); else mats.push(...await Promise.all(src.materials.map(one))); const fallback = src.materials.length ? null : await material(undefined, src, file, 64, seen);
+      const seen = new Map<string, Promise<GPUTexture>>(), one = (m: GMaterial) => material(m, src, file, o.maxTexture ?? 4096, seen, o.fine, o.shrink, o.cut), mats: Material[] = []; if (o.shrink || gentle) for (const m of src.materials) mats.push(await one(m)); else mats.push(...await Promise.all(src.materials.map(one))); const fallback = src.materials.length ? null : await material(undefined, src, file, 64, seen);
       // nobody sees a model before all of it is there
       const made = new Map<string, Model>(); since = performance.now();
       for (const [at, node] of src.nodes.entries()) {

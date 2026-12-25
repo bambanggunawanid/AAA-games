@@ -16,7 +16,7 @@ export class Unsupported extends Error {}
 
 /** The graphics card through WebGPU, or else through WebGL 2 on `second.canvas`. `first`: the other way round. `force`: WebGL or nothing. `plain` leaves out what few phones have, for tests. */
 export async function createGpu(onError: (msg: string, outOfMemory: boolean) => void, only?: 'mobile' | 'none', second?: { canvas: HTMLCanvasElement; first?: boolean; force?: boolean; plain?: boolean }): Promise<Gpu> {
-  const webgl = async () => (second ? (await import('./gl/device.ts')).createGl(second.canvas, onError, second.plain) : null), early = second?.first || second?.force;
+  const webgl = async () => (second ? (await import('./gl/device.ts')).createGl(second.canvas, onError, second.plain, only) : null), early = second?.first || second?.force;
   if (early) { const g = await webgl(); if (g) return g; if (second.force) throw new Unsupported('webgl'); }
   try { const g = await openWebGpu(onError, only); if (early && !second.canvas.getContext('webgpu')) throw new Unsupported('canvas'); return g; }          // a canvas that WebGL has opened in vain is of no use any more
   catch (e) { const g = early ? null : await webgl(); if (g) return g; throw e; }

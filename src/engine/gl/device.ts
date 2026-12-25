@@ -36,14 +36,14 @@ interface Pipe { label: string; own: Program; arrays: Arrays; mode: number; test
 export interface Extra {
   /** Loads the translator; nothing can be compiled before. */
   open(file: ArrayBuffer): Promise<void>;
-  /** Rewrites a shader of the light way for WebGL. */ patch(code: string): string;
+  /** Rewrites a shader of the light way for WebGL. `coarser`: how many levels the pictures of leaves are short of those with WebGPU. */ patch(code: string, coarser?: number): string;
   /** Waits until everything asked for so far is compiled, and says what went wrong. What `spare` names may be missing: better a ride without it than none. */
   settled(spare?: RegExp): Promise<void>;
   /** Stands in for the canvas's context of WebGPU. */ readonly context: GPUCanvasContext;
   /** Bytes in buffers, textures and whatever is drawn anew in every picture. */ memory(): { buffers: number; textures: number; targets: number };
   /** Whether textures can have this format. */ knows(format: GPUTextureFormat): boolean;
   /** Takes a picture of four whole numbers a pixel for the blocks of one level of a compressed texture. */ blocks(from: GPUTexture, to: GPUTexture, level: number): void;
-  /** The pixels of an rgba8 picture, at once. The card has to finish everything first, so this is for tests while loading. */ read(t: GPUTexture): Uint8Array;
+  /** The pixels of an rgba8 picture or a piece of it, at once. The card has to finish everything first, so this is for tests while loading. */ read(t: GPUTexture, x?: number, y?: number, w?: number, h?: number): Uint8Array;
   readonly gl: GL; readonly names: string;
 }
 
@@ -63,7 +63,8 @@ export function repack(px: Float32Array, w: number, h: number, row: number, form
   }
 }
 
-export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOfMemory: boolean) => void, plain = false): Gpu | null {
+/** `only`: which kinds of compression may be used, for tests; as in createGpu. */
+export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOfMemory: boolean) => void, plain = false, only?: 'mobile' | 'none'): Gpu | null {
   const context = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' }) as GL | null; if (!context) return null; const gl: GL = context;
   // pictures brighter than white: small numbers where they can be drawn into, else those with sixteen bits
   const draws = (internal: number): boolean => { const t = gl.createTexture(), f = gl.createFramebuffer(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, 1, internal, 4, 4); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE; gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.bindTexture(gl.TEXTURE_2D, null); gl.deleteFramebuffer(f); gl.deleteTexture(t); return ok; };
@@ -76,7 +77,7 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
     r16uint: [gl.R16UI, gl.RED_INTEGER, gl.UNSIGNED_SHORT, 2], r32float: [gl.R32F, gl.RED, gl.FLOAT, 4], rgba32uint: [gl.RGBA32UI, gl.RGBA_INTEGER, gl.UNSIGNED_INT, 16], r16float: [gl.R16F, gl.RED, gl.HALF_FLOAT, 2], rg16float: [gl.RG16F, gl.RG, gl.HALF_FLOAT, 4], rgba16float: [gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, 8], rg11b10ufloat: [gl.R11F_G11F_B10F, gl.RGB, gl.UNSIGNED_INT_10F_11F_11F_REV, 4], depth32float: [clip ? gl.DEPTH_COMPONENT32F : gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, clip ? gl.FLOAT : gl.UNSIGNED_INT, 4],
   };
   /** Four by four pixels in sixteen bytes. The first pair is what phones have, the second one computers. */
-  const astc = gl.getExtension('WEBGL_compressed_texture_astc'), etc = gl.getExtension('WEBGL_compressed_texture_etc') as { COMPRESSED_RG11_EAC: number } | null, bptc = gl.getExtension('EXT_texture_compression_bptc'), rgtc = gl.getExtension('EXT_texture_compression_rgtc'), packed = (n: number): [number, number, number, number] => [n, 0, 0, 1];
+  const phone = only !== 'none', astc = phone ? gl.getExtension('WEBGL_compressed_texture_astc') : null, etc = phone ? gl.getExtension('WEBGL_compressed_texture_etc') as { COMPRESSED_RG11_EAC: number } | null : null, bptc = only ? null : gl.getExtension('EXT_texture_compression_bptc'), rgtc = only ? null : gl.getExtension('EXT_texture_compression_rgtc'), packed = (n: number): [number, number, number, number] => [n, 0, 0, 1];
   if (astc) { FORMAT['astc-4x4-unorm'] = packed(astc.COMPRESSED_RGBA_ASTC_4x4_KHR); FORMAT['astc-4x4-unorm-srgb'] = packed(astc.COMPRESSED_SRGB8_ALPHA8_ASTC_4x4_KHR); } if (etc) FORMAT['eac-rg11unorm'] = packed(etc.COMPRESSED_RG11_EAC);
   if (bptc) { FORMAT['bc7-rgba-unorm'] = packed(bptc.COMPRESSED_RGBA_BPTC_UNORM_EXT); FORMAT['bc7-rgba-unorm-srgb'] = packed(bptc.COMPRESSED_SRGB_ALPHA_BPTC_UNORM_EXT); } if (rgtc) FORMAT['bc5-rg-unorm'] = packed(rgtc.COMPRESSED_RED_GREEN_RGTC2_EXT);
   const how = (f: GPUTextureFormat) => { const x = FORMAT[f]; if (!x) throw new Error(`no ${f} in WebGL mode`); return x; };
@@ -329,7 +330,7 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
   canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); if (gone) return; gone = true; look(); lose({ reason: 'unknown', message: 'the WebGL context was lost' } as GPUDeviceLostInfo); });
   const screen: View = { tex: { width: 0, height: 0 } as Tex, mip: 0, mips: 1, layer: 0, fbos: null, screen: true }, sheet = { createView: () => screen };
   const extra: Extra = {
-    gl, names, memory: () => ({ ...memory }), knows: f => f in FORMAT, blocks: ferryBlocks, read(t) { const px = new Uint8Array(t.width * t.height * 4); readFrom(t as unknown as Tex, 0, 0); gl.readPixels(0, 0, t.width, t.height, gl.RGBA, gl.UNSIGNED_BYTE, px); return px; }, context: { configure() { /* nothing to set */ }, getCurrentTexture: () => sheet } as unknown as GPUCanvasContext,
+    gl, names, memory: () => ({ ...memory }), knows: f => f in FORMAT, blocks: ferryBlocks, read(t, x = 0, y = 0, w = t.width, h = t.height) { const px = new Uint8Array(w * h * 4); readFrom(t as unknown as Tex, 0, 0); gl.readPixels(x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px); return px; }, context: { configure() { /* nothing to set */ }, getCurrentTexture: () => sheet } as unknown as GPUCanvasContext,
     patch: patchGl,
     async open(file) {
       if (new DataView(file).getUint32(0) !== 0x0061736d) throw new Error('gl/naga.wasm: this is another file'); try { naga ??= await openTranslator(file); } catch (e) { throw new Error(`WebGL: the translator does not start: ${(e as Error).message}`); }
