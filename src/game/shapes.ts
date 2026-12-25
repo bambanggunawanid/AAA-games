@@ -16,6 +16,8 @@ export interface Shape {
   readonly x0: number; readonly y0: number; readonly z0: number;
   /** The box around the solid part above the road. */
   readonly min: readonly [number, number, number]; readonly max: readonly [number, number, number];
+  /** Height of its outside seen from above, order x, z; 0 beside it. */
+  readonly top: Float32Array;
 }
 export type Shapes = Readonly<Record<CarKind, Shape>>;
 const KINDS: readonly CarKind[] = ['wagon', 'van', 'pickup'];
@@ -26,8 +28,11 @@ const METRES = Float32Array.from({ length: 256 }, (_, b) => { const a = Math.abs
 function shape(f: Float32Array, [nx, ny, nz]: number[], step: number, [x0, y0, z0]: number[]): Shape {
   const min: [number, number, number] = [9, 9, 9], max: [number, number, number] = [-9, -9, -9];
   for (let x = 0, i = 0; x < nx; x++) for (let y = 0; y < ny; y++) for (let z = 0; z < nz; z++, i++) if (f[i] < 0 && y0 + y * step > 0) { const p = [x0 + x * step, y0 + y * step, z0 + z * step]; for (let a = 0; a < 3; a++) { min[a] = Math.min(min[a], p[a]); max[a] = Math.max(max[a], p[a]); } }
-  return { f, nx, ny, nz, step, x0, y0, z0, min, max };
+  const top = new Float32Array(nx * nz); for (let x = 0; x < nx; x++) for (let z = 0; z < nz; z++) for (let y = ny - 2; y >= 0; y--) { const i = (x * ny + y) * nz + z; if (f[i] < 0) { top[x * nz + z] = Math.max(0, y0 + (y + f[i] / (f[i] - f[i + nz])) * step); break; } }
+  return { f, nx, ny, nz, step, x0, y0, z0, min, max, top };
 }
+/** How high the car is at (x, z) of its own frame, 0 beside it. */
+export const topAt = (s: Shape, x: number, z: number): number => { const i = Math.round((x - s.x0) / s.step), k = Math.round((z - s.z0) / s.step); return i < 0 || k < 0 || i >= s.nx || k >= s.nz ? 0 : s.top[i * s.nz + k]; };
 
 /** The baked shapes from the pixels of cars.png, or null when that is not what the picture holds. */
 export function readShapes(p: { w: number; h: number; data: ArrayLike<number> }): Shapes | null {

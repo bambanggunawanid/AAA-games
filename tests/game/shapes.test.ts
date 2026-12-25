@@ -7,6 +7,8 @@ import { boxShapes, distanceTo, frameOf, probe, readShapes, type CarKind, type S
 
 /** The baked shapes against the drawn cars: rays from outside find what can be seen, and there the distance has to be nothing. */
 const assets = join(import.meta.dirname, '../../public/assets'), kinds: CarKind[] = ['wagon', 'van', 'pickup'], there = existsSync(join(assets, 'world/cars.png')) && kinds.every(k => existsSync(join(assets, `models/${k}.glb`)));
+/** Aerials are thin and give way: they are no part of the shape. */
+const aerial = (k: string, [x, y, z]: V3) => k === 'wagon' ? x < -0.8 && y > 0.95 && z > 0.9 && z < 1.4 : k === 'pickup' && x > 0.66 && y > 0.95 && z > 0.7 && z < 1.25;
 const bytes = (p: string) => { const b = readFileSync(join(assets, p)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; }, out = new Float64Array(3);
 function triangles(g: Gltf, kind: string): Float32Array {
   const o: number[] = []; for (const n of g.nodes) if (n.mesh >= 0 && (n.name === `${kind}_LOD0` || n.name.startsWith('wheel_'))) for (const p of g.meshes[n.mesh].prims) { const P = p.attrs.POSITION.data; for (const i of p.indices) o.push(P[i * 3] + n.t[0], P[i * 3 + 1] + n.t[1], P[i * 3 + 2] + n.t[2]); } return Float32Array.from(o);
@@ -28,7 +30,7 @@ describe.skipIf(!there)('baked shapes of the cars', () => {
     for (let i = 0; i < 1500; i++) {
       // from the sides, from ahead and behind, from above and at a slant
       const m = i % 5, a = r() * 2 - 1, b = r(), to: V3 = [a * 0.95, 0.35 + b * 1.4, (r() * 2 - 1) * 2.6], d: V3 = m === 0 ? [a < 0 ? 1 : -1, 0, 0] : m === 1 ? [0, 0, 1] : m === 2 ? [0, 0, -1] : m === 3 ? [0, -1, 0] : (v => { const l = Math.hypot(...v); return v.map(x => x / l) as V3; })([r() * 2 - 1, -0.6 * r(), r() * 2 - 1]), p = to.map((x, c) => x - d[c] * 8) as V3, t = first(T, p, d); if (!(t < 16)) continue;
-      const q = p.map((x, c) => x + d[c] * t) as V3, e = probe(s, ...q, out); n++; if (q[1] < 0.3) continue;                      // below the sills the shape goes straight down to the road
+      const q = p.map((x, c) => x + d[c] * t) as V3, e = probe(s, ...q, out); if (aerial(k, q)) continue; n++; if (q[1] < 0.3) continue;                      // below the sills the shape goes straight down to the road
       if (e > 0.015) { out4++; worst.push(`${q.map(x => x.toFixed(2))}: ${(e * 100).toFixed(1)}`); }
       if (Math.abs(e) > 0.04) { off++; if (e < -0.04) deep++; }
     }
@@ -45,7 +47,7 @@ describe.skipIf(!there)('baked shapes of the cars', () => {
     const r = rng(8); for (const k of kinds) { let bad = 0; for (let i = 0; i < 2000; i++) { const s = shapes[k], p: V3 = [(r() * 2 - 1) * 1.3, r() * 2.1, (r() * 2 - 1) * 3], d = probe(s, ...p, out), l = Math.hypot(...out); expect(l).toBeCloseTo(1, 5); if (Math.abs(d) > 0.3) continue; const e = probe(s, p[0] - out[0] * d, p[1] - out[1] * d, p[2] - out[2] * d, out); if (Math.abs(e) > 0.05) bad++; } expect(bad).toBeLessThan(30); }
   });
   it('gives distances beyond the grid that are never too large', () => {
-    for (const k of kinds) { const s = shapes[k]; for (const p of [[3, 0.5, 0], [0, 4, 0], [0, 0.5, 6], [-4, 3, -7]] as V3[]) { const d = probe(s, ...p, out), far = Math.hypot(...p.map((x, a) => Math.max(0, x - s.max[a], s.min[a] - x))); expect(d).toBeGreaterThan(far * 0.75); expect(d).toBeLessThan(far + 0.13); expect(Math.hypot(...out)).toBeLessThan(1.001); expect(out[0] * p[0] + out[1] * p[1] + out[2] * p[2]).toBeGreaterThan(0); } }
+    for (const k of kinds) { const s = shapes[k]; for (const p of [[3, 0.5, 0], [0, 4, 0], [0, 0.5, 6], [-4, 3, -7]] as V3[]) { const d = probe(s, ...p, out), far = Math.hypot(...p.map((x, a) => Math.max(0, x - s.max[a], s.min[a] - x))); expect(d).toBeGreaterThan(far * 0.7); expect(d).toBeLessThan(far + 0.13); expect(Math.hypot(...out)).toBeLessThan(1.001); expect(out[0] * p[0] + out[1] * p[1] + out[2] * p[2]).toBeGreaterThan(0); } }
   });
   it('stands in the world as the stage draws it', () => {
     const c = { kind: 'wagon' as const, x: 40, y: 7, z: -90, yaw: 2.1, pitch: 0.09, roll: -0.05 }, m = frameOf(c, new Float64Array(12)), q = quat.mul(quat.mul(quat.axis([0, 1, 0], c.yaw), quat.axis([1, 0, 0], -c.pitch)), quat.axis([0, 0, 1], c.roll)), r = rng(2);

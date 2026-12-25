@@ -15,7 +15,7 @@ import { openGlb } from './pack-models.mjs';
 export const CARS = ['wagon', 'van', 'pickup'], STEP = 0.08, LO = [-1.68, -0.24, -3.36], N = [43, 35, 85];          // the same box for all of them, half a metre more than the longest
 const FINE = 0.0125, STEER = 0.145;                            // cells of the first, exact pass; as far as the front wheels turn in the hairpins
 const LOW = 0.8;                                               // what hangs lower than this reaches down to the road; mirrors do not
-const LEG = 0.055, RIM = 0.04;                                 // half the width of a gap that counts as closed; how far below its rim the bed is full
+const LEG = 0.055, RIM = 0.04, THIN = 2;                       // half the width of a gap that counts as closed; how far below its rim the bed is full; half as thick as an aerial, in fine cells
 
 /** Metres to a byte. */
 export const code = d => { const a = Math.min(127, Math.round(Math.abs(d) <= 0.32 ? Math.abs(d) * 200 : 64 + (Math.abs(d) - 0.32) / 0.015)); return 128 + (d < 0 ? -a : a); };
@@ -62,7 +62,17 @@ function fill(T) {
   // air is where something as thick as a leg can get to from far away: neither through the grille nor through the gap above a wheel
   const r2 = (LEG / FINE) ** 2, room = distances(S, 1), air = new Uint8Array(S.length), next = [cell(0, MY - 1, 0)]; air[next[0]] = 1; const go = (ok, i) => { if (ok && !air[i] && room[i] > r2) { air[i] = 1; next.push(i); } };
   while (next.length) { const i = next.pop(), z = i % MZ, y = (i / MZ | 0) % MY, x = i / (MY * MZ) | 0; go(z > 0, i - 1); go(z < MZ - 1, i + 1); go(y > 0, i - MZ); go(y < MY - 1, i + MZ); go(x > 0, i - MY * MZ); go(x < MX - 1, i + MY * MZ); }
-  const d = distances(air, 1); for (let i = 0; i < d.length; i++) S[i] = d[i] <= r2 ? 0 : 1; return S;
+  const d = distances(air, 1); for (let i = 0; i < d.length; i++) S[i] = d[i] <= r2 ? 0 : 1; whiskers(S); return S;
+}
+
+/** An aerial gives way: what is thinner than two fingers and stands up by itself is taken off again. */
+function whiskers(S) {
+  const deep = distances(S, 0), core = new Uint8Array(S.length); for (let i = 0; i < core.length; i++) core[i] = deep[i] > THIN * THIN ? 1 : 0; const near = distances(core, 1), thin = new Uint8Array(S.length); for (let i = 0; i < thin.length; i++) thin[i] = S[i] && near[i] > (THIN + 1) ** 2 ? 1 : 0;
+  for (let s = 0; s < thin.length; s++) {
+    if (thin[s] !== 1) continue; const all = [s], lo = [1e9, 1e9, 1e9], hi = [-1, -1, -1]; thin[s] = 2;
+    for (let n = 0; n < all.length; n++) { const i = all[n], z = i % MZ, y = (i / MZ | 0) % MY, x = i / (MY * MZ) | 0; [x, y, z].forEach((c, a) => { lo[a] = Math.min(lo[a], c); hi[a] = Math.max(hi[a], c); }); for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) for (let c = -1; c < 2; c++) { const k = i + cell(a, b, c); if (thin[k] === 1) { thin[k] = 2; all.push(k); } } }
+    const size = lo.map((l, a) => (hi[a] - l + 1) * FINE); if (size[1] > 0.25 && size[0] < 0.12 && size[1] > size[2] * 1.2) { for (const i of all) S[i] = 0; console.log(`  an aerial of ${size[1].toFixed(2)} m at ${lo.map((l, a) => (LO[a] + (l + hi[a]) / 2 * FINE).toFixed(2)).join(' ')} left out`); }
+  }
 }
 
 /** Metres to the outside at the points of the coarse grid, order x, y, z. */
