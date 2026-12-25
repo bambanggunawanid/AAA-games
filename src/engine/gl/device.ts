@@ -288,15 +288,19 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
 
   /* ---------- copies, and waiting for the card ---------- */
   const side = { read: null as WebGLFramebuffer | null };
-  /** Whatever can be read as a frame: a level and layer of a texture. */
-  function readFrom(t: Tex, mip: number, layer: number): void { side.read ??= gl.createFramebuffer()!; gl.bindFramebuffer(gl.READ_FRAMEBUFFER, side.read); frame = undefined; if (t.target === gl.TEXTURE_2D) gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.gl, mip); else gl.framebufferTextureLayer(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, t.gl, mip, layer); }
+  /** Whatever can be read as a frame: a level and layer of a texture. Nothing stays in that frame: a texture that is deleted while it hangs there lives on, the next one often gets its number, and then a driver that
+   *  looks only at the number goes on reading the old one. That was seen on Android 14, where far trees became solid boxes. */
+  function readFrom(t: Tex, mip: number, layer: number, take: () => void): void {
+    side.read ??= gl.createFramebuffer()!; gl.bindFramebuffer(gl.READ_FRAMEBUFFER, side.read); frame = undefined; if (t.target === gl.TEXTURE_2D) gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.gl, mip); else gl.framebufferTextureLayer(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, t.gl, mip, layer);
+    take(); gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0);
+  }
   /** A smaller level of a picture is drawn from the larger one before it. WebGL 2 allows that as long as only the larger one can be seen, but Android's web view (seen with Chromium 113) refuses every
    *  draw that reads the texture it draws into, whatever the level: no smaller levels, and everything far away is black. So the level that is read is copied aside first. The copies, one of each size,
    *  are given back when nothing has been made for a while. */
   const asides = new Map<string, Tex>(); let tidy: ReturnType<typeof setTimeout> | undefined;
   function aside(t: Tex, mip: number, layer: number): Tex {
     const w = Math.max(1, t.width >> mip), h = Math.max(1, t.height >> mip), key = `${t.format} ${w} ${h}`, was = frame; let c = asides.get(key); if (!c) asides.set(key, c = createTexture({ label: 'aside', size: [w, h], format: t.format, usage: 2 }));
-    readFrom(t, mip, layer); work(c); gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, w, h); if (was !== undefined) gl.bindFramebuffer(gl.READ_FRAMEBUFFER, frame = was);
+    readFrom(t, mip, layer, () => { work(c); gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, w, h); }); if (was !== undefined) gl.bindFramebuffer(gl.READ_FRAMEBUFFER, frame = was);
     clearTimeout(tidy); tidy = setTimeout(() => { for (const x of asides.values()) x.destroy(); asides.clear(); }, 3000); return c;
   }
   let small: Tex | null = null, squeeze: Pipe | null = null;
@@ -310,18 +314,18 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
     beginComputePass() { throw new Error('there is no compute in WebGL mode'); },
     copyBufferToBuffer(a: Buf, at: number, b: Buf, to: number, n: number) { gl.bindBuffer(gl.COPY_READ_BUFFER, a.gl); gl.bindBuffer(gl.COPY_WRITE_BUFFER, b.gl); gl.copyBufferSubData(gl.COPY_READ_BUFFER, gl.COPY_WRITE_BUFFER, at, to, n); },
     copyTextureToTexture(a: GPUTexelCopyTextureInfo, b: GPUTexelCopyTextureInfo, size: GPUExtent3DStrict) {
-      const [w, h] = sizeOf(size), from = originOf(a.origin), to = originOf(b.origin), t = b.texture as unknown as Tex; readFrom(a.texture as unknown as Tex, a.mipLevel ?? 0, from[2]); work(t);
-      if (t.target === gl.TEXTURE_2D) gl.copyTexSubImage2D(t.target, b.mipLevel ?? 0, to[0], to[1], from[0], from[1], w, h); else gl.copyTexSubImage3D(t.target, b.mipLevel ?? 0, to[0], to[1], to[2], from[0], from[1], w, h);
+      const [w, h] = sizeOf(size), from = originOf(a.origin), to = originOf(b.origin), t = b.texture as unknown as Tex;
+      readFrom(a.texture as unknown as Tex, a.mipLevel ?? 0, from[2], () => { work(t); if (t.target === gl.TEXTURE_2D) gl.copyTexSubImage2D(t.target, b.mipLevel ?? 0, to[0], to[1], from[0], from[1], w, h); else gl.copyTexSubImage3D(t.target, b.mipLevel ?? 0, to[0], to[1], to[2], from[0], from[1], w, h); });
     },
     copyTextureToBuffer(a: GPUTexelCopyTextureInfo, b: { buffer: Buf; bytesPerRow?: number }, size: GPUExtent3DStrict) {
-      const t = a.texture as unknown as Tex, [w, h] = sizeOf(size), bright = t.format !== 'rgba8unorm' && t.format !== 'bgra8unorm', o = b.buffer; readFrom(bright ? squeezed(t, w, h) : t, bright ? 0 : a.mipLevel ?? 0, 0); if (!o.pbo) o.pbo = gl.createBuffer(); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, o.pbo);
-      if (!o.way || o.way.w * o.way.h !== w * h) gl.bufferData(gl.PIXEL_PACK_BUFFER, w * h * 4, gl.STREAM_READ); o.way = { w, h, row: b.bytesPerRow ?? w * 4, bright, format: t.format }; gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, 0); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      const t = a.texture as unknown as Tex, [w, h] = sizeOf(size), bright = t.format !== 'rgba8unorm' && t.format !== 'bgra8unorm', o = b.buffer; if (!o.pbo) o.pbo = gl.createBuffer(); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, o.pbo);
+      if (!o.way || o.way.w * o.way.h !== w * h) gl.bufferData(gl.PIXEL_PACK_BUFFER, w * h * 4, gl.STREAM_READ); o.way = { w, h, row: b.bytesPerRow ?? w * 4, bright, format: t.format }; readFrom(bright ? squeezed(t, w, h) : t, bright ? 0 : a.mipLevel ?? 0, 0, () => { gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, 0); }); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     },
   };
   let ferry: WebGLBuffer | null = null, ferryRoom = 0;
   function ferryBlocks(a: GPUTexture, b: GPUTexture, level: number): void {
-    const from = a as unknown as Tex, to = b as unknown as Tex, w = Math.max(1, to.width >> level), h = Math.max(1, to.height >> level), n = ((w + 3) >> 2) * ((h + 3) >> 2) * 16; readFrom(from, 0, 0); ferry ??= gl.createBuffer();
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, ferry); if (n > ferryRoom) gl.bufferData(gl.PIXEL_PACK_BUFFER, ferryRoom = n, gl.STREAM_COPY); gl.readPixels(0, 0, (w + 3) >> 2, (h + 3) >> 2, gl.RGBA_INTEGER, gl.UNSIGNED_INT, 0); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    const from = a as unknown as Tex, to = b as unknown as Tex, w = Math.max(1, to.width >> level), h = Math.max(1, to.height >> level), n = ((w + 3) >> 2) * ((h + 3) >> 2) * 16; ferry ??= gl.createBuffer();
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, ferry); if (n > ferryRoom) gl.bufferData(gl.PIXEL_PACK_BUFFER, ferryRoom = n, gl.STREAM_COPY); readFrom(from, 0, 0, () => { gl.readPixels(0, 0, (w + 3) >> 2, (h + 3) >> 2, gl.RGBA_INTEGER, gl.UNSIGNED_INT, 0); }); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     work(to); gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, ferry); gl.compressedTexSubImage2D(to.target, level, 0, 0, w, h, how(to.format)[0], n, 0); gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null);
   }
   const waiting: { sync: WebGLSync | null; ok(): void }[] = []; let looking = false;
@@ -340,7 +344,7 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
   canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); if (gone) return; gone = true; look(); lose({ reason: 'unknown', message: 'the WebGL context was lost' } as GPUDeviceLostInfo); });
   const screen: View = { tex: { width: 0, height: 0 } as Tex, mip: 0, mips: 1, layer: 0, fbos: null, screen: true }, sheet = { createView: () => screen };
   const extra: Extra = {
-    gl, names, memory: () => ({ ...memory }), knows: f => f in FORMAT, blocks: ferryBlocks, read(t, x = 0, y = 0, w = t.width, h = t.height) { const px = new Uint8Array(w * h * 4); readFrom(t as unknown as Tex, 0, 0); gl.readPixels(x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px); return px; }, context: { configure() { /* nothing to set */ }, getCurrentTexture: () => sheet } as unknown as GPUCanvasContext,
+    gl, names, memory: () => ({ ...memory }), knows: f => f in FORMAT, blocks: ferryBlocks, read(t, x = 0, y = 0, w = t.width, h = t.height) { const px = new Uint8Array(w * h * 4); readFrom(t as unknown as Tex, 0, 0, () => { gl.readPixels(x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px); }); return px; }, context: { configure() { /* nothing to set */ }, getCurrentTexture: () => sheet } as unknown as GPUCanvasContext,
     patch: patchGl,
     async open(file) {
       if (new DataView(file).getUint32(0) !== 0x0061736d) throw new Error('gl/naga.wasm: this is another file'); try { naga ??= await openTranslator(file); } catch (e) { throw new Error(`WebGL: the translator does not start: ${(e as Error).message}`); }

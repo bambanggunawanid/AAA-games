@@ -120,6 +120,10 @@ describe.skipIf(!canServe)('the whole light way without WebGPU', () => {
     const f = fakeGl(), g = f.gl, t = g.createTexture()!, p = g.createProgram()!, w = g.createFramebuffer()!; g.useProgram(p); g.uniform1i(g.getUniformLocation(p, 't'), 3); g.activeTexture(g.TEXTURE0 + 3); g.bindTexture(g.TEXTURE_2D, t); g.bindFramebuffer(g.FRAMEBUFFER, w); g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, t, 1);
     g.drawArrays(g.TRIANGLES, 0, 3); expect(f.loops).toBe(1); g.bindTexture(g.TEXTURE_2D, g.createTexture()); g.drawArrays(g.TRIANGLES, 0, 3); expect(f.loops).toBe(1);
   });
+  it('leaves no texture hanging in a frame when it deletes it: a driver that knows textures by their numbers would go on reading the old one', () => {
+    expect(b.fake.calls.get('deleteTexture')).toBeGreaterThan(10); expect(b.fake.left).toBe(0); b.engine.resize(900, 500); b.frame(306); b.engine.resize(1280, 720); b.frame(306.4); expect(b.fake.left).toBe(0);
+    const f = fakeGl(), g = f.gl, t = g.createTexture()!, w = g.createFramebuffer()!; g.bindFramebuffer(g.READ_FRAMEBUFFER, w); g.framebufferTexture2D(g.READ_FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, t, 0); g.deleteTexture(t); expect(f.left).toBe(1);
+  });
   it('gives back what it has copied aside while loading', async () => { const g = b.engine.g.gl!, before = g.memory().textures; await new Promise(ok => setTimeout(ok, 3300)); expect(g.memory().textures).toBeLessThanOrEqual(before); });
   it('takes textures of half the size where nothing packs them', () => { const m = b.engine.g.gl!.memory(), mb = (n: number) => n / 1048576; expect(mb(m.textures)).toBeLessThan(160); expect(mb(m.buffers)).toBeLessThan(85); expect(mb(m.targets)).toBeLessThan(50); });
   it('leaves thin trunks and blades enough pixels: as many as with WebGPU, and where nothing packs textures half of them, cut by the same rule', async () => {
