@@ -8,13 +8,18 @@ import java.io.InputStreamReader;
 import java.io.PrintStream;
 import java.lang.reflect.Field;
 import java.net.BindException;
+import java.net.InetAddress;
+import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -40,6 +45,18 @@ public final class Desk {
     }
   }
 
+  /** A phone that has the addresses it is told to have. What it is asked to do goes out as `wish`. */
+  static final class Dummy implements Bridge.Phone {
+    final int id; volatile List<String> addresses = new ArrayList<>(); Dummy(int id) { this.id = id; }
+    private void wish(Object... what) { say("{\"id\":" + id + ",\"wish\":" + Json.text(new ArrayList<>(Arrays.asList(what))) + "}"); }
+    @Override public List<String> addresses() { return addresses; }
+    @Override public void announce(String name, int port) { wish("announce", name, port); }
+    @Override public void look(boolean on) { wish("look", on); }
+    @Override public void route(SocketChannel c, InetAddress to) { wish("route", to.getHostAddress()); }
+    @Override public void busy(boolean on) { wish("busy", on); }
+  }
+  private static List<String> strings(Object o) { ArrayList<String> out = new ArrayList<>(); if (o instanceof List) for (Object x : Json.list(o)) out.add(Json.string(x)); return out; }
+
   private static RoomServer.Options options(Map<String, Object> m) throws ReflectiveOperationException {
     RoomServer.Options o = new RoomServer.Options(); String host = Json.string(m.get("host")), dist = Json.string(m.get("dist")), data = Json.string(m.get("data"));
     o.port = (int) Json.num(m.get("port")); o.host = host; if (m.get("trustProxy") != null) o.trustProxy = (int) Json.num(m.get("trustProxy"));
@@ -53,7 +70,7 @@ public final class Desk {
 
   public static void main(String[] args) throws Exception {
     out = new PrintStream(System.out, false, "UTF-8"); System.setOut(System.err);
-    HashMap<Integer, RoomServer> servers = new HashMap<>(); BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+    HashMap<Integer, RoomServer> servers = new HashMap<>(); HashMap<Integer, Bridge> bridges = new HashMap<>(); HashMap<Integer, Dummy> dummies = new HashMap<>(); BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
     Thread watch = new Thread(() -> {
       HashMap<Integer, String> told = new HashMap<>();
       for (;;) {
@@ -63,10 +80,19 @@ public final class Desk {
     }); watch.setDaemon(true); watch.start();
     for (String line; (line = in.readLine()) != null; ) {
       Map<String, Object> m = Json.object(line); if (m == null) { say("{\"id\":0,\"error\":\"not understood\"}"); continue; }
-      int id = (int) Json.num(m.get("id"));
+      int id = (int) Json.num(m.get("id")); Bridge bridge = bridges.get(id);              // gone once it was stopped, and a page may still have been talking to it
       switch (String.valueOf(m.get("do"))) {
         case "start": try { RoomServer s = new RoomServer(options(m)); synchronized (servers) { servers.put(id, s); } say("{\"id\":" + id + ",\"port\":" + s.port() + "}"); } catch (BindException e) { say("{\"id\":" + id + ",\"error\":\"EADDRINUSE\"}"); } break;
         case "close": { RoomServer s; synchronized (servers) { s = servers.remove(id); } if (s == null) say("{\"id\":" + id + ",\"closed\":true}"); else s.close(() -> say("{\"id\":" + id + ",\"closed\":true}")); break; }
+        case "bridge": { Dummy d = new Dummy(id); d.addresses = strings(m.get("addresses")); dummies.put(id, d); String dist = Json.string(m.get("dist")), data = Json.string(m.get("data")); RoomServer.Files files = dist == null ? name -> null : new Folder(dist);
+          // The other phones of the tests are other ports of this computer. An app never connects to those, unless it is asked to be strict here too.
+          bridges.put(id, Boolean.TRUE.equals(m.get("strict")) ? new Bridge(d, files, data == null ? null : new File(data)) : new Bridge(d, files, data == null ? null : new File(data)) { @Override boolean near(InetAddress a) { return a.isLoopbackAddress() || super.near(a); } }); break;
+        }
+        case "begin": if (bridge != null) bridge.begin(events -> say("{\"id\":" + id + ",\"events\":" + events + "}")); break;
+        case "hear": if (bridge != null) bridge.hear(Json.string(m.get("text"))); break;
+        case "addresses": dummies.get(id).addresses = strings(m.get("addresses")); if (bridge != null) bridge.changed(); break;
+        case "found": { ArrayList<Bridge.Found> all = new ArrayList<>(); for (Object o : Json.list(m.get("found"))) all.add(new Bridge.Found(Json.string(Json.map(o).get("name")), Json.string(Json.map(o).get("at")))); if (bridge != null) bridge.found(all); break; }
+        case "stop": if (bridges.remove(id) != null) bridge.stop(() -> say("{\"id\":" + id + ",\"stopped\":true}")); break;
         case "json": { String text; try { text = Json.text(Json.parse(Json.string(m.get("text")))); } catch (Json.Bad e) { text = null; } say("{\"id\":" + id + ",\"text\":" + Json.text(text) + "}"); break; }
         default: say("{\"id\":" + id + ",\"error\":\"unknown\"}");
       }

@@ -6,7 +6,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket as Client } from 'ws';
 import { createMultiplayer, type MultiplayerOptions } from '../../src/net/index.ts';
 import type { NetLink } from '../../src/net/link.ts';
+import { createNative } from '../../src/net/native-socket.ts';
 import { createServerTransport, probeServer } from '../../src/net/transport-server.ts';
+import { createStandIn, through } from './bridge.ts';
 import { JAVA, startServer, type RunningServer, type ServerOptions } from './serve.ts';
 import { LOOK, blank, weave } from './sim.ts';
 
@@ -65,14 +67,18 @@ async function wire(to: number, delay = 0) {
     kill(on: boolean) { dead = on; },
   };
 }
-const url = (port: number) => `ws://127.0.0.1:${port}/ws`;
+/** The way to a server: straight, or in native.test.ts over a phone of its own for every rider. */
+const way = (port: number): { url: string; WebSocket?: typeof WebSocket } => {
+  const url = `ws://127.0.0.1:${port}/ws`; if (!through.app) return { url };
+  const app = createStandIn(); cleanup.push(() => app.stop()); return { url, WebSocket: createNative(app.port).WebSocket };
+};
 async function link(port: number, room: string, o: Parameters<typeof createServerTransport>[0] = {}): Promise<NetLink> {
-  const l = await createServerTransport({ url: url(port), ...o }).open(room) as NetLink;
+  const l = await createServerTransport({ ...way(port), ...o }).open(room) as NetLink;
   cleanup.push(() => l.close());
   return l;
 }
 
-describe('the room server', () => {
+describe.skipIf(through.app)('the room server', () => {
   it('passes on what changed, and nothing else', { timeout: LIMIT }, async () => {
     const { port, stats } = await serve(), a = raw(port), b = raw(port), other = raw(port);
     const me = await a.join('x', { p: { n: 'Ann', a: [1, 2], b: 1 } });
@@ -321,7 +327,7 @@ describe('the room server', () => {
     expect(Date.now() - begun).toBeLessThan(1500);
     await until(() => a.closed);
     expect([a.closed, undecided.closed]).toEqual([1012, 1012]);
-    expect(await probeServer({ url: url(s.port) })).toBe(false);
+    expect(await probeServer(way(s.port))).toBe(false);
   });
 });
 
@@ -330,13 +336,13 @@ describe('our own client on that server', () => {
     const { port } = await serve(), web = await wire(port), mute = createServer(() => {});
     await new Promise<void>((done) => { mute.listen(0, '127.0.0.1', done); });
     cleanup.push(() => mute.close());
-    expect(await probeServer({ url: url(port) })).toBe(true);
+    expect(await probeServer(way(port))).toBe(true);
     web.plug(false);
-    expect(await probeServer({ url: url(web.port) })).toBe(false);
+    expect(await probeServer(way(web.port))).toBe(false);
     const begun = Date.now();
-    expect(await probeServer({ url: url((mute.address() as AddressInfo).port) }, 300)).toBe(false);      // answers, but never says a word
+    expect(await probeServer(way((mute.address() as AddressInfo).port), 300)).toBe(false);      // answers, but never says a word
     expect(Date.now() - begun).toBeLessThan(600);
-    await expect(createServerTransport({ url: url(web.port) }).open('x')).rejects.toThrow('does not answer');
+    await expect(createServerTransport(way(web.port)).open('x')).rejects.toThrow('does not answer');
   });
 
   it('comes back under the same id after a cut, unnoticed by the others', { timeout: LIMIT }, async () => {
@@ -390,7 +396,7 @@ describe('our own client on that server', () => {
   it('gives up with the sentence of the server', { timeout: LIMIT }, async () => {
     const { port } = await serve({ limits: { perRoom: 1 } });
     await link(port, 'x');
-    await expect(createServerTransport({ url: url(port) }).open('x')).rejects.toThrow('This room is full.');
+    await expect(createServerTransport(way(port)).open('x')).rejects.toThrow('This room is full.');
   });
 
   it('measures the way to the server', { timeout: LIMIT }, async () => {
@@ -404,7 +410,7 @@ describe('our own client on that server', () => {
 
 describe('a game over real connections', () => {
   const player = async (port: number, name: string, o: MultiplayerOptions = {}) => {
-    const mp = createMultiplayer({ server: url(port), countdownMs: 1500, ...o }), notices: string[] = [];
+    const to = way(port), mp = createMultiplayer({ ...(through.app ? { transport: createServerTransport(to) } : { server: to.url }), countdownMs: 1500, ...o }), notices: string[] = [];
     mp.on('notice', (t) => notices.push(t));
     cleanup.push(() => mp.leave());
     await mp.join('amber-gull-42', { name, look: LOOK });
@@ -456,7 +462,7 @@ describe('a game over real connections', () => {
   });
 
   it('is found by strangers when it is open, and brings hits and actions to everybody', { timeout: LIMIT }, async () => {
-    const { port } = await serve(), make = () => { const mp = createMultiplayer({ transport: createServerTransport({ url: url(port) }), countdownMs: 1000 }); cleanup.push(() => mp.leave()); return mp; };
+    const { port } = await serve(), make = () => { const mp = createMultiplayer({ transport: createServerTransport(way(port)), countdownMs: 1000 }); cleanup.push(() => mp.leave()); return mp; };
     const ann = make(), bo = make(), eve = make();
     expect(await eve.openRooms()).toEqual([]);
     await ann.join('amber-gull-42', { name: 'Ann', look: LOOK }); await bo.join('amber-gull-42', { name: 'Bo', look: LOOK });
@@ -516,7 +522,7 @@ describe('a game over real connections', () => {
   });
 });
 
-describe.skipIf(JAVA)('the program', () => {
+describe.skipIf(JAVA || through.app)('the program', () => {
   const run = (env: Record<string, string>) => {
     const child = spawn(process.execPath, ['server/index.mjs'], { env: { PATH: process.env.PATH, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
     let text = '';

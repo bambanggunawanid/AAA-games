@@ -17,17 +17,20 @@ final class Line implements Wire.User {
     void heard(String text);
     /** The other end has knocked or answered a knock. */
     void beat();
+    /** Everything that was said has left. */
+    default void drained() { }
     /** It is over. 1006: without a goodbye. */
     void closed(int code, String why);
   }
   static final int OPEN = 1, CLOSING = 2, CLOSED = 3, NO_CODE = 1005, LOST = 1006;
-  private static final int GOODBYE = 30000, FRAGMENTS = 16384, UNREAD = 1 << 16;      // ms for the other end to answer it, pieces of one message, bytes of answers that nobody fetches
+  private static final int GOODBYE = 30000, FRAGMENTS = 16384;                         // ms for the other end to answer it, pieces of one message
+  private static final int UNREAD = 1 << 16, UNHEARD = 1 << 18;                        // bytes of answers that nobody fetches, and of talk that goes on after the goodbye
   private static final int TEXT = 1, BINARY = 2, CLOSE = 8, PING = 9, PONG = 10;
   private static final SecureRandom RANDOM = new SecureRandom();
 
   private final Wire wire; private final Ear ear; private final boolean client; private final int most;
   private int state = OPEN, code = LOST, kind, pieces; private String why = ""; private byte[] parts = {};
-  private boolean deaf, said, answered, wrong; private Loop.Timer late;
+  private boolean deaf, said, answered, wrong; private long after; private Loop.Timer late;
 
   /** `client`: which end this is. `most`: bytes of the longest message that is taken. */
   Line(Wire wire, boolean client, int most, Ear ear) { this.wire = wire; this.client = client; this.most = most; this.ear = ear; }
@@ -61,8 +64,12 @@ final class Line implements Wire.User {
 
   /* ---------- hearing ---------- */
 
-  @Override public void data(ByteBuffer in) { while (!deaf && state != CLOSED && next(in)) { /* one frame after the other */ } if (deaf) in.position(in.limit()); }
-  @Override public void drained() { /* what matters is `waiting` */ }
+  @Override public void data(ByteBuffer in) {
+    if (said && (after += in.remaining()) > UNHEARD) { terminate(); return; }
+    while (!deaf && state != CLOSED && next(in)) { /* one frame after the other */ }
+    if (deaf) in.position(in.limit());
+  }
+  @Override public void drained() { ear.drained(); }
   @Override public void ended() { if (state == OPEN) state = CLOSING; if (late == null) late = wire.loop.after(GOODBYE, this::terminate); wire.end(); }
   @Override public void closed() { state = CLOSED; if (late != null) late.cancel(); ear.closed(code, why); }
 
