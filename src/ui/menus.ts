@@ -99,10 +99,10 @@ export function settings(act: UiActions, back: () => void): View {
   };
   const about = h('p', { class: 'about' }), tell = text(about), how = h('p', { class: 'about' }), tellHow = text(how), showHow = shown(how);
   const crisp = shown(rows.sharpness.el), full = choice<boolean>('Full screen', [[false, 'Off'], [true, 'On']], () => act.fullscreen());
-  const el = view('settings', h('h1', null, 'Settings'),
-    h('div', { class: 'scroll' }, rows.quality.el, about, rows.upscaling.el, how, rows.sharpness.el, rows.smooth.el, full.el, rows.motionBlur.el, rows.fov.el, rows.shake.el, rows.buzz.el, rows.showStats.el,
-      h('hr'), rows.units.el, rows.assist.el, h('hr'), rows.master.el, rows.effects.el, rows.music.el),
-    item('Back', back, { back: true }).el);
+  // a phone shows four or five rows at once: there sound and vibration come first, and the picture, which looks after itself, last
+  const picture = [rows.quality.el, about, rows.upscaling.el, how, rows.sharpness.el, rows.smooth.el, full.el, rows.motionBlur.el, rows.fov.el, rows.shake.el, rows.showStats.el], ride = [rows.units.el, rows.assist.el], sound = [rows.master.el, rows.effects.el, rows.music.el, rows.buzz.el];
+  const [one, two, three] = matchMedia('(pointer: coarse)').matches ? [sound, ride, picture] : [picture, ride, sound];
+  const el = view('settings', h('h1', null, 'Settings'), h('div', { class: 'scroll' }, ...one, h('hr'), ...two, h('hr'), ...three), item('Back', back, { back: true }).el);
   return {
     el, back,
     update({ settings: s, lite, app }) {

@@ -10,12 +10,22 @@
     label { display: flex; align-items: center; min-width: 44px; min-height: 44px; padding: 0 .65rem; }
     span { padding: .3rem 0; }
   }
+  /* the name stands beside the first line, however many the choices need */
+  .dk .choice { align-items: flex-start; .label { display: flex; align-items: center; min-height: 44px; } }
   .dk .swatches .set { margin-left: -.55rem; flex-wrap: wrap; label { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; } i { width: 28px; height: 28px; } }
   .dk .pictures .set { flex-wrap: wrap; label { display: grid; place-items: center; min-height: 46px; padding: .3rem .34rem; } }
   .dk .track { height: 44px; input::-webkit-slider-thumb { height: 44px; width: 2.4rem; } i::after { width: 1.5rem; height: 1.5rem; margin: -.75rem; } }
   .dk .write input { min-height: 44px; }
   .dk .cast .set { gap: 0; label { min-width: 44px; min-height: 46px; display: grid; place-items: end center; } }
   .dk .lobby header .entry .item { min-height: 44px; }
+}
+
+/* eight numbers do not fit side by side: the chosen one stands between less and more */
+@media (pointer: coarse) and (max-height: 480px), (pointer: coarse) and (max-width: 600px) {
+  .dk .amount {
+    .set { flex-wrap: nowrap; label { justify-content: center; padding: 0; } label:not(:has(:checked)) { position: absolute; opacity: 0; pointer-events: none; } } :checked + span { font-size: 1.25rem; text-decoration: none; }
+    .step { display: grid; place-items: center; width: 44px; height: 44px; font-size: 1.7rem; line-height: 1; } .step:disabled { opacity: .3; }
+  }
 }
 
 /* ---------- a phone held sideways ---------- */
@@ -31,8 +41,8 @@
 
   /* in a room the three words stand side by side, and what the host sets gets their place */
   .dk .lobby .menu {
-    display: grid; grid-template: minmax(0, 1fr) auto / auto auto 1fr; column-gap: 1.5rem; align-self: stretch; align-content: end; align-items: baseline;
-    > :is(.rules, .plan) { grid-column: 1 / -1; } > .rules { align-self: stretch; } > .plan { align-self: end; }
+    display: grid; grid-template: minmax(0, 1fr) auto auto / auto auto 1fr; column-gap: 1.5rem; align-self: stretch; align-content: end; align-items: baseline;
+    > :is(.rules, .plan, .more) { grid-column: 1 / -1; } > .rules { align-self: stretch; } > .plan { align-self: end; }
     .note { display: none; } .item, .lead .item { font-size: 1.75rem; }
   }
   .dk .paused .help.fingers { position: absolute; right: var(--right); bottom: var(--foot); margin: 0; max-width: min(22rem, 40vw); text-align: right; text-wrap: balance; }

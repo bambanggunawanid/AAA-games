@@ -9,7 +9,7 @@ const KEYS: Record<string, Dir> = {
   ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', KeyW: 'up', KeyS: 'down', KeyA: 'left', KeyD: 'right',
   Enter: 'ok', NumpadEnter: 'ok', Space: 'ok', Escape: 'back',
 };
-const USABLE = 'button:not(:disabled), input:not(:disabled)';
+const USABLE = 'button:not(:disabled, .step), input:not(:disabled)';
 const usable = (row: Element) => row.querySelector<HTMLElement>('input:checked:not(:disabled)') ?? row.querySelector<HTMLElement>(USABLE);
 const isText = (el: unknown): el is HTMLInputElement => el instanceof HTMLInputElement && el.type === 'text';
 const isRange = (el: unknown): el is HTMLInputElement => el instanceof HTMLInputElement && el.type === 'range';

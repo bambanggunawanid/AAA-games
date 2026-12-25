@@ -1,6 +1,6 @@
 /** Friends, lobby and results. */
 import type { OpenRoom, PlayerView, RaceSettings } from '../net/types.ts';
-import { choice, field, item, row, view, type View } from './controls.ts';
+import { amount, choice, field, item, row, view, type View } from './controls.ts';
 import { keyed, watch } from './diff.ts';
 import { flag, h, shown, svg, text } from './dom.ts';
 import { alienSign } from './faces.ts';
@@ -70,8 +70,7 @@ export function lobby(act: UiActions): View {
   const rules = (s: Partial<RaceSettings>) => act.raceSettings(s);
   // a fight needs somebody to fight: with nobody set yet it starts with four
   const mode = choice<0 | 1>('Ride', [[0, 'Race'], [1, 'Against the aliens']], v => rules(v && !foes ? { mode: v, bots: 4 } : { mode: v }));
-  const many = (from: number) => [0, 1, 2, 3, 4, 5, 6, 7].filter(n => n >= from).map(n => [n, String(n)] as const);
-  const bots = choice('Rivals', many(0), n => rules({ bots: n })), aliens = choice('Aliens', many(1), n => rules({ bots: n }));
+  const bots = amount('Rivals', [0, 1, 2, 3, 4, 5, 6, 7], n => rules({ bots: n })), aliens = amount('Aliens', [1, 2, 3, 4, 5, 6, 7], n => rules({ bots: n }));
   const traffic = choice<0 | 1 | 2>('Traffic', [[0, 'None'], [1, 'Some'], [2, 'Busy']], n => rules({ traffic: n }));
   const time = choice<0 | 1>('Time', [[0, 'Sunset'], [1, 'Night']], v => rules({ time: v }));
   const skills = choice<boolean>('Skills', [[true, 'On'], [false, 'Off']], v => rules({ skills: v }));

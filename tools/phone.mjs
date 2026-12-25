@@ -1,7 +1,7 @@
 /** Looks at every screen of the interface the way phones show it: sideways, with fingers, with a camera cut into one edge.
  *    node tools/phone.mjs [part of a name ...] [--out shots/phone] [--port 5810] [--sizes 640x360,800x360,915x412,1280x800] [--cut left,right,none] [--quiet 1]
- *  It measures what a person would trip over (letters below 13 px, things to press below 44 px, words cut off, hidden by the camera or by the thumbs, or on top of each other),
- *  prints it and saves a picture of every screen. The screens are those of src/ui/demo.html, over a painted picture. */
+ *  It measures what a person would trip over (letters below 13 px, things to press below 44 px, words cut off, hidden by the camera or by the thumbs, or on top of each other,
+ *  lists that go on without a word about it), prints it and saves a picture of every screen. The screens are those of src/ui/demo.html, over a painted picture. */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
@@ -23,7 +23,7 @@ const SCREENS = {
   crash: ['screen=ride&touch&still&fight&crash'], paused: ['screen=ride&touch&still&paused&solo'], 'paused-room': ['screen=ride&touch&still&paused&app'], results: ['screen=results&solo&best'], 'results-room': ['screen=results&riders=16'], 'results-guest': ['screen=results&riders=6&guest'], 'results-won': ['screen=results&alien&gained&best&solo'], 'results-lost': ['screen=results&alien&lost&dnf'],
 };
 const press = async (p, word) => { await p.evaluate(w => [...document.querySelectorAll('.dk button')].find(b => b.offsetParent && b.textContent.trim().startsWith(w)).click(), word); await p.waitForTimeout(500); };
-const write = async p => { await p.evaluate(() => document.querySelector('.view:not([hidden]) input[type=text]').focus()); await p.waitForTimeout(150); };
+const write = async p => { await p.evaluate(() => document.querySelector('.view:not([hidden]) input[type=text]').focus()); await p.waitForTimeout(450); };
 const down = async p => { await p.evaluate(() => { const s = document.querySelector('.view:not([hidden]) .scroll'); s.scrollTop = s.scrollHeight; }); await p.waitForTimeout(150); };
 
 /** Runs in the page. */
@@ -39,10 +39,12 @@ function look({ cut, w, h }) {
     const px = parseFloat(getComputedStyle(e).fontSize) * k; if (px < 12.95) bad.push(`small letters ${px.toFixed(1)} px: "${t.slice(0, 40)}"`);
     let right = r.right; for (let x = e; x && x !== dk; x = x.parentElement) { const s = getComputedStyle(x); if (s.overflowX === 'hidden') right = Math.min(right, x.getBoundingClientRect().right); if (s.position === 'fixed') break; }
     if (r.left < cut[0] - 1 || right > w - cut[2] + 1) bad.push(`under the camera or outside: "${t.slice(0, 40)}" at ${box(r)}`); else if (r.top < 0 || (!list && whole.bottom > h + 1)) bad.push(`outside: "${t.slice(0, 40)}" at ${box(whole)}`);
-    for (let x = e; x && x !== dk; x = x.parentElement) { const s = getComputedStyle(x); if (s.overflowX === 'hidden' && x.scrollWidth > x.clientWidth + 1 && !x.classList.contains('scroll')) { const c = x.getBoundingClientRect(); if (whole.right > c.right + 1 && !x.classList.contains('link')) bad.push(`cut off: "${t.slice(0, 40)}"${s.textOverflow === 'ellipsis' ? ' (…)' : ''}`); break; } if (s.position === 'fixed') break; }
+    for (let x = e; x && x !== dk; x = x.parentElement) { const s = getComputedStyle(x); if (s.overflowX === 'hidden' && x.scrollWidth > x.clientWidth + 1 && !x.classList.contains('scroll')) { const c = x.getBoundingClientRect(); if (whole.right > c.right + 1 && !x.matches('.link, .more span')) bad.push(`cut off: "${t.slice(0, 40)}"${s.textOverflow === 'ellipsis' ? ' (…)' : ''}`); break; } if (s.position === 'fixed') break; }
     words.push({ t, e, r: new DOMRect(r.left, r.top + r.height * 0.14, right - r.left, r.height * 0.72) });
   }
   // while somebody writes, one line lies over everything else on purpose
+  // what a list hides below its edge is named under it
+  for (const x of dk.querySelectorAll('*')) { if (x.closest('.view[inert]') || !seen(x) || !/auto|scroll/.test(getComputedStyle(x).overflowY)) continue; const more = x.scrollHeight - x.clientHeight - x.scrollTop, sign = x.nextElementSibling, says = !!sign?.matches('.more') && seen(sign) && sign.textContent.trim() !== ''; if (more > 6 && !says) bad.push(`goes on for ${Math.round(more)} px and nothing says so: ${x.className}`); if (more < 1 && says) bad.push(`says that there is more where nothing is: ${x.className}`); }
   const top = h <= 480 && document.activeElement?.matches('input[type=text]') ? document.activeElement.closest('.field') : null; if (top) for (let i = words.length; i--;) if (!top.contains(words[i].e)) words.splice(i, 1);
   const meet = (a, b, m = 1) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > m && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > m;
   for (let i = 0; i < words.length; i++) for (let j = i + 1; j < words.length; j++) { const a = words[i], b = words[j]; if (a.e !== b.e && !a.e.contains(b.e) && !b.e.contains(a.e) && !(a.e.closest('.tags, .lock') && b.e.closest('.tags, .lock, .messages, .hint, .touch')) && !(b.e.closest('.tags, .lock') && a.e.closest('.messages, .hint, .touch')) && meet(a.r, b.r, 2)) bad.push(`on top of each other: "${a.t.slice(0, 30)}" and "${b.t.slice(0, 30)}"`); }

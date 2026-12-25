@@ -6,10 +6,11 @@ import { createFocus } from './focus.ts';
 import { createHud } from './hud.ts';
 import { choose, loading, paused, settings, title, unsupported } from './menus.ts';
 import { createMessages } from './messages.ts';
+import { goesOn, LISTS } from './more.ts';
 import { friends, lobby, results } from './online.ts';
 import { rider } from './rider.ts';
-import { createTouch } from './touch.ts';
 import { createTaps } from './taps.ts';
+import { createTouch } from './touch.ts';
 import { createTurn } from './turn.ts';
 import type { View } from './controls.ts';
 import type { CreateUi, Screen, UiModel } from './types.ts';
@@ -27,6 +28,7 @@ export const createUi: CreateUi = (root, act) => {
     paused: paused(act, () => { inner = true; }),
   };
   const off = new AbortController(), hud = createHud(), touch = createTouch(act, off.signal), messages = createMessages(), turn = createTurn(), thumbs = flag(layer, 'thumbs');
+  const lists = new Map(Object.values(views).map(v => [v, [...v.el.querySelectorAll<HTMLElement>(LISTS)].map(goesOn)]));
   // the messages lie under the numbers and names: the shade behind them must not dim those
   layer.append(messages.el, hud.el, touch.tap, touch.el, ...Object.values(views).map(v => v.el), turn.el);
   root.append(layer, shade); createTaps(layer, off.signal);
@@ -58,7 +60,7 @@ export const createUi: CreateUi = (root, act) => {
       const want: Name = lying ? inner ? 'settings' : 'paused' : m.screen === 'title' && choosing ? 'choose' : m.screen;
       if (want !== name) show(want, m);
       thumbs(m.touch);
-      views[want]?.update(m);
+      const now = views[want]; now?.update(m); if (now) for (const look of lists.get(now)!) look(t);
       hud.update(m, t, focus.input(), messages.spot);
       messages.update(m, focus.input());
       touch.update(m); turn.update(m);

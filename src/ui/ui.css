@@ -100,6 +100,11 @@ html { --safe-l: max(env(safe-area-inset-left, 0px), var(--cut-l, 0px)); --safe-
   mask-image: linear-gradient(transparent, #000 1.2rem, #000 calc(100% - 1.6rem), transparent);
   hr { border: 0; margin: .7rem 0; }
 }
+/* a list that is longer than its place: under it stands what is still to come */
+.dk .more {
+  flex: none; display: flex; align-items: center; gap: .5rem; max-width: 100%; height: 1.5rem; margin-top: -.25rem; font-size: 1rem; pointer-events: auto; cursor: pointer; transition: opacity .2s; &.end { opacity: 0; pointer-events: none; }
+  .arrow { flex: none; color: var(--line); font-size: 1.1rem; } span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .9; }
+}
 .dk .field { display: flex; align-items: center; min-height: 2.75rem; }
 .dk .label { flex: none; width: 8.4rem; }
 .dk .said { margin-left: 1.3rem; white-space: nowrap; }
@@ -111,6 +116,7 @@ html { --safe-l: max(env(safe-area-inset-left, 0px), var(--cut-l, 0px)); --safe-
   label:hover span { opacity: 1; }
   :checked + span { opacity: 1; font-weight: 600; text-decoration: underline var(--line) .16rem; text-underline-offset: .36em; }
 }
+.dk .choice .said, .dk .step { display: none; }
 .dk .swatches .set {
   margin-left: -.34rem;
   label { padding: .52rem .34rem; }
@@ -227,6 +233,7 @@ html { --safe-l: max(env(safe-area-inset-left, 0px), var(--cut-l, 0px)); --safe-
   /* five steps, so that two riders can be compared without a number */
   i { position: relative; height: .3rem; --five: linear-gradient(90deg, #000 calc(100% - .16rem), transparent 0) 0 0 / 20% 100%; mask: var(--five); background: linear-gradient(90deg, #fff calc(var(--v) * 100%), rgb(255 255 255 / .28) 0); }
 }
+.dk .settings > .more { max-width: min(57vw, 37rem); }
 .dk .settings > .scroll { max-width: max(57vw, 37rem); .choice .set { flex-wrap: wrap; row-gap: 0; } }
 .dk .about { max-width: 34rem; margin: -.35rem 0 .45rem; padding-left: 8.4rem; font-size: 1rem; line-height: 1.35; opacity: .86; text-wrap: pretty; }
 
@@ -465,8 +472,8 @@ html { --safe-l: max(env(safe-area-inset-left, 0px), var(--cut-l, 0px)); --safe-
   .dk .rider { .label { width: 4.9rem; } .gearsays { margin-left: 4.9rem; } .said { display: none; } .set { width: auto; flex-wrap: wrap; } .cast .set { flex-wrap: nowrap; } }
   .dk .unsupported { --at: 25vh; h1 { font-size: 1.9rem; max-width: none; margin-top: calc(var(--at) + 5.2rem - var(--top)); } .say { margin-top: .5rem; } }
   .dk .results {
-    display: grid; grid-template: auto minmax(0, 1fr) / auto minmax(0, 1fr); column-gap: clamp(1.4rem, 5vw, 4rem); max-width: 80rem;
-    .time { font-size: 3.4rem; } .facts { font-size: 1.1rem; white-space: pre-line; } .board { grid-area: 1 / 2 / 3 / 3; margin-top: .3rem; max-height: 100%; } .menu { align-self: end; }
+    display: grid; grid-template: auto minmax(0, 1fr) auto / auto minmax(0, 1fr); column-gap: clamp(1.4rem, 5vw, 4rem); max-width: 80rem;
+    .time { font-size: 3.4rem; } .facts { font-size: 1.1rem; white-space: pre-line; } .board { grid-area: 1 / 2 / 3 / 3; margin-top: .3rem; max-height: 100%; } .more { grid-area: 3 / 2; } .menu { grid-area: 2 / 1 / 4 / 2; align-self: end; }
   }
   .dk .paused { .menu { margin-top: .6rem; } .item { font-size: 1.9rem; } .table { position: absolute; right: var(--right); top: var(--top); } }
   .dk .friends { .menu { margin-top: .3rem; } input { width: 10rem; } .item, .code .label { font-size: 1.7rem; } .lead .item { font-size: 2.2rem; } }
