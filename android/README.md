@@ -5,7 +5,7 @@ One file, `duskline.apk`, holds the whole game. It runs without internet and wit
 ## Put it on a phone
 
 1. Get the file onto the phone: send it to yourself in a chat, through a cloud folder or over a cable. It has about 70 MB, which is too much for most mails.
-2. Tap it. Android asks once whether this app (your chat, browser or file manager) may install others: **Settings**, **Allow from this source**, back. Newer Samsung devices may refuse all the same: then switch off **Auto Blocker** (Settings, Security and privacy) for the moment of installing.
+2. Tap it. Android asks once whether this app (your chat, browser or file manager) may install others: **Settings**, **Allow from this source**, back. Newer Samsung devices may refuse all the same: then switch off **Auto Blocker** (Settings, Security and privacy) for the moment of installing, and again for every update.
 3. **Install**. Play Protect may add that it does not know the app. That is true, because it does not come from the store: **More details**, **Install anyway**.
 
 With a cable and a computer: switch on USB debugging on the phone (tap **Build number** in Settings, About phone seven times, then System, Developer options), then

@@ -73,7 +73,7 @@ for (const [w, h] of sizes) {
   const context = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 1.5, isMobile: true, hasTouch: true, userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/143.0.0.0 Mobile Safari/537.36' }), page = await context.newPage(); page.on('pageerror', e => { total++; console.log('[page]', e.stack ?? e); });
   for (const side of cuts) for (const name of names) {
     const [where, act] = SCREENS[name], cut = side === 'left' ? [40, 0, 0, 0] : side === 'right' ? [0, 0, 40, 0] : [0, 0, 0, 0];
-    await page.goto(`${base}src/ui/demo.html?${where}&cut=${cut}`); await page.waitForFunction(() => window.demo && document.fonts.status === 'loaded'); await page.waitForTimeout(650); if (h > w) { await page.evaluate(() => document.querySelector('.turn .quiet').click()); await page.waitForTimeout(80); } await act?.(page); await page.waitForTimeout(100);
+    await page.goto(`${base}src/ui/demo.html?${where}&cut=${cut}`); await page.waitForFunction(() => window.demo && document.fonts.status === 'loaded'); await page.waitForTimeout(650); if (h > w) { await page.evaluate(paused => { document.querySelector('.turn .quiet').click(); demo.m.paused = paused; }, /paused/.test(where)); await page.waitForTimeout(400); }                    // the sign has stopped the ride await act?.(page); await page.waitForTimeout(100);
     const bad = await page.evaluate(look, { cut, w, h }); total += bad.length; const id = `${name}-${w}x${h}-${side}`; if (bad.length || !quiet) console.log(`${id}: ${bad.length ? `\n   ${bad.join('\n   ')}` : 'fine'}`);
     writeFileSync(join(out, `${id}.png`), await page.screenshot());
   }

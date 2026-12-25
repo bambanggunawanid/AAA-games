@@ -561,7 +561,7 @@ html { --safe-l: max(env(safe-area-inset-left, 0px), var(--cut-l, 0px)); --safe-
     .speed { left: var(--x); bottom: calc(var(--yb) + 8.8rem + var(--lift, 0rem)); .draft { position: absolute; left: 0; top: 100%; margin: .2rem 0 0; } }
     .score { left: var(--x); top: calc(var(--y) + 4.1rem); font-size: 1.5rem; } .section { margin-top: 2.1rem; }
     .ahead { top: calc(var(--y) + 2.6rem); } .pause { right: calc(var(--xr) - 1rem); }
-    .hint, .fights .hint { left: var(--x); right: auto; bottom: calc(var(--yb) + 12.6rem + var(--lift, 0rem)); max-width: 47vw; }
+    .hint, .fights .hint { left: var(--x); right: auto; bottom: calc(var(--yb) + 12.6rem + var(--lift, 0rem)); max-width: 42vw; }
     /* two hands hold a phone like this in the middle: the deeds climb up the right edge, so that the left one keeps its room */
     .ring.shove { right: calc(var(--r) + 6.9 * var(--u)); bottom: calc(var(--b) + 11.8 * var(--u)); } .ring.fire { right: calc(var(--r) + .9 * var(--u)); bottom: calc(var(--b) + 13.5 * var(--u)); }
     .fights .hint { bottom: calc(var(--yb) + 14.8rem + var(--lift, 0rem)); max-width: 10.6rem; } .warn { left: 50%; top: 13.8rem; }
