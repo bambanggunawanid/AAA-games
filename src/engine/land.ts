@@ -55,7 +55,7 @@ function bakeRoad(track: Track, near: Float32Array): Float32Array {
       best[q] = dist;
       const d = (px * -dz + pz * dx) / l, right = d > 0, hw = right ? c.hwr[i] : c.hwl[i], edge = Math.abs(d) - hw, y = c.y[i] + (c.y[i + 1] - c.y[i]) * t - d * Math.tan(c.bank[i]);
       const plane = edge > 0 ? y - Math.min(edge, BLEND) * 0.05 : y;
-      out[q * 2] = onBridge ? Math.max(edge, 7) : edge;          // the ground under the bridge knows nothing of the road
+      out[q * 2] = onBridge ? (edge < 1.3 ? 7 : Math.max(edge, 7 + 1 / 64)) : edge;          // the ground under the bridge knows nothing of the road; exactly 7 says that the deck lies right above it, see PLANT in grass.ts
       out[q * 2 + 1] = clamp(plane - near[q], -6, 6);
     }
   }

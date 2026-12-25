@@ -59,6 +59,18 @@ describe.skipIf(!existsSync(join(world, 'world/control.png')) || !real)('grass w
   it('throws the same shadows into boxes that hold everything', () => {
     const o = look(640), m = createMeadow(f); o.boxes = [new Float32Array(16), null]; m.update(o, () => true); const want = shader(f, { ...o, planes: everywhere }).filter(t => t.cast && t.keep > 0.032).map(t => at(t.x, t.z)), got = new Set(Array.from({ length: KINDS }, (_, k) => tufts(m, k, 3)).flat().filter(p => left(p, o) > 0.032).map(p => at(p[0], p[2]))); expect(want.length).toBeGreaterThan(200); expect(want.filter(w => !got.has(w)).length / want.length).toBeLessThan(0.01); expect(Math.abs(got.size / want.length - 1)).toBeLessThan(0.03);
   }, 30000);
+  it('does not grow through the asphalt, not even where the bridge begins and ends, but beside it', () => {
+    const track = real!, everywhere = Float32Array.from({ length: 24 }, (_, i) => (i % 4 === 3 ? 1e6 : 0)), seen = new Set<string>(); let beside = 0; const on: string[] = [];
+    for (const from of [600, 2440, 2600, 3300]) for (let s = from; s < from + 160; s += 12) {
+      const c = track.at(s), m = createMeadow(f); m.update({ eye: [c.x, c.y + 1.7, c.z], planes: everywhere, boxes: [null, null], spacing: 0.33 / Math.sqrt(0.55), far: 26, lod0: 5, lod1: 14, cast: 0 }, () => true);
+      for (let k = 0; k < KINDS; k++) for (let l = 0; l < 3; l++) for (const id of m.ids.subarray(m.start[k * PARTS + l], m.start[k * PARTS + l] + m.count[k * PARTS + l])) {
+        const p = m.plants.subarray(id * PLANT, id * PLANT + PLANT), key = `${p[0].toFixed(2)} ${p[2].toFixed(2)}`; if (seen.has(key)) continue; seen.add(key);
+        const a = track.project(p[0], p[2], s), r = track.at(a.s), half = a.d < 0 ? r.hwl : r.hwr, deck = track.surfaceY(a.s, a.d), off = Math.abs(a.d) - half;
+        if (off < -0.1 && p[1] + p[3] > deck + 0.05 && p[1] < deck + 0.3) on.push(`${a.s.toFixed(0)} m`); else if (off > 0.6 && off < 9) beside++;
+      }
+    }
+    expect(on).toEqual([]); expect(beside).toBeGreaterThan(3000);
+  });
   it('plants a tile once and only as long as there is time', () => {
     const m = createMeadow(f), o = look(700); let left = 40; m.update(o, () => left-- > 0); expect(m.fresh.length).toBe(40); expect(m.missing).toBeGreaterThan(0); const first = m.fresh.splice(0); for (let i = 0; i < 40 && (i === 0 || m.missing); i++) { left = 60; m.update(o, () => left-- > 0); } expect(m.missing).toBe(0); m.update(o, () => true); const all = [...first, ...m.fresh]; expect(new Set(all).size).toBe(all.length);
     m.fresh.length = 0; m.update(o, () => true); expect(m.fresh.length).toBe(0); m.update(look(702), () => true); expect(m.fresh.length).toBeLessThan(80); m.fresh.length = 0; m.update({ ...look(702), spacing: 0.7 }, () => true); expect(m.fresh.length).toBeGreaterThan(200);                       // another quality: everything anew
