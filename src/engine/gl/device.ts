@@ -14,7 +14,7 @@ const INDEX = 16, VERTEX = 32, UNIFORM = 64, STORAGE = 128, READ = 1;           
 const UNITS = [0, 10, 15, 24], RING = 3;
 
 export interface Buf { label: string; size: number; gl: WebGLBuffer | null; target: number; /** A table: one texture, or a few in turn for those that are written every frame. */ table: WebGLTexture[] | null; now: number; rows: number; stream: boolean; /** Read back: pixels on their way, then their bytes. */ pbo: WebGLBuffer | null; way: Way | null; bytes: ArrayBuffer | null; dead: boolean; destroy(): void; mapAsync(): Promise<void>; getMappedRange(): ArrayBuffer; unmap(): void }
-interface Way { w: number; h: number; row: number; float: boolean; format: string }
+interface Way { w: number; h: number; row: number; /** Brighter than white: squeezed into bytes on the way. */ bright: boolean; format: string }
 interface Tex { label: string; width: number; height: number; depthOrArrayLayers: number; mipLevelCount: number; format: GPUTextureFormat; sampleCount: number; gl: WebGLTexture | null; rb: WebGLRenderbuffer | null; target: number; lo: number; hi: number; whole: View | null; frames: WebGLFramebuffer[]; bytes: number; createView(d?: GPUTextureViewDescriptor): View; destroy(): void }
 interface View { tex: Tex; mip: number; mips: number; layer: number; fbos: Map<View | null, WebGLFramebuffer> | null; screen: boolean }
 interface Samp { sampler: WebGLSampler }
@@ -48,6 +48,9 @@ export interface Extra {
 /** Bits of a half float. */
 const f32 = new Float32Array(1), i32 = new Int32Array(f32.buffer);
 export function toHalf(v: number): number { f32[0] = v; const x = i32[0], s = (x >>> 16) & 0x8000, m = x & 0x7fffff, e = ((x >>> 23) & 255) - 112; if (e >= 31) return s | 0x7bff; if (e <= 0) return e < -10 ? s : s | ((m | 0x800000) >> (14 - e)); return s | (e << 10) | (m >> 13); }
+/** Not every phone lets one read pictures brighter than white, so they are squeezed into bytes (`SQUEEZE`), and this undoes it. */
+export const fromByte = (v: number): number => { const e = Math.min(v / 255, 0.9925); return e * e / (1 - e * e); };
+const CORNERS = '#version 300 es\nvoid main() { gl_Position = vec4(vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)) * 2.0 - 1.0, 0.0, 1.0); }', SQUEEZE = '#version 300 es\nprecision highp float; uniform highp sampler2D t; out vec4 o; void main() { vec3 c = max(texelFetch(t, ivec2(gl_FragCoord.xy), 0).rgb, vec3(0.0)); o = vec4(sqrt(c / (1.0 + c)), 1.0); }';
 /** Pixels as four floats become what the format looks like in memory, with rows of `row` bytes. */
 export function repack(px: Float32Array, w: number, h: number, row: number, format: string, out: ArrayBuffer): void {
   const u = new Uint32Array(out), p = (v: number) => toHalf(v > 0 ? v : 0);
@@ -60,8 +63,9 @@ export function repack(px: Float32Array, w: number, h: number, row: number, form
 
 export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOfMemory: boolean) => void, plain = false): Gpu | null {
   const context = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' }) as GL | null; if (!context) return null; const gl: GL = context;
-  // pictures brighter than white: all of them where possible, else only the ones with sixteen bits a number
-  const float = gl.getExtension('EXT_color_buffer_float'), half = float ?? gl.getExtension('EXT_color_buffer_half_float'); if (!half) return null;
+  // pictures brighter than white: small numbers where they can be drawn into, else those with sixteen bits
+  const draws = (internal: number): boolean => { const t = gl.createTexture(), f = gl.createFramebuffer(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, 1, internal, 4, 4); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE; gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.bindTexture(gl.TEXTURE_2D, null); gl.deleteFramebuffer(f); gl.deleteTexture(t); return ok; };
+  const all16 = gl.getExtension('EXT_color_buffer_float'), half = gl.getExtension('EXT_color_buffer_half_float'); if ((!all16 && !half) || !draws(gl.RGBA16F)) return null; const float = !!all16 && draws(gl.R11F_G11F_B10F);
   const clip = plain ? null : gl.getExtension('EXT_clip_control') as { LOWER_LEFT_EXT: number; ZERO_TO_ONE_EXT: number; clipControlEXT(origin: number, depth: number): void } | null, aniso = gl.getExtension('EXT_texture_filter_anisotropic'), beside = gl.getExtension('KHR_parallel_shader_compile') as { COMPLETION_STATUS_KHR: number } | null, who = gl.getExtension('WEBGL_debug_renderer_info');
   if (clip) clip.clipControlEXT(clip.LOWER_LEFT_EXT, clip.ZERO_TO_ONE_EXT); const names = String((who && gl.getParameter(who.UNMASKED_RENDERER_WEBGL)) || gl.getParameter(gl.RENDERER)), most = aniso ? gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT) as number : 1;
   const memory = { buffers: 0, textures: 0, targets: 0 }, bad: string[] = [], opening: Pipe[] = []; let naga: Translator | null = null, gone = false;
@@ -98,8 +102,8 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
       },
       async mapAsync() {
         const w = b.way; if (!w) throw new Error(`nothing was copied into ${label}`); await done(); if (gone) throw new Error('the context is lost');
-        const px = w.float ? new Float32Array(w.w * w.h * 4) : new Uint8Array(w.w * w.h * 4); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, b.pbo); gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, px); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); b.bytes ??= new ArrayBuffer(size);
-        if (w.float) repack(px as Float32Array, w.w, w.h, w.row, w.format, b.bytes); else { const o = new Uint8Array(b.bytes); for (let y = 0; y < w.h; y++) o.set((px as Uint8Array).subarray(y * w.w * 4, (y + 1) * w.w * 4), y * w.row); }
+        const px = new Uint8Array(w.w * w.h * 4); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, b.pbo); gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, px); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); b.bytes ??= new ArrayBuffer(size);
+        if (w.bright) repack(Float32Array.from(px, fromByte), w.w, w.h, w.row, w.format, b.bytes); else { const o = new Uint8Array(b.bytes); for (let y = 0; y < w.h; y++) o.set(px.subarray(y * w.w * 4, (y + 1) * w.w * 4), y * w.row); }
       },
       getMappedRange: () => b.bytes!, unmap() { /* the same memory next time */ },
     };
@@ -282,6 +286,12 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
   const side = { read: null as WebGLFramebuffer | null };
   /** Whatever can be read as a frame: a level and layer of a texture. */
   function readFrom(t: Tex, mip: number, layer: number): void { side.read ??= gl.createFramebuffer()!; gl.bindFramebuffer(gl.READ_FRAMEBUFFER, side.read); frame = undefined; if (t.target === gl.TEXTURE_2D) gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.gl, mip); else gl.framebufferTextureLayer(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, t.gl, mip, layer); }
+  let small: Tex | null = null, squeeze: Pipe | null = null;
+  function squeezed(t: Tex, w: number, h: number): Tex {
+    if (!squeeze) { const own = program = gl.createProgram()!; for (const [k, c] of [[gl.VERTEX_SHADER, CORNERS], [gl.FRAGMENT_SHADER, SQUEEZE]] as const) gl.attachShader(own, compile(k, c)); gl.linkProgram(own); gl.useProgram(own); gl.uniform1i(gl.getUniformLocation(own, 't'), WORK); squeeze = { program: own, test: 0, mask: false, cull: false, ccw: true, bias: 0, slope: 0, blend: null, colour: 15, cover: false } as Pipe; }
+    if (small?.width !== w || small.height !== h) { small?.destroy(); small = createTexture({ label: 'squeezed', size: [w, h], format: 'rgba8unorm', usage: 16 }); }
+    target(frameOf(small.createView(), null)); gl.viewport(0, 0, w, h); settle(squeeze); vertexArray(null); work(t); sampler(WORK, null); levels(t, 0, t.mipLevelCount - 1); gl.drawArrays(gl.TRIANGLES, 0, 3); live = null; stale = true; return small;
+  }
   const encoder = {
     beginRenderPass, finish: () => encoder,
     beginComputePass() { throw new Error('there is no compute in WebGL mode'); },
@@ -291,8 +301,8 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
       if (t.target === gl.TEXTURE_2D) gl.copyTexSubImage2D(t.target, b.mipLevel ?? 0, to[0], to[1], from[0], from[1], w, h); else gl.copyTexSubImage3D(t.target, b.mipLevel ?? 0, to[0], to[1], to[2], from[0], from[1], w, h);
     },
     copyTextureToBuffer(a: GPUTexelCopyTextureInfo, b: { buffer: Buf; bytesPerRow?: number }, size: GPUExtent3DStrict) {
-      const t = a.texture as unknown as Tex, [w, h] = sizeOf(size), float = t.format !== 'rgba8unorm' && t.format !== 'bgra8unorm', o = b.buffer, n = w * h * (float ? 16 : 4); readFrom(t, a.mipLevel ?? 0, 0); if (!o.pbo) o.pbo = gl.createBuffer(); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, o.pbo);
-      if (!o.way || o.way.w * o.way.h !== w * h || o.way.float !== float) gl.bufferData(gl.PIXEL_PACK_BUFFER, n, gl.STREAM_READ); o.way = { w, h, row: b.bytesPerRow ?? w * 4, float, format: t.format }; gl.readPixels(0, 0, w, h, gl.RGBA, float ? gl.FLOAT : gl.UNSIGNED_BYTE, 0); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      const t = a.texture as unknown as Tex, [w, h] = sizeOf(size), bright = t.format !== 'rgba8unorm' && t.format !== 'bgra8unorm', o = b.buffer; readFrom(bright ? squeezed(t, w, h) : t, bright ? 0 : a.mipLevel ?? 0, 0); if (!o.pbo) o.pbo = gl.createBuffer(); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, o.pbo);
+      if (!o.way || o.way.w * o.way.h !== w * h) gl.bufferData(gl.PIXEL_PACK_BUFFER, w * h * 4, gl.STREAM_READ); o.way = { w, h, row: b.bytesPerRow ?? w * 4, bright, format: t.format }; gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, 0); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     },
   };
   let ferry: WebGLBuffer | null = null, ferryRoom = 0;

@@ -1,10 +1,16 @@
 /** Drawing without WebGPU: the stand-in for its device (src/engine/gl), on a context that only writes down what it is told. */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { repack, toHalf } from '../../src/engine/gl/device.ts';
+import { fromByte, repack, toHalf } from '../../src/engine/gl/device.ts';
+import { openTranslator } from '../../src/engine/gl/naga.ts';
+import { packCode } from '../../src/engine/gl/pack.ts';
 import { patchGl } from '../../src/engine/gl/patch.ts';
+import { FULLSCREEN } from '../../src/engine/gpu.ts';
 import { patch } from '../../src/engine/surface.ts';
+import { BC, MOBILE } from '../../src/engine/textures.ts';
 import { OBJECTS } from '../../src/engine/wgsl/objects.ts';
-import { type Bench, bench, canServe } from './webgl.ts';
+import { type Bench, assets, bench, canServe } from './webgl.ts';
 
 describe('numbers on their way back', () => {
   it('fit into half floats', () => { for (const [v, h] of [[0, 0], [1, 0x3c00], [-2, 0xc000], [65504, 0x7bff], [1e9, 0x7bff], [0.5, 0x3800], [6.103515625e-5, 0x0400], [5.960464477539063e-8, 1], [1e-12, 0]]) expect(toHalf(v), String(v)).toBe(h); });
@@ -13,6 +19,25 @@ describe('numbers on their way back', () => {
     const f = (bits: number, m: number) => { const e = bits >> m, x = (bits & ((1 << m) - 1)) / (1 << m); return e ? 2 ** (e - 15) * (1 + x) : x * 2 ** -14; }, u = new Uint32Array(a), h = new Uint16Array(b);
     expect([0, 1].flatMap(i => [f(u[i] & 2047, 6), f((u[i] >> 11) & 2047, 6), f(u[i] >>> 22, 5)])).toEqual([1, 0.5, 2, 0, 0.25, 4]); expect([...h.subarray(0, 8)].map(x => f(x, 10))).toEqual([...px]);
   });
+});
+
+describe('brightness squeezed into bytes', () => {
+  it('comes back as it was, from shade to ten times white', () => { for (const v of [0, 0.02, 0.18, 1, 3, 10]) { const e = Math.round(Math.sqrt(v / (1 + v)) * 255); expect(Math.abs(fromByte(e) - v)).toBeLessThan(0.004 + v * (v > 2 ? 0.09 : 0.03)); } expect(fromByte(255)).toBeLessThan(80); });
+});
+
+describe.skipIf(!canServe)('the translator', async () => {
+  const naga = canServe ? await openTranslator(readFileSync(join(assets, 'gl/naga.wasm'))) : null!;
+  it('says what has to be bound, and to what', () => {
+    const s = naga.read(`struct U { k: vec4f } @group(1) @binding(0) var<uniform> u: U; @group(0) @binding(2) var s: sampler; @group(2) @binding(3) var t: texture_2d<f32>; @group(2) @binding(4) var h: texture_2d<f32>; override N = 2;
+      @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f { return u.k * textureSampleLevel(t, s, p.xy, 0.0) + textureLoad(h, vec2i(p.xy), 0) * f32(N); } @vertex fn vs(@builtin(instance_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i)); }`);
+    const f = naga.stage(s, false, 'fs', { N: 7 }), v = naga.stage(s, true, 'vs'); expect(f.blocks.map(b => [b.group, b.binding])).toEqual([[1, 0]]); expect(f.images.map(i => [i.group, i.binding, i.sg, i.sb])).toEqual([[2, 3, 0, 2], [2, 4, -1, -1]]); expect(f.code).toContain('7'); for (const x of [...f.blocks, ...f.images]) expect(f.code).toContain(x.name); expect([f.first, v.first]).toEqual([false, true]); expect(v.code).toContain('naga_vs_first_instance');
+    naga.forget(s); expect(() => naga.stage(s, true, 'vs')).toThrow();
+  });
+  it('says what is wrong with a shader, and where', () => { expect(() => naga.read('fn a() {}\nfn b() -> f32 { return c; }')).toThrow(/line 2/); expect(() => naga.read('fn a() -> f32 { return 1u; }')).toThrow(); const s = naga.read('@fragment fn fs() {}'); expect(() => naga.stage(s, false, 'nobody')).toThrow(/nobody/); });
+  it('writes loops that a phone can unroll', () => {
+    const c = naga.stage(naga.read('@fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f { var s = 0.0; for (var i = 0; i < 5; i++) { if (p.x > f32(i)) { continue; } for (var j = 0u; j < 3u; j += 1u) { s += f32(j); } } return vec4f(s); }'), false, 'fs').code; expect(c).not.toContain('loop_init'); expect(c.match(/while\(true\)/g)!.length).toBe(2); expect(c.match(/i = \(_e\d+ \+ 1\);/g)!.length).toBe(2);          // the step stands before `continue` and at the end
+  });
+  it('turns the encoders of textures.ts into fragment shaders', () => { for (const [code, names] of [[MOBILE, ['astc', 'eac']], [BC, ['bc7', 'bc5']]] as const) for (const srgb of [false, true]) { const s = naga.read(FULLSCREEN + packCode(code, srgb)); for (const n of names) expect(naga.stage(s, false, n).code).toContain('out uvec4'); } });
 });
 
 describe('shaders for WebGL', () => {
@@ -30,11 +55,11 @@ describe.skipIf(!canServe)('the whole light way without WebGPU', () => {
   let b: Bench; beforeAll(async () => { b = await bench(MODELS); for (let i = 0; i < 12; i++) b.frame(300 + i * 0.4, i === 0); }, 60000); afterAll(() => b?.engine.destroy());
   it('runs without a complaint', () => { expect(b.errors).toEqual([]); expect(b.engine.quality.lite).toBe(true); expect(b.fake.calls.get('drawElementsInstanced')).toBeGreaterThan(300); expect(b.fake.calls.get('blitFramebuffer')).toBe(12); });
   it('writes only what GLSL ES 3.00 knows', () => { expect(b.fake.shaders.length).toBeGreaterThan(30); for (const s of b.fake.shaders) { expect(s.code.startsWith('#version 300 es')).toBe(true); expect(s.code).not.toMatch(/gl_SampleMask|textureGather|\bbuffer\b|image2D|loop_init/); } });
-  it('makes nothing new from picture to picture', () => {
-    for (let i = 0; i < 8; i++) b.frame(305 + i * 0.4); b.fake.reset(); for (let i = 0; i < 6; i++) b.frame(308.2 + i * 0.01); expect(b.fake.made).toBe(0);
+  it('makes nothing new from picture to picture', async () => {
+    for (let i = 0; i < 24; i++) { b.frame(305 + i * 0.4); await new Promise(ok => setTimeout(ok, 4)); } b.fake.reset(); for (let i = 0; i < 7; i++) { b.frame(314.6 + i * 0.01); await new Promise(ok => setTimeout(ok, 4)); } expect(b.fake.made).toBe(0); expect(b.fake.calls.get('readPixels')).toBeGreaterThan(0);
   });
   it('says nothing twice', () => {
-    b.fake.reset(); b.fake.loud = true; b.frame(310); b.fake.loud = false; const now = new Map<string, unknown>(); let twice = 0; for (const [k, a] of b.fake.log) { const key = { useProgram: 'p', bindVertexArray: 'v', depthFunc: 'd', depthMask: 'm', frontFace: 'f', bindSampler: `s${a[0]}`, bindBufferBase: `u${a[1]}` }[k]; if (!key) continue; const v = a[a.length - 1]; if (now.has(key) && now.get(key) === v) twice++; now.set(key, v); } expect(twice).toBe(0);
+    b.fake.reset(); b.fake.loud = true; b.frame(315); b.fake.loud = false; const now = new Map<string, unknown>(); let twice = 0; for (const [k, a] of b.fake.log) { const key = { useProgram: 'p', bindVertexArray: 'v', depthFunc: 'd', depthMask: 'm', frontFace: 'f', bindSampler: `s${a[0]}`, bindBufferBase: `u${a[1]}` }[k]; if (!key) continue; const v = a[a.length - 1]; if (now.has(key) && now.get(key) === v) twice++; now.set(key, v); } expect(twice).toBe(0);
   });
-  it('draws every picture but the last one upside down', () => { const v = b.fake.shaders.filter(s => s.code.includes('gl_Position = ')); expect(v.filter(s => !s.code.includes('gl_Position.y = -gl_Position.y;')).length).toBe(1); });
+  it('draws every picture but the last one upside down', () => { const v = b.fake.shaders.filter(s => s.code.includes('gl_Position = _tmp')); expect(v.filter(s => !s.code.includes('gl_Position.y = -gl_Position.y;')).length).toBe(1); });
 });

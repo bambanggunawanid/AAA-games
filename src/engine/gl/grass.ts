@@ -41,7 +41,7 @@ export function softGrass(s: Shared, draw: string, kinds: readonly Model[]): Lay
       until = performance.now() + (fixed ? 1e9 : moved > 25 ? 25 : meadow.missing ? 5 : 1.2); meadow.update(o, may);                                       // after a cut the picture is still dark, so there is time
       for (const t of turns) for (const x of meadow.fresh) t.due.push(x); meadow.fresh.length = 0; turn = (turn + 1) % 3; const t = turns[turn];
       for (const x of t.due) g.queue.writeBuffer(t.table, x * bytes, meadow.plants.buffer as ArrayBuffer, x * bytes, bytes); t.due.length = 0;
-      const size = meadow.used * 4; if (size) { if (!t.ids || t.room < size) { t.ids?.destroy(); t.ids = buffer(g, `grass lists ${turn}`, t.room = Math.max(16384, size * 1.5 & ~3), U.vertex); } write(g, t.ids, 0, meadow.ids, size); }
+      const size = meadow.used * 4; if (size) { if (!t.ids || t.room < size) { t.ids?.destroy(); t.ids = buffer(g, `grass lists ${turn}`, t.room = Math.max(65536, size * 1.5 & ~3), U.vertex); } write(g, t.ids, 0, meadow.ids, size); }
       if (far[0] !== o.far) { far[0] = o.far; write(g, reach, 0, far); }
     },
     opaque(p) { p.setPipeline(pipe); paint(p, seen); }, shadow(p, cascade) { if (cascade > 1) return; p.setPipeline(pipeS); paint(p, cast[cascade]); },

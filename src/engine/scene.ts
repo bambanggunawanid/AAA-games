@@ -133,11 +133,11 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
   type Placed = ReturnType<typeof place> extends Generator<unknown, infer R> ? R : never;
   /** The lists of JavaScript on their way to the card; three in turn, because the ones before may still be read. */
   const lists: { b: GPUBuffer; size: number }[] = []; let turn = 0;
-  const send = () => { const { ids, used } = S.cull, bytes = used * 4; if (!used) return; turn = (turn + 1) % 3; let l = lists[turn]; if (!l || l.size < bytes) { l?.b.destroy(); const size = Math.max(32768, bytes * 1.5 & ~3); l = lists[turn] = { b: buffer(g, `visible ${turn}`, size, U.vertex), size }; } write(g, l.b, 0, ids, bytes); };
-  /** What stands still, for the camera or a shadow box, as far as `run` has found any of it. */
+  const send = () => { const { ids, used } = S.cull, bytes = used * 4; if (!used) return; turn = (turn + 1) % 3; let l = lists[turn]; if (!l || l.size < bytes) { l?.b.destroy(); const size = Math.max(65536, bytes * 1.5 & ~3); l = lists[turn] = { b: buffer(g, `visible ${turn}`, size, U.vertex), size }; } write(g, l.b, 0, ids, bytes); };
+  /** What stands still, for the camera or a shadow box, as far as `run` has found any of it. The shadow of what neither moves nor has holes is the same whatever it is made of. */
   const stand = (p: GPURenderPassEncoder, view: number) => {
-    const { start, count } = S.cull; let last: Material | null = null, was: GPURenderPipeline | null = null; p.setVertexBuffer(0, lib.vertices()); p.setIndexBuffer(lib.indices(), 'uint32');
-    for (const it of S.order[view]) { const n = count[it.list]; if (!n) continue; const m = it.prim.mat, q = pipe('inst', m, view > 0); if (q !== was) p.setPipeline(was = q); if (m !== last) p.setBindGroup(2, (last = m).group); p.setVertexBuffer(1, lists[turn].b, start[it.list] * 4); p.drawIndexed(it.prim.count, n, it.prim.first); calls++; }
+    const { start, count } = S.cull; let last: Material | null = null, was: GPURenderPipeline | null = null, calm: Material | null = null; p.setVertexBuffer(0, lib.vertices()); p.setIndexBuffer(lib.indices(), 'uint32');
+    for (const it of S.order[view]) { const n = count[it.list]; if (!n) continue; const m = it.prim.mat, q = pipe('inst', m, view > 0), look = view && m.still && !m.cutout ? calm ??= m : m; if (q !== was) p.setPipeline(was = q); if (look !== last) p.setBindGroup(2, (last = look).group); p.setVertexBuffer(1, lists[turn].b, start[it.list] * 4); p.drawIndexed(it.prim.count, n, it.prim.first); calls++; }
   };
   const atOnce = (it: ReturnType<typeof place>): Placed => { for (;;) { const r = it.next(); if (r.done) return r.value; } };
   let S = atOnce(place(file)); const hidden = new Set<number>();
