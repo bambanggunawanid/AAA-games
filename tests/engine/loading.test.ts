@@ -3,6 +3,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ANYTIME, FIRST, LATER } from '../../src/engine/engine.ts';
+import { program } from '../../src/engine/files.ts';
 import { casters, modelPath, type Material, type Prim } from '../../src/engine/models.ts';
 import { joinInstances, type InstanceFile } from '../../src/engine/scene.ts';
 import { patch } from '../../src/engine/surface.ts';
@@ -18,6 +19,13 @@ describe('model files', () => {
   });
   it('are found as .glb and, on hosted pages, as .gltf', () => {
     const at = (...there: string[]) => modelPath({ has: p => there.includes(p) }, 'crowd'); expect(at('models/crowd.glb')).toBe('models/crowd.glb'); expect(at('models/crowd.gltf')).toBe('models/crowd.gltf'); expect(at('models/street.glb')).toBeUndefined();
+  });
+});
+describe('the translator for browsers without WebGPU', () => {
+  it('comes as a program or, on hosted pages, as text', async () => {
+    const all = Uint8Array.from({ length: 5000 }, (_, i) => i * 31 & 255), text = Buffer.from(all).toString('base64').match(/.{1,1000}/g)!, asked: string[] = [];
+    const at = (...there: string[]) => ({ has: (p: string) => there.includes(p), bytes: async (p: string) => { asked.push(p); return all.slice().buffer; }, json: async <T,>(p: string) => { asked.push(p); return text as T; } });
+    expect(new Uint8Array(await program(at('gl/naga.wasm'), 'gl/naga'))).toEqual(all); expect(new Uint8Array(await program(at('gl/naga.json'), 'gl/naga'))).toEqual(all); await program(at(), 'gl/naga'); expect(asked).toEqual(['gl/naga.wasm', 'gl/naga.json', 'gl/naga.wasm']);
   });
 });
 describe('lists of standing things', () => {

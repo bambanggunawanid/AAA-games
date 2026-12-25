@@ -42,6 +42,12 @@ export async function openFiles(base: string): Promise<Files> {
   };
 }
 
+/** A program in WebAssembly. Hosted pages serve no such files: there the same bytes come as lines of text, see tools/build-artifact.mjs. */
+export async function program(f: Pick<Files, 'has' | 'bytes' | 'json'>, path: string): Promise<ArrayBuffer> {
+  if (f.has(`${path}.wasm`) || !f.has(`${path}.json`)) return f.bytes(`${path}.wasm`);
+  const s = atob((await f.json<string[]>(`${path}.json`)).join('')), b = new Uint8Array(s.length); for (let i = 0; i < b.length; i++) b[i] = s.charCodeAt(i); return b.buffer;
+}
+
 /** Grey, RGB or RGBA PNG with 8 or 16 bits per channel. Browsers cut 16-bit files down to 8 bits and may damage colour under zero alpha, this does neither. */
 export async function decodePng(buf: ArrayBuffer): Promise<{ w: number; h: number; ch: number; data: Uint8Array | Uint16Array }> {
   const d = new DataView(buf), b = new Uint8Array(buf), idat: Uint8Array[] = []; let at = 8, w = 0, h = 0, bits = 0, type = 0, lace = 0;

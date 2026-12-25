@@ -3,7 +3,7 @@ import type { Track, CameraPose } from '../game/types.ts';
 import { type Solid, collectObstacles } from '../game/obstacles.ts';
 import { type Shapes, boxShapes, readShapes } from '../game/shapes.ts';
 import { type Gpu, type ScreenPass, T, U, bind, buffer, dataTexture, generateMips, layout, screenPass, screenPassLater, shadersReady, target, write } from './gpu.ts';
-import { type Files, decodePng, openFiles } from './files.ts';
+import { type Files, decodePng, openFiles, program } from './files.ts';
 import { computeSky, halves, SKY_H, SKY_W, type SkyData, skyInPieces } from './atmosphere.ts';
 import { EVENING, MOON, SUN, dusk } from './evening.ts';
 import { F, FRAME_FLOATS, MAX_LAMPS, MAX_SPOTS } from './wgsl/common.ts';
@@ -98,7 +98,7 @@ export const LATER: readonly string[] = ['crowd', 'street', 'places', 'trees2', 
 export const ANYTIME: readonly string[] = ['gear', 'hover', 'alien_a', 'alien_b', 'ufo', 'rider_c', 'rider_d', 'rider_e', 'rider_f'];
 
 export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: string, track: Track | ((f: Files) => Promise<Track>), quality: Quality, progress: (p: number, label: string) => void, offscreen = false, start = 1): Promise<Engine> {
-  const files = await openFiles(base); if (g.gl) await g.gl.open(await files.bytes('gl/naga.wasm'));                                     // without WebGPU the shaders are translated first
+  const files = await openFiles(base); if (g.gl) await g.gl.open(await program(files, 'gl/naga'));                                     // without WebGPU the shaders are translated first
   const bank = textureBank(g), lib = createLibrary(g, files, bank), dev = g.device; let q = quality;
   const lite = q.lite, { gl } = g; let coarser = 0; if (lite) g.patch = gl ? c => gl.patch(patch(c), coarser) : patch;
   progress(0, 'Looking at the map'); const tr = typeof track === 'function' ? await track(files) : track;

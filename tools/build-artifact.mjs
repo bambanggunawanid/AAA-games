@@ -14,6 +14,8 @@ if (out === root || !out.startsWith(resolve(root) + sep)) { console.error('The o
 rmSync(out, { recursive: true, force: true }); cpSync(dist, out, { recursive: true });
 
 const models = join(out, 'assets/models'); for (const f of readdirSync(models)) if (f.endsWith('.glb')) { unpack(join(models, f), models); rmSync(join(models, f)); }
+// nor .wasm files, and people outside may not see a page with a file that cannot be read: the translator for browsers without WebGPU goes as text, see `program` in src/engine/files.ts
+const naga = join(out, 'assets/gl/naga'); writeFileSync(`${naga}.json`, `[\n${readFileSync(`${naga}.wasm`).toString('base64').match(/.{1,1000}/g).map(l => `"${l}"`).join(',\n')}\n]\n`); rmSync(`${naga}.wasm`);
 manifest(join(out, 'assets'));
 // hosted pages cannot be put on the home screen as an app of their own, and do not serve the list for it
 rmSync(join(out, 'app.webmanifest'), { force: true }); rmSync(join(out, 'icons'), { recursive: true, force: true });
