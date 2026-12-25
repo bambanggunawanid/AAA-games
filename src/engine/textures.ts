@@ -1,7 +1,7 @@
 /** Texture upload: decode, linear-light mips, and block compression on the GPU to keep video memory and its traffic in check:
  *  BC7 mode 6 and BC5 on desktops, ASTC 4x4 and EAC RG11 on tablets and phones. */
 import { type Gpu, T, U, buffer, computePass, generateMips, mipCount, dataTexture, type ComputePass } from './gpu.ts';
-import { packerOf } from './gl/pack.ts';
+import { lift, packerOf } from './gl/pack.ts';
 
 export type TexKind = 'color' | 'color-cut' | 'normal' | 'data';
 
@@ -125,7 +125,8 @@ fn eac1(ch: u32) -> vec2u {
 }`;
 
 export interface TextureBank {
-  upload(img: ImageBitmap, kind: TexKind, label: string, maxSize?: number): GPUTexture;
+  /** `cards`: where in the picture the far trees are, see `lift` in gl/pack.ts. */
+  upload(img: ImageBitmap, kind: TexKind, label: string, maxSize?: number, cards?: readonly number[] | null): GPUTexture;
   /** Same-size images into the layers of one array texture, not compressed (all four channels carry separate data). */
   array(imgs: ImageBitmap[], srgb: boolean, label: string): GPUTexture;
   /** An ImageBitmap as it is, with mips. */
@@ -141,10 +142,10 @@ export function textureBank(g: Gpu): TextureBank {
   const packed = (kind: TexKind, srgb: boolean): GPUTextureFormat => (kind === 'normal' ? (way === 'bc' ? 'bc5-rg-unorm' : 'eac-rg11unorm') : way === 'bc' ? (srgb ? 'bc7-rgba-unorm-srgb' : 'bc7-rgba-unorm') : srgb ? 'astc-4x4-unorm-srgb' : 'astc-4x4-unorm');
   const scaleDown = (img: ImageBitmap, max: number): [number, number, number] => { let w = img.width, h = img.height, skip = 0; while (Math.max(w, h) > max) { w >>= 1; h >>= 1; skip++; } return [w, h, skip]; };
 
-  function plain(img: ImageBitmap, format: 'rgba8unorm' | 'rgba8unorm-srgb', label: string, mips = true, kind: 'colour' | 'normal' | 'cut' = 'colour', extra = 0) {
+  function plain(img: ImageBitmap, format: 'rgba8unorm' | 'rgba8unorm-srgb', label: string, mips = true, kind: 'colour' | 'normal' | 'cut' = 'colour', extra = 0, cards: readonly number[] | null = null) {
     const w = img.width, h = img.height, t = g.device.createTexture({ label, size: [w, h], format, usage: T.sampled | T.copyDst | T.target | extra, mipLevelCount: mips ? mipCount(w, h) : 1, viewFormats: ['rgba8unorm', 'rgba8unorm-srgb'] });
     g.queue.copyExternalImageToTexture({ source: img }, { texture: t, premultipliedAlpha: false, colorSpace: 'srgb' }, [w, h]);
-    if (mips) generateMips(g, t, kind);
+    if (cards && g.gl) lift(g, t, cards); if (mips) generateMips(g, t, kind);
     used += w * h * 4 * (mips ? 1.33 : 1);
     return t;
   }
@@ -162,12 +163,12 @@ export function textureBank(g: Gpu): TextureBank {
       else { imgs.forEach((im, i) => g.queue.copyExternalImageToTexture({ source: im }, { texture: t, origin: [0, 0, i], premultipliedAlpha: false }, [w, h])); generateMips(g, t, 'colour'); }
       used += w * h * 4 * 1.33 * imgs.length; return t;
     },
-    upload(img, kind, label, maxSize = 4096) {
+    upload(img, kind, label, maxSize = 4096, cards = null) {
       const srgb = kind === 'color' || kind === 'color-cut', fmt = srgb ? 'rgba8unorm-srgb' : 'rgba8unorm', [w, h, skip] = scaleDown(img, maxSize);
       const mk = kind === 'normal' ? 'normal' : kind === 'color-cut' ? 'cut' : 'colour';
-      if (soft && !skip && w % 4 === 0 && h % 4 === 0) { const src = plain(img, fmt, label, true, mk), t = soft(src, kind === 'normal', srgb, label); if (!t) return src; src.destroy(); used += w * h * 1.33 - w * h * 4 * 1.33; return t; }
+      if (soft && !skip && w % 4 === 0 && h % 4 === 0) { const src = plain(img, fmt, label, true, mk, 0, cards), t = soft(src, kind === 'normal', srgb, label); if (!t) return src; src.destroy(); used += w * h * 1.33 - w * h * 4 * 1.33; return t; }
       if (!way || w % 4 || h % 4) {
-        const t = plain(img, fmt, label, true, mk, T.copySrc); if (!skip) return t;
+        const t = plain(img, fmt, label, true, mk, T.copySrc, cards); if (!skip) return t;
         const s = g.device.createTexture({ label, size: [w, h], format: fmt, usage: T.sampled | T.copyDst, mipLevelCount: t.mipLevelCount - skip }), e = g.device.createCommandEncoder();
         for (let i = 0; i < s.mipLevelCount; i++) e.copyTextureToTexture({ texture: t, mipLevel: i + skip }, { texture: s, mipLevel: i }, [Math.max(1, w >> i), Math.max(1, h >> i)]);
         g.queue.submit([e.finish()]); t.destroy(); return s;

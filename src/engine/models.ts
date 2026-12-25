@@ -40,6 +40,12 @@ export const VERTEX_LAYOUT: GPUVertexBufferLayout = {
 };
 export const SKIN_LAYOUT: GPUVertexBufferLayout = { arrayStride: 8, attributes: [{ shaderLocation: 6, offset: 0, format: 'uint8x4' }, { shaderLocation: 7, offset: 4, format: 'unorm8x4' }] };
 
+/** Where in its picture a plant keeps the cards that stand for it far away: left, top, right, bottom, from 0 to 1. */
+export function farCards(src: Pick<Gltf, 'nodes' | 'meshes' | 'materials'>, m: GMaterial): [number, number, number, number] | null {
+  const at: [number, number, number, number] = [1, 1, 0, 0], own = src.materials.indexOf(m); for (const n of src.nodes) if (n.mesh >= 0 && /_LOD3$/.test(n.name)) for (const p of src.meshes[n.mesh].prims) { const uv = p.attrs.TEXCOORD_0 && toFloat(p.attrs.TEXCOORD_0); if (!uv || p.material !== own) continue; for (let i = 0; i < uv.length; i++) { const k = i & 1; at[k] = Math.min(at[k], uv[i]); at[k + 2] = Math.max(at[k + 2], uv[i]); } }
+  return at[2] > at[0] && at[0] >= 0 && at[1] >= 0 && at[2] <= 1 && at[3] <= 1 ? at : null;
+}
+
 export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
   const models = new Map<string, Model>(), gltf = new Map<string, Gltf>(), ml = layout(g, 'material', MATERIAL_SLOTS);
   /** One big buffer each for corners, joints and triangles. It keeps some room, so that models which come later are only appended. */
@@ -63,7 +69,7 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
       const most = fine && (kind === 'data' || !fine.test(m!.name)) ? max / 2 : max;
       if (!t) shared.set(key, t = src.images[i]().then(async im => {
         const k = most / Math.max(im.width, im.height); if (shrink && k < 1) { const big = im; im = await createImageBitmap(big, { resizeWidth: Math.max(4, Math.round(big.width * k)), resizeHeight: Math.max(4, Math.round(big.height * k)), resizeQuality: 'medium', premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); big.close(); }
-        await turn(); const o = tex.upload(im, kind, `${file}/${m!.name}/${kind}`, most); im.close(); return o;
+        await turn(); const o = tex.upload(im, kind, `${file}/${m!.name}/${kind}`, most, kind === 'color-cut' ? farCards(src, m!) : null); im.close(); return o;
       })); return t;
     };
     const mm: GMaterial = m ?? { name: 'default', shader: 'standard', tint: false, color: [0.6, 0.6, 0.6, 1], rough: 0.8, metal: 0, emissive: [0, 0, 0], cutout: false, twoSided: false, normalScale: 1, base: -1, normal: -1, orm: -1, emit: -1, extras: {} };

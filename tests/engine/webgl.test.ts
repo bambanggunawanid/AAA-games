@@ -4,13 +4,15 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { fromByte, repack, toHalf } from '../../src/engine/gl/device.ts';
 import { openTranslator } from '../../src/engine/gl/naga.ts';
-import { packCode } from '../../src/engine/gl/pack.ts';
+import { openFiles, parseGltf } from '../../src/engine/files.ts';
+import { opacity, packCode } from '../../src/engine/gl/pack.ts';
 import { patchGl } from '../../src/engine/gl/patch.ts';
 import { FULLSCREEN, Unsupported, createGpu } from '../../src/engine/gpu.ts';
+import { farCards } from '../../src/engine/models.ts';
 import { patch } from '../../src/engine/surface.ts';
 import { BC, MOBILE } from '../../src/engine/textures.ts';
 import { OBJECTS } from '../../src/engine/wgsl/objects.ts';
-import { ALL_EXTENSIONS, type Bench, assets, bench, canServe, fakeGl } from './webgl.ts';
+import { ALL_EXTENSIONS, type Bench, assets, bench, canServe, fakeGl, serve } from './webgl.ts';
 
 describe('numbers on their way back', () => {
   it('fit into half floats', () => { for (const [v, h] of [[0, 0], [1, 0x3c00], [-2, 0xc000], [65504, 0x7bff], [1e9, 0x7bff], [0.5, 0x3800], [6.103515625e-5, 0x0400], [5.960464477539063e-8, 1], [1e-12, 0]]) expect(toHalf(v), String(v)).toBe(h); });
@@ -48,6 +50,13 @@ describe('shaders for WebGL', () => {
   it('two levels that change places always cover a pixel together', () => {
     const count = (f: number, n: number) => Math.min(4, Math.max(0, Math.ceil(4 * Math.min(f < 0 ? -2 * f : 2 - 2 * f, 1) - n))); for (let f = 0.01; f < 1; f += 0.01) for (let n = 0; n < 1; n += 0.07) expect(Math.max(count(f, n), count(-f - 0.001, n)), `${f} ${n}`).toBe(4);
   });
+});
+
+describe('far trees', () => {
+  it.skipIf(!canServe)('are found in the pictures of their leaves', async () => {
+    const done = serve(['oak_a', 'wagon']); try { const files = await openFiles('./assets/'), oak = await parseGltf(files, 'models/oak_a.glb'), car = await parseGltf(files, 'models/wagon.glb'), at = farCards(oak, oak.materials.find(m => m.cutout)!)!; expect(at[0]).toBeLessThan(0.01); expect(at[1]).toBeGreaterThan(0.74); expect(at[2]).toBeGreaterThan(0.99); expect(at[3]).toBeLessThan(1); for (const m of [oak.materials.find(m => !m.cutout)!, ...car.materials]) expect(farCards(car, m)).toBeNull(); } finally { done(); }
+  });
+  it('are as opaque as most of their crown', () => { const w = 16, px = new Uint8Array(w * w * 4); for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) px[(y * w + x) * 4 + 3] = y < 8 ? 255 : x < 9 ? 0 : x < 11 ? 40 + y : 79; expect(opacity(px, w, 0, 8, w, w)).toBe(79); expect(opacity(px, w, 0, 0, w, 8)).toBe(255); expect(opacity(px, w, 0, 8, 9, w)).toBe(0); });
 });
 
 describe('the choice of a way to draw', () => {

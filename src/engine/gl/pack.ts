@@ -3,6 +3,17 @@
 import { type Gpu, type ScreenPass, T, dataTexture, screenPass } from '../gpu.ts';
 import { BC, MOBILE } from '../textures.ts';
 
+/** What most of a piece of a picture has for its opacity, of all that is not clear; 0 if nothing is. */
+export function opacity(px: Uint8Array, w: number, x0: number, y0: number, x1: number, y1: number): number { const n = new Uint32Array(256); for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) n[px[(y * w + x) * 4 + 3]]++; let most = 0, top = 0; for (let a = 32; a < 256; a++) if (n[a] > top) { top = n[a]; most = a; } return most; }
+const lifters = new WeakMap<Gpu, ScreenPass>();
+/** A far tree is a few crossed cards, thinned so that they let through as much sky as its crown does. The full way makes a dither of that, but the light one cuts at 0.45: a tree
+ *  that is thinner than that would vanish between eighty and three hundred metres, where its picture is not yet made smaller. It gets twice the opacity. `at`: its place in the texture. */
+export function lift(g: Gpu, t: GPUTexture, at: readonly number[]): void {
+  const [x0, y0, x1, y1] = [Math.floor(at[0] * t.width), Math.floor(at[1] * t.height), Math.ceil(at[2] * t.width), Math.ceil(at[3] * t.height)], most = opacity(g.gl!.read(t), t.width, x0, y0, x1, y1); if (!most || most >= 117) return;
+  let pass = lifters.get(g); if (!pass) lifters.set(g, pass = screenPass(g, 'lift', '@fragment fn fs(i: FS) -> @location(0) vec4f { return vec4f(0.0, 0.0, 0.0, 1.0); }', [{ format: t.format, writeMask: 8, blend: { color: { srcFactor: 'zero', dstFactor: 'one' }, alpha: { srcFactor: 'dst-alpha', dstFactor: 'one' } } }], []));
+  const e = g.device.createCommandEncoder(), p = e.beginRenderPass({ colorAttachments: [{ view: t.createView({ baseMipLevel: 0, mipLevelCount: 1 }), loadOp: 'load', storeOp: 'store' }] }); p.setViewport(x0, y0, x1 - x0, y1 - y0, 0, 1); pass.draw(p); p.end(); g.queue.submit([e.finish()]);
+}
+
 /** `srgb`: such pictures cannot be seen as plain numbers here, so what the card has made linear goes back. */
 export function packCode(code: string, srgb: boolean): string {
   const c = code.replace(/@group\(0\) @binding\(1\) var<storage[^\n]*\n@group\(0\) @binding\(2\)[^\n]*\n/, '').replace(/struct P \{[^\n]*\n/, '').replaceAll('vec2u(p.w, p.h) - 1u', 'textureDimensions(src) - 1u')
