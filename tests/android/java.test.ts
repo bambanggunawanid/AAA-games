@@ -49,5 +49,9 @@ describe('the two ways to build the app', () => {
     const since = /1767225600/; expect(gradle).toMatch(since); expect(script).toMatch(since); expect(new Date(1767225600 * 1000).toISOString()).toBe('2026-01-01T00:00:00.000Z');
   });
   it('ask Android for what a ride needs: the whole screen lying on its side, never half of it', () => { expect(manifest).toMatch(/android:screenOrientation="sensorLandscape"/); expect(manifest).toMatch(/android:resizeableActivity="false"/); expect(manifest).toMatch(/android:appCategory="game"/); });
+  it('let the display go dark and the speaker go to others once the page has ended and only words are left', () => {
+    const app = read('android/app/src/main/java/id/bambanggunawan/duskline/MainActivity.java'), close = /private void close\(\) \{([\s\S]*?)\n  \}/.exec(app)![1], gone = app.slice(app.indexOf('boolean onRenderProcessGone('));
+    expect(close).toContain('screen("");'); expect(close).toContain('sound.wanted(false);'); expect(gone.indexOf('close();')).toBeGreaterThan(0); expect(gone.indexOf('close();')).toBeLessThan(gone.indexOf('notice(R.string.full'));
+  });
   it('take the package from there, not from the manifest', () => { expect(manifest).toMatch(/^<manifest xmlns:android/m); expect(manifest).not.toContain('package="'); });
 });
