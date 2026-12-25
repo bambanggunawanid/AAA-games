@@ -59,7 +59,7 @@ export function createChaseCamera(given: Track, ground: Ground, solid?: Hazards,
   function update(dt: number, r: RiderState, o: ChaseOptions): CameraPose {
     const v = r.speed, lying = r.crash !== null, home = (r.flags & RiderFlags.Finished) !== 0;
     const moved = Math.hypot(r.x - q.x, r.z - q.z);
-    q.cut = !q.ready || moved > 1.5 + v * dt * 1.5;            // farther than he can have ridden
+    q.cut = !q.ready || moved > 1.5 + v * dt * 1.5 || (q.crashed && !lying);                  // farther than he can have ridden, or on his feet again
     // time constants of 0 snap
     const k = (tau: number) => (q.cut ? 1 : ease(dt, tau));
     q.ready = true; q.t += dt;
@@ -111,7 +111,7 @@ export function createChaseCamera(given: Track, ground: Ground, solid?: Hazards,
     // whoever flies is seen from below, with the road he flies over: the lens rises only a little with him, and goes back
     q.fly += ((lying ? Math.max(0, (r.crash!.high ?? 0) - MIDDLE) : 0) - q.fly) * k(0.12);
 
-    const yaw = q.yaw + q.orbit * (still > 0.001 ? 1 : 0) + q.turn, dist = lerp(q.dist, 4.3 + 0.5 * q.fly, still), high = lerp(q.high, lerp(1.35, 1.15, q.park), still) - 0.62 * q.fly;
+    const yaw = q.yaw + q.orbit * (still > 0.001 ? 1 : 0) + q.turn, dist = lerp(q.dist, 4.3 + 0.38 * q.fly, still), high = lerp(q.high, lerp(1.35, 1.15, q.park), still) - 0.62 * q.fly;
     const fx = Math.sin(yaw), fz = Math.cos(yaw), aside = 0.2 * (1 - still) - 0.55 * q.park;              // he rides a little right of the middle
     let ex = q.x - fx * dist + fz * aside, ez = q.z - fz * dist - fx * aside, ey = q.y - q.slope * dist * (1 - still) + high;
     if (lens) { const by = lens.aside(r.t, q.cut ? 9 : dt, r, ex, ey, ez); ex += by.x; ez += by.z; }

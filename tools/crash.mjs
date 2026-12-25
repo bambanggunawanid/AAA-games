@@ -7,7 +7,7 @@
  *    node tools/crash.mjs --rail 1 --speed 20     --tree 1 --speed 15     --cause highside --speed 22     (any cause of src/game/types.ts)
  *    node tools/crash.mjs '{"a":{"car":"wagon"},"b":{"car":"van","speed":28,"night":1}}' --out folder       several sheets with one start of the game
  *
- *  More for each strip: pose tuck|stand|brake|slide, who 0..7, gear 0..3, night 1, s 1500 (where on the road, the nearest place that suits), side left|right (where the second camera stands), at 0,0.1,... (seconds of
+ *  More for each strip: pose tuck|stand|brake|slide, who 0..7, gear 0..3, night 1, s 1500 (where on the road, the nearest place that suits), side left|right (where the second camera stands; else where it sees best), at 0,0.1,... (seconds of
  *  the race after the hit), seed 5, view game|side for only one of the cameras. For all: --q low|medium|high, --w 800 --h 450 (size of a picture), --tile 400 (width on the sheet), --port, --frames 3, --blank 1
  *  only reckons and tells. Prints what the body did. In software a picture takes a few seconds. */
 import { createReadStream, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
@@ -36,7 +36,7 @@ await page.goto(`${server.resolvedUrls.local[0]}?test&shadow=${shadow}`); await 
 console.log(`loaded at ${at()}`);
 
 await page.evaluate(() => {
-  const D = window.duskline, DT = 1 / 60, render = D.engine.render, wrap = a => Math.atan2(Math.sin(a), Math.cos(a)); let now = performance.now(), last = null, quiet = true;
+  const D = window.duskline, DT = 1 / 60, render = D.engine.render, wrap = a => Math.atan2(Math.sin(a), Math.cos(a)); let now = performance.now(), last = null, quiet = true, /* race clock that the last frame took: less in slow motion */ pace = 1000 / 60;
   D.engine.render = f => { last = f; if (!quiet) render(f); };
   /** One frame of the game; everybody is posed, only the picture itself is left out. */
   D.frame = () => { now += DT * 1000; D.game.step(now, DT); D.game.paint(); };
@@ -64,7 +64,7 @@ await page.evaluate(() => {
         s = best.s - 12; d = best.d * 0.45; turn = -Math.atan2(best.d - d, 12); D.lane = null; }
       go(16000); r.put(o.rail || o.tree ? s : s - v * wait, d, v, turn); D.about = { s };
     }
-    D.pose = o.pose ?? ''; D.cause = o.cause ?? ''; return { ...D.about, ...look, clock: Math.round(D.game.state.clock) };
+    D.spot = null; D.pose = o.pose ?? ''; D.cause = o.cause ?? ''; return { ...D.about, ...look, clock: Math.round(D.game.state.clock) };
   };
   /** Holds his line until he falls. Returns how long that took, or -1. */
   D.until = seconds => {
@@ -75,14 +75,21 @@ await page.evaluate(() => {
   };
   /** Goes on to `t` seconds after the hit, draws the last few frames and gives both pictures back. */
   D.shot = async (t, n, side, zoom, want, blank) => {
-    const r = ride(); while (D.game.state.clock - D.t0 < t * 1000 - 1e-3 && r.rider.crash) { const left = t * 1000 - (D.game.state.clock - D.t0); if (!blank && left < 1000 / 60 * n) quiet = false; D.frame(); } if (!blank && quiet && last) { quiet = false; D.game.paint(); }
-    const down = r.fallen('me'), f = down?.fall, q = r.rider, tell = { t: +((D.game.state.clock - D.t0) / 1000).toFixed(2), down: !!q.crash, high: f ? +f.high.toFixed(2) : 0, v: f ? +Math.hypot(...f.vel).toFixed(1) : q.speed, still: f ? +f.still.toFixed(2) : 0, far: +Math.hypot(q.x - D.where.x, q.z - D.where.z).toFixed(1), lens: +Math.hypot(last.camera.x - q.x, last.camera.y - q.y - 0.5, last.camera.z - q.z).toFixed(1), slow: 0 };
+    const r = ride(); while (D.game.state.clock - D.t0 < t * 1000 - 1e-3 && r.rider.crash) { const left = t * 1000 - (D.game.state.clock - D.t0), was = D.game.state.clock; if (!blank && left < pace * (n + 0.1)) quiet = false; D.frame(); pace = D.game.state.clock - was; } if (!blank && quiet && last) { quiet = false; D.game.paint(); }
+    const down = r.fallen('me'), f = down?.fall, q = r.rider, tell = { t: +((D.game.state.clock - D.t0) / 1000).toFixed(2), down: !!q.crash, high: f ? +f.high.toFixed(2) : 0, v: +(f ? Math.hypot(...f.vel) : q.speed).toFixed(1), still: f ? +f.still.toFixed(2) : 0, far: +Math.hypot(q.x - D.where.x, q.z - D.where.z).toFixed(1), lens: +Math.hypot(last.camera.x - q.x, last.camera.y - q.y - 0.5, last.camera.z - q.z).toFixed(1), slow: 0 };
     const png = async () => { const c = await D.engine.capture(), o = new OffscreenCanvas(c.w, c.h); o.getContext('2d').putImageData(new ImageData(c.data, c.w, c.h), 0, 0); const b = new Uint8Array(await (await o.convertToBlob({ type: 'image/png' })).arrayBuffer()); let s = ''; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768)); return btoa(s); };
     const pictures = []; if (!blank) {
       await D.engine.g.queue.onSubmittedWorkDone(); if (want !== 'side') { if (!D.bright) { D.bright = await D.engine.settle(); render(last); await D.engine.g.queue.onSubmittedWorkDone(); } pictures.push(await png()); }
       if (want !== 'game') {
-        // stands still beside the road a little farther down, turns after him, and keeps him and a few metres around him in the picture
-        const p = road(D.where.s + 3.5), k = (side === 'left' ? -1 : 1) * 7.2 - (side === 'left' ? 0 : 0), x = p.x - p.tz * k, z = p.z + p.tx * k, ground = Math.max(D.engine.shared.land.height(x, z), D.track.surfaceY(D.where.s + 3.5, Math.max(-6, Math.min(6, k)))), y = ground + 1.5;
+        // stands still beside the road a little farther down where nothing is in its way, turns after him, and keeps him and a few metres around him in the picture
+        D.spot ??= (() => {
+          let best = null; for (const sd of side === 'left' ? [-1] : side === 'right' ? [1] : [1, -1]) for (const by of [3.5, 6, 1, 9, -2]) for (const k of [7.2, 8.4, 6.2, 9.6]) {
+            const p = road(D.where.s + by), x = p.x - p.tz * k * sd, z = p.z + p.tx * k * sd; let bad = 0; for (const o of D.obstacles) { if (o.h < 0.6 || Math.hypot(o.x - x, o.z - z) > 26) continue; if (Math.hypot(o.x - x, o.z - z) < o.r + 0.9) bad += 9;
+              for (let a = -4; a <= 16; a += 2) { const q = D.track.at(D.where.s + a), dx = q.x - x, dz = q.z - z, l = dx * dx + dz * dz, t = Math.max(0, Math.min(1, ((o.x - x) * dx + (o.z - z) * dz) / l)); if (Math.hypot(o.x - x - dx * t, o.z - z - dz * t) < o.r + 0.15) bad += o.h > 1.5 ? 1 : 0.3; } }
+            const y = Math.max(D.engine.shared.land.height(x, z), D.track.surfaceY(D.where.s + by, Math.max(-6, Math.min(6, k * sd)))) + 1.5, drop = Math.abs(y - 1.5 - p.y), cost = bad + drop * 0.4 + Math.abs(by - 3.5) * 0.05 + Math.abs(k - 7.2) * 0.1 + (sd < 0 ? 0.6 : 0); if (!best || cost < best.cost) best = { cost, x, y, z };
+          } return best;
+        })();
+        const { x, y, z } = D.spot;
         const m = f ? f.mid : [q.x, q.y + 0.8, q.z], floor = q.y - Math.max(0, (f ? f.high : 0) - 0.9), low = Math.min(m[1], floor + 1.1), away = Math.max(3, Math.hypot(m[0] - x, m[2] - z)), tall = Math.max(3.4, m[1] - floor + 2.2) / zoom;
         const c = { x, y, z, tx: m[0], ty: (Math.max(m[1], low) + floor + 0.6) / 2, tz: m[2], roll: 0, fov: Math.max(0.12, Math.min(1.15, 2 * Math.atan(tall / 2 / away))), focus: 6, aperture: 0 }; for (let i = 0; i < Math.max(1, n); i++) { render({ ...last, camera: c, cut: i === 0, motionBlur: 0, dt: 1 / 60 }); await D.engine.g.queue.onSubmittedWorkDone(); } pictures.push(await png());
       }
@@ -97,7 +104,7 @@ for (const [name, o] of Object.entries(strips)) {
     const set = await page.evaluate(o => window.duskline.scene(o), o), took = await page.evaluate(() => window.duskline.until(6)); console.log(`${name}: ${JSON.stringify(set)}, falls after ${took.toFixed(2)} s, at ${at()}`); if (took < 0) { bad++; console.log('  he did not fall'); continue; }
     const times = String(o.at ?? '0.02,0.1,0.2,0.35,0.55,0.8,1.1,1.45,1.8,2.2,2.7,3.2').split(',').map(Number), tiles = [], tall = Math.round(tile * h / w), views = o.view === 'game' || o.view === 'side' ? 1 : 2; let most = 0;
     for (const t of times) {
-      const { tell, pictures } = await page.evaluate(([t, n, side, zoom, view, blank]) => window.duskline.shot(t, n, side, zoom, view, blank), [t, frames, o.side ?? 'right', +(o.zoom ?? 1), o.view ?? 'both', blank]); most = Math.max(most, tell.high);
+      const { tell, pictures } = await page.evaluate(([t, n, side, zoom, view, blank]) => window.duskline.shot(t, n, side, zoom, view, blank), [t, frames, o.side ?? '', +(o.zoom ?? 1), o.view ?? 'both', blank]); most = Math.max(most, tell.high);
       console.log(`  ${tell.t.toFixed(2)} s: ${tell.down ? `${tell.high.toFixed(2)} m high, ${tell.v} m/s, ${tell.far} m from the hit${tell.still ? `, still for ${tell.still} s` : ''}` : 'rides again'}, lens ${tell.lens} m away${blank ? '' : `, at ${at()}`}`);
       for (const [k, p] of pictures.entries()) tiles.push({ k, png: await sharp(Buffer.from(p, 'base64')).resize(tile, tall).composite([{ input: label(`${tell.t.toFixed(2)} s   ${tell.high.toFixed(1)} m high   ${tell.v} m/s   ${tell.far} m`, tile), left: 0, top: 0 }]).png().toBuffer() }); if (!tell.down) break;
     }
