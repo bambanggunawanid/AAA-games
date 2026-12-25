@@ -180,4 +180,4 @@ and a car stays solid all the time. Nothing of it is a clip.
 * **Events.** `thud`: a body or a board hits something with `hard` m/s; `rasp`: it slides along something, told five times a second; `thrown`: a car has hit somebody. `id` is 'me', a player or 'bot<i>'.
   Their sound is put together in `src/app/rattle.ts`, their dust and sparks in `src/app/stage.ts`.
 * **Afterwards.** Back on the road after lying still for 0.3 s, at the earliest after 1.2 s, at the latest after 4.2 s (`tuning.ts`). A new press of the key puts him back as soon as the 1.2 s are over.
-* **Looking at it.** `tools/crash.mjs` takes film strips of the real game, `tools/falls.ts` draws single hits without a browser in seconds. `tests/game/fallen.test.ts` looks for drawn vertices inside of cars in whole races.
+* **Looking at it.** `tools/crash.mjs` takes film strips of the real game, `tools/falls.ts` draws single hits without a browser in seconds. `tools/together.mjs --fall 1` lets a car throw one of two riders in a room and compares both screens. `tests/game/fallen.test.ts` looks for drawn vertices inside of cars in whole races.
