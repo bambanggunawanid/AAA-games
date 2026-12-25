@@ -1,7 +1,8 @@
 /** Looks at every screen of the interface the way phones show it: sideways, with fingers, with a camera cut into one edge.
  *    node tools/phone.mjs [part of a name ...] [--out shots/phone] [--port 5810] [--sizes 640x360,800x360,915x412,1280x800] [--cut left,right,none] [--quiet 1]
  *  It measures what a person would trip over (letters below 13 px, things to press below 44 px, words cut off, hidden by the camera or by the thumbs, or on top of each other,
- *  lists that go on without a word about it), prints it and saves a picture of every screen. The screens are those of src/ui/demo.html, over a painted picture. */
+ *  lists that go on without a word about it), prints it and saves a picture of every screen. The screens are those of src/ui/demo.html, over a painted picture.
+ *  With a size that is higher than wide the phone is held upright by somebody who has already answered the sign that asks to turn it. */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
@@ -72,7 +73,7 @@ for (const [w, h] of sizes) {
   const context = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 1.5, isMobile: true, hasTouch: true, userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/143.0.0.0 Mobile Safari/537.36' }), page = await context.newPage(); page.on('pageerror', e => { total++; console.log('[page]', e.stack ?? e); });
   for (const side of cuts) for (const name of names) {
     const [where, act] = SCREENS[name], cut = side === 'left' ? [40, 0, 0, 0] : side === 'right' ? [0, 0, 40, 0] : [0, 0, 0, 0];
-    await page.goto(`${base}src/ui/demo.html?${where}&cut=${cut}`); await page.waitForFunction(() => window.demo && document.fonts.status === 'loaded'); await page.waitForTimeout(650); await act?.(page); await page.waitForTimeout(100);
+    await page.goto(`${base}src/ui/demo.html?${where}&cut=${cut}`); await page.waitForFunction(() => window.demo && document.fonts.status === 'loaded'); await page.waitForTimeout(650); if (h > w) { await page.evaluate(() => document.querySelector('.turn .quiet').click()); await page.waitForTimeout(80); } await act?.(page); await page.waitForTimeout(100);
     const bad = await page.evaluate(look, { cut, w, h }); total += bad.length; const id = `${name}-${w}x${h}-${side}`; if (bad.length || !quiet) console.log(`${id}: ${bad.length ? `\n   ${bad.join('\n   ')}` : 'fine'}`);
     writeFileSync(join(out, `${id}.png`), await page.screenshot());
   }

@@ -68,12 +68,15 @@
 }
 @media (max-height: 480px) and (max-width: 700px) {
   .dk .results { grid-template-columns: minmax(0, 1fr) minmax(16.5rem, .86fr); column-gap: 1.6rem; h1 { font-size: 2.1rem; line-height: 1.15; text-wrap: balance; } .time { font-size: 3rem; } &.fought .time { font-size: 2.6rem; } }
-  .dk[data-view=title] .news { font-size: 1.05rem; } .dk[data-view=paused] { .top { justify-items: end; padding-right: var(--right); text-align: right; } .news { max-width: 58vw; } }
+  .dk[data-view=title] .news { font-size: 1.05rem; }
   .dk .lobby .menu { column-gap: 1.1rem; .item, .lead .item { font-size: 1.55rem; } .label { width: 3.9rem; } .choice .set label { padding: 0 .5rem; } .choice .set { margin-left: -.5rem; } }
 
   /* a message stands between the clock and the road ahead */
   .dk.thumbs .flash { inset-inline: calc(var(--x) + 15.4rem) calc(var(--xr) + 8.8rem); strong { font-size: 2.3rem; } span { font-size: 1.3rem; } &.long strong { font-size: 1.75rem; } }
 }
+
+/* news beside the heading of the pause, not on it */
+@media (max-height: 480px) and (max-width: 700px), (orientation: portrait) and (max-width: 600px) { .dk[data-view=paused] { .top { justify-items: end; padding-right: var(--right); text-align: right; } .news { max-width: 52vw; } } }
 
 /* on the narrowest ones a note goes below its word where it does not fit beside it, and names come before everything that stands beside them */
 @media (max-height: 480px) and (max-width: 600px) {

@@ -515,7 +515,7 @@ html { --safe-l: max(env(safe-area-inset-left, 0px), var(--cut-l, 0px)); --safe-
   .dk:is([data-view=lobby], [data-view=results], [data-view=settings], [data-view=paused], [data-view=friends]) + .dk-shade { background-color: color-mix(in srgb, var(--f), #fff 5%); background-size: 100% 0%; }
 
   .dk :is(.rider, .settings) {
-    > *, > .scroll { max-width: none; }
+    > *, > .scroll { max-width: none; } > .more { max-width: 100%; }
     > .scroll { align-self: stretch; margin-right: calc(-1 * var(--right)); padding-right: var(--right); }
     .field { display: grid; grid-template-columns: 1fr auto; min-height: 0; padding: .28rem 0; }
     .label { grid-area: 1 / 1; width: auto; } .said { display: block; grid-area: 1 / 2; margin: 0; } .about { padding-left: 0; margin-top: 0; }
@@ -528,7 +528,7 @@ html { --safe-l: max(env(safe-area-inset-left, 0px), var(--cut-l, 0px)); --safe-
 
   .dk .lobby { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); row-gap: 1.3rem; .who { grid-area: 2 / 1; } .menu { grid-area: 3 / 1; } }
   .dk .rules { max-height: 27vh; }
-  .dk .choose .entry { flex-wrap: wrap; row-gap: 0; }
+  .dk :is(.choose, .title) .entry { flex-wrap: wrap; row-gap: 0; }
   .dk .friends { grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr); .open { grid-area: 3 / 1; margin-top: 1.6rem; } }
 
   .dk .results .board { align-self: stretch; }
