@@ -114,6 +114,13 @@ const MODELS = ['rider_a', 'rider_anim', 'board', 'wagon', 'van', 'pickup', 'gra
 describe.skipIf(!canServe)('the whole light way without WebGPU', () => {
   let b: Bench; beforeAll(async () => { b = await bench([...MODELS, 'event']); for (let i = 0; i < 12; i++) b.frame(300 + i * 0.4, i === 0); }, 60000); afterAll(() => b?.engine.destroy());
   it('runs without a complaint', () => { expect(b.errors).toEqual([]); expect(b.engine.quality.lite).toBe(true); expect(b.fake.calls.get('drawElementsInstanced')).toBeGreaterThan(300); expect(b.fake.calls.get('blitFramebuffer')).toBe(12); });
+  it('never reads a texture into which it draws, not even another level of it: the web view of Android refuses that', async () => {
+    expect(b.fake.loops).toBe(0); expect(b.fake.calls.get('copyTexSubImage2D')).toBeGreaterThan(200);
+    // and the check itself sees such a draw
+    const f = fakeGl(), g = f.gl, t = g.createTexture()!, p = g.createProgram()!, w = g.createFramebuffer()!; g.useProgram(p); g.uniform1i(g.getUniformLocation(p, 't'), 3); g.activeTexture(g.TEXTURE0 + 3); g.bindTexture(g.TEXTURE_2D, t); g.bindFramebuffer(g.FRAMEBUFFER, w); g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, t, 1);
+    g.drawArrays(g.TRIANGLES, 0, 3); expect(f.loops).toBe(1); g.bindTexture(g.TEXTURE_2D, g.createTexture()); g.drawArrays(g.TRIANGLES, 0, 3); expect(f.loops).toBe(1);
+  });
+  it('gives back what it has copied aside while loading', async () => { const g = b.engine.g.gl!, before = g.memory().textures; await new Promise(ok => setTimeout(ok, 3300)); expect(g.memory().textures).toBeLessThanOrEqual(before); });
   it('takes textures of half the size where nothing packs them', () => { const m = b.engine.g.gl!.memory(), mb = (n: number) => n / 1048576; expect(mb(m.textures)).toBeLessThan(160); expect(mb(m.buffers)).toBeLessThan(85); expect(mb(m.targets)).toBeLessThan(50); });
   it('leaves thin trunks and blades enough pixels: as many as with WebGPU, and where nothing packs textures half of them, cut by the same rule', async () => {
     const look = async (able: boolean) => {

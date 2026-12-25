@@ -235,7 +235,7 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
     for (const { at, to } of uses) {
       const s = g.by[at]!;
       if (s.k === 0) { const b = s.buf!.gl; if (blocks[to] !== b || blockAt[to] !== s.offset) { if (s.offset) gl.bindBufferRange(gl.UNIFORM_BUFFER, to, b, s.offset, s.bytes); else gl.bindBufferBase(gl.UNIFORM_BUFFER, to, b); blocks[to] = b; blockAt[to] = s.offset; } }
-      else if (s.k === 1) { const v = s.view!, t = v.tex; if (t.lo !== v.mip || t.hi !== v.mip + v.mips - 1) levels(t, v.mip, v.mip + v.mips - 1); texture(to, t.target, t.gl); }
+      else if (s.k === 1) { const v = s.view!, t = v.tex; if (t === drawn) { texture(to, gl.TEXTURE_2D, aside(t, v.mip, v.layer).gl); continue; } if (t.lo !== v.mip || t.hi !== v.mip + v.mips - 1) levels(t, v.mip, v.mip + v.mips - 1); texture(to, t.target, t.gl); }
       else texture(to, gl.TEXTURE_2D, s.buf!.table![s.buf!.now]);
     }
   }
@@ -257,7 +257,7 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
     if (other) for (const m of o.images) sampler(m.unit, m.group < 0 ? null : wanted[m.group]!.by[m.sb]!.samp);
     if (o.first && o.from !== first) gl.uniform1ui(o.first, o.from = first); vertices(p.arrays, indexed, base); return true;
   }
-  const DEPTH_ONLY = [gl.DEPTH_ATTACHMENT], COLOUR_ONLY = [gl.COLOR_ATTACHMENT0]; let upside = true, open: { into: View | null; depth: boolean; keep: boolean } | null = null;
+  const DEPTH_ONLY = [gl.DEPTH_ATTACHMENT], COLOUR_ONLY = [gl.COLOR_ATTACHMENT0]; let upside = true, /** What the pass draws into. */ drawn: Tex | null = null, open: { into: View | null; depth: boolean; keep: boolean } | null = null;
   const pass = {
     setPipeline(p: Pipe) { pipe = p; }, setBindGroup(i: number, g: Group) { wanted[i] = g; }, setVertexBuffer(i: number, b: Buf, at = 0) { vb[i] = b; vbAt[i] = at; }, setIndexBuffer(b: Buf, f: string) { ib = b; ibType = f === 'uint16' ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT; ibSize = f === 'uint16' ? 2 : 4; },
     setViewport(x: number, y: number, w: number, h: number) { gl.viewport(x, y, w, h); },
@@ -281,7 +281,7 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
   const once: View[] = [], brief = (v: View) => v.tex.mipLevelCount > 1;
   function beginRenderPass(d: GPURenderPassDescriptor): typeof pass {
     const c = [...d.colorAttachments][0] as unknown as { view: View; resolveTarget?: View; loadOp: string; clearValue?: number[] } | undefined, z = d.depthStencilAttachment as unknown as { view: View; depthClearValue: number; depthLoadOp: string; depthStoreOp: string } | undefined, v = c?.view ?? z!.view, t = v.tex, w = v.screen ? canvas.width : Math.max(1, t.width >> v.mip), h = v.screen ? canvas.height : Math.max(1, t.height >> v.mip);
-    target(v.screen ? null : frameOf(v, c && z ? z.view : null)); if (!v.screen && brief(v)) once.push(v); upside = !v.screen; gl.viewport(0, 0, w, h); let bits = 0;
+    target(v.screen ? null : frameOf(v, c && z ? z.view : null)); if (!v.screen && brief(v)) once.push(v); upside = !v.screen; drawn = v.screen ? null : t; gl.viewport(0, 0, w, h); let bits = 0;
     if (c?.loadOp === 'clear') { const q = c.clearValue ?? [0, 0, 0, 0]; gl.clearColor(q[0], q[1], q[2], q[3]); bits |= gl.COLOR_BUFFER_BIT; if (colour !== 15) { gl.colorMask(true, true, true, true); colour = 15; } } if (z?.depthLoadOp === 'clear') { gl.clearDepth(z.depthClearValue); bits |= gl.DEPTH_BUFFER_BIT; if (!maskOn) gl.depthMask(maskOn = true); }
     if (bits) gl.clear(bits); open = { into: c?.resolveTarget ?? null, depth: !!z, keep: z?.depthStoreOp === 'store' }; pipe = live = null; stale = true; wanted.fill(null); return pass;
   }
@@ -290,6 +290,15 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
   const side = { read: null as WebGLFramebuffer | null };
   /** Whatever can be read as a frame: a level and layer of a texture. */
   function readFrom(t: Tex, mip: number, layer: number): void { side.read ??= gl.createFramebuffer()!; gl.bindFramebuffer(gl.READ_FRAMEBUFFER, side.read); frame = undefined; if (t.target === gl.TEXTURE_2D) gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.gl, mip); else gl.framebufferTextureLayer(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, t.gl, mip, layer); }
+  /** A smaller level of a picture is drawn from the larger one before it. WebGL 2 allows that as long as only the larger one can be seen, but Android's web view (seen with Chromium 113) refuses every
+   *  draw that reads the texture it draws into, whatever the level: no smaller levels, and everything far away is black. So the level that is read is copied aside first. The copies, one of each size,
+   *  are given back when nothing has been made for a while. */
+  const asides = new Map<string, Tex>(); let tidy: ReturnType<typeof setTimeout> | undefined;
+  function aside(t: Tex, mip: number, layer: number): Tex {
+    const w = Math.max(1, t.width >> mip), h = Math.max(1, t.height >> mip), key = `${t.format} ${w} ${h}`, was = frame ?? null; let c = asides.get(key); if (!c) asides.set(key, c = createTexture({ label: 'aside', size: [w, h], format: t.format, usage: 2 }));
+    readFrom(t, mip, layer); work(c); gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, w, h); gl.bindFramebuffer(gl.READ_FRAMEBUFFER, frame = was);
+    clearTimeout(tidy); tidy = setTimeout(() => { for (const x of asides.values()) x.destroy(); asides.clear(); }, 3000); return c;
+  }
   let small: Tex | null = null, squeeze: Pipe | null = null;
   function squeezed(t: Tex, w: number, h: number): Tex {
     if (!squeeze) { const own = program = gl.createProgram()!; for (const [k, c] of [[gl.VERTEX_SHADER, CORNERS], [gl.FRAGMENT_SHADER, SQUEEZE]] as const) gl.attachShader(own, compile(k, c)); gl.linkProgram(own); gl.useProgram(own); gl.uniform1i(gl.getUniformLocation(own, 't'), WORK); squeeze = { own: { gl: own }, test: 0, mask: false, cull: false, ccw: true, bias: 0, slope: 0, blend: null, colour: 15, cover: false } as Pipe; }
