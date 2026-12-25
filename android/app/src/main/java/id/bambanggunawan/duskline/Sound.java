@@ -32,7 +32,11 @@ final class Sound implements AudioManager.OnAudioFocusChangeListener {
   void wanted(boolean yes) { wanted = yes; ask(); }
 
   private void ask() {
-    if (!here || !wanted) { if (hold != Hold.GONE) speaker.abandonAudioFocusRequest(wish); now(Hold.GONE, 1); return; }
+    if (!here || !wanted) {
+      if (hold != Hold.GONE) speaker.abandonAudioFocusRequest(wish);
+      hold = Hold.GONE; if (here) now(hold, 1);                                // whoever leaves in the middle of a call must not hear the game once more
+      return;
+    }
     if (hold != Hold.GONE) { now(hold, share); return; }
     int answer = speaker.requestAudioFocus(wish);
     // delayed: a call is going on, and Android will say when it is over. Where the request simply fails, a game with sound is better than a silent one
