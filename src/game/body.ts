@@ -28,7 +28,7 @@ export interface Plan {
   balls: readonly Ball[];
   /** Pairs of balls with skin between them. */
   rods: readonly (readonly [number, number])[];
-  /** Part and two of its balls: what has to keep out of each other. Trunk low and high, left then right, the skull; then for each side upper arm, forearm, hand, thigh, calf, foot. */
+  /** Part and two of its balls: what has to keep out of each other. Trunk low and high, left then right, the skull; then for each side upper arm, forearm, hand, thigh, calf, foot; the neck, and the shoulders from the chest up. */
   limbs: readonly (readonly [number, number, number])[];
   mass: number;
 }
@@ -55,11 +55,11 @@ const dot = (a: P3, b: P3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (
 export function makePlan(m: Measures): Plan {
   const balls: Ball[] = [], rods: [number, number][] = [], limbs: [number, number, number][] = [], put = (part: number, s: Slice, on: string) => balls.push({ part, at: s.p, r: s.r, on }) - 1,
     chain = (...i: number[]) => { for (let k = 1; k < i.length; k++) rods.push([i[k - 1], i[k]]); };
-  const { pelvis, chest, head } = PART, [low, mid, high, top] = m.trunk, at = (c: Slice & { w: number }, s: number): Slice => ({ p: add(c.p, [c.w * s, 0, 0]), r: c.r }), upper: number[] = [], hips: number[] = [];
+  const { pelvis, chest, head } = PART, [low, mid, high, top] = m.trunk, at = (c: Slice & { w: number }, s: number): Slice => ({ p: add(c.p, [c.w * s, 0, 0]), r: c.r }), upper: number[] = [], hips: number[] = [], tops: [number, number, number][] = [];
   for (const s of [1, -1]) {                                   // two columns of balls up the trunk
     const h = at(low, s), w = at(mid, s), a = put(pelvis, h, 'pelvis'), b = put(pelvis, { p: mix(h.p, w.p, 0.5), r: (h.r + w.r) / 2 }, 'spine_01'), c = put(chest, w, 'spine_03'), d = put(chest, at(high, s), 'spine_03'),
       e = put(chest, at(top, s), 'spine_03');
-    chain(a, b, c, d, e); hips.push(a); upper.push(e); limbs.push([pelvis, a, b], [chest, c, d]);
+    chain(a, b, c, d, e); hips.push(a); upper.push(e); limbs.push([pelvis, a, b], [chest, c, d]); tops.push([chest, d, e]);
   }
   for (let k = 0; k < 5; k++) rods.push([k, k + 5]);
   const throat = put(head, m.throat, 'neck_01'), skull = m.head.map(h => put(head, h, 'head')); chain(throat, ...skull); limbs.push([head, skull[0], skull[1]]);
@@ -70,6 +70,7 @@ export function makePlan(m: Measures): Plan {
     for (const s of m.fingers[i]) rods.push([f[2], put(F, s, s.on)]);
     if (m.skates) { const r = 0.036, y = m.foot[i][0].p[1] - m.foot[i][0].r - m.skates + r, [x, , z] = m.ankle[i]; const w = [put(O, { p: [x, y, z - 0.09], r }, `foot_${k}`), put(O, { p: [x, y, z + 0.17], r }, `foot_${k}`)] as [number, number]; rods.push(w); for (const n of w) balls[n] = { ...balls[n], wheel: true }; }
   }
+  limbs.push([head, throat, skull[0]], ...tops);
   return {
     joint: [m.pelvis, m.waist, m.neck, m.shoulder[0], m.elbow[0], m.shoulder[1], m.elbow[1], m.hip[0], m.knee[0], m.ankle[0], m.hip[1], m.knee[1], m.ankle[1]],
     end: [m.waist, m.neck, m.crown, m.elbow[0], m.knuckle[0], m.elbow[1], m.knuckle[1], m.knee[0], m.ankle[0], m.foot[0][1].p, m.knee[1], m.ankle[1], m.foot[1][1].p], balls, rods, limbs, mass: 75,
@@ -135,8 +136,8 @@ const SHARE = [0.155, 0.3, 0.075, 0.027, 0.022, 0.027, 0.022, 0.13, 0.043, 0.014
 const SOCKETS = [1, 2, 3, 5, 7, 9, 10, 12], HINGES = [4, 6, 8, 11], FLEX = [2 * RAD, 146 * RAD];
 /** Strength of the muscles in N m per rad, by part: waist, neck, shoulders, elbows, hips, knees, ankles. All swing at about 10 rad/s with what hangs on them: quick enough to curl up in the air, too slow to flap. */
 const PULL = [0, 150, 18, 28, 9, 28, 9, 90, 32, 2.5, 90, 32, 2.5];
-/** Metres between the points at which the ground is asked for, and how many are kept. */
-const MESH = 0.25, KEEP = 64;
+/** Metres between the points at which the ground is asked for, how many are kept, and from how many metres of difference between neighbours on the ground ends there. */
+const MESH = 0.25, KEEP = 64, EDGE = 1.2;
 /** Things stand in the ground, on a slope this far below their own zero. */
 const ROOTS = 4;
 const MOST = 160, CARS = 3;                                    // contacts in a substep, cars at a time
@@ -200,7 +201,7 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
     }
   }
   const HINGE0 = HA.slice(), limbs = plan.limbs, NL = limbs.length, PAIRS: [number, number][] = [];
-  for (const s of [5, 11]) { for (const h of [s + 1, s + 2]) for (const o of [0, 1, 2, 3, 4, 8, 14]) PAIRS.push([h, o]); PAIRS.push([s, 4], [s + 3, 1], [s + 3, 3], [s + 4, s === 5 ? 14 : 8], [s + 5, s === 5 ? 15 : 9], [s + 2, 9], [s + 2, 15]); }
+  for (const s of [5, 11]) { for (const h of [s + 1, s + 2]) for (const o of [0, 1, 2, 3, 4, 8, 14, 17, 18, 19]) PAIRS.push([h, o]); PAIRS.push([s, 4], [s + 3, 1], [s + 3, 3], [s + 4, s === 5 ? 14 : 8], [s + 5, s === 5 ? 15 : 9], [s + 2, 9], [s + 2, 15]); }
   PAIRS.push([6, 12], [6, 13], [7, 12], [7, 13], [8, 14], [9, 15], [10, 16]);
   const NP = PAIRS.length, PE = Int32Array.from(PAIRS, p => p[0]), PF = Int32Array.from(PAIRS, p => p[1]), LP = Int32Array.from(limbs, l => l[0]), L0 = Int32Array.from(limbs, l => slot[l[1]]),
     L1 = Int32Array.from(limbs, l => slot[l[2]]), LONG = f64(NL), SLACK = f64(NP), LIVE = new Int32Array(NP), SEG = f64(NL * 6 + 6);
@@ -315,9 +316,10 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
   }
   const HIGH = f64(KEEP * KEEP), KEY = new Int32Array(KEEP * KEEP).fill(0x7fffffff);
   const level = (i: number, j: number): number => { const k = (i & KEEP - 1) * KEEP + (j & KEEP - 1), key = (i & 0xffff) << 16 | j & 0xffff; if (KEY[k] !== key) { KEY[k] = key; HIGH[k] = place.height(i * MESH, j * MESH); } return HIGH[k]; };
-  /** Height of the ground into T[20], its slopes along x and z into T[21], T[22]. */
+  /** Height of the ground into T[20], its slopes along x and z into T[21], T[22]. Between two points of which one lies on a bridge and the other one in the valley there is an edge, no ramp. */
   function ground(x: number, z: number): void {
     const u = x / MESH, v = z / MESH, i = Math.floor(u), j = Math.floor(v), f = u - i, g = v - j, a = level(i, j), b = level(i + 1, j), c = level(i, j + 1), d = level(i + 1, j + 1), e = a + (b - a) * f, h = c + (d - c) * f;
+    if (Math.max(a, b, c, d) - Math.min(a, b, c, d) > EDGE) { T[20] = place.height(x, z); T[21] = T[22] = 0; return; }
     T[20] = e + (h - e) * g; T[21] = ((b - a) * (1 - g) + (d - c) * g) / MESH; T[22] = (h - e) / MESH;
   }
 
@@ -402,12 +404,13 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
     meet(b, ax, ay, az, nx, ny, nz, r - d, v[m + 9] + u * v[m] + h * v[m + 3] + w * v[m + 6], v[m + 10] + u * v[m + 1] + h * v[m + 4] + w * v[m + 7], v[m + 11] + u * v[m + 2] + h * v[m + 5] + w * v[m + 8], 0.22, bounce, CAR, ref, 0);
   }
 
-  /** Which rail is which, and whether it holds his trunk in however high he comes: only if he is on the road's side of it when it first shows up. */
+  /** Which rail is which, and whether it holds his trunk in however high he comes: that goes by the side on which his middle is, because the head of somebody who leans over a rail is beyond it at once.
+   *  It is decided before he is beside the rail, or when the rail first shows up. */
   function rails(): void {
     const had = shown[0], had1 = shown[1]; shown[0] = shown[1] = false;
     for (let f = 0; f < around[0].n; f++) {
-      const F = around[0].fences[f], k = side[f] = F.nx * -F.tz + F.nz * F.tx < 0 ? 1 : 0; shown[k] = true; if (k ? had1 : had) continue; keepIn[k] = true;
-      for (let b = 0; b < 3; b++) { const x = X[b * 3] - F.x, z = X[b * 3 + 2] - F.z, a = x * F.tx + z * F.tz; if (x * F.nx + z * F.nz - F.bend / 2 * a * a < 0) keepIn[k] = false; }
+      const F = around[0].fences[f], k = side[f] = F.nx * -F.tz + F.nz * F.tx < 0 ? 1 : 0, x = mid[0] - F.x, z = mid[2] - F.z, a = x * F.tx + z * F.tz; shown[k] = true;
+      if (!(k ? had1 : had) || a < F.from || a > F.to) keepIn[k] = x * F.nx + z * F.nz - F.bend / 2 * a * a > -F.wide / 2;
     }
   }
 
@@ -557,19 +560,26 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
     for (let i = 0; i < N * 3; i += 3) { const l = Math.sqrt(HELD[i] * HELD[i] + HELD[i + 1] * HELD[i + 1] + HELD[i + 2] * HELD[i + 2]) || 1; HELD[i] /= l; HELD[i + 1] /= l; HELD[i + 2] /= l; }
   }
   const thick = (l: number, t: number) => BR[L0[l]] + (BR[L1[l]] - BR[L0[l]]) * t;
-  /** Limbs keep out of the trunk and of each other. The sweep knows nothing of this, so somebody who lies on his own arm would be pressed into it and pushed out again for ever: the more his joints
-   *  hold him, the less this does. */
+  /** On which side of the second limb of a pair the first one came near, as the second one sees it, and whether it is near. */
+  const SIDE = f64(NP * 3), BY = new Uint8Array(NP);
+  /** Parts that were pushed aside in this substep. */
+  const SHIFTED = new Uint8Array(N);
+  /** Limbs keep out of the trunk and of each other, each on the side on which it came near: a quick arm is through the middle of the chest from one look to the next, and the shortest way out would be at his
+   *  back. The sweep knows nothing of this, so somebody who lies on his own arm would be pressed into it and pushed out again for ever: the more tired he is and the more his joints hold him, the less
+   *  this does. */
   function apart(): void {
-    if (!live) return; segments(); for (let k = 0; k < live; k++) {
-      const m = LIVE[k], e = PE[m], f = PF[m]; closest(e, f); const d = T[3], deep = thick(e, T[4]) + thick(f, T[5]) - d - SLACK[m] * give, soft = 1 - Math.min(1, NUMB[LP[e] || 1], NUMB[LP[f] || 1]);
-      if (deep <= 0 || d < 1e-6 || soft < 0.02) continue; const nx = T[0] / d, ny = T[1] / d, nz = T[2] / d, s = T[4], t = T[5], p = LP[e], o = LP[f], a = e * 6, c = f * 6; if (s > 0.35) LEANS[p] = age; if (t > 0.35) LEANS[o] = age;
+    if (!live) return; segments(); const firm = 1 - 0.65 * Math.max(tired, limp); for (let k = 0; k < live; k++) {
+      const m = LIVE[k], e = PE[m], f = PF[m], q = m * 3; closest(e, f); let d = T[3]; const s = T[4], t = T[5], p = LP[e], o = LP[f], wide = thick(e, s) + thick(f, t); if (d > wide + 0.06) { BY[m] = 0; continue; }
+      let nx = T[0], ny = T[1], nz = T[2], l0 = 1 / (d || 1); if (BY[m]) { rot(o, SIDE[q], SIDE[q + 1], SIDE[q + 2], 0); if (d < 1e-6) { nx = T[0]; ny = T[1]; nz = T[2]; l0 = 1; } else if (nx * T[0] + ny * T[1] + nz * T[2] < 0) { l0 = -l0; d = -d; } }
+      nx *= l0; ny *= l0; nz *= l0; unrot(o, nx, ny, nz, 0); SIDE[q] = T[0]; SIDE[q + 1] = T[1]; SIDE[q + 2] = T[2]; BY[m] = 1;
+      const deep = wide - d - SLACK[m] * give, soft = 1 - Math.min(1, NUMB[p || 1], NUMB[o || 1]); if (deep <= 0 || soft < 0.02) continue; const a = e * 6, c = f * 6; if (s > 0.35) LEANS[p] = age; if (t > 0.35) LEANS[o] = age;
       const rx = SEG[a] + (SEG[a + 3] - SEG[a]) * s - X[p * 3], ry = SEG[a + 1] + (SEG[a + 4] - SEG[a + 1]) * s - X[p * 3 + 1], rz = SEG[a + 2] + (SEG[a + 5] - SEG[a + 2]) * s - X[p * 3 + 2],
         qx = SEG[c] + (SEG[c + 3] - SEG[c]) * t - X[o * 3], qy = SEG[c + 1] + (SEG[c + 4] - SEG[c + 1]) * t - X[o * 3 + 1], qz = SEG[c + 2] + (SEG[c + 5] - SEG[c + 2]) * t - X[o * 3 + 2];
       const i = p * 3, j = o * 3, came = -((V0[i] + W0[i + 1] * rz - W0[i + 2] * ry - V0[j] - W0[j + 1] * qz + W0[j + 2] * qy) * nx + (V0[i + 1] + W0[i + 2] * rx - W0[i] * rz - V0[j + 1] - W0[j + 2] * qx + W0[j] * qz) * ny
         + (V0[i + 2] + W0[i] * ry - W0[i + 1] * rx - V0[j + 2] - W0[j] * qy + W0[j + 1] * qx) * nz);
       const u = 1 - 0.98 * smooth(0.05, 0.6, -HELD[i] * nx - HELD[i + 1] * ny - HELD[i + 2] * nz), w = 1 - 0.98 * smooth(0.05, 0.6, HELD[j] * nx + HELD[j + 1] * ny + HELD[j + 2] * nz);             // what lies on something hard does not give
-      const l = Math.min(deep * 0.35, (Math.max(0, came) + 1) * beat) * soft / (gives(p, nx, ny, nz, rx, ry, rz) * u + gives(o, nx, ny, nz, qx, qy, qz) * w), lu = l * u, lw = -l * w; push(p, nx * lu, ny * lu, nz * lu, rx, ry, rz);
-      push(o, nx * lw, ny * lw, nz * lw, qx, qy, qz);
+      const l = Math.min(deep * firm, (Math.max(0, came) + 1) * beat) * soft / (gives(p, nx, ny, nz, rx, ry, rz) * u + gives(o, nx, ny, nz, qx, qy, qz) * w), lu = l * u, lw = -l * w; push(p, nx * lu, ny * lu, nz * lu, rx, ry, rz);
+      push(o, nx * lw, ny * lw, nz * lw, qx, qy, qz); SHIFTED[p] = SHIFTED[o] = 1;
     }
   }
 
@@ -661,6 +671,12 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
   function measure(): void { mid.fill(0); vel.fill(0); for (let i = 0; i < PARTS; i++) for (let c = 0; c < 3; c++) { mid[c] += X[i * 3 + c] * mass[i] / total; vel[c] += V[i * 3 + c] * mass[i] / total; } }
   function publish(o: Pose): void { for (let i = 0; i < N; i++) { const h = hang[i]; rot(i, h[0], h[1], h[2], 0); for (let c = 0; c < 3; c++) o.p[i * 3 + c] = X[i * 3 + c] + T[c]; } o.q.set(Q); }
 
+  /** How fast part b has gone and turned since the beginning of this substep. */
+  function pace(b: number, h: number, v_: Float64Array, w_: Float64Array): void {
+    const i = b * 3, k = b * 4; v_[i] = (X[i] - X0[i]) / h; v_[i + 1] = (X[i + 1] - X0[i + 1]) / h; v_[i + 2] = (X[i + 2] - X0[i + 2]) / h;
+    const x = Q[k], y = Q[k + 1], z = Q[k + 2], w = Q[k + 3], a = Q0[k], c = Q0[k + 1], d = Q0[k + 2], e = Q0[k + 3], s = (w * e + x * a + y * c + z * d < 0 ? -2 : 2) / h; w_[i] = (x * e - w * a - y * d + z * c) * s;
+    w_[i + 1] = (y * e - w * c + x * d - z * a) * s; w_[i + 2] = (z * e - w * d - x * c + y * a) * s;
+  }
   function substep(h: number, at: number, odd: boolean): void {
     if (!first && odd) held(); n = 0; beat = h; for (let c = 0; c < C.n * 12; c++) C.m[c] = C.a[c] + (C.b[c] - C.a[c]) * at;
     X0.set(X); Q0.set(Q);
@@ -671,14 +687,11 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
       Q[k + 2] = z + ax * y - ay * x + az * w; Q[k + 3] = w - ax * x - ay * y - az * z; tidy(b);
     }
     V0.set(V); W0.set(W);
-    if (!first && odd) apart();
-    HEAD.fill(-1); for (let b = first; b < parts; b++) tidy(b); contacts(); XC.set(X); QC.set(Q); if (!first) settle(); carry(true);
-    for (let b = first; b < parts; b++) {
-      const i = b * 3, k = b * 4; tidy(b); V[i] = (X[i] - X0[i]) / h; V[i + 1] = (X[i + 1] - X0[i + 1]) / h; V[i + 2] = (X[i + 2] - X0[i + 2]) / h;
-      const x = Q[k], y = Q[k + 1], z = Q[k + 2], w = Q[k + 3], a = Q0[k], c = Q0[k + 1], d = Q0[k + 2], e = Q0[k + 3], s = (w * e + x * a + y * c + z * d < 0 ? -2 : 2) / h; W[i] = (x * e - w * a - y * d + z * c) * s;
-      W[i + 1] = (y * e - w * c + x * d - z * a) * s; W[i + 2] = (z * e - w * d - x * c + y * a) * s;
-    }
-    speeds(h);
+    if (!first) apart();
+    HEAD.fill(-1); for (let b = first; b < parts; b++) tidy(b);
+    // joints and what he touches have to stop what this has set going, not only what came along
+    for (let b = 0; b < PARTS; b++) if (SHIFTED[b]) { SHIFTED[b] = 0; pace(b, h, V0, W0); }
+    contacts(); XC.set(X); QC.set(Q); if (!first) settle(); carry(true); for (let b = first; b < parts; b++) { tidy(b); pace(b, h, V, W); } speeds(h);
   }
 
   /** Movement and height of the body, J. */
@@ -774,7 +787,7 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
         flexion(j); OVER[j * 2] = Math.max(0, FLEX[0] - T[12]); OVER[j * 2 + 1] = Math.max(0, T[12] - FLEX[1]);
       }
       for (const j of SOCKETS) { swing(j); OVER[j * 2] = Math.max(0, T[8] - T[9]); OVER[j * 2 + 1] = Math.max(0, Math.abs(T[10]) - TWIST[j]); }
-      segments(); for (let i = 0; i < NP; i++) { closest(PE[i], PF[i]); SLACK[i] = Math.max(0, thick(PE[i], T[4]) + thick(PF[i], T[5]) - T[3]); }
+      BY.fill(0); segments(); for (let i = 0; i < NP; i++) { closest(PE[i], PF[i]); SLACK[i] = Math.max(0, thick(PE[i], T[4]) + thick(PF[i], T[5]) - T[3]); }
       for (let l = 0; l < NL; l++) LONG[l] = Math.hypot(SEG[l * 6] - SEG[l * 6 + 3], SEG[l * 6 + 1] - SEG[l * 6 + 4], SEG[l * 6 + 2] - SEG[l * 6 + 5]) + 2 * Math.max(thick(l, 0), thick(l, 1));
       V.fill(0); W.fill(0); measure(); const s = o.spin ?? [0, 0, 0];
       for (let i = 0; i < PARTS; i++) { const r: P3 = [X[i * 3] - mid[0], X[i * 3 + 1] - mid[1], X[i * 3 + 2] - mid[2]]; V.set(add(o.v, cross(s, r)), i * 3); W.set(s, i * 3); } V.set(o.board?.v ?? o.v, B * 3);

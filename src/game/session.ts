@@ -44,14 +44,17 @@ export interface SessionPlus extends Session {
 }
 
 /** What is known about each other rider over time: who is ahead, how long we sat in the slipstream, last contact. */
-interface Rel { lead: number; shelter: number; paid: number; hit: number; done: number }
-const newRel = (): Rel => ({ lead: 0, shelter: 0, paid: -1e9, hit: -1e9, done: -1 });
+interface Rel { lead: number; shelter: number; paid: number; hit: number; done: number; /** Race clock of his latest news, and when it came. */ news: number; heard: number }
+const newRel = (): Rel => ({ lead: 0, shelter: 0, paid: -1e9, hit: -1e9, done: -1, news: -1, heard: -1e9 });
 
 const BODIES = 0.72;                                           // two riders touch at this distance
 /** Farther than this from the own rider nobody gets a body of his own, m, and farther than the second one it is reckoned with half the care. */
 const SEEN = 250, NEAR = 60;
 /** How long a rival who is out lies there before he is gone, ms, and how late his fall may begin. */
 const LIES = 4000, LATE = 300;
+/** So long after the last news of somebody who is down his body still goes where they say he is, ms. Then nobody knows any more, and it falls by itself. If he turns out to be farther away than this
+ *  when they come again, m, he falls anew over there: a body is never dragged down the road. */
+const HUSH = 250, APART = 4;
 /** After hitting somebody the driver needs so long until he blows his horn, ms. */
 const SHOCK = 320;
 const UNTOUCHED = RiderFlags.Crashed | RiderFlags.Struck | RiderFlags.Ghost | RiderFlags.Gone, PRESSES = ['skill', 'shove', 'fire'] as const;
@@ -190,9 +193,12 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
   function lying(p: OtherRider, now: number, ago: number): void {
     const o = p.state, d = falls.of(p.id); if (!(o.flags & RiderFlags.Crashed)) { if (d) falls.end(p.id); return; }
     const far = Math.hypot(o.x - live.x, o.z - live.z), who = opt.whoOf?.(p.id) ?? 0, wears = opt.gearOf?.(p.id) ?? gearFor(who, 0), said = p.news && p.news.flags & RiderFlags.Crashed && Math.abs(now - p.news.t) < 600 ? p.news : o, { x, y, z, vx, vy, vz } = said;
-    if (!d) { if (far < SEEN) falls.begin(p.id, { who, gear: wears, ...manners.beside(p.id, o, wears, now, who) }, now, toldBlow([vx, vy, vz], Math.round(o.t))); return; }
+    const r = relOf(p.id), fresh = !p.news || p.news.t !== r.news, hush = fresh && now - r.heard > HUSH, begin = (at: RiderNetState) => falls.begin(p.id, { who, gear: wears, ...manners.beside(p.id, at, wears, now, who) }, now, toldBlow([vx, vy, vz], Math.round(o.t)));
+    if (fresh) { r.heard = now; r.news = p.news ? p.news.t : -1; }
+    if (!d) { if (far < SEEN) begin(o); return; }
+    if (hush && Math.hypot(x - d.fall.mid[0], z - d.fall.mid[2]) > APART) { begin(said); return; }
     const t = said === o ? ago : Math.min(0.25, (now - said.t) / 1000), flies = vy !== 0 && t > 0 && y > d.fall.body.floor(x, z) + 0.05, drop = flies ? G * t : 0;
-    d.fall.least = far > NEAR ? 2 : 4; d.fall.lead(x + vx * t, y + (vy - drop / 2) * t, z + vz * t, vx, vy - drop, vz); d.fall.step(now); tell(d, now, emit);
+    d.fall.least = far > NEAR ? 2 : 4; if (now - r.heard < HUSH) d.fall.lead(x + vx * t, y + (vy - drop / 2) * t, z + vz * t, vx, vy - drop, vz); d.fall.step(now); tell(d, now, emit);
   }
   /** Those who are down and in the way of others: nobody rides through them. Whoever flies high above the road is not. */
   const inWay: Lying[] = []; let balls: Float64Array | undefined;
