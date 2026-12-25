@@ -14,6 +14,9 @@ describe('lamps that throw shadows', () => {
   it('puts the head lamp of the player first and loses none of the others', () => {
     const { fu, s } = run(1, [car, other, window_, head]); expect(fu[F.lamps]).toBe(0); expect(fu[F.lamps + 2]).toBeCloseTo(0.2); expect(s.on).toEqual([true, false, false, false]); expect(shining(fu).sort()).toEqual([-2, 0, 1, 8]); expect(fu[F.spot]).toBe(1);
   });
+  it('treats lamps that are carried, whose reach comes with a minus, like all others', () => {
+    const minus = (l: number[]) => l.map((v, i) => (i === 3 ? -v : v)), a = run(4, [head, car, other]), b = run(4, [head, car, other].map(minus)); expect(b.s.on).toEqual(a.s.on); expect(b.s.views).toEqual(a.s.views); expect([...b.fu.subarray(F.spot, F.spot + 16)]).toEqual([...a.fu.subarray(F.spot, F.spot + 16)]);
+  });
   it('never gives a place to a lamp that shines all around, and marks empty places', () => {
     const { fu, s } = run(4, [window_, head]); expect(s.on.filter(Boolean)).toHaveLength(1); expect(shining(fu).sort()).toEqual([0, 8]); expect(fu[F.spot + 4]).toBe(0);
   });

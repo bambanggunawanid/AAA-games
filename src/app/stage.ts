@@ -116,7 +116,7 @@ export function createStage(engine: Engine): Stage {
   /* ---- riders shine: head lamps, jets, the glow below a hoverboard ---- */
   function shine(v: RiderView, eye: V3): void {
     const st = v.state as RiderNetState & Partial<RiderState>, d = Math.hypot(st.x - eye[0], st.y - eye[1], st.z - eye[2]), more = riders; if (d > 700) return;
-    if (st.flags & RiderFlags.Lamp && !(st.flags & RiderFlags.Crashed && Math.random() < 0.3)) {
+    if (st.flags & RiderFlags.Lamp) {                          // it stays on while he falls: one that goes on and off lights half the picture like a strobe
       let l = more?.lamp(v.id) ?? null; if (!l) { const h = riders?.head(v.id); if (h) { const f: V3 = [Math.sin(st.yaw), 0, Math.cos(st.yaw)]; l = { p: v3.add(v3.mad(h, f, 0.14), [0, -0.10, 0]), d: v3.norm([f[0], st.vy / Math.max(3, Math.hypot(st.vx, st.vz)) - 0.10, f[2]]) }; } }
       if (l) { const glare = Math.max(0, v3.dot(l.d, v3.norm(v3.sub(eye, l.p)))) ** 8; if (d < 160 || v.hero) lights.add(l.p, [1, 0.94, 0.84], v.hero ? 44 : 30, 78, l.d, 29, !!v.hero); G.orb(l.p, 0.06 + blinds(l.p, eye, 0.5) * glare, [1, 0.94, 0.84], 1.5 + 8 * glare); if (d < 90 && !v.hero) G.cone(l.p, l.d, 9, 1.7, [1, 0.94, 0.84], 0.035); }
     }

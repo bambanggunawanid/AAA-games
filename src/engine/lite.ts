@@ -22,7 +22,9 @@ const SHRINK = (first: boolean) => /* wgsl */`${FRAME}
 ${DECODE}
 fn tap(uv: vec2f) -> vec3f { let c = textureSampleLevel(src, sLinear, uv, 0.0).rgb; ${first ? 'return dec(c);' : 'return c;'} }
 @fragment fn fs(i: FS) -> @location(0) vec4f {
-  let d = 1.0 / vec2f(textureDimensions(src)); let e = d * ${first ? '1.0' : '1.4'}; return vec4f((tap(i.uv + vec2f(-e.x, -e.y)) + tap(i.uv + vec2f(e.x, -e.y)) + tap(i.uv + vec2f(-e.x, e.y)) + tap(i.uv + e)) * 0.25, 1.0);
+  ${first ? 'let e = 1.0 / vec2f(textureDimensions(src)); return vec4f((tap(i.uv + vec2f(-e.x, -e.y)) + tap(i.uv + vec2f(e.x, -e.y)) + tap(i.uv + vec2f(-e.x, e.y)) + tap(i.uv + e)) * 0.25, 1.0);'
+    // every point of the larger picture counts the same, or the shine of a small lamp comes and goes while it moves. These two are tiny, sixteen looks cost next to nothing
+    : 'let s = fwidth(i.uv) * 0.25; var c = vec3f(0.0); for (var y = 0; y < 4; y++) { for (var x = 0; x < 4; x++) { c += tap(i.uv + (vec2f(f32(x), f32(y)) - 1.5) * s); } } return vec4f(c / 16.0, 1.0);'}
 }`;
 
 /** Reads a tiny picture as smooth hills (cubic B-splines, four taps). Read in a straight way its few points are squares, and a lamp close by had a square halo as wide as a tenth of the screen. */

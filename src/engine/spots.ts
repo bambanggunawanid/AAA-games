@@ -29,7 +29,7 @@ export function createSpots(): Spots {
         const o = i * L; used[i] = 0; score[i] = 0; if (list[o + 7] <= -1) continue;
         const x = fx - list[o], y = fy - list[o + 1], z = fz - list[o + 2], d2 = x * x + y * y + z * z, d = Math.sqrt(d2) || 1, towards = (x * list[o + 8] + y * list[o + 9] + z * list[o + 10]) / d;
         const flat = Math.hypot(list[o] - hero[0], list[o + 2] - hero[2]); if (flat < 1.6 && flat < close && Math.abs(list[o + 1] - hero[1]) < 2.6 && list[o + 9] > -0.8) { close = flat; own = i; }
-        score[i] = Math.max(0, 1 - d / (list[o + 3] + 9)) * (list[o + 4] + list[o + 5] + list[o + 6]) / (d2 + 30) * (0.25 + Math.max(0, towards));
+        score[i] = Math.max(0, 1 - d / (Math.abs(list[o + 3]) + 9)) * (list[o + 4] + list[o + 5] + list[o + 6]) / (d2 + 30) * (0.25 + Math.max(0, towards));
       } if (own >= 0) score[own] *= 30;
       // who still holds a place? The own lamp does, however long the last picture took; another one is looked for where it must be by now
       for (let k = 0; k < MAX_SPOTS; k++) { who[k] = -1; if (power[k] <= 0 || k >= most || fresh) { power[k] = 0; if (k === mine) mine = -1; } }
@@ -53,7 +53,7 @@ export function createSpots(): Spots {
         let i = k < most ? who[k] : -1; const shadow = i >= 0; if (!shadow) { while (next < count && used[next]) next++; if (next >= count) { fu[F.lamps + k * L + 3] = 0; continue; } i = next; used[i] = 1; }
         const o = i * L, a = F.lamps + k * L; for (let j = 0; j < L; j++) fu[a + j] = list[o + j]; if (!shadow) continue;
         known[k] = was[k] === i ? 1 : 0; for (let j = 0; j < 3; j++) { const x = list[o + j]; pace[k * 3 + j] = known[k] ? (x - held[k * 3 + j]) / Math.max(dt, 1e-3) : 0; at[j] = held[k * 3 + j] = x; } const down = Math.abs(list[o + 9]) > 0.99 ? 0.02 : 0; to[0] = at[0] + list[o + 8] + down; to[1] = at[1] + list[o + 9]; to[2] = at[2] + list[o + 10] + down * 0.7;
-        const wide = Math.min(1.75, Math.tan(Math.acos(Math.max(0.05, Math.min(1, list[o + 7]))) + 0.03)), far = list[o + 3], strong = list[o + 4] + list[o + 5] + list[o + 6];
+        const wide = Math.min(1.75, Math.tan(Math.acos(Math.max(0.05, Math.min(1, list[o + 7]))) + 0.03)), far = Math.abs(list[o + 3]), strong = list[o + 4] + list[o + 5] + list[o + 6];
         proj.fill(0); proj[0] = proj[5] = 1 / wide; proj[10] = -far / (far - NEAR); proj[11] = -1; proj[14] = proj[10] * NEAR; m4.look(look, at, to); m4.mul(views[k], proj, look); frustumPlanes(views[k], planes[k]);
         fu.set(views[k], F.spotView + k * 16); fu[F.spot + k * 4] = power[k]; fu[F.spot + k * 4 + 1] = wide; fu[F.spot + k * 4 + 2] = wide > 1 ? 0.10 : strong > 150 ? 0.09 : 0.035; fu[F.spot + k * 4 + 3] = NEAR; on[k] = true;
       }

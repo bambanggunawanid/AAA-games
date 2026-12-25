@@ -33,7 +33,7 @@ struct Frame {
   hero: vec4f,       // rider position, least share of the newest frame while the history is short
   night: vec4f,      // 0 day .. 1 night, how many lamps burn, brightness of paper in the sun, steps of the search for reflections in water and glass
   spare: array<vec4f, 2>,
-  lamps: array<vec4f, ${MAX_LAMPS * 3}>,   // place + reach, colour + cosine of the outer cone, direction + cosine of the inner cone
+  lamps: array<vec4f, ${MAX_LAMPS * 3}>,   // place + reach (below zero: it moves), colour + cosine of the outer cone, direction + cosine of the inner cone
   spotView: array<mat4x4f, ${MAX_SPOTS}>,   // what the first lamps see, for their shadows
   spot: array<vec4f, ${MAX_SPOTS}>,   // strength of the shadow (0: none), tangent of half the angle of view, radius of the lamp, near plane
 }

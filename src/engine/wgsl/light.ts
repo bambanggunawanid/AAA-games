@@ -78,8 +78,8 @@ fn lampLight(p: vec3f, n: vec3f, v: vec3f, albedo: vec3f, rough: f32, metal: f32
     let k0 = sq(1.0 - sq(d2 / r2)) / (d2 + 1.0) * (sq(smoothstep(c.w, b.w, turned)) + select(0.0, 0.022 * smoothstep(-0.35, 0.8, turned) * min(1.0, d2 * 0.3), c.w > -1.0)); if (k0 < 2e-5) { continue; }
     let nl = dot(n, l); let through = trans * 0.45 * sat(0.5 - nl); let h = normalize(l + v); let r = max(rough, 0.12); let e = r * r; let nh = sat(dot(n, h)); let g = nh * nh * (e * e - 1.0) + 1.0;
     // whoever stands right before a head lamp or carries a burning jet would burn out next to the dark road; eyes get used to that, so there is a soft ceiling.
-    // Not for lamps on posts that shine down on the road, but well for the one on the head of somebody who falls
-    let e0 = max(c.r, max(c.g, c.b)) * k0 * sat(nl); let over = max(e0 - 3.0, 0.0); let k = k0 * select(1.0, (min(e0, 3.0) + over / (1.0 + 0.25 * over)) / max(e0, 1e-3), c.w <= -1.0 || b.y > -0.5 || d2 < 9.0);
+    // Not for lamps on posts that shine down on the road, but well for whatever moves (its reach comes with a minus): a drone, or the lamp on the head of somebody who falls
+    let e0 = max(c.r, max(c.g, c.b)) * k0 * sat(nl); let over = max(e0 - 3.0, 0.0); let k = k0 * select(1.0, (min(e0, 3.0) + over / (1.0 + 0.25 * over)) / max(e0, 1e-3), c.w <= -1.0 || b.y > -0.5 || a.w < 0.0);
     o += c.rgb * k * (albedo * (1.0 - metal) * (sat((nl + 0.12) / 1.12) + through) + mix(vec3f(0.04), albedo, metal) * sat(nl) * e * e / (g * g * (0.3 + 0.7 * r) * 1.3 + 1e-4)) / PI;
   }
   return o;
@@ -90,7 +90,7 @@ fn lampLight(p: vec3f, n: vec3f, v: vec3f, albedo: vec3f, rough: f32, metal: f32
 export const SPOTS = /* wgsl */`
 fn lampSeen(i: i32, p: vec3f, n: vec3f, l: vec3f, noise: vec2f) -> f32 {
   let s = frame.spot[i]; if (s.x <= 0.0) { return 1.0; }
-  let parts = select(1.0, 2.0, LAMP_SHADOWS > 1); let size = f32(textureDimensions(shadowMap).x) / parts; let far = frame.lamps[i * 3].w; let w0 = (frame.spotView[i] * vec4f(p, 1.0)).w; if (w0 < s.w) { return 1.0; }
+  let parts = select(1.0, 2.0, LAMP_SHADOWS > 1); let size = f32(textureDimensions(shadowMap).x) / parts; let far = abs(frame.lamps[i * 3].w); let w0 = (frame.spotView[i] * vec4f(p, 1.0)).w; if (w0 < s.w) { return 1.0; }
   let texel = 2.0 * s.y * w0 / size; let q = frame.spotView[i] * vec4f(p + n * texel * (1.0 + 1.5 * (1.0 - sat(dot(n, l)))) + l * texel, 1.0); let c = q.xy / q.w; let edge = max(abs(c.x), abs(c.y)); if (edge > 0.99) { return 1.0; }
   let k = far / (far - s.w); let d = q.w - texel * 0.8 - 0.012; let uv = c * vec2f(0.5, -0.5) + 0.5; let corner = vec2f(f32(i & 1), f32(i >> 1)) * (parts - 1.0); let a = noise.x * 6.2832; let rot = mat2x2f(cos(a), sin(a), -sin(a), cos(a)); let perMetre = 0.5 / (s.y * q.w);
   var sum = 0.0; var hits = 0.0; let widest = min(s.z * 6.0, 0.3) + texel;

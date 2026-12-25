@@ -50,7 +50,7 @@ export function createLights(engine: Engine): Lights {
         if (d < 420) consider(l);
       }
       near.sort((a, b) => a.far - b.far); const n = Math.min(most, near.length), edge = near.length > most ? near[most].far : 0;
-      for (let i = 0; i < n; i++) { const { l } = near[i], k = l.power * STREET * flicker(l) * (near.length > most && !l.own ? smooth(edge, edge - 0.15, near[i].far) : 1); out.set([l.p[0], l.p[1], l.p[2], l.reach, l.rgb[0] * k, l.rgb[1] * k, l.rgb[2] * k, l.outer, l.d[0], l.d[1], l.d[2], l.inner], i * 12); }
+      for (let i = 0; i < n; i++) { const { l } = near[i], k = l.power * STREET * flicker(l) * (near.length > most && !l.own ? smooth(edge, edge - 0.15, near[i].far) : 1); out.set([l.p[0], l.p[1], l.p[2], l.kind < 0 ? -l.reach : l.reach, l.rgb[0] * k, l.rgb[1] * k, l.rgb[2] * k, l.outer, l.d[0], l.d[1], l.d[2], l.inner], i * 12); }
       engine.lamps(out, n);
     },
   };
