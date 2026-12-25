@@ -32,3 +32,12 @@ export const browserEnv: NetEnv = {
   every: steadyBeat,
   random: Math.random,
 };
+
+const STEP = 250;
+/** Calls `fn` once after `ms` of waiting for an answer. A slow device stands still for seconds while it draws its first pictures, and what has long arrived is only read after that. So a standstill counts as one step,
+ *  however long it was. */
+export function patiently(env: NetEnv, ms: number, fn: () => void): () => void {
+  let left = ms, cancel = () => {};
+  const step = () => { const wait = Math.min(STEP, left); left -= wait; if (wait > 0) cancel = env.after(wait, step); else fn(); };
+  step(); return () => cancel();
+}

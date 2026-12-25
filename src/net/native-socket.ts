@@ -1,5 +1,6 @@
 /** Inside the Android app the page may not open the plain address of another phone, because it came over https itself. The app opens such lines for it (android/…/Bridge.java, which also
  *  describes what the two say to each other), and here they come out as something that looks like `WebSocket`. In a browser none of this exists, and `openNative` says so at once. */
+import { browserEnv, patiently } from './env.ts';
 import { signal } from './link.ts';
 
 /** What the phone knows about its surroundings. */
@@ -98,9 +99,9 @@ export function openNative(patience = 12000): Promise<Native | null> {
   const door = (globalThis as { DusklineNearby?: { open?: () => void } }).DusklineNearby;
   if (typeof door?.open !== 'function') return Promise.resolve(null);
   return new Promise((done) => {
-    const end = (n: Native | null) => { clearTimeout(late); removeEventListener('message', hear); done(n); };
+    const end = (n: Native | null) => { late(); removeEventListener('message', hear); done(n); };
     const hear = (e: MessageEvent) => { if (e.data === HELLO && e.ports[0]) end(createNative(e.ports[0])); };
-    const late = setTimeout(end, patience, null);
+    const late = patiently(browserEnv, patience, () => end(null));
     addEventListener('message', hear); door.open!();
   });
 }

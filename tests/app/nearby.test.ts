@@ -93,6 +93,9 @@ describe('rooms nearby', () => {
     await p.near.to('', 'Mira'); expect(p.near.link('x')).toBe(''); await expect(p.near.transport.open('x')).rejects.toThrow('First type the address'); p.near.server('ride.example.com/duskline');
       expect(p.near.link('x')).toBe('https://ride.example.com/duskline/?room=x');
   });
+  it('open a room on a phone that is so busy with its first pictures that the page stands still: what the phone has answered meanwhile counts', async () => {
+    const p = cardboard(), going = p.near.to(null, 'Mira'), code = p.near.code(); setTimeout(() => { p.tell({ port: 8787 }); }, 300); const end = Date.now() + 8600; while (Date.now() < end); await going; expect(p.near.link(code)).toBe(`http://192.168.1.23:8787/?room=${code}`);
+  }, 20000);
   it('ask a server on the internet over https, and one at home over the phone', async () => {
     const p = cardboard(), fetched: string[] = []; vi.stubGlobal('fetch', async (u: string) => { fetched.push(u); if (u.includes('gone')) throw new TypeError('no'); return { ok: true, json: async () => ({ rooms: [room('far')] }) }; });
     expect(await p.near.transport.rooms!()).toEqual([]); p.near.server('ride.example.com'); expect(p.near.model.answers).toBeNull(); expect(await p.near.transport.rooms!()).toEqual([room('far')]);

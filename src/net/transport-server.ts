@@ -2,7 +2,7 @@
  *
  *  Only fields that changed travel, both ways.  The connection comes back by itself, under the same id: the server
  *  keeps a cut off client in its room for 20 s, and after that, or after a server restart, takes it in again. */
-import { browserEnv, type NetEnv } from './env.ts';
+import { browserEnv, type NetEnv, patiently } from './env.ts';
 import { SEND_GAP, signal, throttle, type NetLink, type NetTransport, type PeerChange, type Presence } from './link.ts';
 
 export interface ServerOptions {
@@ -12,7 +12,7 @@ export interface ServerOptions {
 }
 
 const PING_GAP = 2000, DEAF = 7000;                      // ms between pings, and of silence before the line counts as dead
-const WELCOME = 6000, STEP = 250;                        // ms for connecting and joining, and how they are counted
+const WELCOME = 6000;                                    // ms for connecting and joining
 const ACK_GAP = 400;
 const RETRY = 250, RETRY_MAX = 8000;
 const CLOGGED = 16384;                                   // unsent bytes: wait and send only the newest state later
@@ -28,13 +28,6 @@ const parse = (data: unknown): Record<string, any> | null => {
 };
 const entries = (v: unknown): [string, any][] => (typeof v === 'object' && v !== null ? Object.entries(v) : []);
 const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((s) => typeof s === 'string') : []);
-
-/** Calls `fn` once after `ms`. A slow device stands still for seconds while it draws its first pictures, and what has long arrived is only read after that. So a standstill counts as one step, however long it was. */
-function patiently(env: NetEnv, ms: number, fn: () => void): () => void {
-  let left = ms, cancel = () => {};
-  const step = () => { const wait = Math.min(STEP, left); left -= wait; if (wait > 0) cancel = env.after(wait, step); else fn(); };
-  step(); return () => cancel();
-}
 
 /** True if one of our servers answers there in time. */
 export function probeServer(o: ServerOptions = {}, patience = WELCOME): Promise<boolean> {

@@ -1,7 +1,7 @@
 /** Rooms of a hosted page: the site around it offers a `room` capability with exactly the presence this layer needs.
  *  Only named rooms and presence are used, no topics, so nothing has to be opened up when the page is published.
  *  Everybody who has the page open also shares its base room. There the hosts of open rooms announce them. */
-import { browserEnv, type NetEnv } from './env.ts';
+import { browserEnv, type NetEnv, patiently } from './env.ts';
 import { signal, type Announcement, type NetLink, type NetTransport, type PeerChange, type Presence } from './link.ts';
 
 /* The part of the capability used here. */
@@ -37,7 +37,7 @@ export function roomCapability(patience = 8000): Promise<RoomCapability | null> 
   const h = host();
   if (!h) return Promise.resolve(null);
   asked ??= h.use('room').then((r) => (r as RoomCapability | null) ?? null, () => null);
-  return Promise.race([asked, new Promise<null>((done) => { setTimeout(done, patience, null); })]);
+  return Promise.race([asked, new Promise<null>((done) => { patiently(browserEnv, patience, () => done(null)); })]);
 }
 
 /* Joining a room twice gives the same room, and leaving it once ends both. So only the latest user of a name may leave

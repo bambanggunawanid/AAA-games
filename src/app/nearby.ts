@@ -1,6 +1,7 @@
 /** Riding together inside the Android app: in a room on this phone, in one on another phone on the same Wi-Fi or hotspot, or over a server on the internet. Knows where the next room lies,
  *  keeps the list of rooms nearby fresh while somebody looks at it, and says in plain words what is in the way. In a browser there is none of this, see openNative(). */
 import { cleanRoomCode, makeRoomCode } from '../net/codes.ts';
+import { browserEnv, patiently } from '../net/env.ts';
 import type { NetTransport } from '../net/link.ts';
 import type { Native, PhoneState } from '../net/native-socket.ts';
 import { PROTOCOL, cleanOpenRooms } from '../net/protocol.ts';
@@ -51,8 +52,8 @@ export function cleanAddress(raw: unknown): { at: string; room: string } | null 
 /** A build for a server of one's own knows its address from the start: VITE_SERVER=ride.example.com npm run build. */
 const BUILT_FOR = cleanAddress(import.meta.env?.VITE_SERVER)?.at ?? '';
 
-/** ms between two questions to a phone that answers, and to one that does not; between two looks at the own address; of patience at first; that a code is kept; after which nobody waits in a room any more. */
-const ASK = 2500, SILENT = 6000, STATE = 2000, FIRST = 3500, KEEP = 12 * 3600e3, AWAY = 3 * 60e3, ROOM = 'duskline.room', BACK = 'duskline.back';
+/** ms between two questions to a phone that answers, and to one that does not; between two looks at the own address; of patience at first, and with this phone when it opens a room; that a code is kept; after which nobody waits in a room any more. */
+const ASK = 2500, SILENT = 6000, STATE = 2000, FIRST = 3500, OPENING = 8000, KEEP = 12 * 3600e3, AWAY = 3 * 60e3, ROOM = 'duskline.room', BACK = 'duskline.back';
 interface Phone { at: string; rooms: NearbyRoom[]; strange: boolean; asked: number; busy: boolean; misses: number; found: number }
 
 /** `where` remembers the code of the room on this phone. */
@@ -116,7 +117,7 @@ export function createNearby(native: Native, where: Pick<Storage, 'getItem' | 's
     async to(at, name) {
       if (at !== null && at !== own()) { target = at; return; }
       native.host(name);
-      const s = await new Promise<PhoneState>((done) => { const stop = native.onState((x) => { if (x.port || x.problem) end(x); }), late = setTimeout(() => end(native.state), 4000), end = (x: PhoneState) => { clearTimeout(late); stop(); done(x); }; });
+      const s = await new Promise<PhoneState>((done) => { const stop = native.onState((x) => { if (x.port || x.problem) end(x); }), late = patiently(browserEnv, OPENING, () => end(native.state)), end = (x: PhoneState) => { late(); stop(); done(x); }; });
       if (!s.port) throw new Error(s.problem || 'This phone could not open a room.'); target = null;
     },
     code() {
