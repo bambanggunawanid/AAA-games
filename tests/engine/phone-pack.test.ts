@@ -31,7 +31,8 @@ describe('the phone pack', () => {
   it('is told the sizes of pictures that the engine uses', () => {
     const engine = readFileSync(join(root, 'src/engine/engine.ts'), 'utf8'), models = readFileSync(join(root, 'src/engine/models.ts'), 'utf8'), low = qualityFor('low', '', true).maxTexture;
     // if one of these has changed, modelPicture() and landPicture() in tools/build-phone.mjs have to change as well
-    expect(engine).toContain('const person = /^(rider|alien)/.test(m); return { maxTexture: g.pack ? q.maxTexture'); expect(engine).toContain('fine: lite && person ? /shirt|skin/ : undefined'); expect(models).toContain("fine && (kind === 'data' || !fine.test(m!.name)) ? max / 2 : max");
+    expect(engine).toContain('const person = /^(rider|alien)/.test(m); return { maxTexture: '); expect(engine).toMatch(/maxTexture: (half \* \()?g\.pack \? q\.maxTexture :/);          // smaller than that is fine as well
+    expect(engine).toContain('fine: lite && person ? /shirt|skin/ : undefined'); expect(models).toContain("fine && (kind === 'data' || !fine.test(m!.name)) ? max / 2 : max");
     expect([modelPicture('oak_a', 'bark', 'data'), modelPicture('rider_c', 'shirt', 'base'), modelPicture('alien_a', 'skin', 'normal'), modelPicture('rider_a', 'pants', 'base'), modelPicture('rider_a', 'shirt', 'data')]).toEqual([low, low, low, low / 2, low / 2]);
     expect(engine).toContain('const picture = async (path: string, most = 1024)'); expect(engine).toContain('picture(`tex/${n}_${s}`, 512)'); expect(engine).toContain("picture('world/clouds.jpg', 2048)"); expect(['asphalt_n.jpg', 'cracks.webp', 'clouds.jpg', 'sand_a.webp'].map(landPicture)).toEqual([1024, 1024, 2048, 512]);
   });
