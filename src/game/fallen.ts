@@ -79,6 +79,12 @@ export function blowOf(cause: CrashCause, v: P3, nx: number, nz: number, n: numb
   }
 }
 
+/** The same for somebody of whom only his speed after the blow is known: the higher he flies the more he turns over the way he goes, and his board stays behind. */
+export function toldBlow(v: P3, n: number): Blow {
+  const [vx, vy, vz] = v, l = Math.hypot(vx, vz) || 1, up = Math.max(0, vy), over = 0.8 + 0.6 * Math.min(up, 7), r = (k: number) => hash(k, n) * 2 - 1;
+  return { v, spin: [vz / l * over + 1.2 * r(1), 0.8 * r(2), -vx / l * over + 1.2 * r(3)], board: { v: [vx * 0.55 + r(4), Math.min(vy * 0.25, 1.6), vz * 0.55 + r(5)], spin: [5 * r(6), 4 * r(7), 5 * r(8)] } };
+}
+
 /* ---------- what is heard ---------- */
 
 /** What a body or a board runs into, for the noise it makes. */

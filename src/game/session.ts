@@ -5,7 +5,7 @@ import { clamp, clamp01, lerp, smooth, wrap } from './math.ts';
 import { createArena, type Presses } from './arena.ts';
 import { createBots, newNetState } from './bots.ts';
 import { MIDDLE } from './fall.ts';
-import { blowOf, createFalls, tell, type Down } from './fallen.ts';
+import { blowOf, createFalls, tell, toldBlow, type Down } from './fallen.ts';
 import { createManners, type Passing } from './manners.ts';
 import { createHazards, type Hazards } from './obstacles.ts';
 import { blankRider, createRider } from './rider.ts';
@@ -52,6 +52,8 @@ const BODIES = 0.72;                                           // two riders tou
 const SEEN = 250, NEAR = 60;
 /** How long a rival who is out lies there before he is gone, ms, and how late his fall may begin. */
 const LIES = 4000, LATE = 300;
+/** After hitting somebody the driver needs so long until he blows his horn, ms. */
+const SHOCK = 320;
 const UNTOUCHED = RiderFlags.Crashed | RiderFlags.Struck | RiderFlags.Ghost | RiderFlags.Gone, PRESSES = ['skill', 'shove', 'fire'] as const;
 const IDLE: Controls = { steer: 0, tuck: false, brake: false, slide: false };
 
@@ -61,7 +63,7 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
   // rivals hold the front of the grid, people line up behind them: no client needs to know how many people there are
   const slot = bots.length + Math.max(0, opt.gridIndex), startMs = Math.max(0, opt.lateMs ?? 0);
 
-  const aliens = opt.mode === 1, events: GameEvent[] = [], emit = (e: GameEvent) => { events.push(e); }, gear = gearFor(opt.who ?? 0, opt.gear ?? 0);
+  const aliens = opt.mode === 1, events: GameEvent[] = [], emit = (e: GameEvent) => { events.push(e); if (e.type === 'thrown') { const c = cars[e.carId - 1]; if (c) c.shock = n * STEP_MS + SHOCK; } }, gear = gearFor(opt.who ?? 0, opt.gear ?? 0);
   const seen: Passing = { count: traffic.count, where: (i, ms) => (unseen(i, ms) ? -1 : traffic.where(i, ms)), pose: (i, ms, o) => !unseen(i, ms) && traffic.pose(i, ms, o) };
   const manners = createManners(track, traffic, aliens, seen), about = { near: (x: number, z: number) => solid.near(x, z) }, falls = createFalls(track, ground, about, { cars: seen, shapes: opt.shapes, figure: opt.figure });
   const q = {
@@ -96,7 +98,7 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
   }, tuneOf(characterOf(opt.who ?? 0).stats, gear), (st, ms, blow) => falls.begin('me', { who: opt.who ?? 0, gear, ...st }, ms, blow));
   const live = rider.st, prev = blankRider(), out = blankRider(), tumble = { cause: 'bend' as const, time: 0, speed: 0, x: 0, y: 0, z: 0, high: 0 };
   const near: RiderNetState[] = bots.map(newNetState), rel: Rel[] = bots.map(newRel), others = new Map<string, Rel>();
-  const cars = Array.from({ length: traffic.count }, () => ({ ahead: 0, gap: 9, due: -1, horn: -1e9 }));
+  const cars = Array.from({ length: traffic.count }, () => ({ ahead: 0, gap: 9, due: -1, horn: -1e9, shock: -1 }));
   const car = newCar(), spot = { s: 0, d: 0 }, road = newSample(), views = bots.map(b => b.state);
   let aside = 0;                                               // m/s at which he goes out of the way of a car just now
 
@@ -117,7 +119,7 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
     q.started = false; q.score = 0; q.top = 0; q.chain = 0; q.chainT = -1e9; q.clean = true; q.section = track.sectionAt(g.s).index; finished = null; slide.metres = 0; slide.link = 1;
     for (const r of rel) Object.assign(r, newRel());
     others.clear(); falls.clear(); rider.forget();
-    for (const c of cars) { c.ahead = 0; c.due = -1; c.horn = -1e9; }
+    for (const c of cars) { c.ahead = 0; c.due = -1; c.horn = -1e9; c.shock = -1; }
     copy(prev, live);
   }
 
@@ -186,7 +188,7 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
   function lying(p: OtherRider, now: number, ago: number): void {
     const o = p.state, d = falls.of(p.id); if (!(o.flags & RiderFlags.Crashed)) { if (d) falls.end(p.id); return; }
     const far = Math.hypot(o.x - live.x, o.z - live.z), who = opt.whoOf?.(p.id) ?? 0, wears = opt.gearOf?.(p.id) ?? gearFor(who, 0), said = p.news && p.news.flags & RiderFlags.Crashed && Math.abs(now - p.news.t) < 600 ? p.news : o, { x, y, z, vx, vy, vz } = said;
-    if (!d) { if (far < SEEN) falls.begin(p.id, { who, gear: wears, ...manners.beside(p.id, o, wears, now) }, now, { ...blowOf('shove', [vx, vy, vz], 0, 0, Math.round(o.t)), v: [vx, vy, vz] }); return; }
+    if (!d) { if (far < SEEN) falls.begin(p.id, { who, gear: wears, ...manners.beside(p.id, o, wears, now) }, now, toldBlow([vx, vy, vz], Math.round(o.t))); return; }
     const t = said === o ? ago : Math.min(0.25, (now - said.t) / 1000), flies = vy !== 0 && t > 0 && y > d.fall.body.floor(x, z) + 0.05, drop = flies ? G * t : 0;
     d.fall.least = far > NEAR ? 2 : 4; d.fall.lead(x + vx * t, y + (vy - drop / 2) * t, z + vz * t, vx, vy - drop, vz); d.fall.step(now); tell(d, now, emit);
   }
@@ -276,6 +278,7 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
       }
       const s = traffic.where(i, now);
       if (s < 0 || unseen(i, now)) { c.ahead = 0; continue; }
+      if (c.shock > 0 && now >= c.shock) { c.shock = -1; c.horn = now; emit({ type: 'horn', carId: i + 1 }); }                    // whoever has hit somebody blows his horn once more
       if (listen && Math.abs(s - live.s) < 140 && now - c.horn > 2600 && inTheWay(i, s, now)) { c.horn = now; emit({ type: 'horn', carId: i + 1 }); }
       if (Math.abs(s - live.s) > 16) { c.ahead = s > live.s ? 1 : -1; continue; }
       if (live.crash || !traffic.pose(i, now, car)) continue;

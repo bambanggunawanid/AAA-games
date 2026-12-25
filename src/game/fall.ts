@@ -202,7 +202,7 @@ export function createFall(plan: Plan, deck: Deck | null, place: Place, shapes: 
     lead(x: number, foot: number, z: number, vx: number, vy: number, vz: number): void {
       const under = body.floor(x, z), flies = foot - under > 0.03, y = flies ? foot + MIDDLE : under + 0.4, age = body.age; told = true; truth.set([x, y, z, vx, vy, vz]); if (body.still > 0.2) return;
       const high = age > 0 ? mid[1] - body.floor(mid[0], mid[2]) : 1, air = flies && age < 0.8 ? 1 : smooth(0.4, 0.8, high), ex = x - mid[0], ey = y - mid[1], ez = z - mid[2], ux = vx - vel[0], uy = (vy - vel[1]) * air, uz = vz - vel[2];
-      if (age < 0.7 && ux * ux + uy * uy + uz * uz > 64) { body.shove(ux * 0.6, uy * 0.6, uz * 0.6); return; }
+      if (age < 0.7 && ux * ux + uy * uy + uz * uz > 64) { const s = 2.4 / Math.hypot(ux, uz, 1); body.shove(ux * 0.6, uy * 0.6, uz * 0.6, uz * s, 0, -ux * s); return; }            // and it turns him over the way it sends him
       const most = lerp(GUIDE[0], GUIDE[1], smooth(0.3, 0.9, age)) + 8 * clamp(Math.sqrt(ex * ex + ez * ez) - 1, 0, 3), ax = ex * 30 + ux * 9, ay = ey * 30 * air + uy * 9, az = ez * 30 + uz * 9, l = Math.sqrt(ax * ax + ay * ay + az * az), k = l > most ? most / l * DT : DT;
       if (l > 0.5) body.shove(ax * k, ay * k, az * k);
     },
