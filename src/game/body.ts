@@ -8,7 +8,7 @@ import type { CarView } from './types.ts';
 import { clamp, clamp01, hash, smooth } from './math.ts';
 import { gap, type Solid } from './obstacles.ts';
 import type { Fence, Place } from './place.ts';
-import { distanceTo, frameOf, type Shapes } from './shapes.ts';
+import { distanceTo, frameOf, type Shape, type Shapes } from './shapes.ts';
 import { DT, G } from './tuning.ts';
 
 export type P3 = readonly [number, number, number];
@@ -125,7 +125,7 @@ const MOST = 160, CARS = 3;                                    // contacts in a 
 /** How hard contacts hold against how heavy he is, and limits against how hard he is to turn; the most that a hinge is straightened in one substep, rad;
  *  the speed along a surface below which a spot may stick to it, m/s. */
 const FIRM = 4e4, TIGHT = 600, STIFF = 0.12, GRIP = 0.4;
-/** Old errors must not become speed: at most so fast a limit turns a joint back, rad/s, and so fast somebody gets out of a car or of anything else, m/s, on top of stopping what still comes closer. */
+/** Old errors must not become speed: at most so fast a limit turns a joint back, rad/s (faster the farther it is beyond), and so fast somebody gets out of a car or of anything else, m/s, on top of stopping what still comes closer. */
 const BACK = 5, OUT_CAR = 6, OUT_REST = 3;
 /** Cars keep this much more distance, because here and there clothes and boots stand out from the balls, m. */
 const CLOTH = 0.015;
@@ -147,6 +147,8 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
   const order = plan.balls.map((_, i) => i).sort((a, b) => plan.balls[a].part - plan.balls[b].part || a - b), NB = order.length, nb = NB + (deck?.balls.length ?? 0), slot = new Int32Array(NB), BL = f64(nb * 3), BR = f64(nb), BW = new Uint8Array(nb), FROM = new Int32Array(N + 1), REACH = f64(N), usual = f64(nb * 3);
   order.forEach((k, i) => { const b = plan.balls[k]; slot[k] = i; BR[i] = b.r; usual.set(sub(b.at, middle[b.part]), i * 3); }); deck?.balls.forEach((b, i) => { BR[NB + i] = b.r; BW[NB + i] = b.wheel ? 1 : 0; usual.set(sub(b.at, deck.mid), (NB + i) * 3); });
   for (let p = 0, i = 0; p <= N; p++) { while (i < NB && plan.balls[order[i]].part < p) i++; FROM[p] = p === N ? nb : i; }
+  /** Rods between balls, for what is small enough to slip between two of them, the mirror of a van: part it counts for, both ends, radius and half length. */
+  const rods = plan.rods.map(([a, b]) => { const p = plan.balls[a].part, q = plan.balls[b].part, swap = q < p; return { p: Math.min(p, q), a: slot[swap ? b : a], b: slot[swap ? a : b], r: (plan.balls[a].r + plan.balls[b].r) / 2, half: Math.hypot(...sub(plan.balls[a].at, plan.balls[b].at)) / 2 }; }), NR = rods.length, RP = Int32Array.from(rods, r => r.p), RA = Int32Array.from(rods, r => r.a), RB = Int32Array.from(rods, r => r.b), RR = Float64Array.from(rods, r => r.r), RH = Float64Array.from(rods, r => r.half), PB = Int32Array.from(order, k => plan.balls[k].part), GAP = f64(nb);
   /** Joints: anchors in parent and child; for sockets the turn that brings the bone to the middle of the cone it may move in, that middle and two directions across it, the half angles, the twist;
    *  for hinges both axes and bones. */
   const LA = f64(PARTS * 3), LB = f64(PARTS * 3), CONE = f64(PARTS * 13), HALF = f64(PARTS * 2), NEVER = f64(PARTS), TWIST = f64(PARTS), OVER = f64(PARTS * 2), HA = f64(PARTS * 12), AIM = f64(PARTS * 4), BENT = f64(PARTS);
@@ -195,7 +197,7 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
   /** What the limits of a joint ask for right now, as stiff springs between child and parent: their directions add up in K (upper half of a symmetric matrix), the wanted turn times the stiffness in KE. */
   const K = f64(6), KE = f64(3); let bound = false, again = false;
   function hold(j: number, x: number, y: number, z: number, angle: number): void {
-    const p = PARENT[j] * 3, i = j * 3, came = again ? 0 : Math.max(0, ((W0[i] - W0[p]) * x + (W0[i + 1] - W0[p + 1]) * y + (W0[i + 2] - W0[p + 2]) * z) * (angle < 0 ? 1 : -1)), most = (came + BACK) * beat; angle = clamp(angle, -most, most); bound = true; K[0] += TIGHT * x * x; K[1] += TIGHT * x * y; K[2] += TIGHT * x * z; K[3] += TIGHT * y * y; K[4] += TIGHT * y * z; K[5] += TIGHT * z * z; const e = TIGHT * angle; KE[0] += e * x; KE[1] += e * y; KE[2] += e * z; }
+    const p = PARENT[j] * 3, i = j * 3, came = again ? 0 : Math.max(0, ((W0[i] - W0[p]) * x + (W0[i + 1] - W0[p + 1]) * y + (W0[i + 2] - W0[p + 2]) * z) * (angle < 0 ? 1 : -1)), most = (came + BACK + 25 * Math.abs(angle)) * beat; angle = clamp(angle, -most, most); bound = true; K[0] += TIGHT * x * x; K[1] += TIGHT * x * y; K[2] += TIGHT * x * z; K[3] += TIGHT * y * y; K[4] += TIGHT * y * z; K[5] += TIGHT * z * z; const e = TIGHT * angle; KE[0] += e * x; KE[1] += e * y; KE[2] += e * z; }
   function socket(j: number): void {
     const p = PARENT[j], k = j * 13; swing(j); const dx = T[12], dy = T[13], dz = T[14], over = T[8] - T[9] - OVER[j * 2] * give, t = T[10], most = TWIST[j] + OVER[j * 2 + 1] * give;
     if (over > 0) { const cx = CONE[k + 4], cy = CONE[k + 5], cz = CONE[k + 6], ax = cy * dz - cz * dy, ay = cz * dx - cx * dz, az = cx * dy - cy * dx, n = 1 / (Math.sqrt(ax * ax + ay * ay + az * az) || 1e-9); rot(p, ax * n, ay * n, az * n, 4); hold(j, T[4], T[5], T[6], -over); }
@@ -251,10 +253,7 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
         }
       }
       for (let t = 0; t < things.length; t++) {
-        const o = things[t]; if (X[i + 1] - o.y - o.h > reach || X[i + 1] + reach < o.y - ROOTS || gap(o, X[i], X[i + 2]) > reach) continue; const box = o.box;
-        if (o.car) {
-          const c = o.car, g = shapes[c.kind]; for (let k = from; k < to; k++) { rot(b, BL[k * 3], BL[k * 3 + 1], BL[k * 3 + 2], 0); const rx = T[0], ry = T[1], rz = T[2], r = BR[k] + CLOTH, d = distanceTo(g, c.frame, 0, X[i] + rx, X[i + 1] + ry, X[i + 2] + rz, OUT); if (d < r) meet(b, rx - OUT[0] * r, ry - OUT[1] * r, rz - OUT[2] * r, OUT[0], OUT[1], OUT[2], r - d, 0, 0, 0, 0.3, bounce, THING, t, 0); } continue;
-        }
+        const o = things[t]; if (X[i + 1] - o.y - o.h > reach || X[i + 1] + reach < o.y - ROOTS || o.car || gap(o, X[i], X[i + 2]) > reach) continue; const box = o.box;
         for (let k = from; k < to; k++) {
           rot(b, BL[k * 3], BL[k * 3 + 1], BL[k * 3 + 2], 0); const rx = T[0], ry = T[1], rz = T[2], r = BR[k], x = X[i] + rx - o.x, z = X[i + 2] + rz - o.z, up = X[i + 1] + ry - o.y - o.h; if (up >= r) continue; let d: number, nx: number, nz: number, ny = 0;
           if (box) { const u = x * box.ux + z * box.uz, v = z * box.ux - x * box.uz, su = u < 0 ? -1 : 1, sv = v < 0 ? -1 : 1, eu = su * u - box.hx, ev = sv * v - box.hz; let nu = 0, nv = 0; if (eu > 0 && ev > 0) { d = Math.sqrt(eu * eu + ev * ev); nu = su * eu / d; nv = sv * ev / d; } else if (eu > ev) { d = eu; nu = su; } else { d = ev; nv = sv; } nx = nu * box.ux - nv * box.uz; nz = nu * box.uz + nv * box.ux; }
@@ -263,15 +262,29 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
           const deep = r - d; if (deep > 0) meet(b, rx - nx * r, ry - ny * r, rz - nz * r, nx, ny, nz, deep, 0, 0, 0, o.kind === 'tree' ? 0.7 : 0.6, o.soft ? 0 : bounce, THING, t, 0);
         }
       }
-      for (let c = 0; c < C.n; c++) {
-        const s = shapes[C.kind[c]], m = c * 12, M = C.m, v = C.v; if (distanceTo(s, M, m, X[i], X[i + 1], X[i + 2], OUT) > reach) continue;
-        for (let k = from; k < to; k++) {
-          rot(b, BL[k * 3], BL[k * 3 + 1], BL[k * 3 + 2], 0); const rx = T[0], ry = T[1], rz = T[2], r = BR[k] + CLOTH, d = distanceTo(s, M, m, X[i] + rx, X[i + 1] + ry, X[i + 2] + rz, OUT); if (d >= r) continue; const nx = OUT[0], ny = OUT[1], nz = OUT[2], ax = rx - nx * r, ay = ry - ny * r, az = rz - nz * r;
-          const x = X[i] + ax - M[m + 9], y = X[i + 1] + ay - M[m + 10], z = X[i + 2] + az - M[m + 11], u = x * M[m] + y * M[m + 1] + z * M[m + 2], h = x * M[m + 3] + y * M[m + 4] + z * M[m + 5], w = x * M[m + 6] + y * M[m + 7] + z * M[m + 8];
-          meet(b, ax, ay, az, nx, ny, nz, r - d, v[m + 9] + u * v[m] + h * v[m + 3] + w * v[m + 6], v[m + 10] + u * v[m + 1] + h * v[m + 4] + w * v[m + 7], v[m + 11] + u * v[m + 2] + h * v[m + 5] + w * v[m + 8], 0.22, deck_ ? 0.3 : 0.12, CAR, c, 0);
-        }
-      }
     }
+    for (let c = 0; c < C.n; c++) steel(shapes[C.kind[c]], C.m, c * 12, c, first, parts);
+    // parked ones; the board may lie beside another one than he does
+    if (!first) { const l = around[0].things; for (let t = 0; t < l.length; t++) { const o = l[t]; if (o.car && gap(o, mid[0], mid[2]) < 1.6) steel(shapes[o.car.kind], o.car.frame, 0, -1 - t, 0, B); } }
+    if (deck) { const l = around[1].things; for (let t = 0; t < l.length; t++) { const o = l[t]; if (o.car && gap(o, X[B * 3], X[B * 3 + 2]) < 0.8) steel(shapes[o.car.kind], o.car.frame, 0, -1 - t, B, N); } }
+  }
+  /** Contacts of the parts p0 to p1 with a car in the frame M: all balls that are near it, and the middle of every rod that may be. `ref` is the number of a car on the road, or -1 minus the number of a
+   *  thing for a parked one. */
+  function steel(s: Shape, M: Float64Array, m: number, ref: number, p0: number, p1: number): void {
+    let close = false; for (let b = p0; b < p1; b++) {
+      const i = b * 3, from = FROM[b], to = FROM[b + 1]; if (distanceTo(s, M, m, X[i], X[i + 1], X[i + 2], OUT) > REACH[b] + CLOTH) { GAP.fill(9, from, to); continue; } if (b < B) close = true;
+      for (let k = from; k < to; k++) { rot(b, BL[k * 3], BL[k * 3 + 1], BL[k * 3 + 2], 0); const rx = T[0], ry = T[1], rz = T[2], r = BR[k] + CLOTH, d = GAP[k] = distanceTo(s, M, m, X[i] + rx, X[i + 1] + ry, X[i + 2] + rz, OUT); if (d < r) dent(b, rx, ry, rz, r, d, M, m, ref); }
+    }
+    if (close) for (let n = 0; n < NR; n++) {
+      const a = RA[n], b = RB[n], r = RR[n] + CLOTH; if (Math.min(GAP[a], GAP[b]) - RH[n] >= r || GAP[a] < 0 || GAP[b] < 0) continue; const p = RP[n], q = PB[b], i = p * 3, j = q * 3; rot(p, BL[a * 3], BL[a * 3 + 1], BL[a * 3 + 2], 0); rot(q, BL[b * 3], BL[b * 3 + 1], BL[b * 3 + 2], 3);
+      const rx = (T[0] + T[3] + X[j] - X[i]) / 2, ry = (T[1] + T[4] + X[j + 1] - X[i + 1]) / 2, rz = (T[2] + T[5] + X[j + 2] - X[i + 2]) / 2, d = distanceTo(s, M, m, X[i] + rx, X[i + 1] + ry, X[i + 2] + rz, OUT); if (d < r) dent(p, rx, ry, rz, r, d, M, m, ref);
+    }
+  }
+  /** A round spot of radius r at (rx, ry, rz) from the middle of part b is nearer than that to a car; the way out is in OUT. */
+  function dent(b: number, rx: number, ry: number, rz: number, r: number, d: number, M: Float64Array, m: number, ref: number): void {
+    const i = b * 3, nx = OUT[0], ny = OUT[1], nz = OUT[2], ax = rx - nx * r, ay = ry - ny * r, az = rz - nz * r, bounce = b === B ? 0.3 : 0.12, v = C.v; if (ref < 0) { meet(b, ax, ay, az, nx, ny, nz, r - d, 0, 0, 0, 0.3, bounce, THING, -1 - ref, 0); return; }
+    const x = X[i] + ax - M[m + 9], y = X[i + 1] + ay - M[m + 10], z = X[i + 2] + az - M[m + 11], u = x * M[m] + y * M[m + 1] + z * M[m + 2], h = x * M[m + 3] + y * M[m + 4] + z * M[m + 5], w = x * M[m + 6] + y * M[m + 7] + z * M[m + 8];
+    meet(b, ax, ay, az, nx, ny, nz, r - d, v[m + 9] + u * v[m] + h * v[m + 3] + w * v[m + 6], v[m + 10] + u * v[m + 1] + h * v[m + 4] + w * v[m + 7], v[m + 11] + u * v[m + 2] + h * v[m + 5] + w * v[m + 8], 0.22, bounce, CAR, ref, 0);
   }
 
   /** Which rail is which, and whether it holds his trunk in however high he comes: only if he is on the road's side of it when it first shows up. */
@@ -518,7 +531,7 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
     /** Goes on by one step of 1/120 s, to the race clock `ms`. */
     step(ms: number): void {
       was.p.set(now.p); was.q.set(now.q); touches.length = 0; met.length = 0; age += DT; scrape[0].slip = scrape[0].press = scrape[1].slip = scrape[1].press = 0; const i = B * 3;
-      if (ticks++ % 12 === 0) { place.look(mid[0], mid[2]); traffic(ms); } const fast = cars(ms); loose = 0; if (C.n) asleep = gone = false; if (asleep && (gone || !deck)) return;
+      if (ticks++ % 12 === 0) { place.look(mid[0], mid[2]); traffic(ms); } const fast = cars(ms); loose = 0; if (C.n) asleep = gone = false; if (asleep && (gone || !deck)) { calm += DT; return; }
       first = asleep ? B : 0; if (deck) { survey(around[1], X[i], X[i + 2], 0.8); } if (!first) { survey(around[0], mid[0], mid[2], 1.6); rails(); rubs = place.surface === 'grass' ? 1.2 : place.surface === 'gravel' ? 1.05 : 1; }
       give = 1 - smooth(0, 0.4, age); if (!first) {
         segments(); live = 0; for (let k = 0; k < NP; k++) { const e = PE[k], f = PF[k], a = e * 6, c = f * 6, x = SEG[a] + SEG[a + 3] - SEG[c] - SEG[c + 3], y = SEG[a + 1] + SEG[a + 4] - SEG[c + 1] - SEG[c + 4], z = SEG[a + 2] + SEG[a + 5] - SEG[c + 2] - SEG[c + 5], r = LONG[e] + LONG[f] + 0.2; if (x * x + y * y + z * z < r * r) LIVE[live++] = k; }

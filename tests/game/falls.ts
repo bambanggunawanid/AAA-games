@@ -109,18 +109,22 @@ export function run(c: Case, shapes: Shapes): Report {
 }
 
 /* ---------- cases ---------- */
+/** The clips know nothing of the road, the game keeps hands and feet out of it before it draws them. Here somebody whose hand is in the ground is lifted out of it. */
+function lifted<T extends Pick<Case, 'who' | 'at' | 'ground'>>(c: T): T {
+  const { balls } = c.who.link.start(c.at.world, c.at.root, c.at.board); let deep = 0; c.who.plan.balls.forEach((b, i) => { deep = Math.max(deep, b.r - (balls[i * 3 + 1] - c.ground(balls[i * 3], balls[i * 3 + 2])) * 0.98); }); c.at.root[13] += deep * 1.03; return c;
+}
 /** Hits from a seeded generator: all cars and characters, 3 to 35 m/s, offsets, angles, poses, leans, grades and banks. */
 export function hitCases(crowd: Person[], shapes: Shapes, n: number, seed: number): (Case & { note: string; kind: CarKind; speed: number; off: number })[] {
   const r = rng(seed); return Array.from({ length: n }, (_, k) => {
     const kind = KINDS[k % 3], who = crowd[k % crowd.length], speed = 3 + r() * 32, off = (r() * 2 - 1) * 1.35, vc = 6 + r() * 7, clip = CLIPS[Math.floor(r() * CLIPS.length)], yaw = (r() - 0.5) * 0.8, lean = r() * 2 - 1, grade = 0.1 * r() + 0.01, bank = (r() - 0.5) * 0.16, time = r(), g = Math.atan(grade);
-    return { kind, speed, off, note: `#${k} ${who.name} ${clip} ${speed.toFixed(0)} m/s, ${kind} ${vc.toFixed(0)} m/s, ${off.toFixed(2)} m beside, yaw ${yaw.toFixed(2)}`, who, place: evenPlace({ grade, bank, car: { kind, x: off, z: shapes[kind].max[2] + 0.75, v: vc } }), ground: (x: number, z: number) => bank * x - grade * z, at: riding(who, clip, time, 0, 0, 0, yaw, lean, g, Math.atan(bank)), v: [Math.sin(yaw) * speed, (bank * Math.sin(yaw) - grade * Math.cos(yaw)) * speed, Math.cos(yaw) * speed], seed: k + seed };
+    return lifted({ kind, speed, off, note: `#${k} ${who.name} ${clip} ${speed.toFixed(0)} m/s, ${kind} ${vc.toFixed(0)} m/s, ${off.toFixed(2)} m beside, yaw ${yaw.toFixed(2)}`, who, place: evenPlace({ grade, bank, car: { kind, x: off, z: shapes[kind].max[2] + 0.75, v: vc } }), ground: (x: number, z: number) => bank * x - grade * z, at: riding(who, clip, time, 0, 0, 0, yaw, lean, g, Math.atan(bank)), v: [Math.sin(yaw) * speed, (bank * Math.sin(yaw) - grade * Math.cos(yaw)) * speed, Math.cos(yaw) * speed] as V3, seed: k + seed });
   });
 }
 export const groundOf = (w: World3, s: number) => { const at = { s, d: 0 }; return (x: number, z: number): number => { w.track.projectTo(x, z, at.s, at); return heightAt(w.track, w.land, x, z, at.s, at.d, (w.track.flagsAt(at.s) & TrackFlag.Bridge) !== 0); }; };
 /** Falls without a car on the real road: s and d on the road, speed along it and to its right, m/s. */
 export function roadCase(w: World3, who: Person, s: number, d: number, v: number, side: number, up: number, clip: string, seed: number, extra: Partial<Case> = {}, traffic: Place['traffic'] = null): Case {
   const t = w.track.at(s), l = 1 / Math.hypot(t.tx, t.tz), x = t.x - t.tz * l * d, z = t.z + t.tx * l * d, yaw = Math.atan2(t.tx, t.tz), h = 0.3;
-  return { who, place: roadPlace(w.track, w.land, w.hazards, traffic, s), ground: groundOf(w, s), things: (a, b) => w.hazards.near(a, b), at: riding(who, clip, 0.3, x, w.track.surfaceY(s, d), z, yaw, 0, Math.asin(-t.grade), -Math.atan((w.track.surfaceY(s, d + h) - w.track.surfaceY(s, d - h)) / (2 * h))), v: [t.tx * v - t.tz * l * side, t.ty * v + up, t.tz * v + t.tx * l * side], seed, ...extra };
+  return lifted({ who, place: roadPlace(w.track, w.land, w.hazards, traffic, s), ground: groundOf(w, s), things: (a, b) => w.hazards.near(a, b), at: riding(who, clip, 0.3, x, w.track.surfaceY(s, d), z, yaw, 0, Math.asin(-t.grade), -Math.atan((w.track.surfaceY(s, d + h) - w.track.surfaceY(s, d - h)) / (2 * h))), v: [t.tx * v - t.tz * l * side, t.ty * v + up, t.tz * v + t.tx * l * side] as V3, seed, ...extra });
 }
 /** Hits by cars of the real traffic on the real road. */
 export function trafficCases(w: World3, crowd: Person[], shapes: Shapes, n: number, seed: number): (Case & { note: string; s: number; speed: number })[] {
