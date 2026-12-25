@@ -83,6 +83,7 @@ export function settings(act: UiActions, back: () => void): View {
   const set = <K extends keyof Settings>(key: K) => (v: Settings[K]) => act.settings({ [key]: v });
   const rows = {
     quality: choice<Settings['quality']>('Picture', [['auto', 'Auto'], ['least', 'Least'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']], set('quality')),
+    simple: choice<Settings['quality']>('Picture', [['low', 'Low'], ['least', 'Least']], set('quality')),          // all there is over WebGL
     upscaling: choice<Settings['upscaling']>('Smart upscaling', [['auto', 'Auto'], ['native', 'Native'], ['quality', 'Quality'], ['balanced', 'Balanced'], ['performance', 'Performance']], set('upscaling')),
     sharpness: percent('Sharpness', set('sharpness')),
     smooth: choice<Settings['smooth']>('Aim for', [[30, '30 frames'], [60, '60 frames'], [120, '120 frames']], set('smooth')),
@@ -100,13 +101,15 @@ export function settings(act: UiActions, back: () => void): View {
   const about = h('p', { class: 'about' }), tell = text(about), how = h('p', { class: 'about' }), tellHow = text(how), showHow = shown(how);
   const crisp = shown(rows.sharpness.el), full = choice<boolean>('Full screen', [[false, 'Off'], [true, 'On']], () => act.fullscreen());
   // a phone shows four or five rows at once: there sound and vibration come first, and the picture, which looks after itself, last
-  const picture = [rows.quality.el, about, rows.upscaling.el, how, rows.sharpness.el, rows.smooth.el, full.el, rows.motionBlur.el, rows.fov.el, rows.shake.el, rows.showStats.el], ride = [rows.units.el, rows.assist.el], sound = [rows.master.el, rows.effects.el, rows.music.el, rows.buzz.el];
+  const picture = [rows.quality.el, rows.simple.el, about, rows.upscaling.el, how, rows.sharpness.el, rows.smooth.el, full.el, rows.motionBlur.el, rows.fov.el, rows.shake.el, rows.showStats.el], ride = [rows.units.el, rows.assist.el], sound = [rows.master.el, rows.effects.el, rows.music.el, rows.buzz.el];
+  const made = h('p', { class: 'about' }), tellMade = text(made), showMade = shown(made);
   const [one, two, three] = matchMedia('(pointer: coarse)').matches ? [sound, ride, picture] : [picture, ride, sound];
-  const el = view('settings', h('h1', null, 'Settings'), h('div', { class: 'scroll' }, ...one, h('hr'), ...two, h('hr'), ...three), item('Back', back, { back: true }).el);
+  const el = view('settings', h('h1', null, 'Settings'), h('div', { class: 'scroll' }, ...one, h('hr'), ...two, h('hr'), ...three, made), item('Back', back, { back: true }).el);
   return {
     el, back,
-    update({ settings: s, lite, app, plain }) {
-      rows.quality.update(s.quality); const least = s.quality === 'least'; rows.quality.show(!plain || least); const heavy = !lite && !/^(least|low)$/.test(s.quality); rows.upscaling.show(heavy); showHow(heavy); crisp(heavy); tell(plain && !least ? `This ${app ? 'phone' : 'browser'} draws with WebGL, which has one picture: the light one.` : PICTURES[s.quality]); tellHow(SCALES[s.upscaling]);          // the light way of drawing has neither
+    update({ settings: s, lite, app, version, plain }) {
+      showMade(!!version); tellMade(version ? `Duskline ${version}` : '');                  // for whoever tells what does not work
+      const least = s.quality === 'least'; rows.quality.show(!plain); rows.simple.show(plain); rows.quality.update(s.quality); rows.simple.update(least ? 'least' : 'low'); const heavy = !lite && !/^(least|low)$/.test(s.quality); rows.upscaling.show(heavy); showHow(heavy); crisp(heavy); tell(plain && !least ? `This ${app ? 'phone' : 'browser'} draws with WebGL, which only knows the light picture.` : PICTURES[s.quality]); tellHow(SCALES[s.upscaling]);          // the light way of drawing has neither
        rows.upscaling.update(s.upscaling); rows.sharpness.update(s.sharpness); rows.smooth.update(s.smooth); rows.motionBlur.update(s.motionBlur); rows.fov.update(s.fov); rows.shake.update(s.shake); rows.buzz.update(s.buzz); rows.buzz.show(app); rows.showStats.update(s.showStats);
       rows.units.update(s.units); rows.assist.update(s.assist); rows.master.update(s.master); rows.effects.update(s.effects); rows.music.update(s.music);
       full.update(!!document.fullscreenElement); full.show(!app && !!document.fullscreenEnabled);          // the app always fills the screen

@@ -78,7 +78,7 @@ export interface NearbyModel {
 
 export interface UiModel {
   screen: Screen;
-  app: boolean;                                      // the page runs inside the Android app
+  app: boolean; version?: string;                    // the page runs inside the Android app, and which one that is
   loading: { progress: number; label: string };      // 0..1
   unsupported: { title: string; text: string; /** What can be done about it, as one thing to press. */ press?: [word: string, go: () => void] };
   canPlayOnline: boolean; onlineNote: string;
