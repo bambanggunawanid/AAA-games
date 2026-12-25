@@ -22,16 +22,16 @@ A newer APK installs over the old one, as long as both are signed with the same 
 
 Android is changing who may hand out apps. It concerns every phone and tablet with Google's services, from Android 8 on:
 
-* **Since 30 September 2026** some app stores in Brazil, Indonesia, Singapore and Thailand only offer apps of registered developers. An APK that you send to somebody is not affected yet.
+* **Since 30 September 2026** some app stores in Brazil, Indonesia, Singapore and Thailand only offer apps of registered developers. An APK that you send to somebody is [not affected yet](https://developer.android.com/developer-verification/guides/faq). Another page of Google's sounds stricter about these four countries, so should a phone there refuse the APK, the two ways below are the way in.
 * **During 2027** the rule comes to all countries and to every way of installing. An app that nobody has registered can then only be installed or updated
   * **with `adb`** and a cable, as above. Nothing changes there.
-  * or after the owner of the phone has gone once through what Google calls the **advanced flow**: switch on developer mode, say that nobody is urging you, restart the phone, wait a day, confirm.
+  * or after the owner of the phone has gone once through what Google calls the **advanced flow**: switch on developer mode, say that nobody is urging you, restart the phone, wait a day, confirm. It then holds for a week or for good, as they choose.
 
 So for your friends the steps above work today and may stop working next year. Two things keep it simple:
 
 1. **Sign with a key of your own from the first APK that you give away**, see [Keys](#keys). A phone only takes updates that carry the same key. If you change it later, everybody has to remove the app first, and what was saved goes with it.
 2. **Register the app**, which joins its name, `id.bambanggunawan.duskline`, to you and to your key. This is done in the [Android Developer Console](https://developer.android.com/developer-verification/guides/android-developer-console):
-   * A [limited distribution account](https://developer.android.com/developer-verification/guides/limited-distribution) is free, needs no identity card and is enough for **50 devices**. Their owners agree by a link or a QR code.
+   * A [limited distribution account](https://developer.android.com/developer-verification/guides/limited-distribution) is free, needs no identity card and is enough for **50 devices**. It asks for a Google account with 2-step verification and for your name and address. The owners of the devices agree by a link or a QR code.
    * For more devices there is the full account (25 dollars, once, with an identity document), or the [Play Console](#later-the-play-store) if the game is going to the store anyway.
    * The console asks for the fingerprint of the key. `keytool -list -v -keystore ~/duskline.jks -alias duskline` shows it as *SHA256*.
    * As a proof that the key is yours it may give you a small file for the app's *assets* folder. Put it into `dist-android/assets/`, run `android/build.sh` with your key and upload that APK.
