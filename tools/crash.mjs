@@ -38,7 +38,8 @@ console.log(`loaded at ${at()}`);
 
 await page.evaluate(() => {
   const D = window.duskline, DT = 1 / 60, render = D.engine.render, wrap = a => Math.atan2(Math.sin(a), Math.cos(a)); let now = performance.now(), last = null, quiet = true, /* race clock that the last frame took: less in slow motion */ pace = 1000 / 60;
-  D.engine.render = f => { last = f; if (!quiet) render(f); };
+  // the better pictures are built up from those before them: after frames that were left out they have to start anew
+  let gap = true; D.engine.render = f => { last = f; if (quiet) gap = true; else { render(gap ? { ...f, cut: true } : f); gap = false; } };
   /** One frame of the game; everybody is posed, only the picture itself is left out. */
   D.frame = () => { now += DT * 1000; D.game.step(now, DT); D.game.paint(); };
   const ride = () => D.game.state.ride, road = s => { const r = D.track.at(s), l = Math.hypot(r.tx, r.tz); return { ...r, tx: r.tx / l, tz: r.tz / l, yaw: Math.atan2(r.tx, r.tz) }; };
