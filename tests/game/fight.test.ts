@@ -135,6 +135,9 @@ describe('who wins', () => {
     const at = (solo: boolean) => { const s = against({ solo }); ride(s, 0, 60_000, act({ brake: true })); return Math.max(...s.bots.map(b => b.state.s)); }, a = at(true), b = at(false); expect(a).toBeLessThan(b * 0.9); expect(a).toBeGreaterThan(b * 0.78);
   });
   const fight = (o: object, step: (s: SessionPlus, ms: number) => void, people: OtherRider[] = [], until = 420_000) => { const s = against(o); let ms = 0, won: GameEvent | undefined; while (!won && ms < until) { ms += 50; step(s, ms); won = s.update(ms, still, people).map(e => ({ ...e })).find(e => e.type === 'won'); } return { won, ms, s }; };
+  it('nobody waits behind an alien that is off the road, though its body still lies ahead', () => {
+    const s = against({ bots: 2 }); ride(s, 0, 9000, act({ brake: true })); expect(s.place([]).place).toBe(3); s.setKnocks([0, 1, 2].map(i => ({ bot: 0, t: 3000 + 2900 * i, hits: 1 }))); ride(s, 9000, 9100, act({ brake: true })); expect(s.bots[0].hp).toBe(0); expect(s.place([]).place).toBe(2);
+  });
   it('humans, once every alien is off the road', () => { const { won, ms, s } = fight({ bots: 2 }, () => {}, [], 1); expect(won).toBeUndefined(); s.setKnocks([0, 1].flatMap(bot => [0, 1, 2].map(i => ({ bot, t: 5000 + 3000 * i, hits: 1 })))); const e = ride(s, ms, 13_000); expect(has(e, 'won')).toMatchObject([{ team: 'humans', why: 'wiped' }]); expect(s.arena.won).toBe('humans'); expect(has(ride(s, 13_000, 16_000), 'won')).toEqual([]); });
   it('aliens, if the first of them reaches the beach; humans, if one of them was quicker, even if the news comes late', () => {
     const lost = fight({ bots: 2 }, () => {}); expect(lost.won).toMatchObject({ team: 'aliens', why: 'beach' }); const first = Math.min(...lost.s.bots.map(b => b.finishMs ?? Infinity)); expect(lost.ms - first).toBeGreaterThan(450); expect(lost.ms - first).toBeLessThan(700);

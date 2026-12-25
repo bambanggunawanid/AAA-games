@@ -368,7 +368,7 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
       show(f); traffic.sample(clock, unseen);
       for (let i = 0; i < bots.length; i++) { rivals.at(i, lerp(ownWas[i], own[i], f), bots[i].state); arena.mark(i, clock, bots[i].state); }
       manners.give(views, clock); for (let i = 0; i < views.length; i++) manners.rounded(i, views[i], f); for (const b of bots) { const d = falls.of(b.id); if (d) laid(b.state, d); }
-      company.only(people);
+      company.only(people, bots);
       arena.show(clock, out.s, where);
       return events;
     },
@@ -380,12 +380,12 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
       const mine = finished ?? Infinity;
       let place = 1, of = 1;
       const count = (done: number | null, s: number) => { of++; if ((done ?? Infinity) < mine || (done === null && finished === null && s > out.s)) place++; };
-      for (let i = 0; i < bots.length; i++) count(bots[i].finishMs, bots[i].state.flags & RiderFlags.Gone ? -1 : bots[i].state.s);
+      for (let i = 0; i < bots.length; i++) count(bots[i].finishMs, bots[i].state.flags & RiderFlags.Gone || (bots[i].maxHp > 0 && bots[i].hp <= 0) ? -1 : bots[i].state.s);          // blown off the road he counts no more, also while his body still lies there
       for (let i = 0; i < people.length; i++) if (!people[i].bot) { const r = others.get(people[i].id); count(r && r.done >= 0 ? r.done : null, people[i].state.s); }
       return { place, of };
     },
     expectedFinish: i => bots[i].finishMs ?? arena.fates[i].when(rivals.finishMs(i) - lean[i]),
-    rivalClockAt: (i, s) => rivals.clockAt(i, s), charge: arena.charge, finishes: arena.finishes,
+    rivalClockAt: (i, s) => rivals.clockAt(i, s), charge: arena.charge, finishes(id, ms) { relOf(id).done = ms; arena.finishes(id, ms); },          // the official time, not the moment at which it was heard of
     solids(h) { const b = rider.q, at = rider.posture(); for (const o of h.near(b.x, b.z)) if ((!o.light || o.soft) && at.meet(o, b.y)) return false; solid = h; return true; },
   };
   return session;

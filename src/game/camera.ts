@@ -15,6 +15,7 @@ export interface ChaseOptions {
   fovScale: number;                            // Settings.fov, 1 = as designed
   shake: number;                               // 0..1
   reduced: boolean;                            // calm picture: no roll, no shake, steady field of view
+  aspect?: number;                             // width of the picture / its height, 16 / 9 if nobody says
 }
 export interface ChaseCamera {
   readonly pose: CameraPose;
@@ -46,7 +47,7 @@ const CAR = 0.3;
 const TIME = 0.8;
 /** Metres that it may be ahead of or behind somebody whom a car has stopped. */
 const LAG = 0.7;
-/** So far beside the middle of the picture he may be, rad: half way to its edge. */
+/** So far beside the middle of the picture he may be, rad: half way to its edge. In an upright window, whose edge is nearer, it is less. */
 const MARGIN = 0.42;
 
 /** `solid`: poles, trunks and rocks, so that none of them ends up between the lens and a fallen rider. `cars`: none of them drives through the lens, and if that can be helped none hides him. */
@@ -139,7 +140,7 @@ export function createChaseCamera(given: Track, ground: Ground, solid?: Hazards,
     let tx = lerp(lx * 12, bx * bl, still), ty = lerp(up * 12, by * bl, still), tz = lerp(lz * 12, bz * bl, still);
 
     // beside a car the lens goes far aside. He does not leave the picture for that: the view turns with him
-    { const off = wrap(Math.atan2(q.x - ex, q.z - ez) - Math.atan2(tx, tz)), m = Math.abs(off) - MARGIN, over = m <= -0.12 ? 0 : m >= 0.12 ? m : (m + 0.12) ** 2 / 0.48; if (over) { const c = Math.cos(over), n = Math.sin(over) * Math.sign(off), x = tx; tx = x * c + tz * n; tz = tz * c - x * n; } }
+    { const off = wrap(Math.atan2(q.x - ex, q.z - ez) - Math.atan2(tx, tz)), m = Math.abs(off) - Math.min(MARGIN, 0.55 * Math.atan(Math.tan(pose.fov / 2) * (o.aspect ?? 16 / 9))), over = m <= -0.12 ? 0 : m >= 0.12 ? m : (m + 0.12) ** 2 / 0.48; if (over) { const c = Math.cos(over), n = Math.sin(over) * Math.sign(off), x = tx; tx = x * c + tz * n; tz = tz * c - x * n; } }
 
     // hands holding the camera: speed, broken ground, wobble, and the blow of a crash
     let roll = q.roll;

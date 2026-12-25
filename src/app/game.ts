@@ -50,6 +50,8 @@ interface Ride {
   clock: number; count: number; intro: number; over: number; shown: boolean; /** The race ended before this rider did: rolling on over the line counts no more. */ closed: boolean; best: boolean; slow: number; crash: UiModel['crash'];
   /** What this ride takes for solid. */ firm: Hazards; /** Who is or was in it, also after leaving. */ who: Map<string, number>; people: Map<string, OtherRider>; /** Finishers, kept in the results also when they have left. */ done: Map<string, ResultRow>; list: OtherRider[]; rows: ResultRow[]; rowsAt: number;
 }
+/** Width of the window / its height. */
+const shape = () => (globalThis.innerWidth || 16) / (globalThis.innerHeight || 9);
 const FEET = 3.2808, IDLE: Controls = { steer: 0, tuck: false, brake: false, slide: false }, EMOTES = ['waves', 'cheers', 'points down the road', 'laughs'];
 const RIVALS = 3, LATE = 60000, LAST_CALL = 150000, FULL = 16;
 
@@ -248,7 +250,7 @@ export function createGame(p: Parts): Game {
 
     /* camera: around the rider during the countdown, then behind him */
     if (!stop || cut) {
-      const c = r.camera.update(Math.max(sdt, 1e-4), rider, { fovScale: saved.settings.fov / 60, shake: saved.settings.shake, reduced: calm?.matches ?? false }); Object.assign(pose, c); cut ||= r.camera.cut;
+      const c = r.camera.update(Math.max(sdt, 1e-4), rider, { fovScale: saved.settings.fov / 60, shake: saved.settings.shake, reduced: calm?.matches ?? false, aspect: shape() }); Object.assign(pose, c); cut ||= r.camera.cut;
       if (r.intro > 0 && r.clock < -900) {
         const u = smooth(-900 - r.intro, -900, r.clock), k = 1 - u, dx = c.x - rider.x, dz = c.z - rider.z, a = Math.atan2(dx, dz) + k * 2.5, d = Math.hypot(dx, dz) * (1 + 0.35 * k), h = c.y - rider.y - 0.45 * k;
         pose.x = rider.x + Math.sin(a) * d; pose.z = rider.z + Math.cos(a) * d; pose.y = Math.max(rider.y + h, w.engine.shared.land.height(pose.x, pose.z) + 0.35); pose.tx = mix(rider.x, c.tx, u * u * u); pose.ty = mix(rider.y + 1.0, c.ty, u * u * u); pose.tz = mix(rider.z, c.tz, u * u * u); pose.focus = d; pose.aperture = 0.5 * k; pose.fov = mix(0.72, c.fov, u);
@@ -302,7 +304,7 @@ export function createGame(p: Parts): Game {
     if (spectator?.id !== id) { spectator = { id, camera: follow(seat.race.traffic), state: blankRider() }; cut = true; } cars = seat.race.cars; const o = spectator.state;
     for (const q of people) { const st = seat.race.drawn(q, lookOf(q.id).gear), body = seat.race.fallen(q.id); views.push({ id: q.id, look: lookOf(q.id), state: st, up: roadUp(st.s, st.x, st.z), body }); if (q === lead) { Object.assign(o, st); o.crash = body ? { cause: 'bend', time: 1, speed: 0, x: st.x, y: st.y, z: st.z, high: body.fall.high } : null; } }
     o.t = clock; o.speed = Math.hypot(o.vx, o.vy, o.vz); o.d = w.track.project(o.x, o.z, o.s).d;
-    Object.assign(pose, spectator.camera.update(dt, o, { fovScale: 1, shake: 0.3, reduced: false })); cut ||= spectator.camera.cut; place(o.x, o.y, o.z); pace = o.speed; return true;
+    Object.assign(pose, spectator.camera.update(dt, o, { fovScale: 1, shake: 0.3, reduced: false, aspect: shape() })); cut ||= spectator.camera.cut; place(o.x, o.y, o.z); pace = o.speed; return true;
   }
   const set = (x: number, y: number, z: number, tx: number, ty: number, tz: number, fov: number, focus: number, aperture: number) => { pose.x = x; pose.y = y; pose.z = z; pose.tx = tx; pose.ty = ty; pose.tz = tz; pose.roll = 0; pose.fov = fov; pose.focus = focus; pose.aperture = aperture; };
   const place = (x: number, y: number, z: number) => { hero[0] = x; hero[1] = y; hero[2] = z; pace = 0; };

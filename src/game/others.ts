@@ -40,8 +40,8 @@ export function createOthers(falls: Falls, manners: Pick<Manners, 'beside'>, o: 
     },
     /** How he is drawn at race clock `ms`: never inside a car, whatever the network says, and where his body is while he is down. */
     drawn(p: OtherRider, gear: GearId, ms: number): RiderNetState { const d = falls.of(p.id); return d ? laid({ ...p.state }, d) : manners.beside(p.id, p.state, gear, ms, whoOf(p.id)); },
-    /** Whoever has left does not lie there any more. */
-    only(people: readonly OtherRider[]): void { for (const d of falls.all()) if (d.id !== 'me' && !/^bot\d+$/.test(d.id) && !people.some(p => p.id === d.id)) falls.end(d.id); },
+    /** Whoever has left does not lie there any more. `rivals` are looked after elsewhere. */
+    only(people: readonly OtherRider[], rivals: readonly { id: string }[] = []): void { for (const d of falls.all()) if (d.id !== 'me' && !rivals.some(b => b.id === d.id) && !people.some(p => p.id === d.id)) falls.end(d.id); },
     clear(): void { news.clear(); },
   };
 }

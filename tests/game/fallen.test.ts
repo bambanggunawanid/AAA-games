@@ -34,6 +34,18 @@ it('the falls beforehand, which nobody sees, come to an end and have run through
   const dry = rehearse(track, ground, things, shapes); let n = 0, r = dry.next(); while (!r.done) { n++; r = dry.next(); } expect(n).toBe(12 * 61); expect(r.value).toBeGreaterThan(7);
 });
 
+it('whoever a car throws stays in the picture of an upright window, too, however far the lens goes aside for the car', () => {
+  const s = open({ seed: 2 }), drive = createRowdy(track, 2, true), views = [16 / 9, 3 / 4, 9 / 16].map(aspect => ({ aspect, cam: createChaseCamera(track, ground, things, s.traffic), pictures: 0, gone: 0 })); let hit = false;
+  for (let ms = FRAME; ms < 180_000 && s.finished === null; ms += FRAME) {
+    for (const e of s.update(ms, drive(s, ms), [])) if (e.type === 'crash') hit = e.cause === 'car'; else if (e.type === 'reset') hit = false; const at = s.fallen('me')?.fall.mid;
+    for (const v of views) {
+      const p = v.cam.update(1 / 60, s.rider, { fovScale: 1, shake: 0, reduced: false, aspect: v.aspect }); if (!hit || !at) continue; const a = Math.atan2(at[0] - p.x, at[2] - p.z) - Math.atan2(p.tx - p.x, p.tz - p.z);
+      v.pictures++; if (Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) > Math.atan(Math.tan(p.fov / 2) * v.aspect)) v.gone++;
+    }
+  }
+  for (const v of views) { expect(v.pictures).toBeGreaterThan(400); expect([v.aspect, v.gone / v.pictures]).toEqual([v.aspect, expect.closeTo(0, 1.7)]); }
+});
+
 describe.skipIf(!drawable)('a fall in the picture', () => {
   it.each([[0, 1], [2, 2], [3, 3], [5, 4], [7, 5]])('is never driven through: whole rides of somebody who looks for cars and stays down until the game puts him back (who %i, seed %i)', (who, seed) => {
     const stage = createStage(track), s = open({ who, seed, gear: who === 2 ? 2 : gearOf(who) }, stage), gear = who === 2 ? 2 as GearId : gearOf(who), drive = createRowdy(track, seed, true), falls: { cause: string; high: number; far: number; time: number }[] = [];

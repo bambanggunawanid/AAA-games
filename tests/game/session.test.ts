@@ -82,6 +82,10 @@ describe('a race from start to finish', () => {
     const s = open({ bots: 3 }); ride(s, 0, 20_000); expect(s.place([])).toEqual({ place: 4, of: 4 }); const p = person('mira', made); p.put(5, 1, 0); expect(s.place([p])).toEqual({ place: 4, of: 5 }); ride(s, 20_000, 21_000);
     s.bots.forEach((_, i) => expect(s.expectedFinish(i)).toBeGreaterThan(150_000));
   });
+  it('counts by the official time of others, not by the moment at which their arrival was heard of', () => {
+    const s = open({ bots: 0 }), p = person('mira', made); let ms = 16; s.update(ms, still, [p]); s.put(made.finish - 3, 1, 12); while (s.finished === null && ms < 5000) { ms += 1000 / 60; s.update(ms, still, [p]); } expect(s.finished).not.toBeNull();
+    p.put(made.finish + 2, 1, 12); p.state.flags |= RiderFlags.Finished; s.update(ms += 200, still, [p]); expect(s.place([p]).place).toBe(1); s.finishes('mira', s.finished! - 90); expect(s.place([p]).place).toBe(2); s.finishes('mira', s.finished! + 90); expect(s.place([p]).place).toBe(1);
+  });
 });
 
 describe('rivals', () => {
