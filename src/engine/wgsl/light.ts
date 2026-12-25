@@ -81,11 +81,12 @@ fn lampLight(p: vec3f, n: vec3f, v: vec3f, albedo: vec3f, rough: f32, metal: f32
     let nl = dot(n, l); let through = trans * 0.45 * sat(0.5 - nl); let h = normalize(l + v); let r = max(rough, 0.12); let e = r * r; let nh = sat(dot(n, h)); let g = nh * nh * (e * e - 1.0) + 1.0;
     // whoever stands right before a head lamp or carries a burning jet would burn out next to the dark road; eyes get used to that, so there is a soft ceiling, at what the picture shows: it opens up twice as far on a dark road.
     // Not for lamps on posts that shine down on the road, but well for whatever moves (its reach comes with a minus): a drone, or the lamp on the head of somebody who falls.
-    // It holds for the light as it arrives, angle and all, so that the road far ahead, which it only brushes, stays as bright as it is; and once more for all of them together, because rivals come in threes
-    let wrapped = sat((nl + 0.12) / 1.12) + through; let soft = c.w <= -1.0 || b.y > -0.5 || a.w < 0.0; let e0 = max(c.r, max(c.g, c.b)) * k0 * wrapped * frame.lens.w; let over = max(e0 - 2.5, 0.0); let e1 = min(e0, 2.5) + over / (1.0 + 0.4 * over); let k = k0 * select(1.0, e1 / max(e0, 1e-3), soft);
+    // It holds for the lamp and not for what arrives, or whoever stands close by would be equally bright all over, up to a hard edge. Only the ground, which every lamp brushes at a slant, keeps what arrives, so that the road far ahead stays as bright as it is.
+    // And once more for all of them together, because rivals come in threes
+    let wrapped = sat((nl + 0.12) / 1.12) + through; let soft = c.w <= -1.0 || b.y > -0.5 || a.w < 0.0; let part = mix(1.0, wrapped, smoothstep(0.75, 0.97, n.y)); let e0 = max(c.r, max(c.g, c.b)) * k0 * part * frame.lens.w; let over = max(e0 - 2.5, 0.0); let e1 = min(e0, 2.5) + over / (1.0 + 0.4 * over); let k = k0 * select(1.0, e1 / max(e0, 1e-3), soft);
     ${SEES}
     let add = seen * c.rgb * k * (albedo * (1.0 - metal) * wrapped + mix(vec3f(0.04), albedo, metal) * sat(nl) * e * e / (g * g * (0.3 + 0.7 * r) * 1.3 + 1e-4)) / PI;
-    if (soft) { near += add; sum += seen * e1; } else { o += add; }
+    if (soft) { near += add; sum += seen * e1 * wrapped / max(part, 1e-3); } else { o += add; }
   }
   return o + near * min(1.0, 4.5 / max(sum, 1e-3));
 }
