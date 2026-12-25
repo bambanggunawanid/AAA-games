@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPOutputStream;
@@ -43,7 +44,11 @@ public final class RoomServer {
     protected abstract InputStream open() throws IOException;
   }
   /** How to run. The usual values are those for a phone. */
-  static final class Options { int port = 8787, trustProxy = 0; String host = null; Files files = name -> null; File data = null; Rooms.Limits limits = new Rooms.Limits(); }
+  static final class Options {
+    int port = 8787, trustProxy = 0; String host = null; Files files = name -> null; File data = null; Rooms.Limits limits = new Rooms.Limits();
+    /** Whether others may come in by this address of the phone. Asked on the server's own thread. */
+    Predicate<InetAddress> home = a -> true;
+  }
 
   private static final int HEAD = 16384, CHUNK = 65536;                                     // bytes of a request before its body, bytes read from the disk at once
   private static final int FIRST = 15000, IDLE = 5000, STUCK = 30000, LAST = 2000;          // ms for a whole request, between two requests (as promised), without a byte getting through, and for goodbyes
@@ -98,8 +103,10 @@ public final class RoomServer {
     @Override public void failed(Throwable e) { if (!key.isValid()) return; key.interestOps(0); loop.after(500, () -> { if (key.isValid()) key.interestOps(SelectionKey.OP_ACCEPT); }); }
   }
   private void take(SocketChannel c) throws IOException {
-    // A phone may also have an address on the mobile network. From there nobody gets in: this is for the same Wi-Fi.
-    InetSocketAddress who = (InetSocketAddress) c.getRemoteAddress(); if (who == null || !(who.getAddress().isLoopbackAddress() || Wire.near(who.getAddress()))) { c.close(); return; }
+    // A phone may also have an address on the mobile network. From there nobody gets in: this is for the same Wi-Fi. Some carriers give their customers addresses that look like those of a Wi-Fi, so
+    // it counts by which address of the phone somebody comes as well.
+    InetSocketAddress who = (InetSocketAddress) c.getRemoteAddress(), by = (InetSocketAddress) c.getLocalAddress();
+    if (who == null || by == null || !(who.getAddress().isLoopbackAddress() || (Wire.near(who.getAddress()) && o.home.test(by.getAddress())))) { c.close(); return; }
     String name = Rooms.network(who.getAddress().getHostAddress()); Integer has = from.get(name);
     if (open >= CONNECTIONS || (has != null && has > 2 * o.limits.perAddress + 40 && o.trustProxy == 0)) { c.close(); return; }       // the browser of a friend needs six
     boolean guest = !who.getAddress().isLoopbackAddress(); if (guest) guestAt = Loop.now();

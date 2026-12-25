@@ -134,7 +134,8 @@ class Nearby implements Bridge.Phone {
   private void hurry(boolean on) { if (pace == null) return; try { if (on) pace.acquire(); else if (pace.isHeld()) pace.release(); } catch (SecurityException e) { /* no WAKE_LOCK in the manifest: slower, but it works */ } }
 
   /** Others reach this phone under the address it has in its Wi-Fi, or under the one it gives itself as a hotspot. Android names no network for the latter, so all interfaces are
-   *  looked at, without those that lead to a mobile network or through a tunnel. If there is a hotspot it comes first: somebody has switched it on for his friends. */
+   *  looked at, without those that lead to a mobile network or through a tunnel. If there is a hotspot it comes first: somebody has switched it on for his friends.
+   *  Friends get in by these addresses and by no others. */
   @Override public List<String> addresses() {
     Set<String> stations = new HashSet<>(), outside = new HashSet<>(); TreeMap<Integer, String> found = new TreeMap<>(); int count = 0; Enumeration<NetworkInterface> all = null;
     for (Network n : networks()) try { LinkProperties p = net.getLinkProperties(n); String at = p == null ? null : p.getInterfaceName(); if (at != null) (local(n) ? stations : outside).add(at); } catch (RuntimeException e) { /* not to be known */ }

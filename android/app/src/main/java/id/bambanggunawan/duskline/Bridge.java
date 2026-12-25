@@ -121,7 +121,7 @@ class Bridge {
   private void host(String name) {
     leaving = false; problem = ""; this.name = name == null || name.trim().isEmpty() ? "Duskline" : name.trim();
     if (server == null) {
-      RoomServer.Options o = new RoomServer.Options(); o.files = files; o.data = data; IOException why = null;
+      RoomServer.Options o = new RoomServer.Options(); o.files = files; o.data = data; o.home = a -> here.contains(a.getHostAddress()); IOException why = null;
       for (int i = 0; i <= 10 && server == null; i++) { o.port = i < 10 ? PORT + i : 0; try { server = new RoomServer(o); } catch (IOException e) { why = e; } }
       if (server == null) problem = "This phone could not open a room: " + (why == null ? "" : why.getMessage());
     }

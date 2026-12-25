@@ -3,7 +3,7 @@ import { createServer, type AddressInfo, type Socket } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocketServer, type WebSocket as Peer } from 'ws';
 import { createNative, openNative, type Native, type PhoneState } from '../../src/net/native-socket.ts';
-import { createStandIn, through, type StandIn } from './bridge.ts';
+import { createStandIn, place, status, through, type StandIn } from './bridge.ts';
 import { JAVA, startServer } from './serve.ts';
 
 const wait = (ms: number) => new Promise<void>((done) => { setTimeout(done, ms); });
@@ -108,6 +108,13 @@ describe('the phone around the page', () => {
     // However long the name is, the address stays whole.
     await after(2, () => { phone.addresses(['192.168.143.201', '192.168.143.202', '192.168.143.203', '192.168.143.204']); native.host(`\u20ac\n${'\u{1f6f9}'.repeat(16)}`); }); const long = said().at(-1)![0] as string;
       expect(long.startsWith(`192.168.143.201,192.168.143.202,192.168.143.203:${port} \u20ac`)).toBe(true); expect(long).not.toMatch(/[\u0000-\u001f\ufffd]|[\ud800-\udbff]$/); expect(Buffer.byteLength(long)).toBeLessThanOrEqual(60);
+  });
+
+  it.runIf(JAVA)('lets others in by the addresses of its Wi-Fi only', { timeout: 15000 }, async (t) => {
+    // A carrier may give out addresses that look like those of a Wi-Fi. The phone does not count such a one among its own, and nobody gets in by it. This computer plays the caller, too.
+    const at = await place(); if (!at) return t.skip(); const { native, phone, told } = app({ addresses: ['192.168.77.23'] }); native.host('Mira'); await until(() => told.at(-1)?.port); const { port } = native.state;
+    const now = async (own: string[]) => { const was = told.length; phone.addresses(own); await until(() => told.length > was); return status(at, port); };
+    expect(await status(at, port)).toBe(0); expect(await now(['192.168.77.23', at])).toBe(200); expect([await now([]), await status('127.0.0.1', port)]).toEqual([0, 200]);
   });
 
   it('forgets the lines of a page that is loaded anew, but not the friends who ride over it', { timeout: 15000 }, async () => {
