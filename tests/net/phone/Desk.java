@@ -2,6 +2,7 @@ package id.bambanggunawan.duskline;
 
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -28,14 +29,20 @@ public final class Desk {
   private static PrintStream out;
   static synchronized void say(String line) { out.println(line); out.flush(); }
 
-  /** A folder in place of the files in the app. Links are not followed, they could lead outside. */
+  /** A file as Android hands it out of the app: closed is closed, also under the hands of somebody who is still reading. Its memory is gone then, and on a phone the whole app with it; here it is this program. */
+  private static final class Glass extends FilterInputStream {
+    private final int slow; private volatile boolean busy; Glass(InputStream in, int slow) { super(in); this.slow = slow; }
+    @Override public int read(byte[] b, int at, int n) throws IOException { busy = true; try { if (slow > 0) Thread.sleep(slow); return in.read(b, at, n); } catch (InterruptedException e) { return -1; } finally { busy = false; } }
+    @Override public void close() throws IOException { if (busy) { new IllegalStateException("A file was closed while somebody read it. On a phone that is the end of the app.").printStackTrace(); Runtime.getRuntime().halt(139); } in.close(); }
+  }
+  /** A folder in place of the files in the app. Links are not followed, they could lead outside. `slow`: ms for each piece of a file, after the first look at it. */
   static final class Folder implements RoomServer.Files {
-    private static final class Known extends RoomServer.Entry {
-      final Path path; final Object stamp; Known(Path path, BasicFileAttributes a) { super(a.size()); this.path = path; stamp = a.lastModifiedTime(); }
-      @Override protected InputStream open() throws IOException { return Files.newInputStream(path); }
+    private final class Known extends RoomServer.Entry {
+      final Path path; final Object stamp; private volatile boolean seen; Known(Path path, BasicFileAttributes a) { super(a.size()); this.path = path; stamp = a.lastModifiedTime(); }
+      @Override protected InputStream open() throws IOException { Glass g = new Glass(Files.newInputStream(path), seen ? slow : 0); seen = true; return g; }
     }
-    private final Path root; private final ConcurrentHashMap<String, Known> known = new ConcurrentHashMap<>();
-    Folder(String root) { this.root = Paths.get(root); }
+    private final Path root; private final int slow; private final ConcurrentHashMap<String, Known> known = new ConcurrentHashMap<>();
+    Folder(String root, int slow) { this.root = Paths.get(root); this.slow = slow; }
     @Override public RoomServer.Entry find(String name) throws IOException {
       Path p = root; for (String part : name.split("/")) { p = p.resolve(part); if (Files.isSymbolicLink(p)) return null; }
       if (!Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)) return null;
@@ -60,7 +67,7 @@ public final class Desk {
   private static RoomServer.Options options(Map<String, Object> m) throws ReflectiveOperationException {
     RoomServer.Options o = new RoomServer.Options(); String host = Json.string(m.get("host")), dist = Json.string(m.get("dist")), data = Json.string(m.get("data"));
     o.port = (int) Json.num(m.get("port")); o.host = host; if (m.get("trustProxy") != null) o.trustProxy = (int) Json.num(m.get("trustProxy"));
-    if (dist != null) o.files = new Folder(dist); if (data != null && !data.isEmpty()) o.data = new File(data);
+    if (dist != null) o.files = new Folder(dist, (int) Json.num(m.get("slow"))); if (data != null && !data.isEmpty()) o.data = new File(data);
     if (m.get("limits") != null) for (Map.Entry<String, Object> e : Json.map(m.get("limits")).entrySet()) {
       Field f = Rooms.Limits.class.getDeclaredField(e.getKey()); double v = Json.num(e.getValue());
       if (f.getType() == int.class) f.setInt(o.limits, (int) v); else if (f.getType() == long.class) f.setLong(o.limits, (long) v); else f.setDouble(o.limits, v);
@@ -87,7 +94,7 @@ public final class Desk {
           synchronized (servers) { servers.put(id, s); } say("{\"id\":" + id + ",\"port\":" + s.port() + "}"); } catch (BindException e) { say("{\"id\":" + id + ",\"error\":\"EADDRINUSE\"}"); } break;
         case "close": { RoomServer s; synchronized (servers) { s = servers.remove(id); } if (s == null) say("{\"id\":" + id + ",\"closed\":true}"); else s.close(() -> say("{\"id\":" + id + ",\"closed\":true}")); break; }
         case "bridge": { Dummy d = new Dummy(id); d.addresses = strings(m.get("addresses")); dummies.put(id, d); String dist = Json.string(m.get("dist")), data = Json.string(m.get("data"));
-          RoomServer.Files files = dist == null ? name -> null : new Folder(dist); File kept = data == null ? null : new File(data);
+          RoomServer.Files files = dist == null ? name -> null : new Folder(dist, 0); File kept = data == null ? null : new File(data);
           // The other phones of the tests are other ports of this computer. An app never connects to those, unless it is asked to be strict here too.
           boolean strict = Boolean.TRUE.equals(m.get("strict")); bridges.put(id, new Bridge(d, files, kept) { @Override boolean near(InetAddress a) { return (!strict && a.isLoopbackAddress()) || super.near(a); } }); break;
         }

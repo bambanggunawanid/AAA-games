@@ -6,9 +6,11 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import type { RunningServer, ServerOptions } from '../../server/index.mjs';
+import type { RunningServer, ServerOptions as Options } from '../../server/index.mjs';
 
-export type { RunningServer, ServerOptions };
+export type { RunningServer };
+/** `slow`: ms that the phone needs for each piece of a file. */
+export type ServerOptions = Options & { slow?: number };
 export const JAVA = !!process.env.JAVA_SERVER;
 
 const SOURCES = 'android/app/src/main/java/id/bambanggunawan/duskline', DESK = 'tests/net/phone/Desk.java';
@@ -31,12 +33,13 @@ export function phone() {
   const child = spawn('java', ['-cp', classes(), 'id.bambanggunawan.duskline.Desk'], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, LC_ALL: 'C.UTF-8' } }), waiting = new Map<number, (t: Told) => boolean>();
   createInterface({ input: child.stderr! }).on('line', (l) => { if (!/^Picked up /.test(l)) console.error(`[java] ${l}`); });
   createInterface({ input: child.stdout! }).on('line', (l) => { const t = JSON.parse(l) as Told, hear = waiting.get(t.id); if (hear && !hear(t)) waiting.delete(t.id); });
+  child.on('exit', (code) => { if (code) throw new Error(`The program that plays the phone is gone (${code}), as the app would be on a phone.`); });
   child.unref(); for (const s of [child.stdin, child.stdout, child.stderr]) (s as unknown as { unref?(): void }).unref?.();
   return desk = { child, ask(m, hear) { const id = ++count; waiting.set(m.id ??= id, hear); child.stdin!.write(`${JSON.stringify(m)}\n`); } };
 }
 
 async function startPhone(o: ServerOptions): Promise<RunningServer> {
-  const d = phone(), m: Told = { do: 'start', port: o.port ?? 8787, host: o.host, dist: o.dist, trustProxy: o.trustProxy, data: o.data, limits: o.limits };
+  const d = phone(), m: Told = { do: 'start', port: o.port ?? 8787, host: o.host, dist: o.dist, trustProxy: o.trustProxy, data: o.data, limits: o.limits, slow: o.slow };
   let stats = { rooms: 0, players: 0 }, closed: Promise<void> | null = null;
   const port = await new Promise<number>((done, fail) => d.ask(m, (t) => {
     if (t.error) { fail(Object.assign(new Error(t.error), { code: t.error })); return false; }

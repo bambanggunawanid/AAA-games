@@ -135,6 +135,19 @@ describe('requests', () => {
     expect(got).toEqual(sizes);
   });
 
+  it('of friends who still load the game when they close the page, or when the room ends, take nobody along', { timeout: LIMIT }, async () => {
+    // A file inside the app that is closed under the hands of its reader is the end of the whole app, and so it is of Desk.java. The pieces come slowly here: somebody is reading nearly all the time.
+    const dist = mkdtempSync(join(tmpdir(), 'duskline-gone-')), size = 30 << 20, big = join(dist, 'big.webp'); cleanup.push(() => rmSync(dist, { recursive: true, force: true })); writeFileSync(big, ''); truncateSync(big, size);
+    const load = (port: number, hear: (s: Socket) => void) => new Promise<number>((done) => {
+      const s = connect(port, '127.0.0.1'); let sum = 0; cleanup.push(() => s.destroy()); s.on('connect', () => { s.write('GET /big.webp HTTP/1.1\r\nHost: x\r\n\r\n'); hear(s); });
+      s.on('data', (d) => { sum += d.length; }); s.on('error', () => {}); s.on('close', () => done(sum));
+    });
+    const { port } = await serve({ dist, slow: 2, limits: { perAddress: 60 } }), random = prng(3), alive = async () => expect((await fetch(`http://127.0.0.1:${port}/health`)).status).toBe(200);
+    for (let i = 0; i < 6; i++) await Promise.all(Array.from({ length: 12 }, () => load(port, (s) => { s.pause(); setTimeout(() => s.resetAndDestroy(), random() * 300); }))); await alive();
+    const ends = await startServer({ port: 0, host: '127.0.0.1', dist, slow: 200 }), late = load(ends.port, (s) => { s.on('data', () => { s.pause(); setTimeout(() => s.resume(), 20); }); });
+    await wait(700); await ends.close(); expect(await late).toBeLessThan(size); await alive();
+  });
+
   it('are answered only for as long as somebody reads the answers', { timeout: LIMIT }, async () => {
     const { port } = await serve(), c = tcp(port), megabyte = 'GET /health HTTP/1.1\r\nHost: x\r\n\r\n'.repeat(30000); let taken = 0; c.s.pause();
     for (let on = true; on && taken < 40;) on = await Promise.race([new Promise<boolean>((done) => { c.s.write(megabyte, () => { taken++; done(true); }); }), wait(1500).then(() => false)]);

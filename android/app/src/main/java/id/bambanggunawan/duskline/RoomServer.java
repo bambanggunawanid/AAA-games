@@ -50,8 +50,9 @@ public final class RoomServer {
   private static final int CONNECTIONS = 400;                                               // of everybody together: a phone runs out of handles before it runs out of anything else
 
   private final Options o; private final Loop loop; private final Rooms rooms; private final Times times; private final ServerSocketChannel door; private final double begun = Loop.now();
-  /** Reads and packs files. Somebody rides on this very phone meanwhile, so this work steps back behind the picture. */
-  private final ThreadPoolExecutor worker = new ThreadPoolExecutor(2, 2, 10, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), r -> { Thread t = new Thread(r, "duskline-files"); t.setDaemon(true); t.setPriority(Thread.NORM_PRIORITY - 1); return t; });
+  /** Reads and packs files. Somebody rides on this very phone meanwhile, so this work steps back behind the picture. What still comes when it has ended is done at once: a file wants to be closed. */
+  private final ThreadPoolExecutor worker = new ThreadPoolExecutor(2, 2, 10, TimeUnit.SECONDS, new LinkedBlockingQueue<>(),
+    r -> { Thread t = new Thread(r, "duskline-files"); t.setDaemon(true); t.setPriority(Thread.NORM_PRIORITY - 1); return t; }, (r, ended) -> r.run());
   private final HashSet<Visit> visits = new HashSet<>(); private final HashMap<String, Integer> from = new HashMap<>(); private int open;
   private volatile int roomCount, playerCount; private volatile double guestAt = -1e12; private boolean closing;
 
@@ -188,7 +189,7 @@ public final class RoomServer {
     @Override public void drained() { pump(); if (!busy) wire.resume(); }
     @Override public void ended() { if (!busy) wire.end(); else ending = asked.last = true; }
     @Override public void closed() { visits.remove(this); shut(); gone(peer); }
-    private void shut() { InputStream f = file; file = null; if (f != null) worker.execute(() -> { try { f.close(); } catch (IOException e) { /* only read */ } }); }
+    private void shut() { InputStream f = file; file = null; if (f != null) worker.execute(() -> { synchronized (f) { try { f.close(); } catch (IOException e) { /* only read */ } } }); }
 
     /** How far away `mark` is, or -1. */
     private int line(ByteBuffer in, String mark) {
@@ -299,13 +300,14 @@ public final class RoomServer {
         });
       });
     }
-    /** Brings the next piece of a file, as soon as the one before is on its way. */
+    /** Brings the next piece of a file, as soon as the one before is on its way. Whoever reads holds on to the file, and `shut` waits for that: Android gives the memory of a file out of the app
+     *  back in the very moment it is closed, and if somebody on the other thread is still reading there, the whole app is gone. */
     private void pump() {
       if (file == null || reading || wire.waiting() > CHUNK || wire.over()) return;
       if (left == 0) { done(); return; }
       InputStream f = file; byte[] b = new byte[(int) Math.min(CHUNK, left)]; reading = true;
       worker.execute(() -> {
-        int n = 0; try { for (int k; n < b.length && (k = f.read(b, n, b.length - n)) > 0; ) n += k; } catch (IOException | RuntimeException e) { n = -1; }
+        int n = 0; synchronized (f) { try { for (int k; n < b.length && (k = f.read(b, n, b.length - n)) > 0; ) n += k; } catch (IOException | RuntimeException e) { n = -1; } }
         int got = n; loop.soon(() -> { reading = false; if (got < b.length) { wire.destroy(); return; } left -= got; wire.send(ByteBuffer.wrap(b)); pump(); });
       });
     }
