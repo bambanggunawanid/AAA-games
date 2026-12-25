@@ -41,6 +41,8 @@ class Bridge {
     void route(SocketChannel c, InetAddress to) throws IOException;
     /** Somebody rides over the Wi-Fi right now, so it should be quick. */
     void busy(boolean on);
+    /** One sentence for the player about what stands in the way of all this, or "". */
+    default String obstacle() { return ""; }
   }
   /** Another phone with a server, as far as one can tell before asking it. */
   static final class Found { final String name, at; Found(String name, String at) { this.name = name; this.at = at; } }
@@ -54,10 +56,10 @@ class Bridge {
 
   private final Phone phone; private final RoomServer.Files files; private final File data; private final Loop loop;
   private Page page = events -> { }; private final HashMap<Integer, Talk> talks = new HashMap<>(); private final HashMap<Integer, Question> questions = new HashMap<>();
-  private RoomServer server; private boolean leaving, busy, over; private String problem = ""; private List<Found> found = Collections.emptyList();
+  private RoomServer server; private boolean leaving, busy, watching, over; private String problem = ""; private List<Found> found = Collections.emptyList();
   private final StringBuilder batch = new StringBuilder(); private long since; private int marks, seen; private boolean held;
 
-  Bridge(Phone phone, RoomServer.Files files, File data) throws IOException { this.phone = phone; this.files = files; this.data = data; loop = new Loop("duskline-page"); loop.soon(this::pulse); }
+  Bridge(Phone phone, RoomServer.Files files, File data) throws IOException { this.phone = phone; this.files = files; this.data = data; loop = new Loop("duskline-page"); }
 
   /* ---------- from any thread ---------- */
 
@@ -114,14 +116,16 @@ class Bridge {
       if (server == null) problem = "This phone could not open a room: " + (why == null ? "" : why.getMessage());
     }
     if (server != null) phone.announce(name == null || name.trim().isEmpty() ? "Duskline" : name.trim(), server.port());
-    tellState();
+    watch(); tellState();
   }
-  /** Once a second: whether anybody is still there, and whether the Wi-Fi has work to do. */
+  /** Once a second for as long as there is anything: is anybody still in the rooms here, and has the Wi-Fi work to do? */
+  private void watch() { if (!watching) { watching = true; loop.after(1000, this::pulse); } }
   private void pulse() {
-    if (over) return; loop.after(1000, this::pulse);
+    watching = false; if (over) return;
     int riders = server == null ? 0 : server.players(); boolean now = riders > 0 || !talks.isEmpty();
     if (now != busy) { busy = now; phone.busy(now); }
     if (server != null && leaving && riders == 0) { RoomServer s = server; server = null; phone.announce("", 0); s.close(null); tellState(); }
+    if (server != null || now) watch();
   }
 
   /* ---------- telling it ---------- */
@@ -134,7 +138,7 @@ class Bridge {
   private void tellState() {
     LinkedHashMap<String, Object> s = new LinkedHashMap<>(); ArrayList<Object> others = new ArrayList<>();
     for (Found f : found) { LinkedHashMap<String, Object> o = new LinkedHashMap<>(); o.put("name", f.name); o.put("at", f.at); others.add(o); }
-    s.put("port", server == null ? 0 : server.port()); s.put("addresses", new ArrayList<Object>(phone.addresses())); s.put("found", others); s.put("problem", problem); say("[\"state\"," + Json.text(s) + "]");
+    s.put("port", server == null ? 0 : server.port()); s.put("addresses", new ArrayList<Object>(phone.addresses())); s.put("found", others); s.put("problem", problem.isEmpty() ? phone.obstacle() : problem); say("[\"state\"," + Json.text(s) + "]");
   }
 
   /* ---------- lines to others ---------- */
@@ -153,8 +157,10 @@ class Bridge {
     String[] parts = host.split("\\."); byte[] b = new byte[4]; for (int i = 0; i < 4; i++) { int n = Integer.parseInt(parts[i]); if (n > 255) throw new IOException("no address"); b[i] = (byte) n; }
     return InetAddress.getByAddress(b);
   }
+  /** Whether a line may lead there. */
+  boolean near(InetAddress a) { return isNear(a); }
   /** Addresses that only mean something inside one's own network. */
-  boolean near(InetAddress a) { return a.isSiteLocalAddress() || a.isLinkLocalAddress() || (a.getAddress().length == 16 && (a.getAddress()[0] & 0xfe) == 0xfc); }
+  static boolean isNear(InetAddress a) { return a.isSiteLocalAddress() || a.isLinkLocalAddress() || (a.getAddress().length == 16 && (a.getAddress()[0] & 0xfe) == 0xfc); }
 
   private Wire connect(Target to, Wire.User user) {
     SocketChannel c = null;
@@ -175,7 +181,7 @@ class Bridge {
   private final class Talk implements Wire.User, Line.Ear {
     final int id; final String key = Line.key(); Wire wire; private Line line; private long told; private boolean left, gone;      // left: the page has said goodbye; gone: it does not want to hear that it is over either
     Talk(int id, Target to) {
-      this.id = id; talks.put(id, this); wire = connect(to, this); if (wire == null) return; if (held) wire.pause();
+      this.id = id; talks.put(id, this); watch(); wire = connect(to, this); if (wire == null) return; if (held) wire.pause();
       wire.send(ByteBuffer.wrap(("GET " + to.path + " HTTP/1.1\r\nHost: " + to.host + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + key + "\r\nSec-WebSocket-Version: 13\r\n\r\n").getBytes(StandardCharsets.US_ASCII)));
     }
     void send(String text) { if (line == null || left || text.length() > LONGEST) return; line.send(text); drained(); }
