@@ -2,11 +2,11 @@
  *  Judged by what is really drawn, see steel.ts. */
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { RiderFlags as F, type RiderNetState } from '../../src/net/types.ts';
-import type { CarView, Controls, GameEvent, RiderState, SessionOptions } from '../../src/game/types.ts';
+import type { CarView, RiderState, SessionOptions } from '../../src/game/types.ts';
 import { createBots, newNetState } from '../../src/game/bots.ts';
 import { createChaseCamera } from '../../src/game/camera.ts';
 import { createFilm } from '../../src/game/film.ts';
-import { look, reach, skin, stand } from '../../src/game/manners.ts';
+import { look, reach, reshape, skin, stand, wall } from '../../src/game/manners.ts';
 import { random, wrap } from '../../src/game/math.ts';
 import { createHazards } from '../../src/game/obstacles.ts';
 import { characterOf } from '../../src/game/roster.ts';
@@ -34,7 +34,8 @@ describe('rivals and aliens', () => {
   it.each([false, true])('leave every car more room than their arms are long, in whole races (aliens: %s)', aliens => {
     let passes = 0, least = 9, most = 0, quick = 0, edge = 9, near = 9;
     for (const seed of [1, 2, 3, 4]) {
-      const s = open({ seed, ...field(aliens) }), n = s.bots.length, plain = createBots(track, seed, n, aliens), o = newNetState(), was = new Float64Array(n), met = new Set<string>(), end = Math.max(...s.bots.map((_, i) => plain.finishMs(i)));
+      const s = open({ seed, ...field(aliens) }), n = s.bots.length, plain = createBots(track, seed, n, aliens), o = newNetState(), was = new Float64Array(n), met = new Set<string>();
+      const end = Math.max(...s.bots.map((_, i) => plain.finishMs(i)));
       for (let ms = FRAME; ms < end; ms += FRAME) {
         s.update(ms, still, []);
         for (let i = 0; i < n; i++) {
@@ -75,45 +76,69 @@ describe('rivals and aliens', () => {
     }
   });
   it('do it in the title film as well', () => {
-    const film = createFilm(track, ground, 5); let met = 0; for (let i = 0; i < 60 * 240; i++) { film.update(1 / 60); for (const c of film.cars) for (const r of film.riders) { const q = from(c, r.state); if (Math.abs(q.z) < 3.4 && Math.abs(q.x) < 5) { met++; expect(q.x).toBeGreaterThan(2.05); } } } expect(met).toBeGreaterThan(50);
+    const film = createFilm(track, ground, 5); let met = 0;
+    for (let i = 0; i < 60 * 240; i++) { film.update(1 / 60); for (const c of film.cars) for (const r of film.riders) if (beside(c, r.state, 5, 3.4)) { met++; expect(from(c, r.state).x).toBeGreaterThan(2.05); } }
+    expect(met).toBeGreaterThan(50);
   });
 });
 
 describe('whoever cannot be hit just now', () => {
-  /** Rides in his own lane until a car is `gap` metres ahead. */
+  /** Rides at `lane` until a car is `gap` metres ahead. */
   const meet = (who: number, seed: number, gap: number, lane = 1.7): { s: SessionPlus; ms: number } | null => {
-    const s = open({ who, seed }); let ms = 0; const hold = (r: RiderState) => { const p = track.at(r.s + 8 + r.speed * 0.4), e = wrap(Math.atan2(p.x - p.tz * lane - r.x, p.z + p.tx * lane - r.z) - r.yaw), most = Math.sqrt(7 / Math.max(1e-4, Math.abs(track.kappaAt(r.s + r.speed)))); return act({ steer: Math.max(-1, Math.min(1, -e * 3)), slide: r.speed > most + 2, tuck: r.speed < 7 }); };
-    for (ms = FRAME; ms < 90_000; ms += FRAME) { s.update(ms, hold(s.rider), []); const r = s.rider; if (r.crash) s.respawn(); else if (ms > 14_000 + seed * 900 && r.surface === 'asphalt' && !(r.flags & F.Ghost) && r.speed > 8 && s.cars.some(c => c.s - r.s > gap - 1.5 && c.s - r.s < gap)) return { s, ms }; }
+    const s = open({ who, seed }), hold = (r: RiderState) => {
+      const p = track.at(r.s + 8 + r.speed * 0.4), e = wrap(Math.atan2(p.x - p.tz * lane - r.x, p.z + p.tx * lane - r.z) - r.yaw), most = Math.sqrt(7 / Math.max(1e-4, Math.abs(track.kappaAt(r.s + r.speed))));
+      return act({ steer: Math.max(-1, Math.min(1, -e * 3)), slide: r.speed > most + 2, tuck: r.speed < 7 });
+    };
+    for (let ms = FRAME; ms < 90_000; ms += FRAME) {
+      s.update(ms, hold(s.rider), []); const r = s.rider; if (r.crash) s.respawn();
+      else if (ms > 14_000 + seed * 900 && r.surface === 'asphalt' && !(r.flags & F.Ghost) && r.speed > 8 && s.cars.some(c => c.s - r.s > gap - 1.5 && c.s - r.s < gap)) return { s, ms };
+    }
     return null;
   };
-  const overlap = (s: SessionPlus) => { const r = s.rider; let most = 0; for (const c of s.cars) if (beside(c, r)) { look(c); stand(r, gearOf(0)); most = Math.max(most, deepIn(c, r.x, r.y + 0.6, r.z), deepIn(c, r.x, r.y + 1.1, r.z)); } return most; };
+  /** Knees and chest of the own rider in the drawn cars. */
+  const overlap = (s: SessionPlus) => { const r = s.rider; let most = 0; for (const c of s.cars) if (beside(c, r)) most = Math.max(most, deepIn(c, r.x, r.y + 0.6, r.z), deepIn(c, r.x, r.y + 1.1, r.z)); return most; };
   beforeAll(async () => { if (drawable) await load(); });
 
   it.skipIf(!drawable)('comes back to a free place, and is pushed aside when he steers into a car within the next second and a half', () => {
     let backs = 0, met = 0; for (const gap of [3, 8, 14, 22, 32]) for (let seed = 1; seed < 9; seed++) for (const steer of [0, -1]) {
       const at = meet(0, seed, gap); if (!at) continue; const { s } = at; let { ms } = at; s.respawn(); s.update(ms += FRAME, still, []); expect(s.rider.speed).toBeLessThan(5); expect(s.rider.d).toBeGreaterThan(0.7); backs++;
-      for (const to = ms + (steer ? 1400 : 2000); ms < to;) { const e = s.update(ms += FRAME, act({ steer }), []); expect(e.some(x => x.type === 'crash')).toBe(false); if (s.cars.some(c => beside(c, s.rider, steer ? 1.9 : 2.2))) met++; expect(overlap(s)).toBe(0); if (!steer) for (const c of s.cars) if (beside(c, s.rider, 9, 3.4)) expect(from(c, s.rider).x).toBeGreaterThan(2); }
+      for (const to = ms + (steer ? 1400 : 2000); ms < to;) {
+        expect(s.update(ms += FRAME, act({ steer }), []).some(x => x.type === 'crash')).toBe(false); expect(overlap(s)).toBe(0); if (s.cars.some(c => beside(c, s.rider, 1.9))) met++;
+        if (!steer) for (const c of s.cars) if (beside(c, s.rider, 9, 3.4)) expect(from(c, s.rider).x).toBeGreaterThan(2);
+      }
     }
     expect(backs).toBeGreaterThan(40); expect(met).toBeGreaterThan(20);
   });
   it.skipIf(!drawable)('dashes and blinks along a car, never through it or into it', () => {
     let uses = 0, met = 0; for (const who of [3, 6]) for (const gap of [6, 10, 16, 24, 34]) for (let seed = 1; seed < 5; seed++) for (const steer of [-1, 0, 1]) for (const lane of [1.7, -0.2]) {
-      const at = meet(who, seed, gap, lane); if (!at) continue; const { s } = at; let { ms } = at; s.charge(1000); s.update(ms += FRAME, act({ steer }), []); const v = s.rider.speed; void v; uses++;
-      for (const to = ms + 420; ms < to;) { const e = s.update(ms += FRAME, act({ steer, skill: true }), []); expect(e.filter(x => x.type === 'crash').map(x => `${who} ${gap} ${seed} ${steer} ${lane}`)).toEqual([]); expect(overlap(s)).toBe(0); if (s.cars.some(c => beside(c, s.rider, 1.9))) met++; }
+      const at = meet(who, seed, gap, lane); if (!at) continue; const { s } = at; let { ms } = at; s.charge(1000); s.update(ms += FRAME, act({ steer }), []); uses++;
+      for (const to = ms + 420; ms < to;) {
+        const e = s.update(ms += FRAME, act({ steer, skill: true }), []); expect(e.filter(x => x.type === 'crash').map(() => `${who} ${gap} ${seed} ${steer} ${lane}`)).toEqual([]);
+        expect(overlap(s)).toBe(0); if (s.cars.some(c => beside(c, s.rider, 1.9))) met++;
+      }
     }
     expect(uses).toBeGreaterThan(150); expect(met).toBeGreaterThan(20);
   });
   it.skipIf(!drawable)('flies over a car only where he is above it', () => {
     let over = 0, uses = 0; for (const gap of [14, 20, 28, 36, 44]) for (let seed = 1; seed < 9; seed++) {
       const at = meet(5, seed, gap, -1.4); if (!at || at.s.rider.crash) continue; const { s } = at; let { ms } = at; s.charge(1000); uses++;
-      for (const to = ms + 2300; ms < to && !s.rider.crash;) { s.update(ms += FRAME, act({ skill: true }), []); const r = s.rider; if (r.crash) break; expect(overlap(s)).toBe(0); for (const c of s.cars) { const q = from(c, r); if (Math.abs(q.x) < 0.9 && Math.abs(q.z) < 2.2) { over++; expect(r.y - c.y).toBeGreaterThan(0.8); } } }
+      for (const to = ms + 2300; ms < to && !s.rider.crash;) {
+        s.update(ms += FRAME, act({ skill: true }), []); const r = s.rider; if (r.crash) break;
+        expect(overlap(s)).toBe(0); for (const c of s.cars) if (beside(c, r, 0.9, 2.2)) { over++; expect(r.y - c.y).toBeGreaterThan(0.8); }
+      }
     }
     expect(uses).toBeGreaterThan(20); expect(over).toBeGreaterThan(5);
   });
   it.skipIf(!drawable)('waits beside the lane of the cars when he comes late, and is not found in a car after a pause', () => {
-    let met = 0; for (const gridIndex of [0, 1, 4, 5]) { const s = open({ seed: 2, solo: false, gridIndex, lateMs: 59_000 }); for (let ms = 13_000; ms < 58_000; ms += FRAME) { s.update(ms, still, []); expect(s.rider.speed).toBe(0); for (const c of s.cars) if (beside(c, s.rider, 9)) { met++; expect(from(c, s.rider).x).toBeGreaterThan(2); } } } expect(met).toBeGreaterThan(50);
+    let met = 0; for (const gridIndex of [0, 1, 4, 5]) {
+      const s = open({ seed: 2, solo: false, gridIndex, lateMs: 59_000 });
+      for (let ms = 13_000; ms < 58_000; ms += FRAME) { s.update(ms, still, []); expect(s.rider.speed).toBe(0); for (const c of s.cars) if (beside(c, s.rider, 9)) { met++; expect(from(c, s.rider).x).toBeGreaterThan(2); } }
+    }
+    expect(met).toBeGreaterThan(50);
     let woke = 0; for (let seed = 1; seed < 9; seed++) {
-      const at = meet(0, seed, 60, -1.9); if (!at) continue; const { s } = at; let { ms } = at; const { s: here } = s.rider; let to = 0; for (let i = 0; i < s.traffic.count && !to; i++) for (let t = ms + 5000; t < ms + 60_000; t += 50) if (Math.abs(s.traffic.where(i, t) - here - 0.3) < 0.5) { to = t; break; } if (!to) continue; woke++;
+      const at = meet(0, seed, 60, -1.9); if (!at) continue; const { s } = at; let { ms } = at, to = 0; const here = s.rider.s;
+      for (let i = 0; i < s.traffic.count && !to; i++) for (let t = ms + 5000; t < ms + 60_000; t += 50) if (Math.abs(s.traffic.where(i, t) - here - 0.3) < 0.5) { to = t; break; }
+      if (!to) continue; woke++;
       for (ms = to; ms < to + 900; ms += FRAME) { expect(s.update(ms, still, []).some(e => e.type === 'crash')).toBe(false); expect(overlap(s)).toBe(0); }
     }
     expect(woke).toBeGreaterThan(3);
@@ -133,74 +158,97 @@ describe.skipIf(!drawable)('what is drawn', () => {
       }
     }
   });
+  it('another shape takes the place of that one everywhere at once', () => {
+    const c = newCar(), was = skin; look(c); const w = wall(1, 1.2, 0.6, 0); expect(w).toBeLessThan(0); reshape((_, x, y, z) => was('van', x, y, z) - 0.5); expect(skin('wagon', 1.3, 0.6, 0)).toBeLessThan(0); expect(wall(1, 1.2, 0.6, 0)).toBeGreaterThan(w + 0.3); reshape(was); expect(wall(1, 1.2, 0.6, 0)).toBe(w);
+  });
   it('the figure that meets cars is as wide as the body that is drawn, leaning, tucked and sliding, on all gear', () => {
     const rnd = random(4), c = newCar(); let short = 0, wide = 0, n = 0, what = '';
     for (const who of [0, 1, 3, 4, 5, 6, 7]) for (let i = 0; i < 24; i++) {
-      const slide = rnd() < 0.3 ? 1 : 0, lean = slide ? (rnd() < 0.5 ? -0.95 : 0.95) : rnd() < 0.3 ? 0 : rnd() * 2 - 1, gear = gearOf(who), r = stateOf({ lean, slide, crouch: slide ? 0.6 : rnd() < 0.5 ? 1 : 0, board: -Math.sign(lean) * slide * (0.6 + rnd() * 0.5), flags: slide ? F.HandDown : 0, speed: 16, vz: 16 }), stage = createStage(); let left = 0, right = 0;
+      const slide = rnd() < 0.3 ? 1 : 0, lean = slide ? (rnd() < 0.5 ? -0.95 : 0.95) : rnd() < 0.3 ? 0 : rnd() * 2 - 1, gear = gearOf(who), stage = createStage(); let left = 0, right = 0;
+      const r = stateOf({ lean, slide, crouch: slide ? 0.6 : rnd() < 0.5 ? 1 : 0, board: -Math.sign(lean) * slide * (0.6 + rnd() * 0.5), flags: slide ? F.HandDown : 0, speed: 16, vz: 16 });
       for (let k = 0; k < 40; k++) { r.z += 0.4; stage.draw([{ id: 'me', who, gear, state: r, hero: true }], 1 / 60, []); } stage.each('me', (x, _, __, arm) => { if (!arm) { left = Math.max(left, x); right = Math.max(right, -x); } });
-      look(c); stand(r, gear); for (const more of [reach(1) - left, reach(-1) - right]) { if (-more > short) { short = -more; what = `who ${who}, lean ${lean.toFixed(2)}, crouch ${r.crouch}, slide ${slide}`; } wide += more; n++; }
+      look(c); stand(r, gear);
+      for (const more of [reach(1) - left, reach(-1) - right]) { if (-more > short) { short = -more; what = `who ${who}, lean ${lean.toFixed(2)}, crouch ${r.crouch}, slide ${slide}`; } wide += more; n++; }
     }
-    console.log(`  at most ${(short * 100).toFixed(1)} cm too narrow (${what}), ${(wide / n * 100).toFixed(1)} cm too wide on average`); expect(short).toBeLessThan(0.07); expect(wide / n).toBeLessThan(0.14);
+    console.log(`  at most ${(short * 100).toFixed(1)} cm too narrow (${what}), ${(wide / n * 100).toFixed(1)} cm too wide on average`);
+    expect(short).toBeLessThan(0.07); expect(wide / n).toBeLessThan(0.14);
   });
 
   it.each([[0, 1], [2, 2], [3, 1], [5, 2], [6, 1]])('nothing of a rowdy rider gets into a car while he rides, dashes, blinks or leaps (who %i, seed %i)', (who, seed) => {
-    const s = open({ who, seed }), gear = gearOf(who), stage = createStage(track), drive = createRowdy(track, seed), states = new Set<string>(); let pictures = 0, body = 0, arms = 0, where = '', hits = 0, brushes = 0;
+    const s = open({ who, seed }), gear = gearOf(who), stage = createStage(track), drive = createRowdy(track, seed), states = new Set<string>();
+    let pictures = 0, body = 0, arms = 0, where = '', hits = 0, brushes = 0;
     for (let ms = FRAME; ms < 180_000 && s.finished === null; ms += FRAME) {
       for (const e of s.update(ms, drive(s, ms), [])) { if (e.type === 'crash' && e.cause === 'car') hits++; if (e.type === 'bump' && s.cars.some(c => beside(c, s.rider, 1.8))) brushes++; }
-      const r = s.rider; if (r.crash || !s.cars.some(c => Math.hypot(c.x - r.x, c.z - r.z) < 40)) continue; stage.draw([{ id: 'me', who, gear, state: r, hero: true }], 1 / 60, s.cars); if (!s.cars.some(c => beside(c, r))) continue;
-      const d = stage.inside('me', r, s.cars); pictures++; states.add(r.flags & F.Ghost ? 'ghost' : 'riding'); if (Math.max(d.body, d.arms) > Math.max(body, arms)) where = `at ${(ms / 1000).toFixed(2)} s, lean ${r.lean.toFixed(2)}, crouch ${r.crouch.toFixed(2)}, slide ${r.slide.toFixed(2)}`; body = Math.max(body, d.body); arms = Math.max(arms, d.arms);
+      const r = s.rider; if (r.crash || !s.cars.some(c => Math.hypot(c.x - r.x, c.z - r.z) < 40)) continue;
+      stage.draw([{ id: 'me', who, gear, state: r, hero: true }], 1 / 60, s.cars); if (!s.cars.some(c => beside(c, r))) continue;
+      const d = stage.inside('me', r, s.cars); pictures++; states.add(r.flags & F.Ghost ? 'ghost' : 'riding');
+      if (Math.max(d.body, d.arms) > Math.max(body, arms)) where = `at ${(ms / 1000).toFixed(2)} s, lean ${r.lean.toFixed(2)}, crouch ${r.crouch.toFixed(2)}, slide ${r.slide.toFixed(2)}`;
+      body = Math.max(body, d.body); arms = Math.max(arms, d.arms);
     }
-    console.log(`  ${characterOf(who).name}: ${pictures} pictures beside a car, hit ${hits} times, brushed ${brushes}; deepest ${(body * 100).toFixed(0)} cm, arms ${(arms * 100).toFixed(0)} cm ${where}`); expect(pictures).toBeGreaterThan(100); expect(hits).toBeGreaterThan(2); expect(states.has('riding')).toBe(true); expect(body, where).toBeLessThan(SEEN); expect(arms, where).toBeLessThan(FINGER);
+    console.log(`  ${characterOf(who).name}: ${pictures} pictures beside a car, hit ${hits} times, brushed ${brushes}; deepest ${(body * 100).toFixed(1)} cm, arms ${(arms * 100).toFixed(1)} cm ${where}`);
+    expect(pictures).toBeGreaterThan(100); expect(hits).toBeGreaterThan(2); expect(states.has('riding')).toBe(true); expect(body, where).toBeLessThan(SEEN); expect(arms, where).toBeLessThan(FINGER);
   });
   it('spread arms fold beside a car before it is there, and open again', () => {
     for (const who of [0, 2, 3, 5, 6, 7]) for (const kind of ['wagon', 'van', 'pickup'] as const) for (const side of [1, -1]) {
-      const gear = gearOf(who), stage = createStage(), r = stateOf({ brake: 1, flags: F.Braking, speed: 14, vz: 14 }), c = { ...newCar(), kind, yaw: Math.PI, speed: 12, x: side * (kind === 'wagon' ? 1.45 : 1.34), z: 60 }; let arms = 0, body = 0, jump = 0, was = NaN; const wide = () => { let x = 0; stage.each('me', (a, _, __, arm) => { if (arm) x = Math.max(x, a * side); }); return x; };
-      for (let i = 0; i < 30; i++) { r.z += r.vz / 60; stage.draw([{ id: 'me', who, gear, state: r, hero: true }], 1 / 60, []); } const open1 = wide(); expect(open1).toBeGreaterThan(0.5); c.z = r.z + 30;
-      for (let i = 0; i < 150; i++) { r.z += r.vz / 60; c.z -= c.speed / 60; stage.draw([{ id: 'me', who, gear, state: r, hero: true }], 1 / 60, [c]); const d = stage.inside('me', r, [c]), w = wide(); arms = Math.max(arms, d.arms); body = Math.max(body, d.body); if (i) jump = Math.max(jump, Math.abs(w - was)); was = w; }
-      expect([who, kind, side, arms < FINGER, body < SEEN], `arms ${arms.toFixed(2)}, body ${body.toFixed(2)}`).toEqual([who, kind, side, true, true]); expect(jump, `${who} ${kind}`).toBeLessThan(0.22); expect(Math.abs(wide() - open1)).toBeLessThan(0.06);
+      const gear = gearOf(who), stage = createStage(), r = stateOf({ brake: 1, flags: F.Braking, speed: 14, vz: 14 }), c = { ...newCar(), kind, yaw: Math.PI, speed: 12, x: side * (kind === 'wagon' ? 1.45 : 1.34) };
+      const draw = (cars: CarView[]) => { r.z += r.vz / 60; stage.draw([{ id: 'me', who, gear, state: r, hero: true }], 1 / 60, cars); }, wide = () => { let x = 0; stage.each('me', (a, _, __, arm) => { if (arm) x = Math.max(x, a * side); }); return x; };
+      for (let i = 0; i < 30; i++) draw([]); const spread = wide(); expect(spread).toBeGreaterThan(0.5); c.z = r.z + 30; let arms = 0, body = 0, jump = 0, was = spread;
+      for (let i = 0; i < 150; i++) { c.z -= c.speed / 60; draw([c]); const d = stage.inside('me', r, [c]), w = wide(); arms = Math.max(arms, d.arms); body = Math.max(body, d.body); jump = Math.max(jump, Math.abs(w - was)); was = w; }
+      expect([who, kind, side, arms < FINGER, body < SEEN], `arms ${arms.toFixed(2)}, body ${body.toFixed(2)}`).toEqual([who, kind, side, true, true]);
+      expect(jump, `${who} ${kind}`).toBeLessThan(0.22); expect(Math.abs(wide() - spread)).toBeLessThan(0.06);
     }
   });
   it('another player is drawn beside a car that he has hit on his own screen, without a jerk, until his fall arrives', () => {
-    let pictures = 0, body = 0, arms = 0, where = '', moved = 0, plain = 0; const jumps: number[] = [];
+    let pictures = 0, body = 0, arms = 0, where = '', moved = 0, plain = 0, step = 0;
     for (const [who, seed] of [[0, 1], [3, 2], [6, 3]]) {
-      const gear = gearOf(who), his = open({ who, seed, solo: false }), mine = open({ seed, solo: false }), drive = createRowdy(track, seed), play = createPlayback(), rnd = random(seed), out = newNetState(), stage = createStage(track), mail: { at: number; s: RiderNetState }[] = []; let sent = -99, last = 0, was: { x: number; z: number; ms: number; flags: number } | null = null;
+      const gear = gearOf(who), his = open({ who, seed, solo: false }), mine = open({ seed, solo: false }), drive = createRowdy(track, seed), play = createPlayback(), rnd = random(seed), out = newNetState(), stage = createStage(track);
+      const mail: { at: number; s: RiderNetState }[] = [], you = (state: RiderNetState) => ({ id: 'you', name: 'you', bot: false, state }); let sent = -99, last = 0, was: { x: number; z: number; ms: number; down: boolean } | null = null;
       for (let ms = FRAME; ms < 150_000 && his.finished === null; ms += FRAME) {
-        his.update(ms, drive(his, ms), []); if (ms - sent >= 48) { sent = ms; last = Math.max(last, ms + 50 + 40 * rnd()); mail.push({ at: last, s: { ...his.rider } }); } while (mail.length && mail[0].at <= ms) play.push([mail.shift()!.s], ms);
-        const st = play.sample(ms, out, 0); mine.update(ms, STILL, st ? [{ id: 'you', name: 'you', bot: false, state: st }] : []); if (!st) continue; const o = mine.beside({ id: 'you', name: 'you', bot: false, state: st }, gear), by = Math.hypot(o.x - st.x, o.z - st.z); if (by) moved++; else plain++;
-        const down = (st.flags & F.Crashed) !== 0; if (was && ms - was.ms < 20 && !down && !(was.flags & F.Crashed)) { const step = Math.hypot(o.x - was.x, o.z - was.z); if (step < 2) jumps.push(step - Math.hypot(st.vx, st.vz) / 60); } was = { x: o.x, z: o.z, ms, flags: st.flags };
+        // his states travel 50 to 90 ms
+        his.update(ms, drive(his, ms), []); if (ms - sent >= 48) { sent = ms; last = Math.max(last, ms + 50 + 40 * rnd()); mail.push({ at: last, s: { ...his.rider } }); }
+        while (mail.length && mail[0].at <= ms) play.push([mail.shift()!.s], ms);
+        const st = play.sample(ms, out, 0); mine.update(ms, STILL, st ? [you(st)] : []); if (!st) continue;
+        const o = mine.beside(you(st), gear), down = (st.flags & F.Crashed) !== 0; if (o === st) plain++; else moved++;
+        if (was && ms - was.ms < 20 && !down && !was.down) { const far = Math.hypot(o.x - was.x, o.z - was.z); if (far < 2) step = Math.max(step, far - Math.hypot(st.vx, st.vz) / 60); } was = { x: o.x, z: o.z, ms, down };
         if (down || !mine.cars.some(c => Math.hypot(c.x - o.x, c.z - o.z) < 40)) continue; stage.draw([{ id: 'you', who, gear, state: o }], 1 / 60, mine.cars); if (!mine.cars.some(c => beside(c, o))) continue;
         const d = stage.inside('you', o, mine.cars); pictures++; if (Math.max(d.body, d.arms) > Math.max(body, arms)) where = `who ${who} at ${(ms / 1000).toFixed(2)} s`; body = Math.max(body, d.body); arms = Math.max(arms, d.arms);
       }
     }
-    jumps.sort((a, b) => a - b); console.log(`  ${pictures} pictures beside a car, moved aside in ${moved} of ${moved + plain}; deepest ${(body * 100).toFixed(0)} cm, arms ${(arms * 100).toFixed(0)} cm ${where}; farthest step ${(jumps[jumps.length - 1] * 100).toFixed(0)} cm`);
-    expect(pictures).toBeGreaterThan(400); expect(moved).toBeGreaterThan(100); expect(plain).toBeGreaterThan(moved * 5); expect(body, where).toBeLessThan(SEEN); expect(arms, where).toBeLessThan(FINGER);
+    console.log(`  ${pictures} pictures beside a car, moved aside in ${moved} of ${moved + plain}; deepest ${(body * 100).toFixed(1)} cm, arms ${(arms * 100).toFixed(1)} cm ${where}; ${(step * 100).toFixed(0)} cm farther in one picture than he rode`);
+    expect(pictures).toBeGreaterThan(400); expect(moved).toBeGreaterThan(100); expect(plain).toBeGreaterThan(moved * 5); expect(step).toBeLessThan(0.3); expect(body, where).toBeLessThan(SEEN); expect(arms, where).toBeLessThan(FINGER);
   });
 });
 
 describe.skipIf(!drawable)('the camera', () => {
   beforeAll(load);
+  type Place = { x: number; y: number; z: number };
+  const AROUND = [[0, 0, 0], [0.15, 0, 0], [-0.15, 0, 0], [0, 0.15, 0], [0, -0.15, 0], [0, 0, 0.15], [0, 0, -0.15]], SIGHT = Array.from({ length: 15 }, (_, i) => (i + 1) / 16), CALM = { fovScale: 1, shake: 0, reduced: true };
   /** Is the lens, or anything a hand's width around it, inside a car? */
-  const cut = (p: { x: number; y: number; z: number }, cars: readonly CarView[]) => cars.some(c => Math.hypot(c.x - p.x, c.z - p.z) < 5 && [[0, 0, 0], [0.15, 0, 0], [-0.15, 0, 0], [0, 0.15, 0], [0, -0.15, 0], [0, 0, 0.15], [0, 0, -0.15]].some(([x, y, z]) => deepIn(c, p.x + x, p.y + y, p.z + z) > 0));
-  const hides = (p: { x: number; y: number; z: number }, r: { x: number; y: number; z: number }, cars: readonly CarView[]) => cars.some(c => Math.hypot(c.x - p.x, c.z - p.z) < 9 && Array.from({ length: 15 }, (_, i) => (i + 1) / 16).some(f => deepIn(c, p.x + (r.x - p.x) * f, p.y + (r.y + 0.5 - p.y) * f, p.z + (r.z - p.z) * f) > 0));
+  const cut = (p: Place, cars: readonly CarView[]) => cars.some(c => Math.hypot(c.x - p.x, c.z - p.z) < 5 && AROUND.some(([x, y, z]) => deepIn(c, p.x + x, p.y + y, p.z + z) > 0));
+  const hides = (p: Place, r: Place, cars: readonly CarView[]) => cars.some(c => Math.hypot(c.x - p.x, c.z - p.z) < 9 && SIGHT.some(f => deepIn(c, p.x + (r.x - p.x) * f, p.y + (r.y + 0.5 - p.y) * f, p.z + (r.z - p.z) * f) > 0));
   it('stays out of every car behind a rider who hugs them, and gives way without a jerk', () => {
     let near = 0, jerk = 0; for (const [who, seed] of [[0, 1], [1, 2], [6, 3]]) {
-      const s = open({ who, seed }), drive = createRowdy(track, seed), cam = createChaseCamera(track, ground, things, s.traffic); let wx = 0, wz = 0;
+      const s = open({ who, seed }), drive = createRowdy(track, seed), cam = createChaseCamera(track, ground, things, s.traffic), blind = createChaseCamera(track, ground, things); let x = 0, z = 0;
       for (let ms = FRAME; ms < 200_000 && s.finished === null; ms += FRAME) {
-        const ex = s.rider.x, ez = s.rider.z; s.update(ms, drive(s, ms), []); const r = s.rider, p = cam.update(1 / 60, r, { fovScale: 1, shake: 0, reduced: true }); expect(cut(p, s.cars), `${ms}`).toBe(false); if (s.cars.some(c => beside(c, p, 2.2))) near++;
-        if (!cam.cut && !r.crash) { const step = Math.hypot(p.x - wx - (r.x - ex), p.z - wz - (r.z - ez)); if (Math.hypot(r.x - ex, r.z - ez) < 1) jerk = Math.max(jerk, step); } wx = p.x; wz = p.z;
+        s.update(ms, drive(s, ms), []); const r = s.rider, p = cam.update(1 / 60, r, CALM), q = blind.update(1 / 60, r, CALM); expect(cut(p, s.cars), `${ms}`).toBe(false); if (s.cars.some(c => beside(c, p, 2.2))) near++;
+        // only what cars make it do: compared with a camera that knows of none
+        if (!cam.cut && !r.crash) jerk = Math.max(jerk, Math.hypot(p.x - q.x - x, p.z - q.z - z)); x = p.x - q.x; z = p.z - q.z;
       }
     }
-    console.log(`  the lens had a car beside it in ${near} pictures, moved at most ${(jerk * 100).toFixed(0)} cm a picture against the rider`); expect(near).toBeGreaterThan(100); expect(jerk).toBeLessThan(0.35);
+    console.log(`  the lens had a car beside it in ${near} pictures, moved at most ${(jerk * 100).toFixed(0)} cm in one because of it`); expect(near).toBeGreaterThan(100); expect(jerk).toBeLessThan(0.35);
   });
   it('circles somebody who lies on the road without a car driving through it, and none comes between when there is another view', () => {
-    const s = open({}), c = newCar(), cars: CarView[] = []; let views = 0, hidden = 0, passes = 0;
+    const s = open({}), c = newCar(), cars: CarView[] = [], when = (i: number, at: number) => { for (let t = 20_000; t < 400_000; t += 200) { const q = s.traffic.where(i, t); if (q > at && q < at + 32) return t; } return -1; }; let views = 0, hidden = 0, passes = 0;
     for (const d of [3.2, 2.2, 1.4, 0.6]) for (let i = 0; i < 10; i++) for (const turn of [-0.6, 0, 0.6]) {
-      // wait until one car is thirty metres up or down the road from the place where he lies
-      const at = 400 + i * 330, p = track.at(at), l = 1 / Math.hypot(p.tx, p.tz), which = i % s.traffic.count; let t0 = 20_000; while (t0 < 400_000 && !(s.traffic.where(which, t0) > at && s.traffic.where(which, t0) < at + 32)) t0 += 200; if (t0 >= 400_000) continue; passes++;
-      const r = stateOf({ s: at, d, x: p.x - p.tz * l * d, y: track.surfaceY(at, d), z: p.z + p.tx * l * d, yaw: Math.atan2(p.tx, p.tz) + turn, speed: 0 }), cam = createChaseCamera(track, ground, things, s.traffic); r.t = t0; cam.update(1 / 60, r, { fovScale: 1, shake: 0, reduced: true }); r.crash = { cause: 'car', time: 0, speed: 10, x: r.x, y: r.y, z: r.z, spin: 0 }; r.flags = F.Crashed;
-      for (let k = 0; k < 60 * 4; k++) { r.t += FRAME; r.crash.time += 1 / 60; const q = cam.update(1 / 60, r, { fovScale: 1, shake: 0, reduced: true }); cars.length = 0; for (let j = 0; j < s.traffic.count; j++) if (Math.abs(s.traffic.where(j, r.t) - at) < 15 && s.traffic.pose(j, r.t, c)) cars.push({ ...c }); expect(cut(q, cars), `lying at ${at}, ${d}`).toBe(false); if (cars.length) { views++; if (hides(q, r, cars)) hidden++; } }
+      // he falls when one car is thirty metres down the road
+      const at = 400 + i * 330, p = track.at(at), l = 1 / Math.hypot(p.tx, p.tz), t = when(i % s.traffic.count, at); if (t < 0) continue; passes++;
+      const r = stateOf({ t, s: at, d, x: p.x - p.tz * l * d, y: track.surfaceY(at, d), z: p.z + p.tx * l * d, yaw: Math.atan2(p.tx, p.tz) + turn }), cam = createChaseCamera(track, ground, things, s.traffic);
+      cam.update(1 / 60, r, CALM); r.crash = { cause: 'car', time: 0, speed: 10, x: r.x, y: r.y, z: r.z, spin: 0 }; r.flags = F.Crashed;
+      for (let k = 0; k < 60 * 4; k++) {
+        r.t += FRAME; r.crash.time += 1 / 60; const q = cam.update(1 / 60, r, CALM); cars.length = 0; for (let j = 0; j < s.traffic.count; j++) if (Math.abs(s.traffic.where(j, r.t) - at) < 15 && s.traffic.pose(j, r.t, c)) cars.push({ ...c });
+        expect(cut(q, cars), `lying at ${at}, ${d}`).toBe(false); if (cars.length) { views++; if (hides(q, r, cars)) hidden++; }
+      }
     }
     console.log(`  ${passes} times, ${views} pictures with a car near, one between lens and rider in ${hidden}`); expect(passes).toBeGreaterThan(60); expect(views).toBeGreaterThan(2000); expect(hidden / views).toBeLessThan(0.03);
   });
 });
-type _ = GameEvent | Controls;
