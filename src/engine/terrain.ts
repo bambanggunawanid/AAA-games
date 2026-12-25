@@ -6,6 +6,7 @@ import type { Surface } from './surface.ts';
 import { FAR, FAR_N, NEAR, NEAR_N, type Land } from './land.ts';
 import { halves } from './atmosphere.ts';
 import { packerOf } from './gl/pack.ts';
+import { DEEP, RISE } from './gl/patch.ts';
 import type { V3 } from './math.ts';
 
 export const GROUND_SLOTS: Slot[] = ['tex-uf', 'tex-uf', 'tex', 'tex', 'tex', 'tex', 'tex', 'array', 'array'];
@@ -81,7 +82,7 @@ export function createTerrain(g: Gpu, land: Land, tex: GroundTextures, viewLayou
   const heightTex = heightPyramid(g, 'height', land.near, NEAR_N), farTex = heightPyramid(g, 'far height', land.far, FAR_N);
   const normalTex = normalMap(g, 'terrain normal', land.near, NEAR_N, NEAR / NEAR_N), farNormal = normalMap(g, 'far normal', land.far, FAR_N, FAR / FAR_N);
   // without compute nobody asks the card how high the road lies over the land, only how far away it is
-  const roadTex = g.gl ? dataTexture(g, 'road corridor', NEAR_N, NEAR_N, 'r16float', halves(land.road.filter((_, i) => !(i & 1))), 2) : dataTexture(g, 'road corridor', NEAR_N, NEAR_N, 'rg16float', halves(land.road), 4);
+  const away = new Float32Array(g.gl ? NEAR_N * NEAR_N : 0); for (let i = 0; i < away.length; i++) away[i] = land.road[i * 2]; const roadTex = g.gl ? dataTexture(g, 'road corridor', NEAR_N, NEAR_N, 'r16float', halves(away), 2) : dataTexture(g, 'road corridor', NEAR_N, NEAR_N, 'rg16float', halves(land.road), 4);
   const groundLayout = layout(g, 'ground', GROUND_SLOTS, 1 | 2 | 4);
   const ground = g.device.createBindGroup({ label: 'ground', layout: groundLayout, entries: [heightTex, farTex, normalTex, farNormal, tex.control, tex.light, roadTex, tex.tilesA, tex.tilesN].map((t, i) => ({ binding: i, resource: t.createView(i > 6 ? { dimension: '2d-array' } : {}) })) });
 
@@ -141,9 +142,9 @@ export function createTerrain(g: Gpu, land: Land, tex: GroundTextures, viewLayou
 }
 
 function heightPyramid(g: Gpu, label: string, h: Float32Array, N: number) {
-  const mips = Math.min(8, mipCount(N, N)), t = g.device.createTexture({ label, size: [N, N], format: 'r32float', usage: T.sampled | T.copyDst, mipLevelCount: mips });
+  const mips = Math.min(8, mipCount(N, N)), t = g.device.createTexture({ label, size: [N, N], format: g.gl ? 'r16uint' : 'r32float', usage: T.sampled | T.copyDst, mipLevelCount: mips });
   for (let m = 0, a = h, n = N; m < mips; m++) {
-    g.queue.writeTexture({ texture: t, mipLevel: m }, a.buffer as ArrayBuffer, { offset: a.byteOffset, bytesPerRow: n * 4, rowsPerImage: n }, [n, n]);
+    const px = g.gl ? new Uint16Array(n * n) : a; if (g.gl) for (let i = 0; i < px.length; i++) px[i] = Math.max(0, (a[i] - DEEP) / RISE + 0.5); g.queue.writeTexture({ texture: t, mipLevel: m }, px.buffer as ArrayBuffer, { offset: px.byteOffset, bytesPerRow: n * px.BYTES_PER_ELEMENT, rowsPerImage: n }, [n, n]);
     const q = n >> 1, b = new Float32Array(q * q); for (let j = 0; j < q; j++) for (let i = 0; i < q; i++) { const k = (j * n + i) * 2; b[j * q + i] = (a[k] + a[k + 1] + a[k + n] + a[k + n + 1]) / 4; }
     a = b; n = q;
   }

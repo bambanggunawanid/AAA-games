@@ -20,6 +20,13 @@ fn ${name}_at(i: u32) -> ${type} { ${n > 1 ? `let n = i * ${n}u; ` : ''}return $
   }
   return code;
 }
+/** Heights are whole numbers of 16 bits here, as they were in their files: half the memory. Metres = number * RISE + DEEP. */
+export const RISE = 0.025, DEEP = -48;
+function heights(code: string): string {
+  let c = code.replace(/var (heightTex|farTex): texture_2d<f32>;/g, 'var $1: texture_2d<u32>;'); if (c === code) return code;
+  for (const key of ['textureLoad(heightTex, ', 'textureLoad(farTex, ']) for (let i = 0; (i = c.indexOf(key, i)) >= 0;) { let j = i + key.length; for (let open = 1; open; j++) open += c[j] === '(' ? 1 : c[j] === ')' ? -1 : 0; if (!c.startsWith('.r', j)) throw new Error('heights are read in another way, see gl/patch.ts'); const now = `metres(${c.slice(i, j)}.r)`; c = c.slice(0, i) + now + c.slice(j + 2); i += now.length; }
+  return `${c}\nfn metres(v: u32) -> f32 { return f32(v) * ${RISE} - ${(-DEEP).toFixed(1)}; }\n`;
+}
 /** The light way never asks how a surface moves, and here the vertices do not work it out either. */
 function still(code: string): string {
   const key = 'frame.prevViewProj * vec4f('; let out = '', at = 0;
@@ -43,7 +50,7 @@ function gather(code: string): string {
       let q0 = textureLoad(src, clamp(p0, vec2i(0), most), 0); let q1 = textureLoad(src, clamp(p0 + vec2i(1, 0), vec2i(0), most), 0); let q2 = textureLoad(src, clamp(p0 + vec2i(0, 1), vec2i(0), most), 0); let q3 = textureLoad(src, clamp(p0 + 1, vec2i(0), most), 0); ` + code.slice(line))
     .replace(/textureGather\((\d), src, s, i\.uv\)/g, 'vec4f(q0[$1], q1[$1], q2[$1], q3[$1])');
 }
-export const patchGl = (code: string): string => gather(share(still(tables(code))));
+export const patchGl = (code: string): string => gather(share(still(heights(tables(code)))));
 
 /** `upright`: straight onto the screen, whose first row is the lowest one; all other pictures are drawn upside down, so that they lie in memory as they do with WebGPU.
  *  `clip`: depth runs from 0 to 1 as it does there (EXT_clip_control), so far things keep their fine steps. */
