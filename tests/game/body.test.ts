@@ -109,6 +109,19 @@ describe.skipIf(!ready)('somebody hit by a car', () => {
       } }, shapes); sound({ ...r, ground: 0 }, note);
     } expect(bonnet).toBeGreaterThan(5);
   }, 60000);
+  it('a fence is thinner than an arm is long: no limb gets stuck in it, and none leaps out of it', () => {
+    let fast = 0, stuck = 0, where = '', touched = 0; for (const [k, c] of hitCases(crowd, shapes, 150, 81).entries()) {
+      const yaw = ((k * 5) % 11 - 5) * 0.17, ux = Math.cos(yaw), uz = -Math.sin(yaw), row: Solid[] = [-1, 0, 1].map(i => ({ x: i * 3.1 * ux, y: 0, z: 0.2 + (k % 4) * 0.25 + i * 3.1 * uz, r: 1.6, h: k % 3 ? 1.3 : 0.9, kind: 'prop', what: 'the fence', stuff: 'wood', box: { hx: 1.55, hz: k % 2 ? 0.08 : 0.28, ux, uz } })), q = row[1];
+      // how far beyond the middle of the fence a point is, seen from where he comes
+      const beyond = (x: number, z: number) => (z - q.z) * ux - (x - q.x) * uz; let last: Float64Array | null = null, held = 0, hit = false;
+      const r = run({ ...c, place: evenPlace({ grade: 0, things: row }), ground: () => 0, things: () => row, v: [((k * 7) % 5 - 2) * 0.8, (k % 4) * 0.6, 4 + (k % 9) * 2.4], every: (f, _, i) => {
+        const X = f.body.X, B = f.body.balls(); for (const t of f.touches) if (t.thing) hit = true; if (last && i > 6) for (let b = 0; b < PARTS; b++) { const v = Math.hypot(X[b * 3] - last[b * 3], X[b * 3 + 1] - last[b * 3 + 1], X[b * 3 + 2] - last[b * 3 + 2]) * 120; if (v > fast) { fast = v; where = `part ${b} of #${k} at ${(i / 120).toFixed(2)} s`; } } last = Float64Array.from(X);
+        // a forearm that has its elbow side here and its hand on the other side, below the top
+        let through = false; for (const b of [4, 6]) { const on = c.who.plan.balls.map((l, n) => (l.part === b ? n : -1)).filter(n => n >= 0), side = on.map(n => (B[n * 4 + 1] < q.h - 0.12 ? Math.sign(beyond(B[n * 4], B[n * 4 + 2])) * (Math.abs(beyond(B[n * 4], B[n * 4 + 2])) > q.box!.hz ? 1 : 0) : 0)); if (side.includes(1) && side.includes(-1)) through = true; } held = through ? held + 1 : 0; if (held > 24) { stuck++; held = -1e9; }
+      } }, shapes); if (hit) touched++; expect(r.nan).toBe(false);
+    } if (process.env.TELL) process.stderr.write(`  ${touched} of 150 at the fence; fastest ${fast.toFixed(0)} m/s (${where}); an arm stuck in it longer than 0.2 s: ${stuck}\n`);
+    expect(touched).toBeGreaterThan(120); expect(fast, where).toBeLessThan(45); expect(stuck).toBe(0);
+  }, 60000);
   it('the same on wheel shoes, which stay on his feet', async () => {
     const shod = await people(['rider_b', 'rider_e', 'alien_a'], 0.095); for (const c of hitCases(shod, shapes, 18, 51)) { const r = run({ ...c, deck: null }, shapes); sound(r, c.note); expect(r.rest, c.note).toBeLessThan(4.3); }
   }, 60000);
