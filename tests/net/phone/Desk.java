@@ -102,7 +102,7 @@ public final class Desk {
     }
     String how() {
       int threads = 0; for (Thread t : Thread.getAllStackTraces().keySet()) if (t.getName().startsWith("duskline")) threads++; WifiManager w = activity.getSystemService(WifiManager.class);
-      LinkedHashMap<String, Object> o = new LinkedHashMap<>(); o.put("open", activity.getSystemService(NsdManager.class).open()); o.put("ears", w.ears.isHeld()); o.put("pace", w.pace.isHeld());
+      LinkedHashMap<String, Object> o = new LinkedHashMap<>(); o.put("open", activity.getSystemService(NsdManager.class).open()); o.put("ears", w.ears.isHeld()); o.put("pace", w.pace.isHeld()); o.put("awake", web.awake);
       o.put("watching", activity.getSystemService(ConnectivityManager.class).watching()); o.put("threads", threads); return Json.text(o);
     }
   }

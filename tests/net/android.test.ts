@@ -18,7 +18,7 @@ afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn()
 /** All names on the network, after some have come and others gone. `busy`: so many announcements fail from now on. */
 const air = (m: { come?: string[]; go?: string[]; busy?: number } = {}) => new Promise<string[]>((done) => phone().ask({ do: 'air', ...m }, (t) => { done(t.air); return false; }));
 /** `open`: searches, announcements and questions that Android has not done with. */
-interface How { open: number; ears: boolean; pace: boolean; watching: number; threads: number }
+interface How { open: number; ears: boolean; pace: boolean; /** The display does not go dark. */ awake: boolean; watching: number; threads: number }
 
 let count = 5e8;
 /** A phone with the app. It has these addresses, or those of this computer. */
@@ -67,15 +67,15 @@ describe.runIf(JAVA)('the app on a phone', () => {
   });
 
   it('keeps its room in the background, listens only while somebody looks, and leaves nothing behind', { timeout: 20000 }, async () => {
-    const me = await home(['192.168.1.23']), { native } = me; expect(await me.how()).toMatchObject({ open: 0, ears: false, pace: false, watching: 1 });
+    const me = await home(['192.168.1.23']), { native } = me; expect(await me.how()).toMatchObject({ open: 0, ears: false, pace: false, awake: false, watching: 1 });
     native.host('Mira'); native.look(true); await until(() => native.state.port); const { port } = native.state, url = `ws://127.0.0.1:${port}/ws`;
-    await until(async () => (await me.how()).open === 2); const ws = new native.WebSocket(url); await until(() => ws.readyState === 1); await until(async () => (await me.how()).pace); expect((await me.how()).ears).toBe(true);
+    await until(async () => (await me.how()).open === 2); const ws = new native.WebSocket(url); await until(() => ws.readyState === 1); await until(async () => (await me.how()).pace); expect(await me.how()).toMatchObject({ ears: true, awake: true });
     me.say('home pauses'); await until(async () => (await me.how()).open === 1); expect([await air(), (await me.how()).ears, ws.readyState]).toEqual([[`192.168.1.23:${port} Mira`], false, 1]);
     me.say('home resumes'); await until(async () => (await me.how()).open === 2); expect((await me.how()).ears).toBe(true);
     // The page is loaded anew. It looks at nothing yet, and the room of the page before waits for those who are in it.
     const guest = new Client(url); let inside = false; cleanup.push(() => guest.terminate()); guest.on('error', () => {});
     guest.on('message', (d) => { const { t } = JSON.parse(String(d)); if (t === 'hello') guest.send('{"t":"join","room":"x"}'); inside ||= t === 'room'; }); await until(() => inside);
-    const next = await me.again(); await until(() => next.state.port === port); expect((await me.how()).open).toBe(1);
+    const next = await me.again(); await until(() => next.state.port === port); expect(await me.how()).toMatchObject({ open: 1, awake: true });          // somebody is still in its room
     me.say('home ends'); await until(async () => !(await air()).length);
     await until(async () => { const h = await me.how(); return h.open === 0 && h.watching === 0 && !h.ears && !h.pace && h.threads === 0; }, 8000);
   });

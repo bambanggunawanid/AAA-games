@@ -64,7 +64,7 @@ describe('a line that the app opens', () => {
     const { native: { WebSocket: Line } } = app(), sockets: Socket[] = [], deaf = new WebSocketServer({ port: 0, host: '127.0.0.1' }); await new Promise((done) => { deaf.once('listening', done); });
       cleanup.push(() => { for (const c of deaf.clients) c.terminate(); deaf.close(); });
     deaf.on('connection', (ws, q) => { ws.pause(); sockets.push(q.socket); }); const ws = new Line(`ws://127.0.0.1:${(deaf.address() as AddressInfo).port}/ws`); await until(() => ws.readyState === 1); expect(ws.bufferedAmount).toBe(0);
-    for (let i = 0; i < 400 && !ws.bufferedAmount; i++) { ws.send('x'.repeat(50000)); await wait(2); } expect(ws.bufferedAmount).toBeGreaterThan(16384);
+    for (let i = 0; i < 400 && ws.bufferedAmount <= 16384; i++) { ws.send('x'.repeat(50000)); await wait(2); } expect(ws.bufferedAmount).toBeGreaterThan(16384);
     for (const c of deaf.clients) c.resume(); await until(() => ws.bufferedAmount === 0); ws.close();
   });
 });

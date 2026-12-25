@@ -198,6 +198,7 @@ package android.webkit;
 import android.os.Handler; import java.util.*;
 public class WebView {
   public final HashMap<String, Object> doors = new HashMap<>(); public java.util.function.Consumer<WebMessage> page;
+  public volatile boolean awake; public void setKeepScreenOn(boolean on) { Handler.check(); awake = on; }
   public void addJavascriptInterface(Object o, String name) { Handler.check(); doors.put(name, o); }
   public String getUrl() { Handler.check(); return "https://appassets.androidplatform.net/index.html"; }
   public WebMessagePort[] createWebMessageChannel() { Handler.check(); WebMessagePort a = new WebMessagePort(), b = new WebMessagePort(); a.other = b; b.other = a; return new WebMessagePort[] { a, b }; }
