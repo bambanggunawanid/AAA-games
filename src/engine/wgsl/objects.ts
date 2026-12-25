@@ -54,11 +54,17 @@ fn placed(i: VI, id: u32, time: f32) -> vec3f {
   if (mat.model == 1.0) { p += leafWind(p, i.c, o.seed, o.scale, time); } else if (o.sway > 0.0) { p += leafWind(p, vec4f(0.0, i.c.g, 1.0, 0.0), o.seed, o.scale, time) * o.sway; }
   return p;
 }
+// how much of a leaf gives way because it hangs between the lens and the rider: whoever falls under a tree has to be seen. Only close by, and only around him
+fn gives(p: vec3f) -> f32 {
+  let to = frame.hero.xyz + vec3f(0.0, 0.8, 0.0) - frame.cam.xyz; let l = max(length(to), 0.1); let q = p - frame.cam.xyz; let t = dot(q, to) / l; let off = length(q - to * (t / l));
+  return smoothstep(9.0, 6.5, l) * smoothstep(0.0, -0.45, t - l) * smoothstep(1.0, 0.6, off / (0.35 + 1.1 * max(t, 0.0) / l));
+}
 @vertex fn vs_inst(i: VI, @location(5) id: u32) -> VO {
   let o = insts[id & 0xfffffu]; let p = placed(i, id, frame.sun.w); let t = i.t.xyz * 2.0 - 1.0;
   let f = f32((id >> 20u) & 255u) / 255.0; let into = f32((id >> 28u) & 1u);           // cross-fade between detail levels
+  var fade = select(f, -f - 0.001, into > 0.5); if (mat.model == 1.0 && f == 0.0 && into < 0.5) { fade = gives(p); }
   return VO(view.viewProj * vec4f(p, 1.0), i.uv, qrot(o.q, octDecode(i.n)), vec4f(qrot(o.q, t), i.t.w * 2.0 - 1.0), i.c, frame.prevViewProj * vec4f(placed(i, id, frame.sunE.w), 1.0), p,
-    vec4f(unpackTint(o.tint), select(f, -f - 0.001, into > 0.5)), i.p * o.scale + o.seed * 40.0);
+    vec4f(unpackTint(o.tint), fade), i.p * o.scale + o.seed * 40.0);
 }
 @vertex fn vs_inst_s(i: VI, @location(5) id: u32) -> SO { return caster(placed(i, id, frame.sun.w), i.uv); }
 
