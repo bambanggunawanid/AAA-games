@@ -1,11 +1,10 @@
 package id.bambanggunawan.duskline;
 
 import java.nio.ByteBuffer;
-import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
-import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.Base64;
@@ -108,7 +107,7 @@ final class Line implements Wire.User {
   }
 
   private static String decode(byte[] d, int from) {
-    try { CharBuffer c = StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(d, from, d.length - from)); return c.toString(); } catch (CharacterCodingException e) { return null; }
+    try { return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(d, from, d.length - from)).toString(); } catch (CharacterCodingException e) { return null; }       // a new decoder reports what is wrong
   }
 
   /* ---------- shaking hands ---------- */
@@ -116,6 +115,7 @@ final class Line implements Wire.User {
   static String key() { byte[] b = new byte[16]; RANDOM.nextBytes(b); return Base64.getEncoder().encodeToString(b); }
   /** What a server answers to this key, so that nothing else can be taken for a WebSocket server. */
   static String accept(String key) {
-    try { return Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-1").digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").getBytes(StandardCharsets.US_ASCII))); } catch (java.security.NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
+    byte[] both = (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").getBytes(StandardCharsets.US_ASCII);
+    try { return Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-1").digest(both)); } catch (NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
   }
 }

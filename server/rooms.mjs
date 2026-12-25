@@ -1,4 +1,6 @@
-/** Rooms over WebSocket.  The server knows next to nothing about the game: it keeps the latest presence of every client,
+/** The Android app has the same rooms in Java, for friends on one Wi-Fi: android/.../duskline/Rooms.java. Whoever changes this file changes that one as well; `npm run test:phone` tells whether it still fits.
+ *
+ *  Rooms over WebSocket.  The server knows next to nothing about the game: it keeps the latest presence of every client,
  *  one flat JSON object, and tells the others in the room which fields changed, at most 30 times a second.
  *  Only for the list of open rooms it reads what a host says, see `list` below and src/net/protocol.ts.
  *

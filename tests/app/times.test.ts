@@ -35,7 +35,7 @@ describe('the list on our own server', () => {
 it('hangs on the real server, next to the game and the rooms', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'duskline-site-')); writeFileSync(join(dir, 'index.html'), '<!doctype html><title>x</title>'); const { startServer } = await import('../net/serve.ts');
   const s = await startServer({ port: 0, host: '127.0.0.1', dist: dir, data: join(dir, 'data'), warm: false }), at = `http://127.0.0.1:${s.port}/times`;
-  try { expect((await (await fetch(at)).json()).times).toEqual([]); const r = await fetch(at, { method: 'POST', body: JSON.stringify({ me: 'e'.repeat(20), name: 'Mira', ms: 201000, color: 7 }) }); expect(r.status).toBe(200); expect((await r.json()).times[0].id).toBe('me'); expect((await fetch(`http://127.0.0.1:${s.port}/`)).status).toBe(200); } finally { await s.close(); }
+  try { expect((await (await fetch(at)).json()).times).toEqual([]); const r = await fetch(at, { method: 'POST', body: JSON.stringify({ me: 'e'.repeat(20), name: 'Mira', ms: 201000, color: 7 }) }); expect([r.status, r.headers.get('access-control-allow-origin')]).toEqual([200, '*']); expect((await r.json()).times[0].id).toBe('me'); expect((await fetch(`http://127.0.0.1:${s.port}/`)).status).toBe(200); } finally { await s.close(); }
   expect(readFileSync(join(dir, 'data/times.json'), 'utf8')).toContain('201000'); rmSync(dir, { recursive: true, force: true });
 });
 

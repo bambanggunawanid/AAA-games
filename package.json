@@ -16,6 +16,7 @@
     "start": "node server/index.mjs",
     "play": "npm run build && npm start",
     "test": "vitest run",
+    "test:phone": "JAVA_SERVER=1 vitest run tests/net/server.test.ts tests/net/static.test.ts tests/net/wire.test.ts tests/net/native.test.ts tests/app/nearby.test.ts",
     "typecheck": "tsc --noEmit",
     "shot": "node tools/shot.mjs",
     "artifact": "npm run build && node tools/build-artifact.mjs"

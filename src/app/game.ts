@@ -28,7 +28,7 @@ import { type Team, createEar, fightHud, teamOf, tell } from './fight.ts';
 import { rivalLook } from './looks.ts';
 import type { Stage } from './stage.ts';
 import type { Saved } from './store.ts';
-import { createTimes } from './times.ts';
+import { createTimes, served } from './times.ts';
 
 export interface World { engine: Engine; stage: Stage; track: Track; /** Longer once the later part of the land is in the picture. */ readonly obstacles: Obstacle[] }
 export interface Parts { canvas: HTMLCanvasElement; ui: GameUi; audio: GameAudio & { stream?(): MediaStream | null }; input: Input; model: UiModel; store: { data: Saved; save(): void }; mobile: boolean; /** Inside the Android app: rooms on phones. */ nearby?: Nearby | null }
@@ -49,7 +49,7 @@ const FEET = 3.2808, IDLE: Controls = { steer: 0, tuck: false, brake: false, sli
 const RIVALS = 3, LATE = 60000, LAST_CALL = 150000, FULL = 16;
 
 export function createGame(p: Parts): Game {
-  const { ui, audio, input, model: m, store, nearby } = p, saved = store.data, net = createMultiplayer({ lead: true, stragglersMs: LAST_CALL, transport: nearby?.transport }), coach = createCoach(saved.learned, store.save), times = createTimes(() => { m.fastest = times.top; }), calm = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
+  const { ui, audio, input, model: m, store, nearby } = p, saved = store.data, net = createMultiplayer({ lead: true, stragglersMs: LAST_CALL, transport: nearby?.transport }), coach = createCoach(saved.learned, store.save), times = createTimes(() => { m.fastest = times.top; }, nearby ? c => served(c, nearby.times, true) : undefined), calm = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
   let w: World, film: Film | null = null, ride: Ride | null = null, spectator: { camera: ChaseCamera; state: RiderState; id: string } | null = null;
   let time = 30, now = performance.now(), last = 0, hudOn = true, stood = 0, skipped = '', notice = '', joining = false, inRoom = false, soundT = 0, fade = 0, cut = true, sea = 0.3, trees = 0, mood = '';
   const pose: CameraPose = { x: 0, y: 0, z: 0, tx: 0, ty: 0, tz: 1, roll: 0, fov: 1, focus: 6, aperture: 0 }, views: RiderView[] = [], hero: V3 = [0, 0, 0]; let cars: readonly CarView[] = [], pace = 0, frameDt = 0;
@@ -328,7 +328,7 @@ export function createGame(p: Parts): Game {
     joinNearby: (at, code) => { wish++; void enterRoom(code, { ...USUAL, open: true }, at); }, lookAround: () => nearby?.look(), share: t => nearby?.share(t),
     server(text) {
       const a = cleanAddress(text); if (!a && text.trim()) { ui.toast('That does not look like an address'); return; }
-      saved.server = a?.at ?? ''; store.save(); nearby?.server(saved.server); m.rooms = { list: [], busy: false }; void findRooms(); if (a?.room) actions.joinRoom(a.room);
+      saved.server = a?.at ?? ''; store.save(); nearby?.server(saved.server); m.rooms = { list: [], busy: false }; void (looking ?? Promise.resolve()).then(findRooms); if (a?.room) actions.joinRoom(a.room);
     },
     createRoom: (mode = m.mode, open = false, light = m.time) => { wish++; void enterRoom(makeRoomCode(), { ...USUAL, mode, open, time: light, bots: mode ? 4 : USUAL.bots }); }, joinRoom: code => { const c = cleanRoomCode(code); wish++; if (c) void enterRoom(c, { ...USUAL }); else ui.toast('That does not look like a room code'); }, leaveRoom() { leaveRoom(); toTitle(); open('friends'); },
     ready: on => net.setReady(on), start: () => net.startRace(), raceSettings: s => net.setSettings(s),

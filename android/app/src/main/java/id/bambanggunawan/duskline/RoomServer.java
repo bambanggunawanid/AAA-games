@@ -4,6 +4,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
@@ -51,12 +52,13 @@ public final class RoomServer {
   private final Options o; private final Loop loop; private final Rooms rooms; private final Times times; private final ServerSocketChannel door; private final double begun = Loop.now();
   private final ThreadPoolExecutor worker = new ThreadPoolExecutor(2, 2, 10, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), r -> { Thread t = new Thread(r, "duskline-files"); t.setDaemon(true); return t; });
   private final HashSet<Visit> visits = new HashSet<>(); private final HashMap<String, Integer> from = new HashMap<>(); private int open;
-  private volatile int roomCount, playerCount; private boolean closing;
+  private volatile int roomCount, playerCount; private volatile double guestAt = -1e12; private boolean closing;
 
   /** Takes the port or throws. Everything else happens on threads of its own. */
   RoomServer(Options o) throws IOException {
     this.o = o; worker.allowCoreThreadTimeOut(true); door = ServerSocketChannel.open();
-    try { door.socket().setReuseAddress(true); door.socket().bind(o.host == null ? new InetSocketAddress(o.port) : new InetSocketAddress(InetAddress.getByName(o.host), o.port), 128); } catch (IOException | RuntimeException e) { door.close(); throw e; }
+    InetSocketAddress at = o.host == null ? new InetSocketAddress(o.port) : new InetSocketAddress(InetAddress.getByName(o.host), o.port);
+    try { door.socket().setReuseAddress(true); door.socket().bind(at, 128); } catch (IOException | RuntimeException e) { door.close(); throw e; }
     times = new Times(o.data == null ? null : new File(o.data, "times.json"), worker); loop = new Loop("duskline-rooms");
     Rooms[] made = {null}; rooms = made[0] = new Rooms(loop, o.limits, () -> { roomCount = made[0].rooms(); playerCount = made[0].players(); });
     loop.soon(() -> { try { new Door(); } catch (IOException e) { e.printStackTrace(); } sweep(); });
@@ -65,6 +67,8 @@ public final class RoomServer {
   int port() { return door.socket().getLocalPort(); }
   int rooms() { return roomCount; }
   int players() { return playerCount; }
+  /** ms since somebody else than this phone itself has asked for anything. */
+  double quiet() { return Loop.now() - guestAt; }
 
   /** Tells everyone, lets running downloads finish for a moment, then ends and calls `then`. From any thread. */
   void close(Runnable then) {
@@ -90,15 +94,18 @@ public final class RoomServer {
     @Override public void failed(Throwable e) { if (!key.isValid()) return; key.interestOps(0); loop.after(500, () -> { if (key.isValid()) key.interestOps(SelectionKey.OP_ACCEPT); }); }
   }
   private void take(SocketChannel c) throws IOException {
-    InetSocketAddress who = (InetSocketAddress) c.getRemoteAddress(); if (who == null) { c.close(); return; }
+    // A phone may also have an address on the mobile network. From there nobody gets in: this is for the same Wi-Fi.
+    InetSocketAddress who = (InetSocketAddress) c.getRemoteAddress(); if (who == null || !(who.getAddress().isLoopbackAddress() || Wire.near(who.getAddress()))) { c.close(); return; }
     String name = who.getAddress().getHostAddress(); Integer has = from.get(name);
     if (open >= CONNECTIONS || (has != null && has > 2 * o.limits.perAddress + 40 && o.trustProxy == 0)) { c.close(); return; }       // the browser of a friend needs six
-    Visit v = new Visit(name); v.wire = Wire.accepted(loop, c, v); visits.add(v); open++; from.put(name, has == null ? 1 : has + 1);
+    boolean guest = !who.getAddress().isLoopbackAddress(); if (guest) guestAt = Loop.now();
+    Visit v = new Visit(name, guest); v.wire = Wire.accepted(loop, c, v); visits.add(v); open++; from.put(name, has == null ? 1 : has + 1);
   }
   private void gone(String name) { open--; Integer has = from.get(name); if (has == null || has <= 1) from.remove(name); else from.put(name, has - 1); }
   /** Lets go of those who take their time on purpose. */
   private void sweep() {
     if (closing) return; double now = Loop.now(); loop.after(1000, this::sweep);
+    for (Visit v : visits) if (v.busy && v.guest) guestAt = now;
     for (Visit v : new ArrayList<>(visits)) if (v.busy ? now - Math.max(v.wire.movedAt, v.since) > STUCK : now - v.since > (v.ending ? LAST : v.served && !v.started ? IDLE + 1000 : FIRST)) v.wire.destroy();
   }
 
@@ -153,10 +160,10 @@ public final class RoomServer {
 
   /** A browser on the line: one request after the other, until one of them becomes a WebSocket. */
   private final class Visit implements Wire.User {
-    final String peer; Wire wire; double since = Loop.now(); boolean busy, served, started, ending;         // since: this request began, or the last one was answered
+    final String peer; final boolean guest; Wire wire; double since = Loop.now(); boolean busy, served, started, ending;         // since: this request began, or the last one was answered
     private Request asked; private InputStream file; private long left; private boolean reading;
     ByteArrayOutputStream body; private long more; private boolean chunks;                                                // of a request that brings something along; more: bytes still to come, or -1 before the size of the next chunk
-    Visit(String peer) { this.peer = peer; }
+    Visit(String peer, boolean guest) { this.peer = peer; this.guest = guest; }
 
     @Override public void data(ByteBuffer in) {
       while (!busy && !ending && in.hasRemaining()) {
@@ -176,7 +183,11 @@ public final class RoomServer {
     @Override public void closed() { visits.remove(this); shut(); gone(peer); }
     private void shut() { InputStream f = file; file = null; if (f != null) worker.execute(() -> { try { f.close(); } catch (IOException e) { /* only read */ } }); }
 
-    private int line(ByteBuffer in, String mark) { search: for (int i = in.position(), to = in.limit() - mark.length(); i <= to; i++) { for (int k = 0; k < mark.length(); k++) if (in.get(i + k) != mark.charAt(k)) continue search; return i - in.position(); } return -1; }
+    /** How far away `mark` is, or -1. */
+    private int line(ByteBuffer in, String mark) {
+      for (int i = in.position(), to = in.limit() - mark.length(), k; i <= to; i++) { for (k = 0; k < mark.length() && in.get(i + k) == mark.charAt(k); ) k++; if (k == mark.length()) return i - in.position(); }
+      return -1;
+    }
     private String take(ByteBuffer in, int n) { byte[] b = new byte[n]; in.get(b); return new String(b, StandardCharsets.ISO_8859_1); }
 
     private void answer() {
@@ -247,7 +258,8 @@ public final class RoomServer {
     }
     private void head(int status, String lines) {
       if (asked.brings) asked.last = true;                                                    // what it brings along was not read, so nobody knows where the next request begins
-      wire.send(ByteBuffer.wrap(("HTTP/1.1 " + status + " " + WORDS.get(status) + "\r\n" + lines + (asked.last ? "Connection: close\r\n\r\n" : "Connection: keep-alive\r\nKeep-Alive: timeout=" + IDLE / 1000 + "\r\n\r\n")).getBytes(StandardCharsets.ISO_8859_1)));
+      String end = asked.last ? "Connection: close\r\n\r\n" : "Connection: keep-alive\r\nKeep-Alive: timeout=" + IDLE / 1000 + "\r\n\r\n";
+      wire.send(ByteBuffer.wrap(("HTTP/1.1 " + status + " " + WORDS.get(status) + "\r\n" + lines + end).getBytes(StandardCharsets.ISO_8859_1)));
     }
     private void done() {
       busy = started = false; served = true; since = Loop.now(); shut();
@@ -263,13 +275,17 @@ public final class RoomServer {
       String name = path.equals("/") ? "index.html" : path.substring(1), kind = name.substring(name.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT); boolean shrinks = SHRINKS.contains(kind), small = shrinks && accepts(r.head("accept-encoding"));
       worker.execute(() -> {
         Entry e = null; byte[] data = null; InputStream in = null;
-        try { e = proper(name) ? o.files.find(name) : null; if (e != null) { learn(e, small); data = small ? e.small : null; if (!known(r, e) && data == null && !r.method.equals("HEAD")) in = e.open(); } } catch (IOException | RuntimeException x) { x.printStackTrace(); e = null; }
+        try {
+          e = proper(name) ? o.files.find(name) : null;
+          if (e != null) { learn(e, small); data = small ? e.small : null; if (!known(r, e) && data == null && !r.method.equals("HEAD")) in = e.open(); }
+        } catch (IOException | RuntimeException x) { x.printStackTrace(); e = null; }
         Entry found = e; byte[] ready = data; InputStream stream = in;
         loop.soon(() -> {
           if (wire.over()) { if (stream != null) { file = stream; shut(); } return; }
           if (found == null) { if (path.equals("/")) reply(503, "The game is not built yet. Run \"npm run build\", then reload.\n", TEXT, ""); else reply(404, "Not found.\n", TEXT, ""); return; }
           boolean fixed = FIXED.matcher(path).matches() || r.query("v").equals(found.tag.substring(3, 13));
-          String lines = "Content-Type: " + typeOf(name) + "\r\nETag: " + found.tag + "\r\nX-Content-Type-Options: nosniff\r\nCache-Control: " + (fixed ? "public, max-age=31536000, immutable" : "no-cache") + "\r\n" + (shrinks ? "Vary: Accept-Encoding\r\n" : "");
+          String keep = "Cache-Control: " + (fixed ? "public, max-age=31536000, immutable" : "no-cache") + "\r\n" + (shrinks ? "Vary: Accept-Encoding\r\n" : "");
+          String lines = "Content-Type: " + typeOf(name) + "\r\nETag: " + found.tag + "\r\nX-Content-Type-Options: nosniff\r\n" + keep;
           if (known(r, found)) { head(304, lines); done(); return; }
           head(200, lines + "Content-Length: " + (ready != null ? ready.length : found.size) + "\r\n" + (ready != null ? "Content-Encoding: gzip\r\n" : ""));
           if (r.method.equals("HEAD")) done(); else if (ready != null) { wire.send(ByteBuffer.wrap(ready)); done(); } else { file = stream; left = found.size; pump(); }
@@ -298,15 +314,23 @@ public final class RoomServer {
       + "|bin application/octet-stream|wasm application/wasm|ktx2 image/ktx2|hdr image/vnd.radiance|woff2 font/woff2|woff font/woff|ttf font/ttf|mp3 audio/mpeg|ogg audio/ogg|opus audio/ogg|m4a audio/mp4|wav audio/wav|webm video/webm|mp4 video/mp4";
     for (String t : all.split("\\|")) TYPES.put(t.substring(0, t.indexOf(' ')), t.substring(t.indexOf(' ') + 1));
     for (String t : "html js mjs css txt wgsl json map webmanifest xml svg ico glb gltf bin wasm hdr ttf wav".split(" ")) SHRINKS.add(t);
-    for (String t : "200 OK|304 Not Modified|308 Permanent Redirect|400 Bad Request|404 Not Found|405 Method Not Allowed|429 Too Many Requests|431 Request Header Fields Too Large|500 Internal Server Error|503 Service Unavailable".split("\\|")) WORDS.put(Integer.parseInt(t.substring(0, 3)), t.substring(4));
+    String words = "200 OK|304 Not Modified|308 Permanent Redirect|400 Bad Request|404 Not Found|405 Method Not Allowed|429 Too Many Requests|431 Request Header Fields Too Large|500 Internal Server Error|503 Service Unavailable";
+    for (String t : words.split("\\|")) WORDS.put(Integer.parseInt(t.substring(0, 3)), t.substring(4));
   }
   /** What a browser is told a file is. */
   static String typeOf(String name) { String t = TYPES.get(name.substring(name.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT)); return t == null ? "application/octet-stream" : t; }
   /** The build writes its scripts and styles as app/name-<8 characters of hash>.ext, so these may be kept for good. */
   private static final Pattern FIXED = Pattern.compile("/app/[^/]+-[\\w-]{8}\\.\\w+");
   /** A plain name inside the folder of the game: nothing hidden, no way up, no odd signs. */
-  static boolean proper(String name) { for (String part : name.split("/", -1)) if (part.isEmpty() || part.charAt(0) == '.') return false; for (int i = 0; i < name.length(); i++) if (name.charAt(i) < ' ' || name.charAt(i) == '\\') return false; return true; }
-  private static boolean accepts(String header) { for (String part : header.toLowerCase(Locale.ROOT).split(",")) { String[] p = part.split(";"); if (p[0].trim().equals("gzip")) return p.length < 2 || !p[1].trim().matches("q=0(\\.0*)?"); } return false; }
+  static boolean proper(String name) {
+    for (String part : name.split("/", -1)) if (part.isEmpty() || part.charAt(0) == '.') return false;
+    for (int i = 0; i < name.length(); i++) if (name.charAt(i) < ' ' || name.charAt(i) == '\\') return false;
+    return true;
+  }
+  private static boolean accepts(String header) {
+    for (String part : header.toLowerCase(Locale.ROOT).split(",")) { String[] p = part.split(";"); if (p.length > 0 && p[0].trim().equals("gzip")) return p.length < 2 || !p[1].trim().matches("q=0(\\.0*)?"); }
+    return false;
+  }
   private static boolean known(Request r, Entry e) { for (String t : r.head("if-none-match").split(",")) { t = t.trim(); if (t.equals("*") || (!t.isEmpty() && t.replaceFirst("^W/", "").equals(e.tag.substring(2)))) return true; } return false; }
 
   private static final long MEMORY = 24 << 20; private long used;                         // bytes of compressed copies that are kept
@@ -315,7 +339,8 @@ public final class RoomServer {
     synchronized (e) {
       boolean pack = shrink && !e.tried && e.size >= 512; if (e.tag != null && !pack) return;
       MessageDigest hash; try { hash = MessageDigest.getInstance("SHA-256"); } catch (java.security.NoSuchAlgorithmException x) { throw new IOException(x); }
-      ByteArrayOutputStream small = new ByteArrayOutputStream(); java.io.OutputStream to = pack ? new GZIPOutputStream(small, 8192) : new java.io.OutputStream() { @Override public void write(int b) { } @Override public void write(byte[] b, int at, int n) { } };
+      ByteArrayOutputStream small = new ByteArrayOutputStream(); OutputStream nowhere = new OutputStream() { @Override public void write(int b) { } @Override public void write(byte[] b, int at, int n) { } };
+      OutputStream to = pack ? new GZIPOutputStream(small, 8192) : nowhere;
       try (InputStream in = e.open(); DigestOutputStream out = new DigestOutputStream(to, hash)) { byte[] b = new byte[CHUNK]; for (int n; (n = in.read(b)) > 0; ) out.write(b, 0, n); }
       e.tag = "W/\"" + Base64.getUrlEncoder().withoutPadding().encodeToString(hash.digest()).substring(0, 22) + "\"";
       if (!pack) return;

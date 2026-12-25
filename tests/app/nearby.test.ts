@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanAddress, createNearby, isNear, type Nearby } from '../../src/app/nearby.ts';
 import { openStore } from '../../src/app/store.ts';
+import { createTimes, served } from '../../src/app/times.ts';
 import { createMultiplayer } from '../../src/net/index.ts';
 import { signal } from '../../src/net/link.ts';
 import { createNative, type Native, type PhoneState } from '../../src/net/native-socket.ts';
@@ -82,8 +83,17 @@ describe('rooms nearby', () => {
   it('ask a server on the internet over https, and one at home over the phone', async () => {
     const p = cardboard(), fetched: string[] = []; vi.stubGlobal('fetch', async (u: string) => { fetched.push(u); if (u.includes('gone')) throw new TypeError('no'); return { ok: true, json: async () => ({ rooms: [room('far')] }) }; });
     expect(await p.near.transport.rooms!()).toEqual([]); p.near.server('ride.example.com'); expect(p.near.model.answers).toBeNull(); expect(await p.near.transport.rooms!()).toEqual([room('far')]); expect([fetched, p.near.model.answers]).toEqual([['https://ride.example.com/rooms'], true]);
-    p.near.server('gone.example.com'); await expect(p.near.transport.rooms!()).rejects.toThrow(); expect(p.near.model.answers).toBe(false);
-    p.near.server('192.168.1.10:8787'); await expect(p.near.transport.rooms!()).rejects.toThrow(); p.says['http://192.168.1.10:8787/rooms'] = { rooms: [room('home')] }; expect(await p.near.transport.rooms!()).toEqual([room('home')]); expect([p.near.model.answers, fetched.length]).toEqual([true, 2]);
+    p.near.server('gone.example.com'); expect(await p.near.transport.rooms!()).toEqual([]); expect(p.near.model.answers).toBe(false);
+    p.near.server('ride.example.com'); const late = p.near.transport.rooms!(); p.near.server('192.168.1.10:8787'); expect([await late, p.near.model.answers]).toEqual([[], null]); fetched.length = 2;       // chosen another one meanwhile
+    expect(await p.near.transport.rooms!()).toEqual([]); p.says['http://192.168.1.10:8787/rooms'] = { rooms: [room('home')] }; expect(await p.near.transport.rooms!()).toEqual([room('home')]); expect([p.near.model.answers, fetched.length]).toEqual([true, 2]);
+  });
+  it('keep the fastest times where one rides, under a word of their own', async () => {
+    const p = cardboard(), kept: Record<string, string> = {}, bodies: any[] = [], fetched: [string, RequestInit?][] = [], list = (name: string) => ({ times: [{ id: 'me', name, ms: 200000, color: 1 }] }); vi.stubGlobal('localStorage', { getItem: (k: string) => kept[k] ?? null, setItem: (k: string, v: string) => { kept[k] = v; } });
+    vi.stubGlobal('fetch', async (u: string, o?: RequestInit) => { fetched.push([u, o]); return new Response(JSON.stringify(list('far')), { headers: { 'content-type': 'application/json' } }); }); const was = p.native.ask; p.native.ask = async (u, body) => { bodies.push([u, body && JSON.parse(body)]); return u.startsWith('http://192.168.1.30:8787/times') ? { status: 200, text: JSON.stringify(list('near')) } : was(u, body); };
+    const changed = vi.fn(), board = createTimes(changed, (c) => served(c, p.near.times, true)); await board.open(); expect(board.top).toEqual([]); await board.submit('Mira', 1, 200000); expect([board.top, bodies, fetched]).toEqual([[], [], []]);      // alone, without any server
+    await p.near.to('192.168.1.30:8787', ''); await board.submit('Mira', 1, 200000); expect(board.top.map((r) => r.name)).toEqual(['near']); expect(bodies[0]).toEqual(['http://192.168.1.30:8787/times', { me: kept['duskline.id.near'], name: 'Mira', ms: 200000, color: 1 }]);
+    p.near.leave(); await board.open(); expect(board.top).toEqual([]); p.near.server('ride.example.com'); await board.open(); expect(board.top.map((r) => r.name)).toEqual(['far']); await board.submit('Mira', 1, 190000);
+    expect(fetched.map(([u, o]) => [u, o?.method, o?.headers])).toEqual([[`https://ride.example.com/times?me=${kept['duskline.id']}`, undefined, undefined], ['https://ride.example.com/times', 'POST', undefined]]); expect(kept['duskline.id']).not.toBe(kept['duskline.id.near']);
   });
   it('hand a link to whoever can share it', () => { const p = cardboard(), said: string[] = []; vi.stubGlobal('DusklineApp', { share: (t: string) => said.push(t) }); p.near.share('come'); expect(said).toEqual(['come']); });
 });

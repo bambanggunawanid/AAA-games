@@ -22,7 +22,7 @@ import java.util.regex.Pattern;
  *  Everything travels as small JSON lists, src/net/native-socket.ts is the other end. From the page, one at a time:
  *    ["open", id, url]  ["send", id, text]  ["close", id, code]       a WebSocket line to a server in the same network
  *    ["ask", id, method, url, body]                                   one short question to such a server
- *    ["host", name]  ["leave"]                                        a server on this phone; after "leave" it ends as soon as nobody is in it any more
+ *    ["host", name]  ["leave"]                                        a server on this phone; after "leave" it ends once nobody is in it any more, and nobody loads the game from it
  *    ["look", on]  ["state"]                                          look for other phones; tell how things are
  *    ["seen", n]                                                      everything up to mark n has been read
  *  To the page, as many at once as there are:
@@ -51,6 +51,7 @@ class Bridge {
 
   static final int PORT = 8787;
   private static final int LINES = 8, QUESTIONS = 16, LONGEST = 1 << 20, ANSWER = 1 << 18, PATIENCE = 4000;      // at once; bytes of one message and of one answer; ms for an answer or a goodbye
+  private static final int LINGER = 120_000;                                                                    // ms the server here outlives its last rider while somebody still loads the game from it
   private static final int MARK = 1 << 18, UNREAD = 8;                                                          // letters between two marks, and marks the page may be behind before nobody listens any more
   private static final Pattern URL = Pattern.compile("(ws|http)://(\\d{1,3}(?:\\.\\d{1,3}){3}|\\[[0-9A-Fa-f:.]{2,45}(?:%[\\w.-]{1,20})?\\])(?::(\\d{1,5}))?(/[\\w./?=&%+~-]{0,300})?");
 
@@ -97,7 +98,7 @@ class Bridge {
       case "open": if (id > 0 && talk == null) { Target to = target("ws", text); if (to == null || talks.size() >= LINES) say("[\"close\"," + id + ",1006,\"\"]"); else new Talk(id, to); } break;
       case "send": if (talk != null && text != null) talk.send(text); break;
       case "close": if (talk != null) { double code = m.size() > 2 ? Json.num(m.get(2)) : 1005; talk.leave(code == 1000 || (code >= 3000 && code <= 4999) ? (int) code : 1005); } break;
-      case "ask": if (id > 0 && !questions.containsKey(id)) { String url = m.size() > 3 ? Json.string(m.get(3)) : null, body = m.size() > 4 ? Json.string(m.get(4)) : null; Target to = target("http", url); if (to == null || questions.size() >= QUESTIONS || !("GET".equals(text) || "POST".equals(text))) say("[\"said\"," + id + ",0,\"\"]"); else new Question(id, to, text, body == null ? "" : body); } break;
+      case "ask": if (id > 0 && !questions.containsKey(id)) ask(id, text, m.size() > 3 ? Json.string(m.get(3)) : null, m.size() > 4 ? Json.string(m.get(4)) : null); break;
       case "host": host(Json.string(first)); break;
       case "leave": leaving = true; break;
       case "look": phone.look(Boolean.TRUE.equals(first)); break;
@@ -106,6 +107,12 @@ class Bridge {
       default: System.err.println("Unknown wish: " + what);
     }
   }
+
+  private void ask(int id, String method, String url, String body) {
+    Target to = target("http", url); boolean known = "GET".equals(method) || "POST".equals(method);
+    if (to == null || !known || questions.size() >= QUESTIONS) said(id, 0, ""); else new Question(id, to, method, body == null ? "" : body);
+  }
+  private void said(int id, int status, String body) { say("[\"said\"," + id + "," + status + "," + Json.text(body) + "]"); }
 
   /** Opens the server on this phone if there is none yet: on the usual port, or on one after it. */
   private void host(String name) {
@@ -124,7 +131,7 @@ class Bridge {
     watching = false; if (over) return;
     int riders = server == null ? 0 : server.players(); boolean now = riders > 0 || !talks.isEmpty();
     if (now != busy) { busy = now; phone.busy(now); }
-    if (server != null && leaving && riders == 0) { RoomServer s = server; server = null; phone.announce("", 0); s.close(null); tellState(); }
+    if (server != null && leaving && riders == 0 && server.quiet() > LINGER) { RoomServer s = server; server = null; phone.announce("", 0); s.close(null); tellState(); }
     if (server != null || now) watch();
   }
 
@@ -158,9 +165,7 @@ class Bridge {
     return InetAddress.getByAddress(b);
   }
   /** Whether a line may lead there. */
-  boolean near(InetAddress a) { return isNear(a); }
-  /** Addresses that only mean something inside one's own network. */
-  static boolean isNear(InetAddress a) { return a.isSiteLocalAddress() || a.isLinkLocalAddress() || (a.getAddress().length == 16 && (a.getAddress()[0] & 0xfe) == 0xfc); }
+  boolean near(InetAddress a) { return Wire.near(a); }
 
   private Wire connect(Target to, Wire.User user) {
     SocketChannel c = null;
@@ -208,8 +213,9 @@ class Bridge {
     private final int id; private final Wire wire; private int status, length = -1; private byte[] body;
     Question(int id, Target to, String method, String say) {
       this.id = id; questions.put(id, this); byte[] b = say.getBytes(StandardCharsets.UTF_8); wire = connect(to, this); if (wire == null) return;
-      wire.send(ByteBuffer.wrap((method + " " + to.path + " HTTP/1.1\r\nHost: " + to.host + "\r\nConnection: close\r\n" + (method.equals("POST") ? "Content-Type: application/json\r\nContent-Length: " + b.length + "\r\n" : "") + "\r\n").getBytes(StandardCharsets.US_ASCII)));
-      if (method.equals("POST")) wire.send(ByteBuffer.wrap(b)); loop.after(PATIENCE, wire::destroy);
+      boolean post = method.equals("POST"); String brings = post ? "Content-Type: application/json\r\nContent-Length: " + b.length + "\r\n" : "";
+      wire.send(ByteBuffer.wrap((method + " " + to.path + " HTTP/1.1\r\nHost: " + to.host + "\r\nConnection: close\r\n" + brings + "\r\n").getBytes(StandardCharsets.US_ASCII)));
+      if (post) wire.send(ByteBuffer.wrap(b)); loop.after(PATIENCE, wire::destroy);
     }
     @Override public void data(ByteBuffer in) {
       if (status == 0) {
@@ -222,6 +228,9 @@ class Bridge {
     }
     @Override public void drained() { }
     @Override public void ended() { wire.end(); }
-    @Override public void closed() { if (questions.get(id) != this) return; questions.remove(id); say("[\"said\"," + id + "," + (body == null ? 0 : status) + "," + (body == null ? "\"\"" : Json.text(new String(body, StandardCharsets.UTF_8))) + "]"); }
+    @Override public void closed() {
+      if (questions.get(id) != this) return;                                                         // of a page that is no more
+      questions.remove(id); if (body == null) said(id, 0, ""); else said(id, status, new String(body, StandardCharsets.UTF_8));
+    }
   }
 }

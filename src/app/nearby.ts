@@ -6,6 +6,7 @@ import type { Native, PhoneState } from '../net/native-socket.ts';
 import { PROTOCOL, cleanOpenRooms } from '../net/protocol.ts';
 import { createServerTransport } from '../net/transport-server.ts';
 import type { NearbyModel, NearbyRoom } from '../ui/types.ts';
+import { wordFor, type AskTimes } from './times.ts';
 
 export interface Nearby {
   /** For createMultiplayer: opens rooms wherever the player is going. */
@@ -27,6 +28,8 @@ export interface Nearby {
   step(screen: string, now: number): void;
   look(): void;
   share(text: string): void;
+  /** The fastest times of wherever one rides: of the phone with the room, or of the server on the internet. */
+  times: AskTimes;
 }
 
 const NEAR = /^(?:10|192\.168|172\.(?:1[6-9]|2\d|3[01])|169\.254)(?:\.\d{1,3}){2,3}(?::\d+)?$/;
@@ -81,19 +84,24 @@ export function createNearby(native: Native, where: Pick<Storage, 'getItem' | 's
     const answer = await native.ask(`http://${at}/rooms`); if (answer?.status !== 200) throw new Error('nobody there'); return JSON.parse(answer.text)?.rooms;
   }
 
+  /** Where one is going, or is by now. */
+  const place = () => (target === null ? own() : target || model.server);
+
   return {
     model,
     get phone() { return here(); },
     transport: {
       kind: 'server',
       async open(room) {
-        const at = target === null ? own() : target || model.server; if (!at) throw new Error('First type the address of a server, or open a room on this phone.');
+        const at = place(); if (!at) throw new Error('First type the address of a server, or open a room on this phone.');
         try { return await createServerTransport(line(at)).open(room); } catch (e) { throw target && /does not answer/.test((e as Error).message) ? new Error('That phone does not answer any more.') : e; }
       },
       /** The open rooms of the server on the internet. Those nearby are in the model. */
       async rooms() {
         const at = model.server; if (!at) return [];
-        try { const all = await roomsAt(at); if (at === model.server) model.answers = Array.isArray(all); return all; } catch (e) { if (at === model.server) model.answers = false; throw e; }
+        let all: unknown, there = false; try { all = await roomsAt(at); there = Array.isArray(all); } catch { /* nobody there */ }
+        if (at !== model.server) return [];                       // the player has chosen another one meanwhile
+        model.answers = there; return there ? all : [];
       },
     },
     server(at) { if (at !== model.server) { model.server = at; model.answers = null; } },
@@ -119,6 +127,12 @@ export function createNearby(native: Native, where: Pick<Storage, 'getItem' | 's
     },
     look() { began = now(); native.look(true); native.refresh(); for (const p of phones.values()) p.asked = -Infinity; },
     share(text) { const app = (globalThis as { DusklineApp?: { share?(t: string): void } }).DusklineApp; if (app?.share) app.share(text); else void navigator.share?.({ text }).catch(() => {}); },
+    async times(row) {
+      const at = place(), far = target === '' && !isNear(at), me = wordFor(far ? undefined : 'duskline.id.near'), url = `${far ? 'https' : 'http'}://${at}/times`, body = row && JSON.stringify({ me, ...row }); if (!at) throw new Error('no list');
+      // as plain text the browser asks nobody for leave first
+      if (far) return body ? fetch(url, { method: 'POST', body }) : fetch(`${url}?me=${me}`, { cache: 'no-store' });
+      const answer = await native.ask(body ? url : `${url}?me=${me}`, body); return new Response(answer?.text ?? '', { status: answer?.status ?? 503, headers: { 'content-type': 'application/json' } });
+    },
   };
 }
 function store(): Storage | null { try { return localStorage; } catch { return null; } }

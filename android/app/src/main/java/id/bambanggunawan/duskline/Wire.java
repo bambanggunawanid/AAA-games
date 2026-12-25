@@ -1,6 +1,7 @@
 package id.bambanggunawan.duskline;
 
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.StandardSocketOptions;
 import java.nio.ByteBuffer;
@@ -39,6 +40,9 @@ final class Wire implements Loop.Ear {
     try { w.key = loop.listen(channel, SelectionKey.OP_CONNECT, w); channel.setOption(StandardSocketOptions.TCP_NODELAY, true); w.connecting = !channel.connect(to); w.interest(); } catch (IOException | RuntimeException e) { w.destroy(); }
     return w;
   }
+
+  /** Addresses that only mean something inside one's own network. */
+  static boolean near(InetAddress a) { return a.isSiteLocalAddress() || a.isLinkLocalAddress() || (a.getAddress().length == 16 && (a.getAddress()[0] & 0xfe) == 0xfc); }
 
   long waiting() { return waiting; }
   boolean over() { return over; }

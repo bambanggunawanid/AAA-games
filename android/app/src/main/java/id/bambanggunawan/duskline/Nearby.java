@@ -58,7 +58,8 @@ final class Nearby implements Bridge.Phone {
   private final Activity activity; private final Handler main = new Handler(Looper.getMainLooper());
   private final ConnectivityManager net; private NsdManager nsd; private final WifiManager.MulticastLock ears; private final WifiManager.WifiLock pace;
   private Bridge bridge; private WebView web; private WebMessagePort port;
-  private boolean away, over, wanted; private volatile boolean waiting; private String name = ""; private volatile int open;                      // wanted: the page is looking for others; waiting: for the player's answer; open: port of the server here
+  /** wanted: the page is looking for others. waiting: for the player's answer. open: port of the server on this phone. */
+  private boolean away, over, wanted; private volatile boolean waiting; private volatile int open; private String name = "";
   private Announcement announcement; private Search search;
 
   Nearby(Activity activity) {
@@ -67,7 +68,8 @@ final class Nearby implements Bridge.Phone {
     ears = wifi == null ? null : wifi.createMulticastLock("duskline"); if (ears != null) ears.setReferenceCounted(false);
     pace = wifi == null ? null : wifi.createWifiLock(quick(), "duskline"); if (pace != null) pace.setReferenceCounted(false);
     try { bridge = new Bridge(this, new Game(activity.getAssets()), activity.getFilesDir()); } catch (IOException e) { e.printStackTrace(); }        // then the page finds no way in, and everything else works
-    try { if (net != null) net.registerNetworkCallback(new NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET).build(), watch); } catch (RuntimeException e) { /* the page asks every now and then as well */ }
+    NetworkRequest cable = new NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET).build();
+    try { if (net != null) net.registerNetworkCallback(cable, watch); } catch (RuntimeException e) { /* the page asks every now and then as well */ }
   }
   Nearby(Activity activity, WebView web) { this(activity); attach(web); }
   /** Not before somebody wants to ride with friends: old Androids take a moment for it. */
@@ -117,10 +119,12 @@ final class Nearby implements Bridge.Phone {
     private final AssetManager all; private final ConcurrentHashMap<String, RoomServer.Entry> known = new ConcurrentHashMap<>();
     Game(AssetManager all) { this.all = all; }
     @Override public RoomServer.Entry find(String name) throws IOException {
-      RoomServer.Entry e = known.get(name); if (e != null) return e;
-      try (InputStream in = all.open(ROOT + name, AssetManager.ACCESS_STREAMING)) { e = new RoomServer.Entry(in.available()) { @Override protected InputStream open() throws IOException { return all.open(ROOT + name, AssetManager.ACCESS_STREAMING); } }; } catch (FileNotFoundException x) { return null; }      // an asset knows its whole length
+      RoomServer.Entry e = known.get(name); if (e != null) return e; long size;
+      try (InputStream in = open(name)) { size = in.available(); } catch (FileNotFoundException x) { return null; }                      // an asset knows its whole length
+      e = new RoomServer.Entry(size) { @Override protected InputStream open() throws IOException { return Game.this.open(name); } };
       RoomServer.Entry was = known.putIfAbsent(name, e); return was == null ? e : was;
     }
+    private InputStream open(String name) throws IOException { return all.open(ROOT + name, AssetManager.ACCESS_STREAMING); }
   }
 
   /* ---------- what the bridge asks for, on its own thread ---------- */
@@ -128,18 +132,20 @@ final class Nearby implements Bridge.Phone {
   @Override public void announce(String name, int port) { main.post(() -> { this.name = name; open = over ? 0 : port; if (open > 0 && !allowed()) ask(); announce(); ears(); }); }
   /** Asked for again it begins anew: a search that began before the Wi-Fi was there may have missed something. */
   @Override public void look(boolean on) { main.post(() -> { wanted = on && !over; if (wanted && !allowed()) ask(); if (search != null) { search.end(); search = null; } look(); ears(); }); }
-  @Override public void busy(boolean on) { main.post(() -> { if (pace != null) try { if (on && !over) pace.acquire(); else if (pace.isHeld()) pace.release(); } catch (SecurityException e) { /* no WAKE_LOCK in the manifest: slower, but it works */ } }); }
+  @Override public void busy(boolean on) { main.post(() -> hurry(on && !over)); }
+  private void hurry(boolean on) { if (pace == null) return; try { if (on) pace.acquire(); else if (pace.isHeld()) pace.release(); } catch (SecurityException e) { /* no WAKE_LOCK in the manifest: slower, but it works */ } }
 
   /** Others reach this phone under the address it has in its Wi-Fi, or under the one it gives itself as a hotspot. Android names no network for the latter, so all interfaces are
    *  looked at, without those that lead to a mobile network or through a tunnel. If there is a hotspot it comes first: somebody has switched it on for his friends. */
   @Override public List<String> addresses() {
-    Set<String> stations = new HashSet<>(), outside = new HashSet<>(); for (Network n : networks()) { LinkProperties p = net.getLinkProperties(n); if (p != null && p.getInterfaceName() != null) (local(n) ? stations : outside).add(p.getInterfaceName()); }
-    TreeMap<Integer, String> found = new TreeMap<>(); int count = 0;
+    Set<String> stations = new HashSet<>(), outside = new HashSet<>(); TreeMap<Integer, String> found = new TreeMap<>(); int count = 0;
+    for (Network n : networks()) { LinkProperties p = net.getLinkProperties(n); String at = p == null ? null : p.getInterfaceName(); if (at != null) (local(n) ? stations : outside).add(at); }
     try {
       Enumeration<NetworkInterface> all = NetworkInterface.getNetworkInterfaces(); if (all == null) return new ArrayList<>();
       for (NetworkInterface i : Collections.list(all)) {
         String at = i.getName(); if (!i.isUp() || i.isLoopback() || i.isPointToPoint() || outside.contains(at) || at.matches("(?:v4-|clat|tun|ppp|ipsec|dummy|p2p|rmnet|r_rmnet|rev_rmnet|ccmni|ccemni|pdp|seth|wwan).*")) continue;
-        for (InetAddress a : Collections.list(i.getInetAddresses())) if (a instanceof Inet4Address && a.isSiteLocalAddress()) found.put((stations.contains(at) ? 100 : at.matches("(?:ap|swlan|softap|wlan|wifi).*") ? 0 : 200) + count++, a.getHostAddress());
+        int rank = stations.contains(at) ? 100 : at.matches("(?:ap|swlan|softap|wlan|wifi).*") ? 0 : 200;
+        for (InetAddress a : Collections.list(i.getInetAddresses())) if (a instanceof Inet4Address && a.isSiteLocalAddress()) found.put(rank + count++, a.getHostAddress());
       }
     } catch (SocketException e) { /* then there are none */ }
     return new ArrayList<>(found.values());
@@ -148,14 +154,21 @@ final class Nearby implements Bridge.Phone {
   @Override public void route(SocketChannel c, InetAddress to) {
     if (!(to instanceof Inet4Address)) return;
     for (Network n : networks()) {
-      LinkProperties p = local(n) ? net.getLinkProperties(n) : null;
-      if (p != null) for (LinkAddress a : p.getLinkAddresses()) if (a.getAddress() instanceof Inet4Address && same(a.getAddress().getAddress(), to.getAddress(), a.getPrefixLength())) { try { n.bindSocket(c.socket()); } catch (IOException | RuntimeException e) { /* it may work without */ } return; }
+      LinkProperties p = local(n) ? net.getLinkProperties(n) : null; if (p == null) continue;
+      for (LinkAddress a : p.getLinkAddresses()) {
+        if (!(a.getAddress() instanceof Inet4Address) || !same(a.getAddress().getAddress(), to.getAddress(), a.getPrefixLength())) continue;
+        try { n.bindSocket(c.socket()); } catch (IOException | RuntimeException e) { /* it may work without */ } return;
+      }
     }
   }
   private static boolean same(byte[] a, byte[] b, int bits) { for (int i = 0; i < bits; i++) if (((a[i >> 3] ^ b[i >> 3]) >> (7 - (i & 7)) & 1) != 0) return false; return true; }
   @SuppressWarnings("deprecation")                       // the newer way tells of changes, but not of what is there now
   private Network[] networks() { try { return net == null ? new Network[0] : net.getAllNetworks(); } catch (RuntimeException e) { return new Network[0]; } }
-  private boolean local(Network n) { NetworkCapabilities c = net.getNetworkCapabilities(n); return c != null && !c.hasTransport(NetworkCapabilities.TRANSPORT_VPN) && (c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || c.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)); }
+  /** A Wi-Fi, or the cable of a tablet. */
+  private boolean local(Network n) {
+    NetworkCapabilities c = net.getNetworkCapabilities(n); if (c == null || c.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return false;
+    return c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || c.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET);
+  }
 
   /* ---------- being allowed to ---------- */
 
@@ -200,7 +213,11 @@ final class Nearby implements Bridge.Phone {
 
     /** On a friend's hotspot that friend is the gateway, and worth a try even where nothing is announced. Everywhere else nobody answers there. */
     private void guess() {
-      gateway = ""; for (Network n : networks()) { LinkProperties p = local(n) ? net.getLinkProperties(n) : null; if (p != null) for (RouteInfo r : p.getRoutes()) if (r.isDefaultRoute() && r.getGateway() instanceof Inet4Address && r.getGateway().isSiteLocalAddress()) gateway = r.getGateway().getHostAddress() + ":" + Bridge.PORT; }
+      gateway = "";
+      for (Network n : networks()) {
+        LinkProperties p = local(n) ? net.getLinkProperties(n) : null; if (p == null) continue;
+        for (RouteInfo r : p.getRoutes()) { InetAddress a = r.isDefaultRoute() ? r.getGateway() : null; if (a instanceof Inet4Address && a.isSiteLocalAddress()) gateway = a.getHostAddress() + ":" + Bridge.PORT; }
+      }
       tell();
     }
     private void tell() {
@@ -213,13 +230,14 @@ final class Nearby implements Bridge.Phone {
       if (!on() || asking != null || (asking = names.poll()) == null) return; int mine = ++turn; NsdServiceInfo about = asking;
       try {
         nsd().resolveService(about, new NsdManager.ResolveListener() {
-          @Override public void onServiceResolved(NsdServiceInfo i) { InetAddress a = address(i); int p = i.getPort(); main.post(() -> { if (a != null && p > 0 && on() && !own(a, p)) { found.put(about.getServiceName(), (a instanceof Inet4Address ? a.getHostAddress() : "[" + a.getHostAddress() + "]") + ":" + p); tell(); } done(mine); }); }
+          @Override public void onServiceResolved(NsdServiceInfo i) { InetAddress a = address(i); int p = i.getPort(); main.post(() -> { if (a != null && p > 0 && on() && !own(a, p)) add(about.getServiceName(), a, p); done(mine); }); }
           @Override public void onResolveFailed(NsdServiceInfo i, int code) { main.post(() -> { if (on() && code == NsdManager.FAILURE_ALREADY_ACTIVE) main.postDelayed(() -> { names.add(about); done(mine); }, 700); else done(mine); }); }
         });
       } catch (RuntimeException e) { main.post(() -> done(mine)); }
       main.postDelayed(() -> done(mine), 6000);
     }
     private void done(int which) { if (which != turn || asking == null) return; asking = null; next(); }
+    private void add(String name, InetAddress a, int p) { String host = a.getHostAddress(); found.put(name, (a instanceof Inet4Address ? host : "[" + host + "]") + ":" + p); tell(); }
     private boolean own(InetAddress a, int p) { return p == open && addresses().contains(a.getHostAddress()); }
 
     @Override public void onServiceFound(NsdServiceInfo i) { main.post(() -> { if (!on() || names.size() > 30) return; names.removeIf(o -> o.getServiceName().equals(i.getServiceName())); names.add(i); next(); }); }
@@ -233,7 +251,7 @@ final class Nearby implements Bridge.Phone {
   @SuppressWarnings("deprecation")
   private static InetAddress address(NsdServiceInfo i) {
     List<InetAddress> all = Build.VERSION.SDK_INT >= 34 ? i.getHostAddresses() : i.getHost() == null ? Collections.emptyList() : Collections.singletonList(i.getHost());
-    InetAddress best = null; for (InetAddress a : all) if (a instanceof Inet4Address) { if (!(best instanceof Inet4Address)) best = a; } else if (best == null && Bridge.isNear(a)) best = a;
+    InetAddress best = null; for (InetAddress a : all) if (a instanceof Inet4Address) { if (!(best instanceof Inet4Address)) best = a; } else if (best == null && Wire.near(a)) best = a;
     return best;
   }
 }

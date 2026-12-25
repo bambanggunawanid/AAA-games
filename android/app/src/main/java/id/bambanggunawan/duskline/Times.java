@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -42,7 +43,10 @@ final class Times {
   }
 
   private static String word(Object v) { return v instanceof String && WORD.matcher((String) v).matches() ? (String) v : ""; }
-  private static String shown(String word) { try { return Base64.getUrlEncoder().withoutPadding().encodeToString(MessageDigest.getInstance("SHA-256").digest(word.getBytes(StandardCharsets.UTF_8))).substring(0, 12); } catch (java.security.NoSuchAlgorithmException e) { throw new IllegalStateException(e); } }
+  private static String shown(String word) {
+    byte[] hash; try { hash = MessageDigest.getInstance("SHA-256").digest(word.getBytes(StandardCharsets.UTF_8)); } catch (NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
+    return Base64.getUrlEncoder().withoutPadding().encodeToString(hash).substring(0, 12);
+  }
 
   /** The time somebody claims, with everything in order, or null when it is none. */
   private static Row clean(Object said) {
@@ -80,9 +84,15 @@ final class Times {
   }
 
   /** True while this visitor may write; counts per minute. */
-  boolean allowed(String who) { long t = System.currentTimeMillis(); Count a = asked.get(who); if (a == null || Math.abs(t - a.at) > 60_000) { if (asked.size() > 5000) asked.clear(); asked.put(who, new Count(t)); return true; } return ++a.n <= PER_MINUTE; }
+  boolean allowed(String who) {
+    long t = System.currentTimeMillis(); Count a = asked.get(who); if (a != null && Math.abs(t - a.at) <= 60_000) return ++a.n <= PER_MINUTE;
+    if (asked.size() > 5000) asked.clear(); asked.put(who, new Count(t)); return true;
+  }
   /** New players per visitor and day: enough for a full room behind one address, too few to flush the list. */
-  private boolean welcome(String who) { long day = System.currentTimeMillis() / 86_400_000; Count a = added.get(who); if (a == null || a.at != day) { if (added.size() > 5000) added.clear(); added.put(who, new Count(day)); return true; } return ++a.n <= NEW_A_DAY; }
+  private boolean welcome(String who) {
+    long day = System.currentTimeMillis() / 86_400_000; Count a = added.get(who); if (a != null && a.at == day) return ++a.n <= NEW_A_DAY;
+    if (added.size() > 5000) added.clear(); added.put(who, new Count(day)); return true;
+  }
 
   /** Somebody says how fast he was. */
   void put(String text, String who, Reply reply) {
