@@ -44,7 +44,9 @@
         <meta-data android:name="android.webkit.WebView.EnableSafeBrowsing" android:value="false" />
 
         <!-- configChanges: turning the phone, a keyboard or another font size must not start the ride from the beginning. Neither must a new wallpaper, whose colours come as other paths of assets.
-             resizeableActivity="false": half of a phone's screen has no room for a road and two thumbs. So phones offer no split screen for the game, and tablets, which always can, show it smaller but whole. -->
+             resizeableActivity="false": half of a phone's screen has no room for a road and two thumbs. So phones offer no split screen for the game, and tablets, which always can, show it smaller but whole.
+             supports_size_changes: without it Android takes an activity like this for one that only knows the size it was started with, puts a frame around it as soon as a bar comes or goes,
+             and shows a button "Tap to restart this app". Seen on Android 14. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -54,6 +56,7 @@
             tools:ignore="NonResizeableActivity"
             android:windowSoftInputMode="stateHidden|adjustResize"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|touchscreen|uiMode|fontScale|fontWeightAdjustment|locale|grammaticalGender|layoutDirection|colorMode|assetsPaths">
+            <meta-data android:name="android.supports_size_changes" android:value="true" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
