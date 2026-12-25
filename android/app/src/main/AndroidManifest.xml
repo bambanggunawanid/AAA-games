@@ -9,6 +9,8 @@
          from target SDK 37 on it also wants ACCESS_LOCAL_NETWORK, declared here and granted by the player. -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- Only for the Wi-Fi: without it the radio naps between two messages while friends ride together. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Crashes and bumps can be felt. -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Filmed clips go to the gallery. Later Androids need no permission for that. -->
@@ -19,8 +21,8 @@
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.hardware.wifi" android:required="false" />
 
-    <!-- usesCleartextTraffic: players on the same Wi-Fi talk to each other directly, and nobody has a certificate for an address like 192.168.1.23. Nothing else
-         travels in the open: the game itself never leaves the phone, and a server on the internet is only spoken to over https and wss. -->
+    <!-- usesCleartextTraffic="false": the web view speaks https and wss and nothing else. Players on the same Wi-Fi have no certificates for each other (who would have
+         one for 192.168.1.23), so what they say does not go through the web view but through plain sockets of the app, which this switch does not concern. -->
     <application
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
@@ -29,7 +31,7 @@
         android:isGame="true"
         android:hardwareAccelerated="true"
         android:enableOnBackInvokedCallback="true"
-        android:usesCleartextTraffic="true"
+        android:usesCleartextTraffic="false"
         android:allowBackup="true"
         android:fullBackupContent="@xml/backup"
         android:dataExtractionRules="@xml/backup_rules"
