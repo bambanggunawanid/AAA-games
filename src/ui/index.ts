@@ -5,13 +5,13 @@ import { createFocus } from './focus.ts';
 import { createHud } from './hud.ts';
 import { choose, loading, paused, settings, title, unsupported } from './menus.ts';
 import { createMessages } from './messages.ts';
-import { friends, lobby, results } from './online.ts';
+import { friends, lobby, nearby, results } from './online.ts';
 import { rider } from './rider.ts';
 import { createTouch } from './touch.ts';
 import type { View } from './controls.ts';
 import type { CreateUi, Screen, UiModel } from './types.ts';
 
-type Name = Screen | 'paused' | 'choose';
+type Name = Screen | 'paused' | 'choose' | 'nearby';
 
 export const createUi: CreateUi = (root, act) => {
   const layer = h('div', { class: 'dk' }), shade = h('div', { class: 'dk-shade' }), focus = createFocus(layer, act, by => { layer.dataset.input = by; });
@@ -19,7 +19,7 @@ export const createUi: CreateUi = (root, act) => {
   let inner = false;                            // settings opened from the pause: the app does not need to know
   let choosing = false;                         // what to ride is asked on top of the title: the app only hears the answer
   const views: Partial<Record<Name, View>> = {
-    loading: loading(), unsupported: unsupported(), title: title(act, () => { choosing = true; }), choose: choose(act, () => { choosing = false; }), rider: rider(act), friends: friends(act), lobby: lobby(act), results: results(act),
+    loading: loading(), unsupported: unsupported(), title: title(act, () => { choosing = true; }), choose: choose(act, () => { choosing = false; }), rider: rider(act), friends: friends(act), nearby: nearby(act), lobby: lobby(act), results: results(act),
     settings: settings(act, () => { if (inner) inner = false; else act.open('title'); }),
     paused: paused(act, () => { inner = true; }),
   };
@@ -52,7 +52,7 @@ export const createUi: CreateUi = (root, act) => {
       const t = performance.now(), lying = m.screen === 'ride' && m.paused;
       if (!lying) inner = false;
       if (m.screen !== 'title') choosing = false;
-      const want: Name = lying ? inner ? 'settings' : 'paused' : m.screen === 'title' && choosing ? 'choose' : m.screen;
+      const want: Name = lying ? inner ? 'settings' : 'paused' : m.screen === 'title' && choosing ? 'choose' : m.screen === 'friends' && m.nearby ? 'nearby' : m.screen;
       if (want !== name) show(want, m);
       thumbs(m.touch);
       views[want]?.update(m);

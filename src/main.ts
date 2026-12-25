@@ -2,6 +2,7 @@
 import './app/app.css';
 import { createAudio } from './audio/index.ts';
 import { createGame, type Game } from './app/game.ts';
+import { createNearby } from './app/nearby.ts';
 import { createStage } from './app/stage.ts';
 import { openStore } from './app/store.ts';
 import { createEngine, type Engine } from './engine/engine.ts';
@@ -12,6 +13,7 @@ import type { Solid } from './game/obstacles.ts';
 import { createTrack } from './game/track.ts';
 import type { Track, TrackData } from './game/types.ts';
 import { cleanRoomCode } from './net/index.ts';
+import { openNative } from './net/native-socket.ts';
 import { createUi } from './ui/index.ts';
 import type { UiActions, UiModel } from './ui/types.ts';
 
@@ -33,6 +35,7 @@ const invited = cleanRoomCode(query.get('room') ?? location.hash.slice(1));
 for (const e of ['pointerdown', 'keydown'] as const) addEventListener(e, () => void audio.unlock(), { capture: true, passive: true });
 document.addEventListener('visibilitychange', () => { if (document.hidden) game?.hidden(); });
 addEventListener('keydown', e => { if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|TEXTAREA)$/.test((e.target as HTMLElement)?.tagName ?? '')) game?.actions.fullscreen(); const n = '1234'.indexOf(e.key); if (n >= 0 && e.key && !/^INPUT$/.test((e.target as HTMLElement)?.tagName ?? '')) game?.actions.emote(n); });
+const phone = openNative().then(n => n && createNearby(n));                     // only the Android app has one
 let still = 0; addEventListener('pointermove', () => { still = 0; document.body.classList.remove('riding'); });
 
 function size(): void { const k = Math.min(devicePixelRatio || 1, 2); engine?.resize(Math.round(innerWidth * k), Math.round(innerHeight * k)); }
@@ -56,7 +59,7 @@ async function load(): Promise<void> {
   const stage = createStage(engine), world = engine, all = world.solids, kindOf = world.placed.flatMap(f => f.type.map(t => f.types[t])), early = world.placed[0].count;
   /** Only what is in the picture is solid. The list is made anew when more of the land has arrived. */
   let names: readonly string[] = [], solid: Solid[] = []; const obstacles = () => { const now = world.shared.scene.instances.names; if (now !== names) { names = now; const there = new Set(now); solid = all.filter(o => there.has(kindOf[o.id!]) && (world.enriched || o.id! < early)); } return solid; };
-  const made = createGame({ canvas, ui, audio, input, model, store, mobile }); if (failed) return; size(); made.enter({ engine, stage, track, get obstacles() { return obstacles(); } }, invited);
+  const made = createGame({ canvas, ui, audio, input, model, store, mobile, nearby: await phone }); if (failed) return; size(); made.enter({ engine, stage, track, get obstacles() { return obstacles(); } }, invited);
   gaps.sort((a, b) => a - b); if (gaps.length > 40) engine.tune({ screen: gaps[Math.floor(gaps.length * 0.25)] });                          // while loading the screen showed how fast it is
   game = made; canvas.classList.add('on');
   if (test) Object.assign(window, { duskline: { game, engine, model, ui, input, track, stage, get obstacles() { return obstacles(); }, size } });

@@ -84,5 +84,7 @@ const count = (n: number, one: string, many: string) => `${n || 'no'} ${n === 1 
 export const planWords = (s: RaceSettings): string =>
   `${s.mode ? 'Against the aliens' : 'Race'} ${s.time ? 'at night' : 'at sunset'}, with ${count(s.bots, ...(s.mode ? ['alien', 'aliens'] : ['rival', 'rivals']) as [string, string])} and ${['no', 'some', 'busy'][s.traffic]} traffic. Skills ${s.skills ? 'on' : 'off'}${!s.mode && s.rockets ? ', rockets on the road' : ''}. The host decides.`;
 export const roomWords = (r: Pick<OpenRoom, 'riders' | 'mode' | 'time'>): string => `${count(r.riders, 'rider', 'riders')}, ${r.mode ? 'against the aliens' : 'race'} ${r.time ? 'at night' : 'at sunset'}`;
+/** What is sent to a friend: the link, and for a room on this phone also what it takes to get there. */
+export const inviteWords = (l: { code: string; link: string; phone?: { address: string } | null }): string => l.phone ? `Ride with me in Duskline, room ${l.code}. Join the Wi-Fi I am on, then open ${l.link}` : `Ride with me in Duskline: ${l.link}`;
 export const phaseWords = (p: RacePhase): string => ({ lobby: 'At the start', countdown: 'Starting', racing: 'On the road', results: 'At the beach' })[p];
 export const wonWords = (won: 'humans' | 'aliens'): string => won === 'humans' ? 'Earth keeps the beach' : 'The aliens take the beach';

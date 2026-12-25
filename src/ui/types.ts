@@ -57,8 +57,22 @@ export interface LobbyModel {
   code: string; link: string;    // what to send to a friend
   status: 'offline' | 'connecting' | 'online' | 'reconnecting';
   kind: 'artifact' | 'server' | 'local';
+  /** In the app, for a room on this phone: what friends without the app type into their browser, '' while the phone is on no Wi-Fi. */
+  phone?: { address: string } | null;
   players: PlayerView[]; isHost: boolean; selfReady: boolean; settings: RaceSettings; phase: RacePhase; canStart: boolean;
   notice: string;                // e.g. why playing together is not available here
+}
+
+/** A room on a phone nearby; `at` is the address of that phone. */
+export interface NearbyRoom extends OpenRoom { at: string }
+/** Riding together inside the Android app, where a phone can be the server. */
+export interface NearbyModel {
+  wifi: boolean;                 // this phone is on a Wi-Fi, or is a hotspot itself
+  rooms: readonly NearbyRoom[];  // on phones nearby, fullest first
+  looking: boolean;              // it has only just begun to look around
+  note: string;                  // one sentence about what is in the way, '' = nothing
+  server: string;                // address of a server on the internet, '' = none
+  answers: boolean | null;       // whether that server is there, null = not known yet
 }
 
 export interface UiModel {
@@ -66,6 +80,7 @@ export interface UiModel {
   loading: { progress: number; label: string };      // 0..1
   unsupported: { title: string; text: string };
   canPlayOnline: boolean; onlineNote: string;
+  nearby?: NearbyModel | null;   // only in the app; there the friends screen looks different
   name: string; look: Appearance; settings: Settings;
   best: { timeMs: number | null; score: number };
   hud: HudModel;
@@ -93,6 +108,9 @@ export interface UiActions {
   open(s: 'title' | 'rider' | 'settings' | 'friends'): void;
   createRoom(mode?: 0 | 1, open?: boolean, time?: 0 | 1): void; joinRoom(code: string): void; leaveRoom(): void;
   findRooms(): void;                                  // refresh `rooms`
+  openHere(mode?: 0 | 1, time?: 0 | 1): void; joinNearby(at: string, code: string): void; lookAround(): void;       // in the app: a room on this phone, one on another phone, and looking for those again
+  server(address: string): void;                      // in the app: the server on the internet, '' for none; a whole link with a room in it also joins
+  share(text: string): void;                          // in the app: Android's share sheet
   quickMatch(): void;                                 // into the fullest open room, or a new open one
   ready(on: boolean): void; start(): void; raceSettings(s: Partial<RaceSettings>): void;
   again(): void; room(): void; quit(): void; resume(): void; restart(): void;

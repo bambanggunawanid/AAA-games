@@ -1,6 +1,7 @@
 /** Every screen of the interface over a still picture, with made-up data. Serve the repo with vite and open /src/ui/demo.html
  *  ?screen=ride&pic=sea|oaks|hills  &touch  &still (nothing moves)  &riders=12  &guest  &solo  &crash  &paused  &note
  *  &night &open (aliens and rockets unlocked) &who=2 &gear=1 &norooms &alien (against the aliens, also lobby and results) &lost
+ *  &nearby[=ride.example.com] (inside the Android app, with a server or without) &nowifi &alone (nobody found, only oneself in the lobby)
  *  &fight[=energy] &run=.6 (skill runs) &ammo=4 &drone=.5 &fuel=.4 &hurt=.8 &lock=.6 &foes=7 &warn
  *  Keys during the ride: 1 message, 2 crash, 3 news, C recording, Esc pause. */
 import { characterOf, gearFor, SKILLS, usualLook } from '../game/roster.ts';
@@ -72,11 +73,19 @@ const m: UiModel = {
 };
 if (has('paused') && solo) m.lobby = null;
 
+const home = has('nearby') && !has('away');                               // a room on this phone
+if (has('nearby')) {
+  m.nearby = { wifi: !has('nowifi'), rooms: has('alone') ? [] : ROOMS.slice(0, num('near', 2)).map((r, i) => ({ ...r, at: `192.168.1.${30 + i}:8787` })), looking: has('looking'), note: has('nowifi') ? 'This phone is on no Wi-Fi. Join one, or switch on its hotspot and let your friends join that.' : '', server: q.get('nearby') ?? '', answers: !has('silent') };
+  m.rooms.list = m.rooms.list.slice(num('near', 2));
+  if (m.lobby) { m.lobby.link = home ? has('nowifi') ? '' : 'http://192.168.1.23:8787/?room=amber-gull-42' : 'http://192.168.1.30:8787/?room=amber-gull-42'; m.lobby.phone = home ? { address: has('nowifi') ? '' : 'http://192.168.1.23:8787' } : null; if (has('alone')) players.splice(1); m.lobby.settings.open = true; }
+}
+
 const log: string[] = [], note = (what: string) => { log.push(what); };
 const go = (screen: Screen) => { m.screen = screen; m.paused = false; };
 const ui = createUi(document.querySelector<HTMLElement>('#ui')!, {
   ride(mode = 0, time = 0) { note(`ride ${mode} ${time}`); m.mode = mode; m.time = time; m.lobby = null; go('ride'); start(); }, open(s) { note(`open ${s}`); go(s); },
-  findRooms() { note('findRooms'); }, quickMatch() { note('quickMatch'); },
+  findRooms() { note('findRooms'); }, quickMatch() { note('quickMatch'); }, lookAround() { note('lookAround'); }, share(t) { note(`share ${t}`); }, openHere(...o) { note(`openHere ${o.join(' ')}`); go('lobby'); },
+  joinNearby(at, code) { note(`joinNearby ${at} ${code}`); go('lobby'); }, server(at) { note(`server ${at}`); if (m.nearby) m.nearby.server = at; },
   createRoom(...o) { note(`createRoom ${o.join(' ')}`); go('lobby'); }, joinRoom(code) { note(`joinRoom ${code}`); m.lobby!.code = code; go('lobby'); }, leaveRoom() { note('leaveRoom'); go('friends'); },
   ready(on) { note(`ready ${on}`); m.lobby!.selfReady = on; players[0].status = on ? 'ready' : 'lobby'; }, start() { note('start'); go('ride'); start(); },
   raceSettings(s) { note(`race ${JSON.stringify(s)}`); Object.assign(m.lobby!.settings, s); },
