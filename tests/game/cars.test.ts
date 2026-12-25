@@ -75,6 +75,20 @@ describe('rivals and aliens', () => {
       expect(swerving).toBeGreaterThan(20);
     }
   });
+  it('are met where they are drawn', () => {
+    let pushes = 0, aside = 0; for (let seed = 1; seed < 6; seed++) {
+      const s = open({ seed, who: 2, bots: 11, solo: false, skills: false }), plain = createBots(track, seed, 11), o = newNetState();
+      for (let ms = FRAME; ms < 130_000 && s.finished === null; ms += FRAME) {
+        // always after the next one down the road
+        const r = s.rider, gap = (b: { state: RiderNetState }) => { const g = b.state.s - r.s; return g > -1 ? g : 999; }, b = s.bots.reduce((p, q) => (gap(q) < gap(p) ? q : p)).state, near = Math.abs(b.s - r.s) < 30, p = track.at(r.s + Math.max(4, near ? b.s - r.s : 0));
+        const d = near ? offset(b) : 1, e = wrap(Math.atan2(p.x - p.tz * d - r.x, p.z + p.tx * d - r.z) - r.yaw), most = Math.sqrt(8 / Math.max(1e-4, Math.abs(track.kappaAt(r.s + r.speed * 0.9)))); if (r.crash) s.respawn();
+        const events = s.update(ms, act({ steer: Math.max(-1, Math.min(1, -e * 4)), tuck: r.speed < most - 2, brake: r.speed > most, slide: r.speed > most + 3 }), []);
+        if (!events.some(x => x.type === 'bump')) continue; const by = s.bots.map(q => Math.hypot(q.state.x - s.rider.x, q.state.z - s.rider.z)), i = by.indexOf(Math.min(...by)); if (by[i] > 2) continue;
+        pushes++; expect(by[i]).toBeGreaterThan(0.6); plain.at(i, ms, o); if (Math.hypot(o.x - s.bots[i].state.x, o.z - s.bots[i].state.z) > 0.2) aside++;
+      }
+    }
+    expect(pushes).toBeGreaterThan(30); expect(aside).toBeGreaterThan(2);
+  });
   it('do it in the title film as well', () => {
     const film = createFilm(track, ground, 5); let met = 0;
     for (let i = 0; i < 60 * 240; i++) { film.update(1 / 60); for (const c of film.cars) for (const r of film.riders) if (beside(c, r.state, 5, 3.4)) { met++; expect(from(c, r.state).x).toBeGreaterThan(2.05); } }
@@ -204,7 +218,7 @@ describe.skipIf(!drawable)('what is drawn', () => {
   });
   it('another player is drawn beside a car that he has hit on his own screen, without a jerk, until his fall arrives', () => {
     let pictures = 0, body = 0, arms = 0, where = '', moved = 0, plain = 0, step = 0, news = 0;
-    for (const [who, seed] of [[0, 1], [2, 4], [6, 3]]) {
+    for (const [who, seed] of [[0, 1], [2, 4], [5, 5], [6, 3]]) {
       const gear = gearOf(who), his = open({ who, seed, solo: false }), mine = open({ seed, solo: false }), drive = createRowdy(track, seed), play = createPlayback(), rnd = random(seed), out = newNetState(), stage = createStage(track);
       const mail: { at: number; s: RiderNetState }[] = [], you = (state: RiderNetState) => ({ id: 'you', name: 'you', bot: false, state }); let sent = -99, last = 0, lay = false, off: { x: number; z: number; ms: number } | null = null;
       for (let ms = FRAME; ms < 150_000 && his.finished === null; ms += FRAME) {
@@ -247,9 +261,9 @@ describe.skipIf(!drawable)('the camera', () => {
   it('circles somebody who lies on or beside the road: no car drives through it or between them, and it never leaps', () => {
     const s = open({}), c = newCar(), cars: CarView[] = [], when = (i: number, at: number, gap: number) => { for (let t = 20_000; t < 400_000; t += 200) { const q = s.traffic.where(i, t); if (q > at && q < at + gap) return t; } return -1; };
     let views = 0, hidden = 0, falls = 0, quick = 0;
-    for (const d of [-5, -3.8, -0.6, 0.6, 1.4, 2.6]) for (let i = 0; i < 12; i++) for (const turn of [-0.8, 0, 0.8]) for (const gap of [12, 30]) {
+    for (const d of [-5, -3.8, -0.6, 0.6, 1.4, 2.6]) for (let i = 0; i < 24; i += 2) for (const turn of [-0.8, 0, 0.8]) for (const gap of [12, 30]) {
       // he falls when one car is that far down the road
-      const at = 300 + i * 290, p = track.at(at), l = 1 / Math.hypot(p.tx, p.tz), t = when(i % s.traffic.count, at, gap); if (t < 0) continue; falls++;
+      const at = 300 + i * 150, p = track.at(at), l = 1 / Math.hypot(p.tx, p.tz), t = when(i % s.traffic.count, at, gap); if (t < 0) continue; falls++;
       const r = stateOf({ t, s: at, d, x: p.x - p.tz * l * d, y: track.surfaceY(at, d), z: p.z + p.tx * l * d, yaw: Math.atan2(p.tx, p.tz) + turn }), cam = createChaseCamera(track, ground, things, s.traffic);
       let { x, z } = cam.update(1 / 60, r, CALM); r.crash = { cause: 'car', time: 0, speed: 10, x: r.x, y: r.y, z: r.z, spin: 0 }; r.flags = F.Crashed;
       for (let k = 0; k < 60 * 4; k++) {
