@@ -8,13 +8,15 @@ import { createTrack } from '../../src/game/track.ts';
 import type { CameraPose, Track, TrackData } from '../../src/game/types.ts';
 
 export const assets = join(import.meta.dirname, '../../public/assets');
-export interface FakeGl { gl: WebGL2RenderingContext; /** How often each function was called. */ calls: Map<string, number>; /** Everything since `log` was emptied, while `loud`. */ log: [string, unknown[]][]; loud: boolean; shaders: { code: string }[]; /** The driver refuses programs with such text. */ broken: RegExp | null; made: number; reset(): void; sum(): number }
+export interface FakeGl { gl: WebGL2RenderingContext; /** How often each function was called. */ calls: Map<string, number>; /** Everything since `log` was emptied, while `loud`. */ log: [string, unknown[]][]; loud: boolean; /** The number of the first instance that the program in use held for each draw, while `loud`. */ drawn: number[]; shaders: { code: string }[]; /** The driver refuses programs with such text. */ broken: RegExp | null; made: number; reset(): void; sum(): number }
 export const ALL_EXTENSIONS = ['EXT_color_buffer_float', 'EXT_color_buffer_half_float', 'EXT_clip_control', 'EXT_texture_filter_anisotropic', 'KHR_parallel_shader_compile', 'WEBGL_lose_context'];
 
 export function fakeGl(extensions: readonly string[] = ALL_EXTENSIONS): FakeGl {
   const numbers = new Map<string, number>([['TEXTURE0', 0x84c0], ['COLOR_BUFFER_BIT', 0x4000], ['DEPTH_BUFFER_BIT', 0x100], ['NONE', 0], ['ZERO', 0], ['ONE', 1], ['NO_ERROR', 0]]), functions = new Map<string, unknown>(); let next = 0x10000;
-  const number = (k: string) => { let n = numbers.get(k); if (n === undefined) numbers.set(k, n = next++); return n; }, f: FakeGl = { gl: null!, calls: new Map(), log: [], loud: false, shaders: [], broken: null, made: 0, reset() { f.calls.clear(); f.log.length = 0; f.made = 0; }, sum: () => [...f.calls.values()].reduce((a, b) => a + b, 0) };
+  const number = (k: string) => { let n = numbers.get(k); if (n === undefined) numbers.set(k, n = next++); return n; }, f: FakeGl = { gl: null!, calls: new Map(), log: [], loud: false, drawn: [], shaders: [], broken: null, made: 0, reset() { f.calls.clear(); f.log.length = f.drawn.length = 0; f.made = 0; }, sum: () => [...f.calls.values()].reduce((a, b) => a + b, 0) };
+  let now: { uints?: Map<string, number> } | null = null;                         // the program in use: each one keeps its uniforms while others draw
   const answer = (k: string, a: unknown[]): unknown => {
+    if (k === 'useProgram') now = a[0] as typeof now; else if (k === 'uniform1ui') (now!.uints ??= new Map()).set((a[0] as { name: string }).name, a[1] as number); else if (f.loud && /^draw(Arrays|Elements)/.test(k)) f.drawn.push(now?.uints?.get('naga_vs_first_instance') ?? 0);
     if (k === 'shaderSource') { (a[0] as { code: string }).code = a[1] as string; f.shaders.push(a[0] as { code: string }); return; }
     if (/^create/.test(k)) { f.made++; return { kind: k.slice(6) }; } if (k === 'fenceSync') return { kind: 'Sync' }; if (k === 'getUniformLocation') return { name: a[1] }; if (k === 'getUniformBlockIndex') return 0;
     if (k === 'getExtension') return extensions.includes(a[0] as string) ? wrap(`${a[0]}.`) : null; if (k === 'getParameter') return a[0] === number('RENDERER') ? 'made up' : 16;
@@ -35,6 +37,17 @@ export function serve(models: readonly string[]): () => void {
   return () => { globalThis.fetch = was.fetch; (globalThis as { createImageBitmap?: unknown }).createImageBitmap = was.bitmap; };
 }
 export const canServe = existsSync(join(assets, 'gl/naga.wasm')) && ['rider_a', 'rider_anim', 'board', 'wagon', 'van', 'pickup', 'grass', 'oak_a'].every(m => existsSync(join(assets, `models/${m}.glb`)));
+
+/** From now on: the number of the first instance that every draw of a pass asked for, and the one that its program held, while `loud`. */
+export function listen(f: FakeGl, device: GPUDevice): { asked: number[]; got: number[] } {
+  const heard = { asked: [] as number[], got: [] as number[] }, enc = device.createCommandEncoder(), begin = enc.beginRenderPass, known = new Set<unknown>();
+  const check = (from: number, draw: () => void) => { const n = f.drawn.length; draw(); if (f.drawn.length > n) { heard.asked.push(from); heard.got.push(f.drawn[n]); } };
+  enc.beginRenderPass = d => {
+    const p = begin(d); if (known.has(p)) return p; known.add(p); const { draw, drawIndexed } = p;
+    return Object.assign(p, { draw: (n: number, many?: number, first?: number, from = 0) => check(from, () => draw(n, many, first, from)), drawIndexed: (n: number, many?: number, first?: number, base?: number, from = 0) => check(from, () => drawIndexed(n, many, first, base, from)) });
+  };
+  return heard;
+}
 
 export interface Bench { fake: FakeGl; engine: Engine; track: Track; errors: string[]; /** One picture from behind a place on the road. */ frame(s: number, cut?: boolean, dt?: number): void }
 export async function bench(models: readonly string[], extensions?: readonly string[], step = 2, broken: RegExp | null = null): Promise<Bench> {

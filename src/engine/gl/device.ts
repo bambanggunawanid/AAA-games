@@ -26,10 +26,12 @@ interface Use { at: number; to: number }
 interface Attr { loc: number; n: number; type: number; norm: boolean; int: boolean; at: number }
 interface Arrays { slots: { stride: number; each: number; attrs: Attr[] }[]; /** Some of it goes on once for every instance. */ many: boolean; made: Vao[]; last: Vao | null }
 interface Vao { vao: WebGLVertexArrayObject; b: (Buf | null)[]; ib: Buf | null; at: number[] }
-interface Pipe {
-  label: string; program: WebGLProgram; vs: WebGLShader; fs: WebGLShader; stages: [Stage | null, Stage | null]; open: boolean; /** The driver took it. */ works: boolean; images: { unit: number; group: number; sb: number }[]; /** By group. */ uses: Use[][]; first: WebGLUniformLocation | null; firstIs: number; arrays: Arrays; mode: number;
-  test: number; mask: boolean; cull: boolean; ccw: boolean; bias: number; slope: number; blend: number[] | null; colour: number; cover: boolean;
+/** Pipelines with the same shaders share one of these, so whatever a program holds is remembered here and never with a pipeline. */
+interface Program {
+  gl: WebGLProgram; vs: WebGLShader; fs: WebGLShader; stages: (Stage | null)[]; /** The driver took it; null before it was asked. */ works: boolean | null; /** What the driver said against it. */ why: string;
+  images: { unit: number; group: number; sb: number }[]; /** By group. */ uses: Use[][]; first: WebGLUniformLocation | null; /** The number of the first instance that it holds now. */ from: number;
 }
+interface Pipe { label: string; own: Program; arrays: Arrays; mode: number; test: number; mask: boolean; cull: boolean; ccw: boolean; bias: number; slope: number; blend: number[] | null; colour: number; cover: boolean }
 /** What the engine may ask beyond WebGPU. */
 export interface Extra {
   /** Loads the translator; nothing can be compiled before. */
@@ -68,7 +70,7 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
   const all16 = gl.getExtension('EXT_color_buffer_float'), half = gl.getExtension('EXT_color_buffer_half_float'); if ((!all16 && !half) || !draws(gl.RGBA16F)) return null; const float = !!all16 && draws(gl.R11F_G11F_B10F);
   const clip = plain ? null : gl.getExtension('EXT_clip_control') as { LOWER_LEFT_EXT: number; ZERO_TO_ONE_EXT: number; clipControlEXT(origin: number, depth: number): void } | null, aniso = gl.getExtension('EXT_texture_filter_anisotropic'), beside = gl.getExtension('KHR_parallel_shader_compile') as { COMPLETION_STATUS_KHR: number } | null, who = gl.getExtension('WEBGL_debug_renderer_info');
   if (clip) clip.clipControlEXT(clip.LOWER_LEFT_EXT, clip.ZERO_TO_ONE_EXT); const names = String((who && gl.getParameter(who.UNMASKED_RENDERER_WEBGL)) || gl.getParameter(gl.RENDERER)), most = aniso ? gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT) as number : 1;
-  const memory = { buffers: 0, textures: 0, targets: 0 }, bad: string[] = [], opening: Pipe[] = []; let naga: Translator | null = null, gone = false;
+  const memory = { buffers: 0, textures: 0, targets: 0 }, opening: Pipe[] = []; let naga: Translator | null = null, gone = false;
   const FORMAT: Partial<Record<GPUTextureFormat, [internal: number, format: number, type: number, bytes: number]>> = {
     rgba8unorm: [gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, 4], 'rgba8unorm-srgb': [gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, 4], bgra8unorm: [gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, 4], r8unorm: [gl.R8, gl.RED, gl.UNSIGNED_BYTE, 1], rg8unorm: [gl.RG8, gl.RG, gl.UNSIGNED_BYTE, 2],
     r16uint: [gl.R16UI, gl.RED_INTEGER, gl.UNSIGNED_SHORT, 2], r32float: [gl.R32F, gl.RED, gl.FLOAT, 4], rgba32uint: [gl.RGBA32UI, gl.RGBA_INTEGER, gl.UNSIGNED_INT, 16], r16float: [gl.R16F, gl.RED, gl.HALF_FLOAT, 2], rg16float: [gl.RG16F, gl.RG, gl.HALF_FLOAT, 4], rgba16float: [gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, 8], rg11b10ufloat: [gl.R11F_G11F_B10F, gl.RGB, gl.UNSIGNED_INT_10F_11F_11F_REV, 4], depth32float: [clip ? gl.DEPTH_COMPONENT32F : gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, clip ? gl.FLOAT : gl.UNSIGNED_INT, 4],
@@ -179,7 +181,7 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
     'unorm10-10-10-2': [4, gl.UNSIGNED_INT_2_10_10_10_REV, true, false], uint8x4: [4, gl.UNSIGNED_BYTE, false, true], uint32: [1, gl.UNSIGNED_INT, false, true],
   };
   interface Module { id: number; label: string; shader: number; stages: Map<string, { stage: Stage; gl: WebGLShader }>; getCompilationInfo(): Promise<{ messages: { type: string; message: string; lineNum: number }[] }> }
-  let modules = 0; const layouts = new Map<string, Arrays>(), programs = new Map<string, WebGLProgram>(); let empty: WebGLShader | null = null;
+  let modules = 0; const layouts = new Map<string, Arrays>(), programs = new Map<string, Program>(); let empty: WebGLShader | null = null;
   function createShaderModule({ label = '', code }: GPUShaderModuleDescriptor): Module {
     if (!naga) throw new Error('the translator is not there yet'); let shader = 0, messages: { type: string; message: string; lineNum: number }[] = [];
     try { shader = naga.read(code); } catch (e) { messages = [{ type: 'error', message: String((e as Error).message), lineNum: Number(/^line (\d+)/.exec((e as Error).message)?.[1] ?? 1) }]; }
@@ -194,33 +196,33 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
     const v = d.vertex, f = d.fragment, z = d.depthStencil, to = [...(f?.targets ?? [])][0], screen = to?.format === 'bgra8unorm', buffers = [...(v.buffers ?? [])] as GPUVertexBufferLayout[], id = JSON.stringify(buffers); let a = layouts.get(id);
     if (!a) { layouts.set(id, a = { slots: buffers.map(b => ({ stride: b.arrayStride, each: b.stepMode === 'instance' ? 1 : 0, attrs: [...b.attributes].map(x => { const k = VERTICES[x.format]; if (!k) throw new Error(`no vertices of ${x.format} in WebGL mode`); return { loc: x.shaderLocation, n: k[0], type: k[1], norm: k[2], int: k[3], at: x.offset }; }) })), many: buffers.some(b => b.stepMode === 'instance'), made: [], last: null }); all.add(a); }
     const vs = stageOf(v.module as unknown as Module, true, v.entryPoint!, v.constants as Record<string, number>, screen), fs = f ? stageOf(f.module as unknown as Module, false, f.entryPoint!, f.constants as Record<string, number>, false) : null, none = fs ? null : empty ??= compile(gl.FRAGMENT_SHADER, '#version 300 es\nprecision mediump float;\nvoid main() {}'), key = `${vs.key}|${fs?.key ?? ''}`;
-    let program = programs.get(key); if (!program) { program = gl.createProgram()!; gl.attachShader(program, vs.gl); gl.attachShader(program, fs?.gl ?? none!); gl.linkProgram(program); programs.set(key, program); }
+    let own = programs.get(key); if (!own) { own = { gl: gl.createProgram()!, vs: vs.gl, fs: fs?.gl ?? none!, stages: [vs.stage, fs?.stage ?? null], works: null, why: '', images: [], uses: [[], [], [], []], first: null, from: 0 }; gl.attachShader(own.gl, own.vs); gl.attachShader(own.gl, own.fs); gl.linkProgram(own.gl); programs.set(key, own); }
     const b = to?.blend, p: Pipe = {
-      label: d.label ?? '', program, vs: vs.gl, fs: fs?.gl ?? none!, stages: [vs.stage, fs?.stage ?? null], open: false, works: false, images: [], uses: [[], [], [], []], first: null, firstIs: 0, arrays: a, mode: d.primitive?.topology === 'triangle-strip' ? gl.TRIANGLE_STRIP : gl.TRIANGLES, test: z ? COMPARE[z.depthCompare ?? 'always'] : 0, mask: z?.depthWriteEnabled ?? false, cull: d.primitive?.cullMode === 'back', ccw: d.primitive?.frontFace !== 'cw', bias: z?.depthBias ?? 0, slope: z?.depthBiasSlopeScale ?? 0,
+      label: d.label ?? '', own, arrays: a, mode: d.primitive?.topology === 'triangle-strip' ? gl.TRIANGLE_STRIP : gl.TRIANGLES, test: z ? COMPARE[z.depthCompare ?? 'always'] : 0, mask: z?.depthWriteEnabled ?? false, cull: d.primitive?.cullMode === 'back', ccw: d.primitive?.frontFace !== 'cw', bias: z?.depthBias ?? 0, slope: z?.depthBiasSlopeScale ?? 0,
       blend: b ? [BLEND[b.color.srcFactor ?? 'one'], BLEND[b.color.dstFactor ?? 'zero'], BLEND[b.alpha.srcFactor ?? 'one'], BLEND[b.alpha.dstFactor ?? 'zero']] : null, colour: to ? to.writeMask ?? 15 : 0, cover: d.multisample?.alphaToCoverageEnabled ?? false,
     };
     opening.push(p); return p;
   }
-  /** Asks the linked program where everything is. The first question waits for the compiler. */
-  function openPipe(p: Pipe): boolean {
-    if (p.open) return p.works; p.open = true;
-    if (!gl.getProgramParameter(p.program, gl.LINK_STATUS)) { if (gone || gl.isContextLost()) return false; const say = `${p.label}: ${[gl.getShaderInfoLog(p.vs), gl.getShaderInfoLog(p.fs), gl.getProgramInfoLog(p.program)].filter(Boolean).join('\n').slice(0, 1500) || 'did not link'}`; bad.push(say); onError(`WebGL: ${say}`, false); return false; }
-    const was = program, one: number[] = []; if (program !== p.program) gl.useProgram(program = p.program);
-    p.stages.forEach(s => { if (!s) return;
-      for (const b of s.blocks) { if ((one[b.group] ??= b.binding) !== b.binding) throw new Error(`${p.label}: a group can hold only one uniform buffer in WebGL mode`); const i = gl.getUniformBlockIndex(p.program, b.name); if (i === gl.INVALID_INDEX) continue; gl.uniformBlockBinding(p.program, i, b.group); if (!p.uses[b.group].some(x => x.at === b.binding)) p.uses[b.group].push({ at: b.binding, to: b.group }); }
-      for (const m of s.images) { const u = UNITS[m.group] + m.binding, at = gl.getUniformLocation(p.program, m.name); if (!at) continue; gl.uniform1i(at, u); const had = p.images.find(x => x.unit === u); if (!had) { p.images.push({ unit: u, group: m.sg, sb: m.sb }); p.uses[m.group].push({ at: m.binding, to: u }); } else if (had.group < 0) { had.group = m.sg; had.sb = m.sb; } }
-      if (s.first) p.first = gl.getUniformLocation(p.program, 'naga_vs_first_instance');
-    });
-    p.stages = [null, null]; if (was && was !== p.program) gl.useProgram(program = was); return p.works = true;
+  /** Asks a linked program where everything is. The first question waits for the compiler. */
+  function ask(o: Program, label: string): void {
+    if (!gl.getProgramParameter(o.gl, gl.LINK_STATUS)) { o.works = false; if (gone || gl.isContextLost()) return; o.why = [gl.getShaderInfoLog(o.vs), gl.getShaderInfoLog(o.fs), gl.getProgramInfoLog(o.gl)].filter(Boolean).join('\n').slice(0, 1500) || 'did not link'; onError(`WebGL: ${label}: ${o.why}`, false); return; }
+    const was = program, one: number[] = []; if (program !== o.gl) gl.useProgram(program = o.gl);
+    for (const s of o.stages.splice(0)) { if (!s) continue;
+      for (const b of s.blocks) { if ((one[b.group] ??= b.binding) !== b.binding) throw new Error(`WebGL: ${label}: a group can hold only one uniform buffer`); const i = gl.getUniformBlockIndex(o.gl, b.name); if (i === gl.INVALID_INDEX) continue; gl.uniformBlockBinding(o.gl, i, b.group); if (!o.uses[b.group].some(x => x.at === b.binding)) o.uses[b.group].push({ at: b.binding, to: b.group }); }
+      for (const m of s.images) { const u = UNITS[m.group] + m.binding, at = gl.getUniformLocation(o.gl, m.name); if (!at) continue; gl.uniform1i(at, u); const had = o.images.find(x => x.unit === u); if (!had) { o.images.push({ unit: u, group: m.sg, sb: m.sb }); o.uses[m.group].push({ at: m.binding, to: u }); } else if (had.group < 0) { had.group = m.sg; had.sb = m.sb; } }
+      if (s.first) o.first = gl.getUniformLocation(o.gl, 'naga_vs_first_instance');
+    }
+    if (was && was !== o.gl) gl.useProgram(program = was); o.works = true;
   }
-  const pause = (ms: number) => new Promise<void>(ok => setTimeout(ok, ms)), compiled = (p: Pipe) => p.open || !beside || gone || !!gl.getProgramParameter(p.program, beside.COMPLETION_STATUS_KHR);
-  async function createRenderPipelineAsync(d: GPURenderPipelineDescriptor): Promise<Pipe> { await pause(0); const p = createRenderPipeline(d); while (!compiled(p)) await pause(16); if (!openPipe(p)) throw new Error(bad[bad.length - 1] ?? 'lost'); return p; }
+  const works = ({ own, label }: Pipe): boolean => { if (own.works === null) ask(own, label); return own.works === true; };
+  const pause = (ms: number) => new Promise<void>(ok => setTimeout(ok, ms)), compiled = ({ own }: Pipe) => own.works !== null || !beside || gone || !!gl.getProgramParameter(own.gl, beside.COMPLETION_STATUS_KHR);
+  async function createRenderPipelineAsync(d: GPURenderPipelineDescriptor): Promise<Pipe> { await pause(0); const p = createRenderPipeline(d); while (!compiled(p)) await pause(16); if (!works(p)) throw new Error(`WebGL: ${p.label}: ${p.own.why || 'the context is lost'}`); return p; }
 
   /* ---------- drawing ---------- */
   let pipe: Pipe | null = null, live: Pipe | null = null, stale = true, blending: number[] | null = null, blendOn = false, testOn = false, test = 0, maskOn = true, cullOn = false, face = 0, biasOn = false, bias = 0, slope = 0, colour = 15, coverOn = false, ib: Buf | null = null, ibType = 0, ibSize = 4;
   const wanted: (Group | null)[] = [null, null, null, null], bound: (Group | null)[] = [null, null, null, null], vb: (Buf | null)[] = [null, null], vbAt = [0, 0], turn = (cap: number, now: boolean, on: boolean) => { if (now !== on) { if (on) gl.enable(cap); else gl.disable(cap); } return on; };
   function settle(p: Pipe): void {
-    if (p.program !== program) gl.useProgram(program = p.program);
+    if (p.own.gl !== program) gl.useProgram(program = p.own.gl);
     testOn = turn(gl.DEPTH_TEST, testOn, p.test !== 0); if (p.test) { if (test !== p.test) gl.depthFunc(test = p.test); if (maskOn !== p.mask) gl.depthMask(maskOn = p.mask); }
     cullOn = turn(gl.CULL_FACE, cullOn, p.cull); const f = p.ccw === upside ? gl.CW : gl.CCW; if (face !== f) gl.frontFace(face = f);
     biasOn = turn(gl.POLYGON_OFFSET_FILL, biasOn, p.bias !== 0 || p.slope !== 0); if (biasOn && (bias !== p.bias || slope !== p.slope)) gl.polygonOffset(slope = p.slope, bias = p.bias);
@@ -248,10 +250,10 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
   }
   /** Brings everything the next draw needs into the context; false if its program does not work. */
   function ready(indexed: boolean, first: number, base: number): boolean {
-    const p = pipe!; if (p !== live && !openPipe(p)) return false; let fresh = stale, other = stale; stale = false; if (p !== live) { settle(p); live = p; fresh = other = true; }
-    for (let i = 0; i < 4; i++) { const g = wanted[i]; if (g && (fresh || g !== bound[i])) { bindGroup(g, p.uses[i]); if (i < 2 && g !== bound[i]) other = true; bound[i] = g; } }                 // samplers lie in the first two groups only
-    if (other) for (const m of p.images) sampler(m.unit, m.group < 0 ? null : wanted[m.group]!.by[m.sb]!.samp);
-    if (p.first && p.firstIs !== first) gl.uniform1ui(p.first, p.firstIs = first); vertices(p.arrays, indexed, base); return true;
+    const p = pipe!, o = p.own; if (p !== live && !works(p)) return false; let fresh = stale, other = stale; stale = false; if (p !== live) { settle(p); live = p; fresh = other = true; }
+    for (let i = 0; i < 4; i++) { const g = wanted[i]; if (g && (fresh || g !== bound[i])) { bindGroup(g, o.uses[i]); if (i < 2 && g !== bound[i]) other = true; bound[i] = g; } }                 // samplers lie in the first two groups only
+    if (other) for (const m of o.images) sampler(m.unit, m.group < 0 ? null : wanted[m.group]!.by[m.sb]!.samp);
+    if (o.first && o.from !== first) gl.uniform1ui(o.first, o.from = first); vertices(p.arrays, indexed, base); return true;
   }
   const DEPTH_ONLY = [gl.DEPTH_ATTACHMENT], COLOUR_ONLY = [gl.COLOR_ATTACHMENT0]; let upside = true, open: { into: View | null; depth: boolean; keep: boolean } | null = null;
   const pass = {
@@ -288,7 +290,7 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
   function readFrom(t: Tex, mip: number, layer: number): void { side.read ??= gl.createFramebuffer()!; gl.bindFramebuffer(gl.READ_FRAMEBUFFER, side.read); frame = undefined; if (t.target === gl.TEXTURE_2D) gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.gl, mip); else gl.framebufferTextureLayer(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, t.gl, mip, layer); }
   let small: Tex | null = null, squeeze: Pipe | null = null;
   function squeezed(t: Tex, w: number, h: number): Tex {
-    if (!squeeze) { const own = program = gl.createProgram()!; for (const [k, c] of [[gl.VERTEX_SHADER, CORNERS], [gl.FRAGMENT_SHADER, SQUEEZE]] as const) gl.attachShader(own, compile(k, c)); gl.linkProgram(own); gl.useProgram(own); gl.uniform1i(gl.getUniformLocation(own, 't'), WORK); squeeze = { program: own, test: 0, mask: false, cull: false, ccw: true, bias: 0, slope: 0, blend: null, colour: 15, cover: false } as Pipe; }
+    if (!squeeze) { const own = program = gl.createProgram()!; for (const [k, c] of [[gl.VERTEX_SHADER, CORNERS], [gl.FRAGMENT_SHADER, SQUEEZE]] as const) gl.attachShader(own, compile(k, c)); gl.linkProgram(own); gl.useProgram(own); gl.uniform1i(gl.getUniformLocation(own, 't'), WORK); squeeze = { own: { gl: own }, test: 0, mask: false, cull: false, ccw: true, bias: 0, slope: 0, blend: null, colour: 15, cover: false } as Pipe; }
     if (small?.width !== w || small.height !== h) { small?.destroy(); small = createTexture({ label: 'squeezed', size: [w, h], format: 'rgba8unorm', usage: 16 }); }
     target(frameOf(small.createView(), null)); gl.viewport(0, 0, w, h); settle(squeeze); vertexArray(null); work(t); sampler(WORK, null); levels(t, 0, t.mipLevelCount - 1); gl.drawArrays(gl.TRIANGLES, 0, 3); live = null; stale = true; return small;
   }
@@ -329,7 +331,7 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
   const extra: Extra = {
     gl, names, memory: () => ({ ...memory }), knows: f => f in FORMAT, blocks: ferryBlocks, read(t) { const px = new Uint8Array(t.width * t.height * 4); readFrom(t as unknown as Tex, 0, 0); gl.readPixels(0, 0, t.width, t.height, gl.RGBA, gl.UNSIGNED_BYTE, px); return px; }, context: { configure() { /* nothing to set */ }, getCurrentTexture: () => sheet } as unknown as GPUCanvasContext,
     patch: patchGl, async open(file) { naga ??= await openTranslator(file); },
-    async settled(spare) { while (opening.length) { const p = opening[0]; while (!compiled(p)) await pause(8); openPipe(p); opening.shift(); } const e = gl.getError(); if (e === gl.OUT_OF_MEMORY) onError('out of memory', true); else if (e && e !== gl.CONTEXT_LOST_WEBGL) onError(`WebGL error 0x${e.toString(16)}`, false); const all = bad.splice(0).filter(x => !spare?.test(x)); if (all.length) throw new Error(all.join('\n')); },
+    async settled(spare) { const all: string[] = []; for (let p; (p = opening.shift());) { while (!compiled(p)) await pause(8); if (!works(p) && p.own.why && !spare?.test(p.label)) all.push(`${p.label}: ${p.own.why}`); } const e = gl.getError(); if (e === gl.OUT_OF_MEMORY) onError('out of memory', true); else if (e && e !== gl.CONTEXT_LOST_WEBGL) onError(`WebGL error 0x${e.toString(16)}`, false); if (all.length) throw new Error(`WebGL: ${all.join('\n')}`); },
   };
   const device = {
     features: new Set<string>(), limits: {}, queue, lost, addEventListener() { /* errors go to onError */ }, createBuffer, createTexture, createSampler, createBindGroup, createShaderModule, createRenderPipeline, createRenderPipelineAsync,
