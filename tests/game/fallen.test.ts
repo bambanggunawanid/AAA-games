@@ -132,3 +132,36 @@ describe.skipIf(!drawable)('the camera sees a fall', () => {
   });
 });
 
+describe.skipIf(!drawable)('whoever lies on the road', () => {
+  it('is no road for rivals: they ride round him in time, on the side that is free, and smoothly', () => {
+    let passed = 0, through = 0, deepest = 0, fast = 0, sharp = 0, note = ''; const idle = { steer: 0, tuck: false, brake: false, slide: false }; let B: Float64Array | undefined;
+    for (const mode of [0, 1] as const) for (const seed of [1, 2, 3, 4]) {
+      const s = open({ seed, mode, bots: 7, solo: false, skills: false }), was = new Map<string, number[]>(); let ms = 0; const go = (): void => { ms += FRAME; s.update(ms, idle, []); };
+      for (const at of [24_000, 40_000, 55_000, 71_000, 86_000, 101_000]) {
+        // on the line of one of them, some metres before him, and slower than he is
+        while (ms < at) go(); const row = s.bots.map(b => b.state).sort((a, b) => b.s - a.s), him = row[(seed + at / 1000) % 4], line = track.project(him.x, him.z, him.s).d; s.put(him.s + 7 + 4 * (seed % 4), line + 0.4 * (seed % 3 - 1), Math.max(6, Math.hypot(him.vx, him.vz)) * 0.8); s.trip(seed % 2 ? 'shove' : 'highside'); was.clear(); const done = new Set<string>(), hit = new Set<string>();
+        for (let i = 0; i < 60 * 3.6 && s.fallen('me'); i++) {
+          go(); const d = s.fallen('me'); if (!d) break; B = d.fall.body.balls(B); const n = d.fall.body.plan.balls.length, [x, , z] = d.fall.mid;
+          for (const b of s.bots) {
+            // how fast he goes aside and how hard he turns into it, over a tenth of a second: from one picture to the next there is more rounding than movement
+            const o = b.state, q = { ...track.project(o.x, o.z, o.s) }, l = was.get(b.id) ?? []; was.set(b.id, l); l.push(q.d); if (l.length > 12) { const [a, m, e] = [l.at(-13)!, l.at(-7)!, q.d]; fast = Math.max(fast, Math.abs(e - m) * 10); sharp = Math.max(sharp, Math.abs(e - 2 * m + a) * 100); }
+            if (Math.abs(q.s - track.project(x, z, q.s).s) < 1.5 && !done.has(b.id)) { done.add(b.id); passed++; } if (Math.hypot(o.x - x, o.z - z) > 2.5) continue;
+            let deep = 0; for (let j = 0; j < n; j++) { const y = B[j * 4 + 1] - o.y; if (y < 1.6 && y > -0.4) deep = Math.max(deep, 0.25 + B[j * 4 + 3] - Math.hypot(B[j * 4] - o.x, B[j * 4 + 2] - o.z)); }
+            if (deep > 0.03 && !hit.has(b.id)) { hit.add(b.id); through++; note ||= `mode ${mode} seed ${seed} ${b.id} at ${(ms / 1000).toFixed(2)} s`; } deepest = Math.max(deepest, deep);
+          }
+        }
+        while (s.rider.crash) go();
+      }
+    }
+    console.log(`  rivals passed somebody who lay there ${passed} times, ${through} of them touched him (${note}), deepest ${(deepest * 100).toFixed(0)} cm; aside at most at ${fast.toFixed(1)} m/s, turning into it with ${sharp.toFixed(0)} m/s2 at most`);
+    expect(passed).toBeGreaterThan(40); expect(through / passed).toBeLessThan(0.06); expect(deepest).toBeLessThan(0.45); expect(fast).toBeLessThan(4.2); expect(sharp).toBeLessThan(20);
+  });
+  it('trips up whoever rides over him, but throws nobody down, and gets a kick', () => {
+    for (const [v, off] of [[8, 0], [15, 0.15], [24, -0.1]]) {
+      const s = open({ traffic: 0, solo: false }), at = track.at(1500), l = Math.hypot(at.tx, at.tz), st = Object.assign(newNetState(), { x: at.x - at.tz / l * 1.6, y: track.surfaceY(1500, 1.6), z: at.z + at.tx / l * 1.6, s: 1500, yaw: Math.atan2(at.tx, at.tz), flags: F.Crashed }), you = [{ id: 'you', name: 'you', bot: false, state: st }]; let ms = 0;
+      const events: string[] = [], go = (): void => { ms += FRAME; st.t = ms; for (const e of s.update(ms, { steer: 0, tuck: false, brake: false, slide: false }, you)) events.push(e.type); }; for (let i = 0; i < 90; i++) go(); s.put(1500 - v * 0.6 - 1, 1.6 + off, v); for (let i = 0; i < 30; i++) go();
+      expect(s.fallen('you')).not.toBeNull(); const lay = [...s.fallen('you')!.fall.mid]; events.length = 0; let moved = 0, slow = 99; for (let i = 0; i < 40; i++) { go(); const m = s.fallen('you')!.fall.mid; moved = Math.max(moved, Math.hypot(m[0] - lay[0], m[2] - lay[2])); slow = Math.min(slow, s.rider.speed); }
+      expect(events.filter(e => e === 'bump').length, `${v} m/s`).toBeGreaterThan(0); expect(events, `${v} m/s`).not.toContain('crash'); expect(s.rider.crash).toBeNull(); expect(s.rider.s).toBeGreaterThan(1502); expect(slow).toBeLessThan(v * 0.985); expect(moved, `${v} m/s`).toBeGreaterThan(0.03);
+    }
+  });
+});

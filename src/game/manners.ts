@@ -169,6 +169,15 @@ const soft = (x: number, w: number) => (x <= -w ? 0 : x >= w ? x : (x + w) * (x 
 /** 0 .. 1: how much of the way aside is due while a car is `ahead` seconds before somebody or has been past him for `ago` seconds. */
 const due = (ahead: number, ago: number, early: number, late: number) => (ahead > 0 ? 1 - smooth(0.08, early, ahead) : ago > 0 ? 1 - smooth(0, late, ago) : 1);
 
+/** Somebody who is down, for those who come along: from where to where he lies along the road and across it, and how fast he still goes down it (v) and to the right (u). */
+export interface Lying { id: string; from: number; to: number; left: number; right: number; v: number; u: number }
+/** From the middle of a rival to somebody whom he passes, m; how fast somebody who slides on the road slows down, m/s2; how fast a rival goes aside at most, m/s. */
+const ROUND = 0.75, SLOWS = 5, SWERVE = 3;
+/** Seconds until somebody who comes nearer at `close` m/s reaches a body `gap` metres before him that still slides at `v`. */
+const catchUp = (gap: number, close: number, v: number): number => {
+  const stop = Math.max(0, v) / SLOWS, by = close * stop + SLOWS * stop * stop / 2; return by >= gap ? (Math.sqrt(close * close + 2 * SLOWS * gap) - close) / SLOWS : stop + (gap - by) / Math.max(1, close + Math.max(0, v));
+};
+
 /** Contact with a car. `lap`: how far he sticks into it sideways; n: the way out in the world, level; `depth`: how far that is. */
 export interface Hit { lap: number; nx: number; nz: number; depth: number }
 export type Manners = ReturnType<typeof createManners>;
@@ -219,12 +228,44 @@ export function createManners(track: Road, cars: Passing, aliens = false, seen: 
       let i = near.length; while (i > 0 && near[i - 1].d > r.d) i--; near.splice(i, 0, r);
     }
     const a = sway(0), b = sway(1), c = sway(2); if (!a && !b && !c) return;
-    for (const { o, s, d, x, z, bend, bank, by } of near) {
-      const [was, to, soon] = by, rate = (soon - was) / (2 * H), push = (soon - 2 * to + was) / (H * H); if (!to && !rate) continue;
-      const v = o.vx * x + o.vz * z, more = v * ((1 - bend * (d + to)) / (1 - bend * d) - 1);
-      o.x -= z * to; o.z += x * to; o.y += track.surfaceY(s, d + to) - track.surfaceY(s, d); o.vx += more * x - z * rate; o.vz += more * z + x * rate; o.vy -= bank * rate;
-      o.yaw = wrap(o.yaw - Math.atan2(rate, Math.max(4, Math.abs(v)))); o.lean = clamp(o.lean + clamp(push / (T.overAsk * T.gripRoad * G), -0.3, 0.3), -1, 1);
+    for (const { o, s, d, x, z, bend, bank, by } of near) { const [was, to, soon] = by, rate = (soon - was) / (2 * H); if (to || rate) stray(o, s, d, x, z, bend, bank, to, rate, (soon - 2 * to + was) / (H * H)); }
+  }
+  /** Moves somebody `to` metres to the right of his line at (s, d), where the road goes along (x, z): he does it at `rate` m/s, leaning into it for `push` m/s2. */
+  function stray(o: RiderNetState, s: number, d: number, x: number, z: number, bend: number, bank: number, to: number, rate: number, push: number): void {
+    const v = o.vx * x + o.vz * z, more = v * ((1 - bend * (d + to)) / (1 - bend * d) - 1);
+    o.x -= z * to; o.z += x * to; o.y += track.surfaceY(s, d + to) - track.surfaceY(s, d); o.vx += more * x - z * rate; o.vz += more * z + x * rate; o.vy -= bank * rate;
+    o.yaw = wrap(o.yaw - Math.atan2(rate, Math.max(4, Math.abs(v)))); o.lean = clamp(o.lean + clamp(push / (T.overAsk * T.gripRoad * G), -0.3, 0.3), -1, 1);
+  }
+
+  /* rivals and somebody who is down: they ride round him. Who lies where differs a little from screen to screen, so this is a thing of this client alone and may remember what it did */
+
+  interface Round { who: string; side: number; was: number; by: number; v: number; push: number }
+  const rounds: Round[] = [];
+  /** How far rival `i`, who has already given way to cars, goes aside for those who are down: to be called once a step, then `rounded`. `own`: his own id. */
+  function round(i: number, own: string, o: RiderNetState, down: readonly Lying[], ms: number, dt: number): void {
+    const e = rounds[i] ??= { who: '', side: 1, was: 0, by: 0, v: 0, push: 0 }; let goal = 0, here = ''; e.was = e.by; if (!down.length && !e.by && !e.v) return;
+    if (!(o.flags & (RiderFlags.Crashed | RiderFlags.Gone))) for (const b of down) {
+      if (b.id === own || o.s < b.from - 50 || o.s > b.to + 50) continue;
+      track.at(o.s, road); const l = 1 / Math.hypot(road.tx, road.tz), x = road.tx * l, z = road.tz * l, v = o.vx * x + o.vz * z, close = v - b.v, before = b.from - o.s - 0.8, after = o.s - b.to - 0.8;
+      // when they meet: he comes up to a body that is slowing down, or one that has been thrown overtakes him
+      const t = before > 0 ? catchUp(before, close, b.v) : after > 0 ? (close < 0 && close * close > 2 * SLOWS * after ? (-close - Math.sqrt(close * close - 2 * SLOWS * after)) / SLOWS : Infinity) : 0;
+      const ago = after > 0 ? after / Math.max(3, v) : before > 0 && close < 0 ? before / Math.max(3, -close) : Infinity, w = Math.max(1 - smooth(0.4, 1.8, t), 1 - smooth(0, 0.7, ago)); if (w <= 0) continue;
+      // both go on sideways until then
+      const k = 0.7 * Math.min(0.8, t), d = (o.z - road.z) * x - (o.x - road.x) * z + (o.vz * x - o.vx * z) * k, u = clamp(b.u * k, -1, 1), least = 0.7 - road.hwl, most = road.hwr - 0.2, right = b.right + u + ROUND, left = b.left + u - ROUND;
+      if (e.who !== b.id) {
+        // the shorter way that has room, and not in front of a car
+        let free = left >= least; for (let j = 0; j < cars.count && free && left < CAR.lane + WIDE + 0.5; j++) { const c = cars.where(j, ms + Math.min(2, t) * 1000); if (c >= 0 && Math.abs(c - (b.from + b.to) / 2) < 16) free = false; }
+        const r = Math.max(0, right - d) + (right <= most ? 0 : 9), q = Math.max(0, d - left) + (free ? 0 : 9); e.who = b.id; e.side = r <= q ? 1 : -1;
+      }
+      here = b.id; const by = w * (clamp(d + (e.side > 0 ? Math.max(0, right - d) : Math.min(0, left - d)), Math.min(d, least), Math.max(d, most)) - d); if (Math.abs(by) > Math.abs(goal)) goal = by;
     }
+    // toward it as fast as a rider can, and no faster near the end than he can stop
+    if (!here) e.who = ''; const left = goal - e.by, want = clamp(left * 5, -SWERVE, SWERVE); e.push = clamp((want - e.v) * 12, -14, 14); e.v += e.push * dt; e.by += e.v * dt; if (!goal && Math.abs(e.by) < 1e-3 && Math.abs(e.v) < 1e-2) e.by = e.v = e.push = 0;
+  }
+  /** Moves a rival to where he passes, f = 0..1 between the last two steps. */
+  function rounded(i: number, o: RiderNetState, f: number): void {
+    const e = rounds[i]; if (!e || (!e.by && !e.was) || o.flags & RiderFlags.Gone) return; track.at(o.s, road); const l = 1 / Math.hypot(road.tx, road.tz), x = road.tx * l, z = road.tz * l;
+    stray(o, o.s, (o.z - road.z) * x - (o.x - road.x) * z, x, z, road.kappa, Math.tan(road.bank), lerp(e.was, e.by, f), e.v, e.push);
   }
 
   /* the own rider */
@@ -275,7 +316,7 @@ export function createManners(track: Road, cars: Passing, aliens = false, seen: 
     place(); const l = 1 / Math.hypot(road.tx, road.tz), far = track.halfWidth(at.s, off) + 0.6, to = off > 0 ? Math.max(at.d, Math.min(at.d + off, far)) : Math.min(at.d, Math.max(at.d + off, -far));
     const q = Object.assign(e.state, o), by = to - at.d; q.x -= road.tz * l * by; q.z += road.tx * l * by; q.y += track.surfaceY(at.s, to) - track.surfaceY(at.s, at.d); return q;
   }
-  return { give, ride, flee, shove, meet, beside };
+  return { give, round, rounded, calm: (): void => { rounds.length = 0; }, ride, flee, shove, meet, beside };
 }
 
 /* ---------- the camera ---------- */

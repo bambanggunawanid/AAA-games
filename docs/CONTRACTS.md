@@ -175,6 +175,8 @@ and a car stays solid all the time. Nothing of it is a clip.
 * **State.** While `RiderFlags.Crashed` is set, `x, y, z` of a `RiderNetState` lie 0.9 m below the middle of his body, or on the ground when he is lower than that, and `vx, vy, vz` is the speed of that middle; the posture is zero.
   Every client lets others fall by itself from that and leads the body to where its owner says it is; a jump in the speed that is told is a blow, and hits him there at once. The protocol has no field for it, and a client that knows nothing of bodies still draws a clip at the right place.
 * **Cars** never brake or swerve for anybody, because their way follows from seed and clock alone. One that has hit somebody only ducks its nose and lights its brakes for the eye (`src/app/stage.ts`), and blows its horn a moment later.
+* **Others on the road.** Rivals ride round somebody who is down (`manners.round`). Who lies where differs a little from client to client, so for that second a rival may be drawn a metre farther aside on one screen than on another.
+  The own rider who rides over somebody stumbles and loses speed, but does not fall for it.
 * **Events.** `thud`: a body or a board hits something with `hard` m/s; `rasp`: it slides along something, told five times a second; `thrown`: a car has hit somebody. `id` is 'me', a player or 'bot<i>'.
   Their sound is put together in `src/app/rattle.ts`, their dust and sparks in `src/app/stage.ts`.
 * **Afterwards.** Back on the road after lying still for 0.3 s, at the earliest after 1.2 s, at the latest after 4.2 s (`tuning.ts`). A new press of the key puts him back as soon as the 1.2 s are over.

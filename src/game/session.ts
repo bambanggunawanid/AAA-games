@@ -6,7 +6,7 @@ import { createArena, type Presses } from './arena.ts';
 import { createBots, newNetState } from './bots.ts';
 import { MIDDLE } from './fall.ts';
 import { blowOf, createFalls, tell, toldBlow, type Down } from './fallen.ts';
-import { createManners, type Passing } from './manners.ts';
+import { createManners, type Lying, type Passing } from './manners.ts';
 import { createHazards, type Hazards } from './obstacles.ts';
 import { blankRider, createRider } from './rider.ts';
 import { characterOf, gearFor, type GearId } from './roster.ts';
@@ -118,7 +118,7 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
     rider.place(g.s, startMs > 0 ? Math.max(g.d, 0.6) : g.d, 0); aside = 0;                        // whoever comes late waits while cars drive past the grid again
     q.started = false; q.score = 0; q.top = 0; q.chain = 0; q.chainT = -1e9; q.clean = true; q.section = track.sectionAt(g.s).index; finished = null; slide.metres = 0; slide.link = 1;
     for (const r of rel) Object.assign(r, newRel());
-    others.clear(); falls.clear(); rider.forget();
+    others.clear(); falls.clear(); manners.calm(); rider.forget();
     for (const c of cars) { c.ahead = 0; c.due = -1; c.horn = -1e9; c.shock = -1; }
     copy(prev, live);
   }
@@ -140,7 +140,8 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
       if (bots[i].finishMs === null && at >= line) bots[i].finishMs = hit ? f.when(line - lean[i]) : now - (at - line) / q.rate;
       if (now >= f.goneAt) blownOff(i, now - f.goneAt, now);
     }
-    manners.give(near, now); for (let i = 0; i < people.length; i++) if (!people[i].bot) lying(people[i], now, ago);
+    manners.give(near, now); const low = lowest(); for (let i = 0; i < near.length; i++) { manners.round(i, bots[i].id, near[i], low, now, DT); manners.rounded(i, near[i], 1); }
+    for (let i = 0; i < people.length; i++) if (!people[i].bot) lying(people[i], now, ago);
     if (now <= startMs) { press.skill = press.shove = press.fire = false; return; }              // what was pressed while waiting is forgotten
     if (!q.started) { q.started = true; rider.start(); }
 
@@ -162,6 +163,7 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
       const racing = finished === null;
       for (let i = 0; i < bots.length; i++) { bump(near[i], rel[i], 0, now, 1); if (racing) passing(near[i], rel[i], bots[i].id, bots[i].name, now); }
       for (let i = 0; i < people.length; i++) { const p = people[i]; if (p.bot) continue; const r = relOf(p.id); bump(p.state, r, ago, now, 0.5); if (racing) passing(p.state, r, p.id, p.name, now); }
+      stumble(now);
     }
     for (let i = 0; i < people.length; i++) if (!people[i].bot && people[i].state.flags & RiderFlags.Finished) { const r = relOf(people[i].id); if (r.done < 0) r.done = now; }
     squeeze(now); roadUsers(now); arena.after(was, finished);
@@ -191,6 +193,15 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
     if (!d) { if (far < SEEN) falls.begin(p.id, { who, gear: wears, ...manners.beside(p.id, o, wears, now) }, now, toldBlow([vx, vy, vz], Math.round(o.t))); return; }
     const t = said === o ? ago : Math.min(0.25, (now - said.t) / 1000), flies = vy !== 0 && t > 0 && y > d.fall.body.floor(x, z) + 0.05, drop = flies ? G * t : 0;
     d.fall.least = far > NEAR ? 2 : 4; d.fall.lead(x + vx * t, y + (vy - drop / 2) * t, z + vz * t, vx, vy - drop, vz); d.fall.step(now); tell(d, now, emit);
+  }
+  /** Those who are down and in the way of others: nobody rides through them. Whoever flies high above the road is not. */
+  const inWay: Lying[] = []; let balls: Float64Array | undefined;
+  function lowest(): readonly Lying[] {
+    inWay.length = 0; for (const { id, fall } of falls.all()) {
+      if (fall.high + Math.min(0, fall.vel[1]) * 0.5 > 2.6) continue; const [x, y, z] = fall.mid, floor = y - fall.high; track.projectTo(x, z, live.s, spot); track.at(spot.s, road); const l = 1 / Math.hypot(road.tx, road.tz), tx = road.tx * l, tz = road.tz * l;
+      balls = fall.body.balls(balls); let a = 0, b = 0, c = 0, d = 0; for (let k = 0; k < fall.body.plan.balls.length; k++) { const r = balls[k * 4 + 3], p = balls[k * 4] - x, q = balls[k * 4 + 2] - z, along = p * tx + q * tz, across = q * tx - p * tz; if (balls[k * 4 + 1] - floor > 2) continue; a = Math.min(a, along - r); b = Math.max(b, along + r); c = Math.min(c, across - r); d = Math.max(d, across + r); }
+      inWay.push({ id, from: spot.s + a, to: spot.s + b, left: spot.d + c, right: spot.d + d, v: fall.vel[0] * tx + fall.vel[2] * tz, u: fall.vel[2] * tx - fall.vel[0] * tz });
+    } return inWay;
   }
   /** A rival whose board has blown up flies off it, lies there for a while and is gone. */
   function blownOff(i: number, since: number, now: number): void {
@@ -229,6 +240,18 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
     if (!fresh) return;
     b.yaw -= out * Math.min(0.05, 0.008 + close * 0.012); b.wob = Math.min(0.7, b.wob + 0.1 + 0.05 * close);
     emit({ type: 'bump', strength: clamp01(0.3 + close / 7) });
+  }
+
+  /** Whoever lies there is no road either: the wheels catch on an arm or a leg and go off to the side, which costs speed and balance but throws nobody down, and he gets a kick. */
+  function stumble(now: number): void {
+    const b = rider.q; if (b.safe > 0 || b.ghost > 0) return;
+    for (const { id, fall } of falls.all()) {
+      const { mid, vel } = fall; if (id === 'me' || Math.hypot(mid[0] - live.x, mid[2] - live.z) > 2.2) continue; balls = fall.body.balls(balls); let deep = 0, nx = 0, nz = 0;
+      for (let k = 0; k < fall.body.plan.balls.length; k++) { const y = balls[k * 4 + 1] - live.y; if (y > 1.4 || y < -0.5) continue; const x = live.x - balls[k * 4], z = live.z - balls[k * 4 + 2], l = Math.max(1e-3, Math.hypot(x, z)), q = balls[k * 4 + 3] + 0.2 - l; if (q > deep) { deep = q; nx = x / l; nz = z / l; } }
+      if (!deep) continue; const fx = Math.sin(b.yaw), fz = Math.cos(b.yaw), out = nz * fx - nx * fz >= 0 ? 1 : -1, push = Math.min(0.04, deep * 0.3), r = relOf(id), fresh = now - r.hit > 500; r.hit = now; b.x -= fz * out * push; b.z += fx * out * push;
+      if (!fresh) continue; const hard = Math.max(0, (vel[0] - live.vx) * nx + (vel[2] - live.vz) * nz); fall.body.shove((live.vx - vel[0]) * 0.12, 0.5, (live.vz - vel[2]) * 0.12);
+      b.v *= 1 - Math.min(0.2, 0.012 * hard); b.wob = Math.min(0.7, b.wob + 0.12 + 0.02 * hard); b.yaw -= out * 0.02; emit({ type: 'bump', strength: clamp01(0.3 + hard / 14) });
+    }
   }
 
   function passing(o: RiderNetState, r: Rel, id: string, name: string, now: number): void {
@@ -360,7 +383,7 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
       const f = clamp01(1 - (n * STEP_MS - clock) / STEP_MS);
       show(f); traffic.sample(clock, unseen);
       for (let i = 0; i < bots.length; i++) { rivals.at(i, lerp(ownWas[i], own[i], f), bots[i].state); arena.mark(i, clock, bots[i].state); }
-      manners.give(views, clock); for (const b of bots) { const d = falls.of(b.id); if (d) laid(b.state, d); }
+      manners.give(views, clock); for (let i = 0; i < views.length; i++) manners.rounded(i, views[i], f); for (const b of bots) { const d = falls.of(b.id); if (d) laid(b.state, d); }
       for (const d of falls.all()) if (d.id !== 'me' && !/^bot\d+$/.test(d.id) && !people.some(p => p.id === d.id)) falls.end(d.id);
       arena.show(clock, out.s, where);
       return events;

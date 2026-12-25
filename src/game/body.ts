@@ -853,8 +853,9 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
     floor(x: number, z: number): number { ground(x, z); return T[20]; },
     /** Moves everything without changing any speed. */
     carry(x: number, y: number, z: number, board = true): void { for (let i = 0; i < (board ? N : PARTS) * 3; i += 3) { X[i] += x; X[i + 1] += y; X[i + 2] += z; } measure(); publish(now); was.p.set(now.p); was.q.set(now.q); },
-    /** Balls in the world, x y z r each, in the order of the plan, then those of the board. */
-    balls(o: Float64Array = f64(nb * 4)): Float64Array {
+    /** Balls in the world, x y z r each, in the order of the plan, then those of the board. An array that is large enough for them is used again. */
+    balls(given?: Float64Array): Float64Array {
+      const o = given && given.length >= nb * 4 ? given : f64(nb * 4);
       for (let p = 0; p < N; p++) for (let k = FROM[p]; k < FROM[p + 1]; k++) {
         rot(p, BL[k * 3], BL[k * 3 + 1], BL[k * 3 + 2], 0); const i = (k < NB ? order[k] : k) * 4; o[i] = X[p * 3] + T[0]; o[i + 1] = X[p * 3 + 1] + T[1]; o[i + 2] = X[p * 3 + 2] + T[2]; o[i + 3] = BR[k];
       }
