@@ -7,9 +7,10 @@ import { BC, MOBILE } from '../textures.ts';
 export function opacity(px: Uint8Array, w: number, x0: number, y0: number, x1: number, y1: number): number { const n = new Uint32Array(256); for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) n[px[(y * w + x) * 4 + 3]]++; let most = 0, top = 0; for (let a = 32; a < 256; a++) if (n[a] > top) { top = n[a]; most = a; } return most; }
 const lifters = new WeakMap<Gpu, ScreenPass>();
 /** A far tree is a few crossed cards, thinned so that they let through as much sky as its crown does. The full way makes a dither of that, but the light one cuts at 0.45: a tree
- *  that is thinner than that would vanish between eighty and three hundred metres, where its picture is not yet made smaller. It gets twice the opacity. `at`: its place in the texture. */
+ *  that is thinner than that would vanish between eighty and three hundred metres, where its picture is not yet made smaller. It gets twice the opacity. `at`: its place in the texture.
+ *  Only cypress_b stays thin: its far cards lie below a third, and there the file has lost their colours (art/blender/trees.py takes them for background and paints over them). */
 export function lift(g: Gpu, t: GPUTexture, at: readonly number[]): void {
-  const [x0, y0, x1, y1] = [Math.floor(at[0] * t.width), Math.floor(at[1] * t.height), Math.ceil(at[2] * t.width), Math.ceil(at[3] * t.height)], most = opacity(g.gl!.read(t), t.width, x0, y0, x1, y1); if (!most || most >= 117) return;
+  const [x0, y0, x1, y1] = [Math.floor(at[0] * t.width), Math.floor(at[1] * t.height), Math.ceil(at[2] * t.width), Math.ceil(at[3] * t.height)], most = opacity(g.gl!.read(t), t.width, x0, y0, x1, y1); if (most < 84 || most >= 117) return;
   let pass = lifters.get(g); if (!pass) lifters.set(g, pass = screenPass(g, 'lift', '@fragment fn fs(i: FS) -> @location(0) vec4f { return vec4f(0.0, 0.0, 0.0, 1.0); }', [{ format: t.format, writeMask: 8, blend: { color: { srcFactor: 'zero', dstFactor: 'one' }, alpha: { srcFactor: 'dst-alpha', dstFactor: 'one' } } }], []));
   const e = g.device.createCommandEncoder(), p = e.beginRenderPass({ colorAttachments: [{ view: t.createView({ baseMipLevel: 0, mipLevelCount: 1 }), loadOp: 'load', storeOp: 'store' }] }); p.setViewport(x0, y0, x1 - x0, y1 - y0, 0, 1); pass.draw(p); p.end(); g.queue.submit([e.finish()]);
 }
