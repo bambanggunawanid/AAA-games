@@ -68,12 +68,14 @@ export type Pose = Pick<RiderNetState, 'x' | 'y' | 'z' | 'yaw' | 'board' | 'lean
  *  how much farther the chest hangs to the left with arms spread for braking, and how much higher everything is standing, tucked and in a slide than on a board. */
 const BUILD = {
   board: { chest: [-0.36, 0.44], head: [-0.37, 0.52], hips: [-0.33, 0.4], front: [0.05, -0.25], rear: [0.19, 0.27], ahead: [0.3, 0.52], hands: [0.75, 0.4, 0.75, 0.2], spread: 0.07, up: [0, 0, 0] },
-  shoes: { chest: [-0.5, 0.48], head: [-0.71, 0.6], hips: [-0.34, 0.34], front: [-0.17, -0.27], rear: [0.16, 0.29], ahead: [0.32, 0.68], hands: [0.72, 0.38, 0.7, 0.74], spread: 0, up: [-0.09, 0, 0] },
+  shoes: { chest: [-0.6, 0.48], head: [-0.71, 0.6], hips: [-0.36, 0.34], front: [-0.17, -0.31], rear: [0.16, 0.29], ahead: [0.32, 0.68], hands: [0.72, 0.38, 0.7, 0.74], spread: 0, up: [-0.09, 0, 0] },
   hover: { chest: [-0.45, 0.7], head: [-0.47, 0.74], hips: [-0.44, 0.5], front: [0.1, -0.2], rear: [0.2, 0.32], ahead: [0.56, 0.68], hands: [1.2, 0.7, 0.5, 0.78], spread: 0.2, up: [0.35, 0.22, 0.56] },
 } as const;
-/** How he is drawn: a body comes a little after what is said about it, see `update` in engine/riders.ts. `side`: he slides hanging to his left (-1) or right (1). */
-export interface Shape { lean: number; crouch: number; slide: number; side: number; push: number; brake: number; leap: number; down: number }
-export const newShape = (): Shape => ({ lean: 0, crouch: 0, slide: 0, side: 0, push: 0, brake: 0, leap: 0, down: 0 });
+/** Big Otto is broader all over than those on whom the numbers above were measured, m. */
+const STOUT = { who: 2, by: 0.04 };
+/** How he is drawn: a body comes a little after what is said about it, see `update` in engine/riders.ts. `side`: he slides hanging to his left (-1) or right (1). `girth`: so much stouter he is, m. */
+export interface Shape { lean: number; crouch: number; slide: number; side: number; push: number; brake: number; leap: number; down: number; readonly girth: number }
+export const newShape = (who = 0): Shape => ({ lean: 0, crouch: 0, slide: 0, side: 0, push: 0, brake: 0, leap: 0, down: 0, girth: who === STOUT.who ? STOUT.by : 0 });
 /** Brings a shape up to date `dt` seconds after the last time, or at once. */
 export function follow(e: Shape, o: Pose, dt = Infinity): Shape {
   const go = (x: number, to: number, rate: number) => to + (x - to) * Math.exp(-rate * dt), on = (f: number) => ((o.flags & f) === f ? 1 : 0), slide = clamp01(o.slide);
@@ -101,13 +103,13 @@ export function stand(o: Pose, gear: GearId, e = follow(settled, o)): void {
   /** Riding: to his right, up, ahead; the same three in a slide, seen from the board; and how thick, with two fingers to spare. */
   const put = (r0: number, h0: number, f0: number, r1: number, h1: number, f1: number, thick: number) => {
     const r = r0 * (1 - s), f = f0 * (1 - s), a = r1 * hang, b = f1 * s;
-    ball[n++] = mx - r * uz + f * ux - a * vz + b * vx; ball[n++] = my + lerp(h0, h1, s); ball[n++] = mz + r * ux + f * uz + a * vx + b * vz; ball[n++] = thick;
+    ball[n++] = mx - r * uz + f * ux - a * vz + b * vx; ball[n++] = my + lerp(h0, h1, s); ball[n++] = mz + r * ux + f * uz + a * vx + b * vz; ball[n++] = thick + e.girth;
   };
   put(0.03 + 0.09 * bow + 0.13 * e.leap + out(B.chest) - B.spread * e.brake * left, lerp(1.18 - down + up0, 0.65 + up1, k), 0.1 + 0.15 * k + 0.25 * bow, 0.49 * dir, 0.54 + up2, 0.12, 0.27 + shake);
   // in a leap he bends far over to look down to his right
   put(lerp(0.1 + out(B.head), 0.47 + 0.18 * e.lean, e.leap * (2 - e.leap)), lerp(lerp(1.47 - down + up0, 0.79 + up1, k), 0.77, e.leap), lerp(B.ahead[0], B.ahead[1], k) + 0.35 * bow, 0.66 * dir, 0.72 + up2, 0.34, 0.17 + shake);
   put(out(B.hips), lerp(0.92 - down + up0, 0.61 + up1, k), -0.05 * k, 0.33 * dir, 0.42 + up2, -0.08, 0.25);
-  put(lerp(lerp(B.front[0], B.front[1], k), 0.28, bow) + out([-0.24, 0.25]), 0.6 - 0.05 * k + up1, 0.34, 0.38 * dir, 0.44 + 0.7 * up2, 0.38, 0.18);
+  put(lerp(lerp(B.front[0], B.front[1], k), 0.28, bow) + out([-0.24, shoes ? 0.08 : 0.25]), 0.6 - 0.05 * k + up1, 0.34, 0.38 * dir, 0.44 + 0.7 * up2, 0.38, 0.18);
   put(lerp(B.rear[0], B.rear[1], k) + out([-0.16, 0.18]), 0.52 - 0.1 * k + up1, -0.08, 0.2 + 0.18 * dir, 0.35 + 0.7 * up2, -0.05, 0.18);
   put(0, lerp(B.hands[0], B.hands[2], e.crouch), lerp(B.hands[1], B.hands[3], e.crouch), 0.3 * dir, 0.45, 0.45, 0.13);
   // the board, or two shoes side by side
@@ -182,8 +184,8 @@ const catchUp = (gap: number, close: number, v: number): number => {
 export interface Hit { lap: number; nx: number; nz: number; depth: number }
 export type Manners = ReturnType<typeof createManners>;
 
-/** `cars`: all of them, the same for everybody; `seen`: without those that are kept out of this client's picture. */
-export function createManners(track: Road, cars: Passing, aliens = false, seen: Passing = cars) {
+/** `cars`: all of them, the same for everybody; `seen`: without those that are kept out of this client's picture; `who`: the character of the own rider. */
+export function createManners(track: Road, cars: Passing, aliens = false, seen: Passing = cars, who = 0) {
   const road = newSample(), at: RoadPos = { s: 0, d: 0 }, car = newCar(), hit: Hit = { lap: 0, nx: 0, nz: 0, depth: 0 }, move = { x: 0, z: 0 };
   for (const k of ['wagon', 'van', 'pickup'] as const) widthsOf(k);                                  // now, not in the picture in which the first car comes
 
@@ -270,7 +272,7 @@ export function createManners(track: Road, cars: Passing, aliens = false, seen: 
 
   /* the own rider */
 
-  const mine = newShape();
+  const mine = newShape(who);
   /** Tells how he rides, once every step: the three below go by how he is drawn, and that comes a little later. */
   function ride(o: Pose, dt: number): void { follow(mine, o, dt); }
   /** Somebody who cannot be hit goes aside in time: speed toward the car's left in m/s, 0 when it passes him, or he passes over it. */
@@ -297,9 +299,9 @@ export function createManners(track: Road, cars: Passing, aliens = false, seen: 
   interface Shown { state: RiderNetState; shape: Shape; ms: number; car: number; side: number; off: number }
   const shown = new Map<string, Shown>();
   /** Another player as he is drawn at race clock `ms`. The network may still show him riding on into a car that he has just hit on his own screen: until his fall arrives he is beside it. */
-  function beside(id: string, o: RiderNetState, gear: GearId, ms: number): RiderNetState {
+  function beside(id: string, o: RiderNetState, gear: GearId, ms: number, who = 0): RiderNetState {
     let e = shown.get(id), off = 0, placed = false; const down = (o.flags & RiderFlags.Crashed) !== 0, up = (o.flags & RiderFlags.Airborne) !== 0;
-    if (e) follow(e.shape, o, clamp(ms - e.ms, 0, 1000) / 1000); else shown.set(id, e = { state: { ...o }, shape: follow(newShape(), o), ms, car: -1, side: 1, off: 0 }); e.ms = ms;
+    if (e) follow(e.shape, o, clamp(ms - e.ms, 0, 1000) / 1000); else shown.set(id, e = { state: { ...o }, shape: follow(newShape(who), o), ms, car: -1, side: 1, off: 0 }); e.ms = ms;
     const place = () => { if (!placed) { placed = true; track.projectTo(o.x, o.z, o.s, at); track.at(at.s, road); } };
     for (let i = 0; i < seen.count; i++) {
       const s = seen.where(i, ms); if (s < 0 || Math.abs(s - o.s) > 45 || !seen.pose(i, ms, car)) continue;

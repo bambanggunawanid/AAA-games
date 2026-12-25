@@ -9,7 +9,7 @@ import { createFilm } from '../../src/game/film.ts';
 import { exactly, follow, into, look, newShape, reach, reshape, skin, stand, wall } from '../../src/game/manners.ts';
 import { random, wrap } from '../../src/game/math.ts';
 import { createHazards } from '../../src/game/obstacles.ts';
-import { characterOf } from '../../src/game/roster.ts';
+import { characterOf, type GearId } from '../../src/game/roster.ts';
 import { createSession, type SessionPlus } from '../../src/game/session.ts';
 import type { Shapes } from '../../src/game/shapes.ts';
 import { newCar } from '../../src/game/traffic.ts';
@@ -180,8 +180,8 @@ describe.skipIf(!drawable)('what is drawn', () => {
     const c = newCar(), was = skin; look(c); const w = wall(1, 1.2, 0.6, 0); expect(w).toBeLessThan(0);
     reshape((_, x, y, z) => was('van', x, y, z) - 0.5); expect(skin('wagon', 1.3, 0.6, 0)).toBeLessThan(0); expect(wall(1, 1.2, 0.6, 0)).toBeGreaterThan(w + 0.3); reshape(was); expect(wall(1, 1.2, 0.6, 0)).toBe(w);
   });
-  it.each([0, 2, 3, 5, 7])('the figure that meets cars is as wide as the body that is drawn, through a ride with everything in it (who %i)', who => {
-    const s = open({ who }), gear = gearOf(who), stage = createStage(track), drive = createRowdy(track, 1), shape = newShape(), c = newCar(), seen = new Set<string>(); let short = 0, over = 0, wide = 0, n = 0, what = '';
+  it.each([[0, 0], [2, 0], [3, 1], [5, 2], [7, 3], [0, 1], [2, 1]] as [number, GearId][])('the figure that meets cars is as wide as the body that is drawn, through a ride with everything in it (who %i on %i)', (who, gear) => {
+    const s = open({ who, gear }), stage = createStage(track), drive = createRowdy(track, 1), shape = newShape(who), c = newCar(), seen = new Set<string>(); let short = 0, over = 0, wide = 0, n = 0, what = '';
     for (let i = 1; i < 60 * 90; i++) {
       s.update(i * FRAME, drive(s, i * FRAME), []); const r = s.rider; stage.draw([{ id: 'me', who, gear, state: r, hero: true }], 1 / 60, []); follow(shape, r, 1 / 60); if (r.crash || i < 60 * 14 || i % 2) continue;
       // seen from a car that stands on the road just as he does and points where he goes
@@ -193,7 +193,7 @@ describe.skipIf(!drawable)('what is drawn', () => {
         if (-more > 0.03) over++; wide += more; n++;
       }
     }
-    console.log(`  ${characterOf(who).name}: at most ${(short * 100).toFixed(1)} cm too narrow (${what}), more than 3 cm in ${over} of ${n}; ${(wide / n * 100).toFixed(1)} cm too wide on average; ${[...seen].join(', ')}`);
+    console.log(`  ${characterOf(who).name} on ${gear}: at most ${(short * 100).toFixed(1)} cm too narrow (${what}), more than 3 cm in ${over} of ${n}; ${(wide / n * 100).toFixed(1)} cm too wide on average; ${[...seen].join(', ')}`);
     expect(n).toBeGreaterThan(2000); expect(seen.size).toBeGreaterThan(gear === 0 ? 3 : 2); expect(over / n).toBeLessThan(0.03); expect(short, what).toBeLessThan(0.1); expect(wide / n).toBeLessThan(0.12);
   });
 

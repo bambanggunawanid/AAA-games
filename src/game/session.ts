@@ -65,7 +65,7 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
 
   const aliens = opt.mode === 1, events: GameEvent[] = [], emit = (e: GameEvent) => { events.push(e); if (e.type === 'thrown') { const c = cars[e.carId - 1]; if (c) c.shock = n * STEP_MS + SHOCK; } }, gear = gearFor(opt.who ?? 0, opt.gear ?? 0);
   const seen: Passing = { count: traffic.count, where: (i, ms) => (unseen(i, ms) ? -1 : traffic.where(i, ms)), pose: (i, ms, o) => !unseen(i, ms) && traffic.pose(i, ms, o) };
-  const manners = createManners(track, traffic, aliens, seen), about = { near: (x: number, z: number) => solid.near(x, z) }, falls = createFalls(track, ground, about, { cars: seen, shapes: opt.shapes, figure: opt.figure });
+  const manners = createManners(track, traffic, aliens, seen, opt.who), about = { near: (x: number, z: number) => solid.near(x, z) }, falls = createFalls(track, ground, about, { cars: seen, shapes: opt.shapes, figure: opt.figure });
   const q = {
     clock: 0, score: 0, top: 0, chain: 0, chainT: -1e9, started: false, clean: true, section: -1,
     rate: 1, honk: 0,
@@ -190,7 +190,7 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
   function lying(p: OtherRider, now: number, ago: number): void {
     const o = p.state, d = falls.of(p.id); if (!(o.flags & RiderFlags.Crashed)) { if (d) falls.end(p.id); return; }
     const far = Math.hypot(o.x - live.x, o.z - live.z), who = opt.whoOf?.(p.id) ?? 0, wears = opt.gearOf?.(p.id) ?? gearFor(who, 0), said = p.news && p.news.flags & RiderFlags.Crashed && Math.abs(now - p.news.t) < 600 ? p.news : o, { x, y, z, vx, vy, vz } = said;
-    if (!d) { if (far < SEEN) falls.begin(p.id, { who, gear: wears, ...manners.beside(p.id, o, wears, now) }, now, toldBlow([vx, vy, vz], Math.round(o.t))); return; }
+    if (!d) { if (far < SEEN) falls.begin(p.id, { who, gear: wears, ...manners.beside(p.id, o, wears, now, who) }, now, toldBlow([vx, vy, vz], Math.round(o.t))); return; }
     const t = said === o ? ago : Math.min(0.25, (now - said.t) / 1000), flies = vy !== 0 && t > 0 && y > d.fall.body.floor(x, z) + 0.05, drop = flies ? G * t : 0;
     d.fall.least = far > NEAR ? 2 : 4; d.fall.lead(x + vx * t, y + (vy - drop / 2) * t, z + vz * t, vx, vy - drop, vz); d.fall.step(now); tell(d, now, emit);
   }
@@ -367,7 +367,7 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
   const session: SessionPlus = {
     arena: arena.view, receive: arena.receive, takeActions: arena.takeActions, takeKnocks: arena.takeKnocks, setKnocks: arena.setKnocks,
     get rider() { return out; }, bots, cars: traffic.cars, slide, traffic: seen, fallen: falls.of,
-    beside: (o, gear) => { const d = falls.of(o.id); return d ? laid({ ...o.state }, d) : manners.beside(o.id, o.state, gear, q.clock); },
+    beside: (o, gear) => { const d = falls.of(o.id); return d ? laid({ ...o.state }, d) : manners.beside(o.id, o.state, gear, q.clock, opt.whoOf?.(o.id)); },
     put(s, d, v, turn = 0) { falls.end('me'); rider.place(s, d, v); rider.q.safe = 0; rider.q.yaw += turn; live.yaw = rider.q.yaw; copy(prev, live); },
     trip(cause) { rider.crash(cause); },
     get clock() { return q.clock; }, get finished() { return finished; }, get topSpeed() { return q.top; },
