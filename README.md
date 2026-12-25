@@ -30,6 +30,7 @@ Tablets and phones get a light way of drawing that follows their speed. On a com
 
 | | |
 |---|---|
+| Least | the light way with smaller pictures and only the land around the road, in less than half the memory. A phone that has run out of memory turns to it by itself |
 | Low | the light way of the tablets |
 | Medium | soft shadows, thick grass, haze in the light |
 | High | adds light that bounces between things, cars, cliffs and lamps mirrored in water, glass and paint, shadows from your head lamp, leaves, dust, spray and fireflies in the air |

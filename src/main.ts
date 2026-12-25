@@ -18,7 +18,7 @@ import type { UiActions, UiModel } from './ui/types.ts';
 
 const BASE = './assets/', query = new URLSearchParams(location.search), test = query.has('test');
 const canvas = document.getElementById('view') as HTMLCanvasElement, store = openStore(), saved = store.data;
-if (query.has('light')) { Object.assign(saved, { light: true, step: 0 }); saved.settings.quality = 'low'; store.save(); const rest = new URLSearchParams(query); rest.delete('light'); try { history.replaceState(null, '', location.pathname + (rest.size ? `?${rest}` : '')); } catch { /* it is said again next time */ } }          // the app had to start the page again because the phone ran out of memory
+if (query.has('light')) { Object.assign(saved, { light: true, step: 0 }); saved.settings.quality = 'least'; store.save(); const rest = new URLSearchParams(query); rest.delete('light'); try { history.replaceState(null, '', location.pathname + (rest.size ? `?${rest}` : '')); } catch { /* it is said again next time */ } }          // the app had to start the page again because the phone ran out of memory
 const mobile = /android|iphone|ipad|mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && matchMedia('(pointer: coarse)').matches);
 const none = new Float32Array(0);
 const model: UiModel = {
@@ -28,7 +28,7 @@ const model: UiModel = {
 };
 let game: Game | null = null, engine: Engine | null = null, failed = false;
 const actions = new Proxy({} as UiActions, { get: (_, key: keyof UiActions) => (...a: unknown[]) => (game?.actions[key] as ((...x: unknown[]) => void) | undefined)?.(...a) });
-const ui = createUi(document.getElementById('ui')!, actions), audio = createAudio(`${BASE}audio/`), input = createInput(window, undefined, mobile ? 'touch' : 'keys', (strong, weak, ms) => { if (saved.settings.buzz) host.buzz(strong, weak, ms); }); input.active = false;
+const ui = createUi(document.getElementById('ui')!, actions), audio = createAudio(`${BASE}audio/`, saved.settings.quality === 'least'), input = createInput(window, undefined, mobile ? 'touch' : 'keys', (strong, weak, ms) => { if (saved.settings.buzz) host.buzz(strong, weak, ms); }); input.active = false;
 
 const restart: [string, () => void] = ['Start again', () => location.reload()];                       // a game on the home screen has no button of a browser for that
 const stop = (title: string, text: string, press?: [string, () => void]) => { failed = true; model.unsupported = { title, text, press }; model.screen = 'unsupported'; canvas.classList.remove('on'); game = null; };
@@ -54,8 +54,9 @@ requestAnimationFrame(loop);
 async function load(): Promise<void> {
   const g = await createGpu((m, full) => {
     console.error('GPU:', m); if (!full || failed) return;
-    // too little memory: remember the lightest picture, so that a reload has a better chance
-    const light = saved.settings.quality === 'low'; saved.settings.quality = 'low'; store.save(); stop('Not enough graphics memory', light ? 'This device cannot hold the whole coast. Close other tabs and apps before you try again.' : 'The next start uses the lightest picture.', restart);
+    // too little memory: the next start asks for less, and in the end for the least
+    const was = saved.settings.quality, heavy = /^(medium|high|ultra)$/.test(was) || (was === 'auto' && !mobile && !saved.light); saved.settings.quality = heavy ? 'low' : 'least'; store.save();
+    stop('Not enough graphics memory', was === 'least' ? 'This device cannot hold the whole coast. Close other tabs and apps before you try again.' : `The next start uses ${heavy ? 'a lighter' : 'the lightest'} picture.`, restart);
   }); void g.lost.then(i => {
     // phones take the graphics chip away from games that nobody looks at: then it all starts anew as soon as somebody does
     if (i.reason === 'destroyed') return; if (mobile && document.hidden) document.addEventListener('visibilitychange', () => location.reload(), { once: true }); else if (mobile && performance.now() - back < 4000) location.reload(); else stop('The picture is gone', 'The graphics card stopped answering.', restart);
@@ -67,7 +68,7 @@ async function load(): Promise<void> {
   let names: readonly string[] = [], solid: Solid[] = []; const obstacles = () => { const now = world.shared.scene.instances.names; if (now !== names) { names = now; const there = new Set(now); solid = all.filter(o => there.has(kindOf[o.id!]) && (world.enriched || o.id! < early)); } return solid; };
   const made = createGame({ canvas, ui, audio, input, model, store, mobile }); if (failed) return; size(); made.enter({ engine, stage, track, get obstacles() { return obstacles(); } }, invited);
   gaps.sort((a, b) => a - b); if (gaps.length > 40) engine.tune({ screen: gaps[Math.floor(gaps.length * 0.25)] });                          // while loading the screen showed how fast it is
-  game = made; canvas.classList.add('on'); if (host.app) void audio.unlock();                          // in the app nobody has to touch the page before it may sound
+  game = made; canvas.classList.add('on'); if (query.has('light')) ui.toast('The memory was full: a part of the land is missing. Settings, Picture brings it back.'); if (host.app) void audio.unlock();                          // in the app nobody has to touch the page before it may sound
   if (test) Object.assign(window, { duskline: { game, engine, model, ui, input, audio, host, track, stage, get obstacles() { return obstacles(); }, size } });
 }
 load().catch(e => {

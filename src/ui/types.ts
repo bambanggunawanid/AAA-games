@@ -3,7 +3,7 @@
 import type { Appearance, OpenRoom, PlayerView, RacePhase, RaceSettings } from '../net/types.ts';
 
 export type Screen = 'loading' | 'unsupported' | 'title' | 'rider' | 'settings' | 'friends' | 'lobby' | 'ride' | 'results';
-export type QualityName = 'auto' | 'low' | 'medium' | 'high' | 'ultra';
+export type QualityName = 'auto' | 'least' | 'low' | 'medium' | 'high' | 'ultra';
 
 /** How many of the pixels are drawn; the others are rebuilt from earlier frames. auto: as many as the frame time allows; native 100 %, quality 67 %, balanced 58 %, performance 50 % of each side. */
 export type Upscaling = 'auto' | 'native' | 'quality' | 'balanced' | 'performance';

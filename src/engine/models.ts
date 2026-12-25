@@ -29,6 +29,8 @@ export interface Library {
   layout: GPUBindGroupLayout;
   /** Set once the ride can begin: from then on what is still to come is unpacked in small pieces and sent to the card one picture at a time. */
   gentle: boolean;
+  /** Share of the usual room for models that come later: with little memory there will be few of them. */
+  spare: number;
 }
 
 const STRIDE = 32;
@@ -44,13 +46,13 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
   /** One big buffer each for corners, joints and triangles. It keeps some room, so that models which come later are only appended. */
   interface Heap { buf: GPUBuffer | null; used: number; add: Uint8Array[]; room: number; label: string; usage: number }
   const heap = (label: string, usage: number, room: number): Heap => ({ buf: null, used: 0, add: [], room, label, usage: usage | U.copyDst | U.copySrc }), V = heap('vertices', U.vertex, 24 << 20), K = heap('skin weights', U.vertex, 6 << 20), I = heap('indices', U.index, 10 << 20);
-  let nv = 0, ni = 0, dirty = false, version = 0, gentle = false, line: Promise<void> = Promise.resolve(), since = 0;
+  let nv = 0, ni = 0, dirty = false, version = 0, gentle = false, line: Promise<void> = Promise.resolve(), since = 0, spare = 1;
   const pause = (ms: number) => new Promise<void>(ok => setTimeout(ok, ms)), turn = () => (gentle ? (line = line.then(() => pause(20))) : line);          // one upload every other picture
   const breathe = async () => { if (gentle && performance.now() - since > 4) { await pause(10); since = performance.now(); } };
   function settle(h: Heap): void {
     const more = h.add.reduce((n, x) => n + x.length, 0); if (!more) return;
     if (!h.buf || h.used + more > h.buf.size) {
-      const old = h.buf, size = Math.ceil((h.used + more + h.room) / 4) * 4; h.buf = g.device.createBuffer({ label: h.label, size, usage: h.usage }); version++;
+      const old = h.buf, size = Math.ceil((h.used + more + h.room * spare) / 4) * 4; h.buf = g.device.createBuffer({ label: h.label, size, usage: h.usage }); version++;
       if (old) { const e = g.device.createCommandEncoder(); e.copyBufferToBuffer(old, 0, h.buf, 0, h.used); g.queue.submit([e.finish()]); old.destroy(); }
     }
     for (const x of h.add) { g.queue.writeBuffer(h.buf, h.used, x.buffer as ArrayBuffer, x.byteOffset, x.length); h.used += x.length; } h.add = [];
@@ -75,7 +77,7 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
   }
 
   return {
-    get gentle() { return gentle; }, set gentle(on) { gentle = on; }, models, gltf, layout: ml, vertices: () => V.buf!, skins: () => K.buf!, indices: () => I.buf!, get version() { return version; },
+    get gentle() { return gentle; }, set gentle(on) { gentle = on; }, get spare() { return spare; }, set spare(k) { spare = k; }, models, gltf, layout: ml, vertices: () => V.buf!, skins: () => K.buf!, indices: () => I.buf!, get version() { return version; },
     async add(file, o = {}) {
       const path = modelPath(files, file); if (!path) return null;
       let src: Gltf; try { src = await parseGltf(files, path); } catch (e) { console.warn(`model ${file} left out: ${(e as Error).message}`); return null; }

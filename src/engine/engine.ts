@@ -97,9 +97,9 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const lite = q.lite; if (lite) g.patch = patch;
   progress(0, 'Looking at the map'); const tr = typeof track === 'function' ? await track(files) : track;
   const tick = setInterval(() => progress(files.progress() * 0.92, 'Fetching the coast'), 100);
-  /** `most`: longest side in pixels on the light way, which has little memory and cannot always compress. */
+  /** `most`: longest side in pixels on the light way, which has little memory and cannot always compress; half of it where even that is too much. */
   const picture = async (path: string, most = 1024) => {
-    const plain = { colorSpaceConversion: 'none', premultiplyAlpha: 'none' } as const, im = await createImageBitmap(new Blob([await files.bytes(path)]), plain), k = lite ? most / Math.max(im.width, im.height) : 1; if (k >= 1) return im;
+    const plain = { colorSpaceConversion: 'none', premultiplyAlpha: 'none' } as const, im = await createImageBitmap(new Blob([await files.bytes(path)]), plain), k = lite ? most * (q.whole ? 1 : 0.5) / Math.max(im.width, im.height) : 1; if (k >= 1) return im;
     const small = await createImageBitmap(im, { ...plain, resizeWidth: Math.round(im.width * k), resizeHeight: Math.round(im.height * k), resizeQuality: 'medium' }); im.close(); return small;
   };
   const png = async (path: string, format: GPUTextureFormat, bpp: number, mips = false) => {
@@ -128,7 +128,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   // without these there is no ride at all: they get another chance, and then the page says that the coast did not load
   const got = await Promise.all(first), away = new Set(FIRST.filter((f, i) => !got[i] && modelPath(files, f))), wait_ = (ms: number) => new Promise(ok => setTimeout(ok, ms));
   for (const f of ['rider_a', 'rider_anim', 'board', 'wagon', 'van', 'pickup']) for (let ms = 1000; away.has(f); ms *= 2) { if (ms > 4000) { clearInterval(tick); throw new Error(`${f} did not arrive`); } await wait_(ms); if (await optional(lib.add(f, how(f)), () => null)) away.delete(f); }
-  clearInterval(tick); progress(0.93, 'Laying the road'); lib.flush();
+  clearInterval(tick); progress(0.93, 'Laying the road'); if (!q.whole) lib.spare = 0.15; lib.flush();
   /** The rest of the land, placed when its models are there, and what of everything a rider can run into: that is always drawn, however few small things a tablet shows. */
   const late = (await more).filter(f => f !== null), placed: InstanceFile[] = [instances, ...late], solids = collectObstacles(placed, tr), firm = new Set(solids.map(o => o.id!));
 
@@ -183,12 +183,12 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const plant = () => { if (away.has('grass') && there.has('grass')) { away.delete('grass'); layers[1] = createGrass(shared); layers[1].resize?.(shared); } };
   async function enrichOnce(): Promise<void> {
     while (!more1(3)) await pause(6);
-    let miss = [...away, ...LATER.filter(f => modelPath(files, f))]; const fetch1 = async () => { const left: string[] = []; for (const f of miss) { if (!await fetchModel(f)) left.push(f); await pause(60); } const news = left.length < miss.length; miss = left; return news; };
-    await fetch1(); plant(); if (late.length) await scene.fill(joinInstances(placed)); enriched = true;
+    const { whole } = quality, standing = () => joinInstances(whole ? placed : [instances]); let miss = [...away, ...(whole ? LATER.filter(f => modelPath(files, f)) : [])]; const fetch1 = async () => { const left: string[] = []; for (const f of miss) { if (!await fetchModel(f)) left.push(f); await pause(60); } const news = left.length < miss.length; miss = left; return news; };
+    await fetch1(); plant(); if (whole) { if (late.length) await scene.fill(standing()); enriched = true; }
     // everybody who can be met on the road, so that no race has to wait for a face
-    for (const f of ANYTIME) if (!there.has(f) && !asked.has(f)) { await fetchModel(f); await pause(60); }
+    if (whole) for (const f of ANYTIME) if (!there.has(f) && !asked.has(f)) { await fetchModel(f); await pause(60); }
     // what a bad connection kept away is tried again now and then
-    for (let wait = 15000; miss.length && wait < 400000; wait *= 2) { await pause(wait); if (await fetch1()) { plant(); await scene.fill(joinInstances(placed)); } }
+    for (let wait = 15000; miss.length && wait < 400000; wait *= 2) { await pause(wait); if (await fetch1()) { plant(); await scene.fill(standing()); } }
   }
   let enriched = false;
 
@@ -215,7 +215,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const ctx = offscreen ? null : canvas.getContext('webgpu')!; ctx?.configure({ device: dev, format: g.format, alphaMode: 'opaque' }); let screenTex: GPUTexture | null = null;
   interface Targets { g: GPUTexture[]; depth: GPUTexture; behind: GPUTexture; ao: GPUTexture[]; vol: GPUTexture; hdr: GPUTexture; /** The picture before particles and lights in the air were drawn over it. */ plain: GPUTexture; hist: GPUTexture[]; tiles: GPUTexture[]; post: GPUTexture; bloom: GPUTexture[]; groups: Record<string, GPUBindGroup[]> }
   /** Step of the light way (see STEPS), and the highest one that has not failed yet. */
-  let step1 = clamp(start, 0, STEPS.length - 1), most = STEPS.length - 1; if (lite) q = { ...q, ...STEPS[step1] };
+  let most = q.whole ? STEPS.length - 1 : 1, step1 = clamp(start, 0, most); if (lite) q = { ...q, ...STEPS[step1] };
   let W = 0, H = 0, w = 0, h = 0, t: Targets | null = null, scale = q.scale, flip = 0, frame = 0, valid = false, ready = false;
 
   /** `keep`: only the inner resolution changes, so what belongs to the screen stays, history and exposure included. */
