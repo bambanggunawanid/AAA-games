@@ -89,7 +89,8 @@ export function stand(o: Pose, gear: GearId, e = follow(settled, o)): void {
   const shoes = gear === Gear.Shoes, hover = gear === Gear.Hover, B = shoes ? BUILD.shoes : hover ? BUILD.hover : BUILD.board, [up0, up1, up2] = B.up, q = into(o.x, o.y, o.z), mx = mid.x = q.x, my = mid.y = q.y, mz = mid.z = q.z;
   // the way he goes and the way his board points, level with the car: a body that hangs into a slide turns with the board
   const axis = (w: number): [number, number] => { const sx = Math.sin(w), cx = Math.cos(w), fx = sx * ax[0] + cx * ax[2], fz = sx * ax[6] + cx * ax[8], l = 1 / (Math.hypot(fx, fz) || 1); return [fx * l, fz * l]; };
-  const [ux, uz] = axis(o.yaw), [vx, vz] = shoes ? [ux, uz] : axis(o.yaw + o.board), lean = e.lean * (shoes ? 1 - e.slide : hover ? 1.4 - 0.4 * Math.abs(e.lean) : 1), left = Math.max(0, -lean), right = Math.max(0, lean), out = ([to, fro]: readonly [number, number]) => to * left + fro * right;
+  const [ux, uz] = axis(o.yaw), [vx, vz] = shoes ? [ux, uz] : axis(o.yaw + o.board);
+  const lean = e.lean * (shoes ? 1 - e.slide : hover ? 1.4 - 0.4 * Math.abs(e.lean) : 1), left = Math.max(0, -lean), right = Math.max(0, lean), out = ([to, fro]: readonly [number, number]) => to * left + fro * right;
   // how much of a slide it is, how far out he hangs in it (farther than half when half in it, a body swings round) and to which side; how deep he crouches, how much lower a lean makes him
   const s = (shoes ? 0.35 : 1) * e.slide, hang = s * (2 - e.slide), dir = 2 * smooth(-0.6, 0.6, e.side) - 1, k = e.crouch * (1 - 0.5 * (left + right)), down = 0.25 * left + 0.14 * right, shake = 0.05 * (o.wobble ?? 0);
   // whoever pushes bends over the leg that does it; on shoes the legs go far out to both sides, by the stride

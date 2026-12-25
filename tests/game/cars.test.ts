@@ -55,7 +55,8 @@ describe('rivals and aliens', () => {
     for (let ms = FRAME; ms < 200_000; ms += FRAME) {
       s.update(ms, still, []);
       for (let i = 0; i < n; i++) for (const c of s.cars) {
-        const p = s.bots[i].state, gap = c.s - p.s, key = `${i} ${c.id}`; if (Math.abs(gap) > 66) continue; const line = offset(plain.at(i, ms, o)), by = offset(p) - line; if (gap > 0 && gap < 60 && line > 0.15) late.add(key);          // came over to the cars only when one was there
+        const p = s.bots[i].state, gap = c.s - p.s, key = `${i} ${c.id}`; if (Math.abs(gap) > 66) continue; const line = offset(plain.at(i, ms, o)), by = offset(p) - line;
+        if (gap > 0 && gap < 60 && line > 0.15) late.add(key);                                       // came over to the cars only when one was there
         if (gap > 0 && by > 0.05 && !began.has(key)) began.set(key, ms);
         if (Math.abs(gap) < 0.6 && by > 0.3 && began.has(key) && !late.has(key)) { met++; expect(ms - began.get(key)!).toBeGreaterThan(1200); }
         if (gap > 20 && gap < 40 && by > 0.15 && by < 0.4 && wrap(p.yaw - o.yaw) < -0.004) turned++;
@@ -173,7 +174,8 @@ describe.skipIf(!drawable)('what is drawn', () => {
     }
   });
   it('another shape takes the place of that one everywhere at once', () => {
-    const c = newCar(), was = skin; look(c); const w = wall(1, 1.2, 0.6, 0); expect(w).toBeLessThan(0); reshape((_, x, y, z) => was('van', x, y, z) - 0.5); expect(skin('wagon', 1.3, 0.6, 0)).toBeLessThan(0); expect(wall(1, 1.2, 0.6, 0)).toBeGreaterThan(w + 0.3); reshape(was); expect(wall(1, 1.2, 0.6, 0)).toBe(w);
+    const c = newCar(), was = skin; look(c); const w = wall(1, 1.2, 0.6, 0); expect(w).toBeLessThan(0);
+    reshape((_, x, y, z) => was('van', x, y, z) - 0.5); expect(skin('wagon', 1.3, 0.6, 0)).toBeLessThan(0); expect(wall(1, 1.2, 0.6, 0)).toBeGreaterThan(w + 0.3); reshape(was); expect(wall(1, 1.2, 0.6, 0)).toBe(w);
   });
   it.each([0, 2, 3, 5, 7])('the figure that meets cars is as wide as the body that is drawn, through a ride with everything in it (who %i)', who => {
     const s = open({ who }), gear = gearOf(who), stage = createStage(track), drive = createRowdy(track, 1), shape = newShape(), c = newCar(), seen = new Set<string>(); let short = 0, over = 0, wide = 0, n = 0, what = '';
