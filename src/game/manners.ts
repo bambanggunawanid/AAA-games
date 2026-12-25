@@ -59,40 +59,55 @@ function meets(c: CarView, x: number, z: number, s: number, d: number, vx: numbe
 
 /* ---------- a rider ---------- */
 
-export type Pose = Pick<RiderNetState, 'x' | 'y' | 'z' | 'yaw' | 'board' | 'lean' | 'crouch' | 'slide'>;
+export type Pose = Pick<RiderNetState, 'x' | 'y' | 'z' | 'yaw' | 'board' | 'lean' | 'crouch' | 'slide' | 'flags'> & Partial<Pick<RiderState, 'push' | 'brake' | 'wobble'>>;
 /** How a body stands on what it rides, measured on what is drawn. Metres to the right of the middle at full lean to the left and to the right for chest, head and hips,
- *  the same for the front and the rear knee standing and tucked, how far head and hands are ahead of him standing and tucked, and how much higher everything is standing, tucked and in a slide than on a board. */
+ *  the same for the front and the rear knee standing and tucked, how far head and hands are ahead of him standing and tucked, how much farther the chest hangs to the left with arms spread for braking,
+ *  and how much higher everything is standing, tucked and in a slide than on a board. */
 const BUILD = {
-  board: { chest: [-0.31, 0.44], head: [-0.37, 0.52], hips: [-0.33, 0.4], front: [0.05, -0.31], rear: [0.2, 0.33], ahead: [0.3, 0.52], up: [0, 0, 0] },
-  shoes: { chest: [-0.5, 0.48], head: [-0.71, 0.7], hips: [-0.34, 0.34], front: [-0.23, -0.36], rear: [0.25, 0.37], ahead: [0.32, 0.68], up: [-0.09, 0, 0] },
-  hover: { chest: [-0.45, 0.6], head: [-0.47, 0.7], hips: [-0.44, 0.5], front: [0.1, -0.2], rear: [0.26, 0.38], ahead: [0.56, 0.68], up: [0.35, 0.22, 0.56] },
+  board: { chest: [-0.36, 0.44], head: [-0.37, 0.52], hips: [-0.33, 0.4], front: [0.05, -0.25], rear: [0.19, 0.27], ahead: [0.3, 0.52], spread: 0.07, up: [0, 0, 0] },
+  shoes: { chest: [-0.5, 0.48], head: [-0.71, 0.6], hips: [-0.34, 0.34], front: [-0.17, -0.27], rear: [0.16, 0.29], ahead: [0.32, 0.68], spread: 0, up: [-0.09, 0, 0] },
+  hover: { chest: [-0.45, 0.7], head: [-0.47, 0.74], hips: [-0.44, 0.5], front: [0.1, -0.2], rear: [0.2, 0.32], ahead: [0.56, 0.68], spread: 0.2, up: [0.35, 0.22, 0.56] },
 } as const;
+/** How he is drawn: a body comes a little after what is said about it, see `update` in engine/riders.ts. `side`: he slides hanging to his left (-1) or right (1). */
+export interface Shape { lean: number; crouch: number; slide: number; side: number; push: number; brake: number; leap: number; down: number }
+export const newShape = (): Shape => ({ lean: 0, crouch: 0, slide: 0, side: 0, push: 0, brake: 0, leap: 0, down: 0 });
+/** Brings a shape up to date `dt` seconds after the last time, or at once. */
+export function follow(e: Shape, o: Pose, dt = Infinity): Shape {
+  const go = (x: number, to: number, rate: number) => to + (x - to) * Math.exp(-rate * dt), on = (f: number) => ((o.flags & f) === f ? 1 : 0), slide = clamp01(o.slide);
+  if (slide > 0.05) e.side = go(e.side, Math.abs(o.board) > 0.12 ? -Math.sign(o.board) : o.lean < 0 ? -1 : 1, 14);
+  e.lean = go(e.lean, o.lean, 14); e.crouch = go(e.crouch, clamp01(o.crouch), 12); e.slide = go(e.slide, slide, 11);
+  e.push = go(e.push, on(RiderFlags.Pushing), 9); e.brake = go(e.brake, o.brake ?? on(RiderFlags.Braking), 7); e.leap = go(e.leap, on(RiderFlags.Airborne | RiderFlags.Skill), 10); e.down = go(e.down, on(RiderFlags.Crashed), 9); return e;
+}
+const settled = newShape();
 /** Somebody riding as balls, four numbers each: his place in the frame of the car that is looked at, and how thick he is there. Chest, head, hips, both knees, both ends of the board.
  *  Arms are left out, they fold when a car comes too near. */
 const ball = new Float64Array(28);
 /** Where the middle of the board is in that frame. */
 const mid = { x: 0, y: 0, z: 0 };
 
-export function stand(o: Pose, gear: GearId): void {
-  const shoes = gear === Gear.Shoes, hover = gear === Gear.Hover, B = shoes ? BUILD.shoes : hover ? BUILD.hover : BUILD.board, [up0, up1, up2] = B.up;
-  const q = into(o.x, o.y, o.z), mx = mid.x = q.x, my = mid.y = q.y, mz = mid.z = q.z;
+export function stand(o: Pose, gear: GearId, e = follow(settled, o)): void {
+  const shoes = gear === Gear.Shoes, hover = gear === Gear.Hover, B = shoes ? BUILD.shoes : hover ? BUILD.hover : BUILD.board, [up0, up1, up2] = B.up, q = into(o.x, o.y, o.z), mx = mid.x = q.x, my = mid.y = q.y, mz = mid.z = q.z;
   // the way he goes and the way his board points, level with the car: a body that hangs into a slide turns with the board
   const axis = (w: number): [number, number] => { const sx = Math.sin(w), cx = Math.cos(w), fx = sx * ax[0] + cx * ax[2], fz = sx * ax[6] + cx * ax[8], l = 1 / (Math.hypot(fx, fz) || 1); return [fx * l, fz * l]; };
-  const [ux, uz] = axis(o.yaw), [vx, vz] = shoes ? [ux, uz] : axis(o.yaw + o.board), s = (shoes ? 0.35 : 1) * clamp01(o.slide), left = Math.max(0, -o.lean), right = Math.max(0, o.lean), dir = o.lean < 0 ? -1 : 1;
-  const k = clamp01(o.crouch) * (1 - 0.5 * (left + right)), down = 0.25 * left + 0.14 * right, out = ([to, fro]: readonly [number, number]) => to * left + fro * right; let n = 0;
+  const [ux, uz] = axis(o.yaw), [vx, vz] = shoes ? [ux, uz] : axis(o.yaw + o.board), lean = e.lean * (shoes ? 1 - e.slide : hover ? 1.4 - 0.4 * Math.abs(e.lean) : 1), left = Math.max(0, -lean), right = Math.max(0, lean), out = ([to, fro]: readonly [number, number]) => to * left + fro * right;
+  // how much of a slide it is, how far out he hangs in it (farther than half when half in it, a body swings round) and to which side; how deep he crouches, how much lower a lean makes him
+  const s = (shoes ? 0.35 : 1) * e.slide, hang = s * (2 - e.slide), dir = 2 * smooth(-0.6, 0.6, e.side) - 1, k = e.crouch * (1 - 0.5 * (left + right)), down = 0.25 * left + 0.14 * right, shake = 0.05 * (o.wobble ?? 0);
+  // whoever pushes bends over the leg that does it; on shoes the legs go far out to both sides, by the stride
+  const bow = shoes ? 0 : e.push, legs = shoes ? e.push * (o.push! >= 0 ? clamp(Math.max(1 - 3.6 * o.push!, 2.8 * o.push! - 1.1), 0.28, 1) : 1) : 0; let n = 0;
   /** Riding: to his right, up, ahead; the same three in a slide, seen from the board; and how thick, with two fingers to spare. */
   const put = (r0: number, h0: number, f0: number, r1: number, h1: number, f1: number, thick: number) => {
-    const r = r0 * (1 - s), f = f0 * (1 - s), e = r1 * s, g = f1 * s;
-    ball[n++] = mx - r * uz + f * ux - e * vz + g * vx; ball[n++] = my + lerp(h0, h1, s); ball[n++] = mz + r * ux + f * uz + e * vx + g * vz; ball[n++] = thick;
+    const r = r0 * (1 - s), f = f0 * (1 - s), a = r1 * hang, b = f1 * s;
+    ball[n++] = mx - r * uz + f * ux - a * vz + b * vx; ball[n++] = my + lerp(h0, h1, s); ball[n++] = mz + r * ux + f * uz + a * vx + b * vz; ball[n++] = thick;
   };
-  put(0.03 + out(B.chest), lerp(1.18 - down + up0, 0.65 + up1, k), 0.1 + 0.15 * k, 0.49 * dir, 0.54 + up2, 0.12, 0.27);
-  put(0.1 + out(B.head), lerp(1.47 - down + up0, 0.79 + up1, k), lerp(B.ahead[0], B.ahead[1], k), 0.62 * dir, 0.72 + up2, 0.34, 0.17);
+  put(0.03 + 0.09 * bow + 0.13 * e.leap + out(B.chest) - B.spread * e.brake * left, lerp(1.18 - down + up0, 0.65 + up1, k), 0.1 + 0.15 * k + 0.25 * bow, 0.49 * dir, 0.54 + up2, 0.12, 0.27 + shake);
+  // in a leap he bends far over to look down to his right
+  put(lerp(0.1 + out(B.head), 0.47 + 0.18 * e.lean, e.leap * (2 - e.leap)), lerp(lerp(1.47 - down + up0, 0.79 + up1, k), 0.77, e.leap), lerp(B.ahead[0], B.ahead[1], k), 0.66 * dir, 0.72 + up2, 0.34, 0.17 + shake);
   put(out(B.hips), lerp(0.92 - down + up0, 0.61 + up1, k), -0.05 * k, 0.33 * dir, 0.42 + up2, -0.08, 0.25);
-  put(lerp(B.front[0], B.front[1], k) + out([-0.24, 0.25]), 0.6 - 0.05 * k + up1, 0.34, 0.38 * dir, 0.44 + 0.7 * up2, 0.38, 0.15);
-  put(lerp(B.rear[0], B.rear[1], k) + out([-0.16, 0.18]), 0.52 - 0.1 * k + up1, -0.08, dir < 0 ? 0.02 : 0.38, 0.35 + 0.7 * up2, -0.05, 0.15);
+  put(lerp(lerp(B.front[0], B.front[1], k), 0.28, bow) + out([-0.24, 0.25]), 0.6 - 0.05 * k + up1, 0.34, 0.38 * dir, 0.44 + 0.7 * up2, 0.38, 0.18);
+  put(lerp(B.rear[0], B.rear[1], k) + out([-0.16, 0.18]), 0.52 - 0.1 * k + up1, -0.08, 0.2 + 0.18 * dir, 0.35 + 0.7 * up2, -0.05, 0.18);
   // the board, or two shoes side by side
-  const half = shoes ? 0.1 : gear === Gear.Jet ? 0.43 : 0.36, h = hover ? 0.3 : 0.1, r = hover ? 0.2 : 0.15;
-  for (const e of [half, -half]) { ball[n++] = mx + (shoes ? -e * vz : e * vx); ball[n++] = my + h; ball[n++] = mz + (shoes ? e * vx : e * vz); ball[n++] = r; }
+  const half = shoes ? 0.1 + 0.36 * legs : gear === Gear.Jet ? 0.43 : 0.36, h = hover ? 0.3 : 0.1 + 0.1 * legs, r = hover ? 0.2 : 0.15, back = -0.28 * legs;
+  for (const e of [half, -half]) { ball[n++] = mx + (shoes ? back * vx - e * vz : e * vx); ball[n++] = my + h; ball[n++] = mz + (shoes ? back * vz + e * vx : e * vz); ball[n++] = r; }
 }
 /** How far he reaches from the middle of his board toward one side of the car, `side` 1 = its left. */
 export function reach(side: number): number {
@@ -205,49 +220,55 @@ export function createManners(track: Road, cars: Passing, aliens = false, seen: 
     }
   }
 
+  /* the own rider */
+
+  const mine = newShape();
+  /** Tells how he rides, once every step: the three below go by how he is drawn, and that comes a little later. */
+  function ride(o: Pose, dt: number): void { follow(mine, o, dt); }
   /** Somebody who cannot be hit goes aside in time: speed toward the car's left in m/s, 0 when it passes him, or he passes over it. */
   function flee(c: CarView, o: RiderState, gear: GearId): number {
-    look(c); stand(o, gear); meets(c, mid.x, mid.z, o.s, o.d, o.vx, o.vy, o.vz);
+    look(c); stand(o, gear, mine); meets(c, mid.x, mid.z, o.s, o.d, o.vx, o.vy, o.vz);
     const far = rel.z - LONG - 0.6, t = Math.max(0, far / rel.v); if (rel.v < 1 || rel.z < -LONG - 0.6 || t > 0.9) return 0;
     if (!o.grounded && o.y - track.surfaceY(o.s, o.d) + (o.vy - ax[7] * c.speed) * t > TALL + 0.1) return 0;
     const side = rel.x > -0.4 ? 1 : -1, need = WIDE + reach(-side) + 0.06 - side * rel.x; return need > 0 ? side * Math.min(9, need / Math.max(0.05, t - 0.06)) : 0;
   }
   /** What is still in the car then it pushes out at once: aside, and as long as he is in front of it also ahead of it. Metres in the world, or null. */
   function shove(c: CarView, o: RiderState, gear: GearId): { x: number; z: number } | null {
-    look(c); stand(o, gear); if (!touches()) return null;
+    look(c); stand(o, gear, mine); if (!touches()) return null;
     const side = mid.x > -0.4 ? 1 : -1, end = mid.z >= 0 ? 1 : -1, lap = apart(side), back = lap > 0.2 ? before(end) : 0, step = (back > 0 && back < 1 ? 0.2 : lap) * side / Math.hypot(ax[0], ax[2]);
     move.x = ax[0] * step; move.z = ax[2] * step; if (back > 0 && back < 1) { move.x += ax[6] * end * back; move.z += ax[8] * end * back; } return move;
   }
   /** Does somebody who rides, or flies over it, touch car c? */
   function meet(c: CarView, o: Pose, gear: GearId): Hit | null {
-    look(c); stand(o, gear); if (!touches()) return null;
+    look(c); stand(o, gear, mine); if (!touches()) return null;
     const side = mid.x >= 0 ? 1 : -1, end = mid.z >= 0 ? 1 : -1, a = (hit.lap = apart(side)) < EDGE ? 0 : 6, l = (a ? end : side) / Math.hypot(ax[a], ax[a + 2]);
     hit.nx = ax[a] * l; hit.nz = ax[a + 2] * l; hit.depth = a ? before(end) : hit.lap; return hit;
   }
 
   /* other players: only drawn differently, everything else goes by what they say */
-  interface Shown { state: RiderNetState; car: number; side: number; off: number }
+  interface Shown { state: RiderNetState; shape: Shape; ms: number; car: number; side: number; off: number }
   const shown = new Map<string, Shown>();
   /** Another player as he is drawn at race clock `ms`. The network may still show him riding on into a car that he has just hit on his own screen: until his fall arrives he is beside it. */
   function beside(id: string, o: RiderNetState, gear: GearId, ms: number): RiderNetState {
     let e = shown.get(id), off = 0, placed = false; const down = (o.flags & RiderFlags.Crashed) !== 0, up = (o.flags & RiderFlags.Airborne) !== 0;
+    if (e) follow(e.shape, o, clamp(ms - e.ms, 0, 1000) / 1000); else shown.set(id, e = { state: { ...o }, shape: follow(newShape(), o), ms, car: -1, side: 1, off: 0 }); e.ms = ms;
     const place = () => { if (!placed) { placed = true; track.projectTo(o.x, o.z, o.s, at); track.at(at.s, road); } };
     for (let i = 0; i < seen.count; i++) {
       const s = seen.where(i, ms); if (s < 0 || Math.abs(s - o.s) > 45 || !seen.pose(i, ms, car)) continue;
-      place(); look(car); stand(o, gear); meets(car, mid.x, mid.z, at.s, at.d, o.vx, o.vy, o.vz);
-      const v = Math.max(2, rel.v), t = (rel.z - LONG - 0.6) / v, w = due(t, (-rel.z - LONG - 0.6) / v, 0.5, 0.45); if (w <= 0 || (up && mid.y > TALL)) { if (e?.car === i) e.car = -1; continue; }
-      if (!e) shown.set(id, e = { state: { ...o }, car: -1, side: 1, off: 0 });
-      if (e.car !== i) { e.car = i; e.side = rel.x + (o.vz * road.tx - o.vx * road.tz) * Math.max(0, t) > -0.4 ? 1 : -1; }
-      off += e.side * w * soft(WIDE + (down ? 0.9 : reach(-e.side)) + 0.05 - e.side * rel.x, 0.12);
+      place(); look(car); stand(o, gear, e.shape); meets(car, mid.x, mid.z, at.s, at.d, o.vx, o.vy, o.vz);
+      // whoever flies over it stays where he is, and goes aside while he comes down beside it
+      const v = Math.max(2, rel.v), t = (rel.z - LONG - 0.6) / v, w = due(t, (-rel.z - LONG - 0.6) / v, 0.5, 0.45) * (up ? 1 - smooth(TALL, TALL + 1, mid.y) : 1); if (w <= 0) { if (e.car === i) e.car = -1; continue; }
+      // he keeps to the side he has chosen, unless he is all at once clear of the car on the other one
+      if (e.car !== i || e.side * rel.x < -WIDE - 0.7) { e.car = i; e.side = rel.x + (o.vz * road.tx - o.vx * road.tz) * Math.max(0, t) > -0.4 ? 1 : -1; }
+      off += e.side * w * soft(WIDE + lerp(reach(-e.side), 0.9, e.shape.down) + 0.05 - e.side * rel.x, 0.12);
     }
-    if (!e) return o;
     // whoever lies there has been pushed aside for good
     if (down) { if (Math.abs(off) < Math.abs(e.off)) off = e.off; else e.off = off; } else e.off = 0;
     if (Math.abs(off) < 1e-3) return o;
     place(); const l = 1 / Math.hypot(road.tx, road.tz), far = track.halfWidth(at.s, off) + 0.6, to = off > 0 ? Math.max(at.d, Math.min(at.d + off, far)) : Math.min(at.d, Math.max(at.d + off, -far));
     const q = Object.assign(e.state, o), by = to - at.d; q.x -= road.tz * l * by; q.z += road.tx * l * by; q.y += track.surfaceY(at.s, to) - track.surfaceY(at.s, at.d); return q;
   }
-  return { give, flee, shove, meet, beside };
+  return { give, ride, flee, shove, meet, beside };
 }
 
 /* ---------- the camera ---------- */

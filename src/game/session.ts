@@ -225,7 +225,7 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
   }
   /** Steel lets nobody through, not even somebody who cannot be hit just now or has finished: he goes aside in time, that ends his dash, and what is missing then the car pushes. */
   function squeeze(now: number): void {
-    const b = rider.q; let go = 0;
+    const b = rider.q; let go = 0; manners.ride(live, DT);
     if (!live.crash && (b.safe > 0 || b.ghost > 0 || finished !== null)) for (let i = 0; i < cars.length; i++) {
       const s = traffic.where(i, now); if (s < 0 || Math.abs(s - live.s) > 45 || unseen(i, now) || !traffic.pose(i, now, car)) continue;
       const w = manners.flee(car, live, gear), p = manners.shove(car, live, gear); if (Math.abs(w) > Math.abs(go)) go = w;

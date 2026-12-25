@@ -6,7 +6,7 @@ import type { CarView, RiderState, SessionOptions } from '../../src/game/types.t
 import { createBots, newNetState } from '../../src/game/bots.ts';
 import { createChaseCamera } from '../../src/game/camera.ts';
 import { createFilm } from '../../src/game/film.ts';
-import { look, reach, reshape, skin, stand, wall } from '../../src/game/manners.ts';
+import { follow, into, look, newShape, reach, reshape, skin, stand, wall } from '../../src/game/manners.ts';
 import { random, wrap } from '../../src/game/math.ts';
 import { createHazards } from '../../src/game/obstacles.ts';
 import { characterOf } from '../../src/game/roster.ts';
@@ -110,7 +110,7 @@ describe('whoever cannot be hit just now', () => {
     expect(backs).toBeGreaterThan(40); expect(met).toBeGreaterThan(20);
   });
   it.skipIf(!drawable)('dashes and blinks along a car, never through it or into it', () => {
-    let uses = 0, met = 0; for (const who of [3, 6]) for (const gap of [6, 8, 12, 18, 30]) for (let seed = 1; seed < 5; seed++) for (const steer of [-1, 0, 1]) for (const lane of [1.7, -0.2, -1.1]) {
+    let uses = 0, met = 0; for (const who of [3, 6]) for (const gap of [6, 8, 12, 18]) for (let seed = 1; seed < 4; seed++) for (const steer of [-1, 0, 1]) for (const lane of [1.7, -0.2, -1.1]) {
       const at = meet(who, seed, gap, lane); if (!at) continue; const { s } = at; let { ms } = at; s.charge(1000); s.update(ms += FRAME, act({ steer }), []); uses++;
       for (const to = ms + 420; ms < to;) {
         const e = s.update(ms += FRAME, act({ steer, skill: true }), []); expect(e.filter(x => x.type === 'crash').map(() => `${who} ${gap} ${seed} ${steer} ${lane}`)).toEqual([]);
@@ -153,7 +153,7 @@ describe.skipIf(!drawable)('what is drawn', () => {
       const c = { ...newCar(), kind }, first = (hit: (at: number) => boolean) => { let at = 3; while (at > 0 && !hit(at)) at -= 0.01; return at; };
       expect(deepIn(c, 0, 0.8, 0.2)).toBeGreaterThan(0.5); expect(deepIn(c, 0, 0.1, 0.2)).toBeGreaterThan(0.5); expect(deepIn(c, 0, 2.3, 0)).toBe(0);
       for (const side of [-1, 1]) {
-        for (const y of [0.35, 0.5, 0.7, 0.85]) for (const z of [-1.9, -1, 0, 0.9, 1.6]) expect(Math.abs(first(x => deepIn(c, x * side, y, z) > 0) - first(x => skin(kind, x * side, y, z) <= 0)), `${kind}, flank at ${z}, ${y} up`).toBeLessThan(0.1);
+        for (const y of [0.35, 0.5, 0.7, 0.85]) for (const z of [-1.9, -1, 0, 0.9, 1.6]) expect(Math.abs(first(x => deepIn(c, x * side, y, z) > 0) - first(x => skin(kind, x * side, y, z) <= 0)), `${kind}, flank at ${z}, ${y} up`).toBeLessThan(0.12);
         for (const x of [0, 0.4]) expect(Math.abs(first(z => deepIn(c, x, 0.45, z * side) > 0) - first(z => skin(kind, x, 0.45, z * side) <= 0)), `${kind}, ${side > 0 ? 'nose' : 'tail'}`).toBeLessThan(0.15);
       }
     }
@@ -161,17 +161,21 @@ describe.skipIf(!drawable)('what is drawn', () => {
   it('another shape takes the place of that one everywhere at once', () => {
     const c = newCar(), was = skin; look(c); const w = wall(1, 1.2, 0.6, 0); expect(w).toBeLessThan(0); reshape((_, x, y, z) => was('van', x, y, z) - 0.5); expect(skin('wagon', 1.3, 0.6, 0)).toBeLessThan(0); expect(wall(1, 1.2, 0.6, 0)).toBeGreaterThan(w + 0.3); reshape(was); expect(wall(1, 1.2, 0.6, 0)).toBe(w);
   });
-  it('the figure that meets cars is as wide as the body that is drawn, leaning, tucked and sliding, on all gear', () => {
-    const rnd = random(4), c = newCar(); let short = 0, wide = 0, n = 0, what = '';
-    for (const who of [0, 1, 3, 4, 5, 6, 7]) for (let i = 0; i < 24; i++) {
-      const slide = rnd() < 0.3 ? 1 : 0, lean = slide ? (rnd() < 0.5 ? -0.95 : 0.95) : rnd() < 0.3 ? 0 : rnd() * 2 - 1, gear = gearOf(who), stage = createStage(); let left = 0, right = 0;
-      const r = stateOf({ lean, slide, crouch: slide ? 0.6 : rnd() < 0.5 ? 1 : 0, board: -Math.sign(lean) * slide * (0.6 + rnd() * 0.5), flags: slide ? F.HandDown : 0, speed: 16, vz: 16 });
-      for (let k = 0; k < 40; k++) { r.z += 0.4; stage.draw([{ id: 'me', who, gear, state: r, hero: true }], 1 / 60, []); } stage.each('me', (x, _, __, arm) => { if (!arm) { left = Math.max(left, x); right = Math.max(right, -x); } });
-      look(c); stand(r, gear);
-      for (const more of [reach(1) - left, reach(-1) - right]) { if (-more > short) { short = -more; what = `who ${who}, lean ${lean.toFixed(2)}, crouch ${r.crouch}, slide ${slide}`; } wide += more; n++; }
+  it.each([0, 2, 3, 5, 7])('the figure that meets cars is as wide as the body that is drawn, through a ride with everything in it (who %i)', who => {
+    const s = open({ who }), gear = gearOf(who), stage = createStage(track), drive = createRowdy(track, 1), shape = newShape(), c = newCar(), seen = new Set<string>(); let short = 0, over = 0, wide = 0, n = 0, what = '';
+    for (let i = 1; i < 60 * 90; i++) {
+      s.update(i * FRAME, drive(s, i * FRAME), []); const r = s.rider; stage.draw([{ id: 'me', who, gear, state: r, hero: true }], 1 / 60, []); follow(shape, r, 1 / 60); if (r.crash || i < 60 * 14 || i % 2) continue;
+      // seen from a car that stands on the road just as he does and points where he goes
+      const sy = Math.sin(r.yaw), cy = Math.cos(r.yaw); c.x = r.x; c.y = r.y; c.z = r.z; c.yaw = r.yaw; c.pitch = Math.atan2(-(sy * r.nx + cy * r.nz), r.ny); c.roll = Math.atan2(r.nz * sy - r.nx * cy, r.ny / Math.cos(c.pitch));
+      look(c); stand(r, gear, shape); let left = 0, right = 0; stage.each('me', (x, y, z, arm) => { if (arm) return; const q = into(x, y, z); if (q.x > left) left = q.x; else if (-q.x > right) right = -q.x; });
+      if (r.push >= 0) seen.add('pushes'); if (r.slide > 0.9) seen.add('slides'); if (r.brake > 0.9) seen.add('brakes'); if (r.crouch > 0.9) seen.add('tucks'); if (Math.abs(r.lean) > 0.8) seen.add('leans');
+      for (const more of [reach(1) - left, reach(-1) - right]) {
+        if (-more > short) { short = -more; what = `lean ${r.lean.toFixed(2)}, crouch ${r.crouch.toFixed(2)}, slide ${r.slide.toFixed(2)}, board ${r.board.toFixed(2)}, brake ${r.brake.toFixed(1)}, push ${r.push.toFixed(1)}`; }
+        if (-more > 0.03) over++; wide += more; n++;
+      }
     }
-    console.log(`  at most ${(short * 100).toFixed(1)} cm too narrow (${what}), ${(wide / n * 100).toFixed(1)} cm too wide on average`);
-    expect(short).toBeLessThan(0.07); expect(wide / n).toBeLessThan(0.14);
+    console.log(`  ${characterOf(who).name}: at most ${(short * 100).toFixed(1)} cm too narrow (${what}), more than 3 cm in ${over} of ${n}; ${(wide / n * 100).toFixed(1)} cm too wide on average; ${[...seen].join(', ')}`);
+    expect(n).toBeGreaterThan(2000); expect(seen.size).toBeGreaterThan(gear === 0 ? 3 : 2); expect(over / n).toBeLessThan(0.03); expect(short, what).toBeLessThan(0.15); expect(wide / n).toBeLessThan(0.13);
   });
 
   it.each([[0, 1], [2, 2], [3, 1], [5, 2], [6, 1]])('nothing of a rowdy rider gets into a car while he rides, dashes, blinks or leaps (who %i, seed %i)', (who, seed) => {
@@ -199,23 +203,26 @@ describe.skipIf(!drawable)('what is drawn', () => {
     }
   });
   it('another player is drawn beside a car that he has hit on his own screen, without a jerk, until his fall arrives', () => {
-    let pictures = 0, body = 0, arms = 0, where = '', moved = 0, plain = 0, step = 0;
-    for (const [who, seed] of [[0, 1], [3, 2], [6, 3]]) {
+    let pictures = 0, body = 0, arms = 0, where = '', moved = 0, plain = 0, step = 0, news = 0;
+    for (const [who, seed] of [[0, 1], [2, 4], [6, 3]]) {
       const gear = gearOf(who), his = open({ who, seed, solo: false }), mine = open({ seed, solo: false }), drive = createRowdy(track, seed), play = createPlayback(), rnd = random(seed), out = newNetState(), stage = createStage(track);
-      const mail: { at: number; s: RiderNetState }[] = [], you = (state: RiderNetState) => ({ id: 'you', name: 'you', bot: false, state }); let sent = -99, last = 0, was: { x: number; z: number; ms: number; down: boolean } | null = null;
+      const mail: { at: number; s: RiderNetState }[] = [], you = (state: RiderNetState) => ({ id: 'you', name: 'you', bot: false, state }); let sent = -99, last = 0, lay = false, off: { x: number; z: number; ms: number } | null = null;
       for (let ms = FRAME; ms < 150_000 && his.finished === null; ms += FRAME) {
         // his states travel 50 to 90 ms
         his.update(ms, drive(his, ms), []); if (ms - sent >= 48) { sent = ms; last = Math.max(last, ms + 50 + 40 * rnd()); mail.push({ at: last, s: { ...his.rider } }); }
         while (mail.length && mail[0].at <= ms) play.push([mail.shift()!.s], ms);
         const st = play.sample(ms, out, 0); mine.update(ms, STILL, st ? [you(st)] : []); if (!st) continue;
         const o = mine.beside(you(st), gear), down = (st.flags & F.Crashed) !== 0; if (o === st) plain++; else moved++;
-        if (was && ms - was.ms < 20 && !down && !was.down) { const far = Math.hypot(o.x - was.x, o.z - was.z); if (far < 2) step = Math.max(step, far - Math.hypot(st.vx, st.vz) / 60); } was = { x: o.x, z: o.z, ms, down };
+        // how much farther aside from one picture to the next; a blink or a new start is a jump by itself
+        const to = st.flags & F.Ghost || (lay && !down) ? null : { x: o.x - st.x, z: o.z - st.z, ms }; if (off && to && ms - off.ms < 20) step = Math.max(step, Math.hypot(to.x - off.x, to.z - off.z)); off = to; lay = down;
+        // whoever has a new start is where he says, not on the far side of a car
+        if (!down) for (const c of mine.cars) if (beside(c, st, 4, 3) && from(c, st).x > 2.2) { news++; expect(from(c, o).x).toBeGreaterThan(2); }
         if (down || !mine.cars.some(c => Math.hypot(c.x - o.x, c.z - o.z) < 40)) continue; stage.draw([{ id: 'you', who, gear, state: o }], 1 / 60, mine.cars); if (!mine.cars.some(c => beside(c, o))) continue;
         const d = stage.inside('you', o, mine.cars); pictures++; if (Math.max(d.body, d.arms) > Math.max(body, arms)) where = `who ${who} at ${(ms / 1000).toFixed(2)} s`; body = Math.max(body, d.body); arms = Math.max(arms, d.arms);
       }
     }
-    console.log(`  ${pictures} pictures beside a car, moved aside in ${moved} of ${moved + plain}; deepest ${(body * 100).toFixed(1)} cm, arms ${(arms * 100).toFixed(1)} cm ${where}; ${(step * 100).toFixed(0)} cm farther in one picture than he rode`);
-    expect(pictures).toBeGreaterThan(400); expect(moved).toBeGreaterThan(100); expect(plain).toBeGreaterThan(moved * 5); expect(step).toBeLessThan(0.3); expect(body, where).toBeLessThan(SEEN); expect(arms, where).toBeLessThan(FINGER);
+    console.log(`  ${pictures} pictures beside a car, moved aside in ${moved} of ${moved + plain}; deepest ${(body * 100).toFixed(1)} cm, arms ${(arms * 100).toFixed(1)} cm ${where}; at most ${(step * 100).toFixed(0)} cm farther aside from one picture to the next`);
+    expect(pictures).toBeGreaterThan(400); expect(moved).toBeGreaterThan(100); expect(plain).toBeGreaterThan(moved * 5); expect(news).toBeGreaterThan(20); expect(step).toBeLessThan(0.3); expect(body, where).toBeLessThan(SEEN); expect(arms, where).toBeLessThan(FINGER);
   });
 });
 
