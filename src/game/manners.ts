@@ -246,7 +246,7 @@ export function createManners(track: Road, cars: Passing, aliens = false, seen: 
     const e = rounds[i] ??= { who: '', side: 1, was: 0, by: 0, v: 0, push: 0 }; let goal = 0, here = ''; e.was = e.by; if (!down.length && !e.by && !e.v) return;
     if (!(o.flags & (RiderFlags.Crashed | RiderFlags.Gone))) for (const b of down) {
       if (b.id === own || o.s < b.from - 50 || o.s > b.to + 50) continue;
-      track.at(o.s, road); const l = 1 / Math.hypot(road.tx, road.tz), x = road.tx * l, z = road.tz * l, v = o.vx * x + o.vz * z, close = v - b.v, before = b.from - o.s - 0.8, after = o.s - b.to - 0.8;
+      track.at(o.s, road); const l = 1 / Math.hypot(road.tx, road.tz), x = road.tx * l, z = road.tz * l, v = o.vx * x + o.vz * z, close = v - b.v, before = b.from - o.s - 0.8, after = o.s - b.to - 0.8; if (v < 1) continue;           // whoever stands there keeps standing
       // when they meet: he comes up to a body that is slowing down, or one that has been thrown overtakes him
       const t = before > 0 ? catchUp(before, close, b.v) : after > 0 ? (close < 0 && close * close > 2 * SLOWS * after ? (-close - Math.sqrt(close * close - 2 * SLOWS * after)) / SLOWS : Infinity) : 0;
       const ago = after > 0 ? after / Math.max(3, v) : before > 0 && close < 0 ? before / Math.max(3, -close) : Infinity, w = Math.max(1 - smooth(0.4, 1.8, t), 1 - smooth(0, 0.7, ago)); if (w <= 0) continue;
