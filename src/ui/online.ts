@@ -178,7 +178,7 @@ export function results(act: UiActions): View {
   const heading = h('h1'), say = text(heading), time = h('p', { class: 'time' }), clock = h('span'), setTime = text(clock), best = h('small', null, 'New best'), isBest = shown(best);
   time.append(clock, best);
   const facts = h('p', { class: 'facts' }), setFacts = text(facts), side = h('p', { class: 'side' }), setSide = text(side), sideShown = shown(side), gained = h('ul', { class: 'gained' }), gains = shown(gained), body = h('tbody');
-  const again = item('Again', () => act.again(), { kind: 'lead' }), wait = h('p', { class: 'say' }, 'Waiting for the host.'), waiting = shown(wait), room = item('Back to the room', () => act.room());
+  const again = item('Again', () => act.again(), { kind: 'lead' }), wait = h('p', { class: 'say' }), setWait = text(wait), waiting = shown(wait), room = item('Back to the room', () => act.room());
   const leave = item('Leave', () => act.quit(), { back: true }); let online = false, sure = false;
   const best5 = h('tbody'), record = h('section', { class: 'record' }, h('h2', null, 'Fastest on this coast'), h('table', { class: 'order' }, best5)), known = shown(record);
   const el = view('results', h('header', null, heading, side, time, facts, gained), h('div', { class: 'board' }, h('table', { class: 'order' }, h('caption', { class: 'hidden' }, 'Finishing order'), body), record),
@@ -208,7 +208,7 @@ export function results(act: UiActions): View {
       setFacts(`Top speed ${speedIn(r.topSpeed, m.settings.units)} ${unitName(m.settings.units)}, ${points(r.score)} points`);
       lines(r.rows, each);
       const mayStart = !r.online || r.isHost;
-      again.label(r.online ? 'Rematch' : 'Again'); again.show(mayStart); room.show(r.online && r.isHost); waiting(!mayStart);
+      again.label(r.online ? 'Rematch' : 'Again'); again.show(mayStart); room.show(r.online && r.isHost); waiting(!mayStart); setWait(m.lobby?.status === 'reconnecting' ? 'Connection lost. Trying again.' : 'Waiting for the host.');
       // the five fastest and your own line, wherever it stands
       known(m.fastest.length > 1); fast.length = 0; m.fastest.forEach((x, i) => { if (i < 5 || x.self) fast.push(x); }); records(fast, eachRecord);
     },

@@ -346,6 +346,11 @@ describe('our own client on that server', () => {
     expect(Date.now() - begun).toBeLessThan(600);
     await expect(createServerTransport(way(web.port)).open('x')).rejects.toThrow('does not answer');
   });
+  it('is patient with a device that stands still while it draws its first pictures: the answer has long been there', { timeout: LIMIT }, async () => {
+    const { port } = await serve(), still = (ms: number) => { const end = Date.now() + ms; while (Date.now() < end); };
+    const answer = probeServer(way(port), 600); still(1500); expect(await answer).toBe(true);
+    const room = createServerTransport(way(port)).open('slow'); still(6300); const link = await room; expect(link.peers().size).toBeGreaterThanOrEqual(0); await link.close();
+  });
 
   it('comes back under the same id after a cut, unnoticed by the others', { timeout: LIMIT }, async () => {
     const { port } = await serve(), web = await wire(port), a = await link(port, 'x'), b = await link(web.port, 'x');

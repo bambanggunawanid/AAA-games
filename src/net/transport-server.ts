@@ -12,7 +12,7 @@ export interface ServerOptions {
 }
 
 const PING_GAP = 2000, DEAF = 7000;                      // ms between pings, and of silence before the line counts as dead
-const WELCOME = 6000;                                    // ms for connecting and joining
+const WELCOME = 6000, STEP = 250;                        // ms for connecting and joining, and how they are counted
 const ACK_GAP = 400;
 const RETRY = 250, RETRY_MAX = 8000;
 const CLOGGED = 16384;                                   // unsent bytes: wait and send only the newest state later
@@ -29,19 +29,26 @@ const parse = (data: unknown): Record<string, any> | null => {
 const entries = (v: unknown): [string, any][] => (typeof v === 'object' && v !== null ? Object.entries(v) : []);
 const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((s) => typeof s === 'string') : []);
 
+/** Calls `fn` once after `ms`. A slow device stands still for seconds while it draws its first pictures, and what has long arrived is only read after that. So a standstill counts as one step, however long it was. */
+function patiently(env: NetEnv, ms: number, fn: () => void): () => void {
+  let left = ms, cancel = () => {};
+  const step = () => { const wait = Math.min(STEP, left); left -= wait; if (wait > 0) cancel = env.after(wait, step); else fn(); };
+  step(); return () => cancel();
+}
+
 /** True if one of our servers answers there in time. */
-export function probeServer(o: ServerOptions = {}, patience = 6000): Promise<boolean> {
-  const url = o.url ?? serverAddress(), Socket = o.WebSocket ?? globalThis.WebSocket;
+export function probeServer(o: ServerOptions = {}, patience = WELCOME): Promise<boolean> {
+  const env = o.env ?? browserEnv, url = o.url ?? serverAddress(), Socket = o.WebSocket ?? globalThis.WebSocket;
   if (!url || !Socket) return Promise.resolve(false);
   return new Promise((done) => {
     let ws: WebSocket;
     try { ws = new Socket(url); } catch { return done(false); }
     const finish = (ok: boolean) => {
-      clearTimeout(timer);
+      giveUp();
       ws.onmessage = ws.onclose = ws.onerror = null;
       ws.close(); done(ok);
     };
-    const timer = setTimeout(finish, patience, false);
+    const giveUp = patiently(env, patience, () => finish(false));
     ws.onmessage = (e) => finish(parse(e.data)?.t === 'hello');
     ws.onclose = ws.onerror = () => finish(false);
   });
@@ -93,7 +100,7 @@ function openLink(room: string, o: ServerOptions): Promise<NetLink> {
       cancelTimer();
       let socket: WebSocket;
       try { socket = ws = new Socket(url!); } catch { return lost(); }
-      cancelTimer = env.after(WELCOME, lost);
+      cancelTimer = patiently(env, WELCOME, lost);
       socket.onopen = () => {
         sent.clear();
         const resume = key ? `,"id":"${selfId}","key":"${key}"` : '', what = changes();
