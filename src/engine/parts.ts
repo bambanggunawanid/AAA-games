@@ -51,7 +51,10 @@ export function planOf(src: Gltf, rig: Rig, skates = 0): Plan {
     fingers: sides(s => ['index', 'pinky', 'thumb'].filter(n => has(`${n}_03_${s}`) && has(`${n}_02_${s}`)).map(n => end(s, n))),
     thigh: sides(s => s).map((s, i) => down(H[i], K[i], [0.14, 0.46, 0.8], [`thigh_${s}`], 0.09, 0.16)), calf: sides(s => s).map((s, i) => down(K[i], A[i], [0.02, 0.33, 0.65, 0.94], [`calf_${s}`], 0.06, 0.13)),
     foot: sides(s => s).map((s, i) => {                          // from the sole up; what is strapped on is not part of the mesh
-      const pts = of(`foot_${s}`, `ball_${s}`), F = pos(`ball_${s}`), f = v3.norm([F[0] - A[i][0], 0, F[2] - A[i][2]]), along = pts.map(p => v3.dot(v3.sub(p, A[i]), f)), low = rank(pts.map(p => p[1]), 0.02, 0), a = rank([...along], 0.01, -0.07), b = rank(along, 0.99, 0.19); return [{ p: v3.mad([A[i][0], low + 0.045, A[i][2]], f, a + 0.045), r: 0.045 }, { p: v3.mad([A[i][0], low + 0.04, A[i][2]], f, b - 0.04), r: 0.04 }]; }), skates,
+      const pts = of(`foot_${s}`, `ball_${s}`), F = pos(`ball_${s}`), f = v3.norm([F[0] - A[i][0], 0, F[2] - A[i][2]]), along = pts.map(p => v3.dot(v3.sub(p, A[i]), f)), low = rank(pts.map(p => p[1]), 0.02, 0), a = rank([...along], 0.01, -0.07), b = rank([...along], 0.99, 0.19);
+      /** As thick as the shoe is within 9 cm of its end: half its width or half its height. */
+      const thick = (end: number, least: number) => { const l = pts.filter((_, n) => Math.abs(along[n] - end) < 0.09), w = l.map(p => (p[0] - A[i][0]) * f[2] - (p[2] - A[i][2]) * f[0]); return Math.min(0.07, Math.max(least, Math.min((rank([...w], 0.97, least) - rank([...w], 0.03, -least)) / 2, (rank(l.map(p => p[1]), 0.97, low + 2 * least) - low) / 2))); }, h = thick(a, 0.045), t = thick(b, 0.04);
+      return [{ p: v3.mad([A[i][0], low + h, A[i][2]], f, a + h), r: h }, { p: v3.mad([A[i][0], low + t, A[i][2]], f, b - t), r: t }]; }), skates,
   };
   return makePlan(m);
 }

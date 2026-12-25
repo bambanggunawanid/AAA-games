@@ -27,6 +27,9 @@ const LOOK = 0.04, AHEAD = 60;                                 // his way and th
 /** Slowing down on the ground, m/s2, as reckoned beforehand. */
 const DRAG = 7.5;
 
+/** Slope between two sides; where one of them is an edge or a wall, only the other counts. */
+const tilt = (a: number, b: number): number => (Math.abs(a - b) > 0.5 ? (Math.abs(a) < Math.abs(b) ? a : b) : (a + b) / 2);
+
 export type Fall = ReturnType<typeof createFall>;
 export function createFall(plan: Plan, deck: Deck | null, place: Place, shapes: Shapes) {
   const body: Body = createBody(plan, deck, place, shapes), { mid, vel } = body, spin = new Float64Array(3), out = new Float64Array(3), frames = new Float64Array(AHEAD * 12), there = new Uint8Array(AHEAD);
@@ -69,7 +72,7 @@ export function createFall(plan: Plan, deck: Deck | null, place: Place, shapes: 
       let nose = 0; for (let x = -0.25; x < 0.3; x += 0.25) for (let z = 0.1; z < 1; z += 0.2) nose = Math.max(nose, topAt(s, left + x, s.max[2] - z)); let above = 0; for (let p = 0; p < 13; p++) { const y = (body.X[p * 3] - M[o + 9]) * M[o + 3] + (body.X[p * 3 + 1] - M[o + 10]) * M[o + 4] + (body.X[p * 3 + 2] - M[o + 11]) * M[o + 5]; if (y > nose - 0.05) above += body.mass[p] / body.total; }
       const over = nose > 0.2 && nose < 1.25 && nose - up < 0.6 && up > 0.4 && frontal && closing > 7;
       // where the hit itself would like to send him: what is above the bonnet keeps its way, the rest is taken along
-      const keepsOn = over ? 0.25 + 0.7 * above : 0, wantF = over ? Math.min(u - 5.5, lerp(u * 0.9, along(before) * 0.75, keepsOn)) : u + 1.5 + 1.5 * hash(3, seed), wantUp = Math.min(most, (over ? clamp(2.6 + 0.16 * closing, 3.6, 7.6) : up < 0.4 ? 2.4 : clamp(1.6 + 0.11 * closing, 2, 5)) * (1 + 0.08 * chance(1)));
+      const keepsOn = over ? 0.25 + 0.7 * above : 0, wantF = over ? Math.min(u - 5.5, lerp(u * 0.9, along(before) * 0.75, keepsOn)) : u + 1.5 + 1.5 * hash(3, seed), wantUp = Math.min(most, (over ? clamp(2.6 + 0.16 * closing, 3.6, 7.6) : clamp(1.5 + 0.14 * closing, 2, 6) * (up < 0.4 ? 0.75 : 1)) * (1 + 0.08 * chance(1)));
       const wantS = clamp(left * 1.4 + aside(before) * 0.4 + 0.6 * chance(2), -3.5, 3.5); let least = Infinity, fallback: [number, number, number] = honest, room = -Infinity; const list: { v: [number, number, number]; cost: number; way: CarHit['way'] }[] = [];
       const add = (f: number, l: number, y: number, cost: number, way: CarHit['way']) => list.push({ v: keep(fx * f + sx * l, y, fz * f + sz * l), cost: cost + (Math.max(0, 6.5 - Math.hypot(f, l)) / 3) ** 2, way });          // nobody flies straight up and down
       if (over) for (const df of [0, -2, -4, 2, 4, -7]) for (let y = wantUp; y <= most + 0.01; y += 0.5) for (const dl of [0, 1.5, -1.5, 3, -3]) if (u - wantF - df >= 5) add(wantF + df, wantS + dl, y, (df / 4) ** 2 + ((y - wantUp) / 2) ** 2 + (dl / 3) ** 2, 'over');
@@ -93,7 +96,7 @@ export function createFall(plan: Plan, deck: Deck | null, place: Place, shapes: 
     start(o: Start): void { body.start(o); struck = by = -1; since = 0; last = -9; led = 0; free = 0; hurt = 0; down = tired = 0; hit = null; seed = Math.floor(o.seed ?? 0); },
     step(ms: number): void {
       hit = null; if (struck < 0) for (let c = 0; c < 3; c++) before[c] = vel[c];
-      if (body.age > 0) { const x = mid[0], z = mid[2]; slope[0] = (body.floor(x + 1, z) - body.floor(x - 1, z)) / 2; slope[1] = (body.floor(x, z + 1) - body.floor(x, z - 1)) / 2; }
+      if (body.age > 0) { const x = mid[0], z = mid[2], h = body.floor(x, z); slope[0] = tilt(body.floor(x + 1, z) - h, h - body.floor(x - 1, z)); slope[1] = tilt(body.floor(x, z + 1) - h, h - body.floor(x, z - 1)); }
       // muscles: a moment of surprise, then he makes himself small and holds his arms before his head; they give in with the first blows and as he slows down
       const age = body.age, speed = Math.hypot(vel[0], vel[1], vel[2]), high = body.age > 0 ? mid[1] - body.floor(mid[0], mid[2]) : 1; down = high < 0.65 ? Math.min(1, down + DT / 0.35) : Math.max(0, down - DT / 0.2); const calm = down * (1 - smooth(0.6, 3.5, speed));
       // on his head and one foot he does not lie yet: joints that were stiff now would hold him up like a trestle

@@ -119,6 +119,8 @@ const MOST = 160, CARS = 3;                                    // contacts in a 
 const FIRM = 4e4, TIGHT = 600, STIFF = 0.12, GRIP = 0.4;
 /** Old errors must not become speed: at most so fast a limit turns a joint back, rad/s, and so fast somebody gets out of a car or of anything else, m/s, on top of stopping what still comes closer. */
 const BACK = 5, OUT_CAR = 6, OUT_REST = 3;
+/** Cars keep this much more distance, because here and there clothes and boots stand out from the balls, m. */
+const CLOTH = 0.015;
 
 export type Body = ReturnType<typeof createBody>;
 /** `plan` and `deck` say who falls, `place` where, `shapes` what cars are like. Everything is allocated here; stepping allocates nothing. */
@@ -214,7 +216,7 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
   function ground(x: number, z: number): void { const u = x / MESH, v = z / MESH, i = Math.floor(u), j = Math.floor(v), f = u - i, g = v - j, a = level(i, j), b = level(i + 1, j), c = level(i, j + 1), d = level(i + 1, j + 1), e = a + (b - a) * f, h = c + (d - c) * f; T[20] = e + (h - e) * g; T[21] = ((b - a) * (1 - g) + (d - c) * g) / MESH; T[22] = (h - e) / MESH; }
 
   /** What stands around the body [0] and around the board [1], which may lie far from him. */
-  const around = [0, 1].map(() => ({ things: [] as Solid[], fences: [0, 1].map((): Fence => ({ x: 0, y: 0, z: 0, tx: 0, tz: 1, nx: 1, nz: 0, bend: 0, rise: 0, h: 0, wide: 0, stuff: 'steel' })), n: 0 })), keepIn = [true, true], shown = [false, false], side = [0, 0], known = new Set<Solid>(), met: Solid[] = []; let rubs = 1, first = 0;
+  const around = [0, 1].map(() => ({ things: [] as Solid[], fences: [0, 1].map((): Fence => ({ x: 0, y: 0, z: 0, tx: 0, tz: 1, nx: 1, nz: 0, bend: 0, rise: 0, from: -99, to: 99, h: 0, wide: 0, stuff: 'steel' })), n: 0 })), keepIn = [true, true], shown = [false, false], side = [0, 0], known = new Set<Solid>(), met: Solid[] = []; let rubs = 1, first = 0;
   function survey(o: (typeof around)[0], x: number, z: number, reach: number): void {
     place.look(x, z); o.n = Math.min(2, place.fences.length); for (let f = 0; f < o.n; f++) Object.assign(o.fences[f], place.fences[f]); o.things.length = 0;
     for (let k = 0; k < 4; k++) { const l = place.near(x + (k & 1 ? 0.5 : -0.5), z + (k & 2 ? 0.5 : -0.5)); for (let i = 0; i < l.length; i++) if (gap(l[i], x, z) < reach && !o.things.includes(l[i])) o.things.push(l[i]); }
@@ -230,10 +232,13 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
       }
       for (let f = 0; f < rails; f++) {
         const F = fences[f], keep = b < 3 && keepIn[side[f]], px = X[i] - F.x, pz = X[i + 2] - F.z, pa = px * F.tx + pz * F.tz, po = px * F.nx + pz * F.nz - F.bend / 2 * pa * pa; if (po > reach || (!keep && (po < -F.wide - reach || X[i + 1] - F.y - F.rise * pa > F.h + reach))) continue;
+        if (pa < F.from - reach || pa > F.to + reach) continue;
         for (let k = from; k < to; k++) {
-          rot(b, BL[k * 3], BL[k * 3 + 1], BL[k * 3 + 2], 0); const rx = T[0], ry = T[1], rz = T[2], r = BR[k], x = X[i] + rx - F.x, z = X[i + 2] + rz - F.z, a = x * F.tx + z * F.tz, o = x * F.nx + z * F.nz - F.bend / 2 * a * a, up = X[i + 1] + ry - F.y - F.rise * a - F.h; if (o >= r) continue;
-          let d: number, nn: number, nu: number; if (keep || up < 0 && o > -F.wide / 2 && o > up) { d = o; nn = 1; nu = 0; } else { const h = Math.abs(o + F.wide / 2) - F.wide / 2, s = o > -F.wide / 2 ? 1 : -1; if (h > 0 && up > 0) { d = Math.sqrt(h * h + up * up); nn = s * h / d; nu = up / d; } else if (h > up) { d = h; nn = s; nu = 0; } else { d = up; nn = 0; nu = 1; } }
-          const deep = r - d; if (deep <= 0) continue; meet(b, rx - F.nx * nn * r, ry - nu * r, rz - F.nz * nn * r, F.nx * nn, nu, F.nz * nn, keep ? Math.min(deep, 0.02) : deep, 0, 0, 0, F.stuff === 'steel' ? 0.35 : 0.6, bounce, FENCE, f, 0);
+          rot(b, BL[k * 3], BL[k * 3 + 1], BL[k * 3 + 2], 0); const rx = T[0], ry = T[1], rz = T[2], r = BR[k], x = X[i] + rx - F.x, z = X[i + 2] + rz - F.z, a = x * F.tx + z * F.tz, o = x * F.nx + z * F.nz - F.bend / 2 * a * a, end = Math.max(F.from - a, a - F.to); if (o >= r || end >= r) continue;
+          // how far outside of the block it is: across, above, beyond its end; and the shortest way out
+          const up = X[i + 1] + ry - F.y - F.rise * a - F.h, h = Math.abs(o + F.wide / 2) - F.wide / 2, s = o > -F.wide / 2 ? 1 : -1, e = F.from - a > a - F.to ? -1 : 1; let d: number, nn = 0, nu = 0, nt = 0;
+          if (keep && end < 0) { d = o; nn = 1; if (end > o) { d = end; nn = 0; nt = e; } } else if (h > 0 || up > 0 || end > 0) { const p = Math.max(h, 0), q = Math.max(up, 0), t = Math.max(end, 0); d = Math.sqrt(p * p + q * q + t * t); nn = s * p / d; nu = q / d; nt = e * t / d; } else if (h >= up && h >= end) { d = h; nn = s; } else if (up >= end) { d = up; nu = 1; } else { d = end; nt = e; }
+          const deep = r - d; if (deep <= 0) continue; const nx = F.nx * nn + F.tx * nt, nz = F.nz * nn + F.tz * nt; meet(b, rx - nx * r, ry - nu * r, rz - nz * r, nx, nu, nz, deep, 0, 0, 0, F.stuff === 'steel' ? 0.35 : 0.6, bounce, FENCE, f, 0);
         }
       }
       for (let t = 0; t < things.length; t++) {
@@ -249,7 +254,7 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
       for (let c = 0; c < C.n; c++) {
         const s = shapes[C.kind[c]], m = c * 12, M = C.m, v = C.v; if (distanceTo(s, M, m, X[i], X[i + 1], X[i + 2], OUT) > reach) continue;
         for (let k = from; k < to; k++) {
-          rot(b, BL[k * 3], BL[k * 3 + 1], BL[k * 3 + 2], 0); const rx = T[0], ry = T[1], rz = T[2], r = BR[k], d = distanceTo(s, M, m, X[i] + rx, X[i + 1] + ry, X[i + 2] + rz, OUT); if (d >= r) continue; const nx = OUT[0], ny = OUT[1], nz = OUT[2], ax = rx - nx * r, ay = ry - ny * r, az = rz - nz * r;
+          rot(b, BL[k * 3], BL[k * 3 + 1], BL[k * 3 + 2], 0); const rx = T[0], ry = T[1], rz = T[2], r = BR[k] + CLOTH, d = distanceTo(s, M, m, X[i] + rx, X[i + 1] + ry, X[i + 2] + rz, OUT); if (d >= r) continue; const nx = OUT[0], ny = OUT[1], nz = OUT[2], ax = rx - nx * r, ay = ry - ny * r, az = rz - nz * r;
           const x = X[i] + ax - M[m + 9], y = X[i + 1] + ay - M[m + 10], z = X[i + 2] + az - M[m + 11], u = x * M[m] + y * M[m + 1] + z * M[m + 2], h = x * M[m + 3] + y * M[m + 4] + z * M[m + 5], w = x * M[m + 6] + y * M[m + 7] + z * M[m + 8];
           meet(b, ax, ay, az, nx, ny, nz, r - d, v[m + 9] + u * v[m] + h * v[m + 3] + w * v[m + 6], v[m + 10] + u * v[m + 1] + h * v[m + 4] + w * v[m + 7], v[m + 11] + u * v[m + 2] + h * v[m + 5] + w * v[m + 8], 0.22, deck_ ? 0.3 : 0.12, CAR, c, 0);
         }
@@ -459,7 +464,7 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
 
   /** How deep the parts from `from` to `to` are in car c when they are moved by o; the way out of the deepest spot into OUT. */
   function depth(c: number, from: number, to: number, o: P3): number {
-    let most = -1, x = 0, y = 1, z = 0; const s = shapes[C.kind[c]]; for (let b = from; b < to; b++) { if (distanceTo(s, C.b, c * 12, X[b * 3] + o[0], X[b * 3 + 1] + o[1], X[b * 3 + 2] + o[2], OUT) > REACH[b]) continue; for (let k = FROM[b]; k < FROM[b + 1]; k++) { rot(b, BL[k * 3], BL[k * 3 + 1], BL[k * 3 + 2], 0); const d = BR[k] - distanceTo(s, C.b, c * 12, X[b * 3] + T[0] + o[0], X[b * 3 + 1] + T[1] + o[1], X[b * 3 + 2] + T[2] + o[2], OUT); if (d > most) { most = d; x = OUT[0]; y = OUT[1]; z = OUT[2]; } } }
+    let most = -1, x = 0, y = 1, z = 0; const s = shapes[C.kind[c]]; for (let b = from; b < to; b++) { if (distanceTo(s, C.b, c * 12, X[b * 3] + o[0], X[b * 3 + 1] + o[1], X[b * 3 + 2] + o[2], OUT) > REACH[b]) continue; for (let k = FROM[b]; k < FROM[b + 1]; k++) { rot(b, BL[k * 3], BL[k * 3 + 1], BL[k * 3 + 2], 0); const d = BR[k] + CLOTH - distanceTo(s, C.b, c * 12, X[b * 3] + T[0] + o[0], X[b * 3 + 1] + T[1] + o[1], X[b * 3 + 2] + T[2] + o[2], OUT); if (d > most) { most = d; x = OUT[0]; y = OUT[1]; z = OUT[2]; } } }
     OUT[0] = x; OUT[1] = y; OUT[2] = z; return most;
   }
   /** Steps are long at full speed, so he may be drawn within a car already when the fall begins. Then he goes back to where he touched it, against the way both of them move, or straight out if that is much shorter. */
