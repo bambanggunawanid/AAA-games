@@ -347,10 +347,10 @@ export function createLens(track: Road, cars: Passing): Lens {
         }
         look(car); const e = into(x, y, z); meets(car, e.x, e.z, at.s, at.d, r.vx, 0, r.vz);
         const v = Math.max(3, rel.v), t = (rel.z - LONG - 0.2) / v, w = due(t - 0.16, (-rel.z - LONG - 0.2) / v, 0.8, 0.7); if (w <= 0) { sides.delete(i); continue; }
-        // past the car on the side of the rider; if he changes his mind in time, the lens goes with him, and if it is too late for that, out on the side where the lens is.
-        // Around somebody who lies there it lets the car pass before it crosses over
-        const right = rel.x, he = lies ? right : his - car.d + swing * Math.max(0, t), over = Math.abs(rel.z) - LONG - 0.3, here = over < 2.5 && high < 0.5; let side = sides.get(i);
-        if (side === undefined || (!lies && t > 0.2 && he * side < -0.3)) side = he > -0.3 ? 1 : -1; if (here && (right + off) * side < 0) side = -side; sides.set(i, side);
+        // past the car on the side of the rider, or to which he is being thrown: on the other one the car would drive between them. If he changes his mind in time, the lens goes with him; when the car
+        // is as good as there, it stays on the side where it is, and crosses over to somebody who lies there after the car has passed
+        const late = t < (lies ? 0.12 : 0.2), right = rel.x, he = lies && late ? right : his - car.d + swing * clamp(t, 0, lies ? 0.6 : 1), over = Math.abs(rel.z) - LONG - 0.3, here = over < 2.5 && high < 0.5; let side = sides.get(i);
+        if (side === undefined || (!late && he * side < -0.3)) side = he > -0.3 ? 1 : -1; if (here && (right + off) * side < 0) side = -side; sides.set(i, side);
         want += side * w * (1 - high) * soft(WIDE + GLASS - side * right, 0.15);
         const steel = WIDE + GLASS - 0.12 - 0.45 * Math.max(0, over); if (here && side > 0) least = Math.max(least, steel - right); if (here && side < 0) most = Math.min(most, -steel - right);
       }

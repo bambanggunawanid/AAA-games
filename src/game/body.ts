@@ -28,7 +28,7 @@ export interface Plan {
   balls: readonly Ball[];
   /** Pairs of balls with skin between them. */
   rods: readonly (readonly [number, number])[];
-  /** Part and two of its balls: what has to keep out of each other. Trunk low and high, left then right, the skull; then for each side upper arm, forearm, hand, thigh, calf, foot; the neck, and the shoulders from the chest up. */
+  /** Part and two of its balls: what has to keep out of each other. Trunk low and high, left then right, the skull; then for each side upper arm, forearm, hand, thigh, calf, foot; the neck, both shoulders from the chest up, and the back of the head where there is one. */
   limbs: readonly (readonly [number, number, number])[];
   mass: number;
 }
@@ -70,7 +70,7 @@ export function makePlan(m: Measures): Plan {
     for (const s of m.fingers[i]) rods.push([f[2], put(F, s, s.on)]);
     if (m.skates) { const r = 0.036, y = m.foot[i][0].p[1] - m.foot[i][0].r - m.skates + r, [x, , z] = m.ankle[i]; const w = [put(O, { p: [x, y, z - 0.09], r }, `foot_${k}`), put(O, { p: [x, y, z + 0.17], r }, `foot_${k}`)] as [number, number]; rods.push(w); for (const n of w) balls[n] = { ...balls[n], wheel: true }; }
   }
-  limbs.push([head, throat, skull[0]], ...tops);
+  limbs.push([head, throat, skull[0]], ...tops, ...skull.slice(2).flatMap((back): [number, number, number][] => [[head, skull[1], back], [head, back, skull[0]]]));
   return {
     joint: [m.pelvis, m.waist, m.neck, m.shoulder[0], m.elbow[0], m.shoulder[1], m.elbow[1], m.hip[0], m.knee[0], m.ankle[0], m.hip[1], m.knee[1], m.ankle[1]],
     end: [m.waist, m.neck, m.crown, m.elbow[0], m.knuckle[0], m.elbow[1], m.knuckle[1], m.knee[0], m.ankle[0], m.foot[0][1].p, m.knee[1], m.ankle[1], m.foot[1][1].p], balls, rods, limbs, mass: 75,
@@ -203,6 +203,7 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
   const HINGE0 = HA.slice(), limbs = plan.limbs, NL = limbs.length, PAIRS: [number, number][] = [];
   for (const s of [5, 11]) { for (const h of [s + 1, s + 2]) for (const o of [0, 1, 2, 3, 4, 8, 14, 17, 18, 19]) PAIRS.push([h, o]); PAIRS.push([s, 4], [s + 3, 1], [s + 3, 3], [s + 4, s === 5 ? 14 : 8], [s + 5, s === 5 ? 15 : 9], [s + 2, 9], [s + 2, 15]); }
   PAIRS.push([6, 12], [6, 13], [7, 12], [7, 13], [8, 14], [9, 15], [10, 16]);
+  for (let o = 20; o < NL; o++) for (const h of [6, 7, 12, 13]) PAIRS.push([h, o]); for (const l of [9, 10, 15, 16]) for (const o of [0, 1, 2, 3, 18, 19]) PAIRS.push([l, o]);
   const NP = PAIRS.length, PE = Int32Array.from(PAIRS, p => p[0]), PF = Int32Array.from(PAIRS, p => p[1]), LP = Int32Array.from(limbs, l => l[0]), L0 = Int32Array.from(limbs, l => slot[l[1]]),
     L1 = Int32Array.from(limbs, l => slot[l[2]]), LONG = f64(NL), SLACK = f64(NP), LIVE = new Int32Array(NP), SEG = f64(NL * 6 + 6);
   let live = 0;
@@ -677,8 +678,8 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
     const x = Q[k], y = Q[k + 1], z = Q[k + 2], w = Q[k + 3], a = Q0[k], c = Q0[k + 1], d = Q0[k + 2], e = Q0[k + 3], s = (w * e + x * a + y * c + z * d < 0 ? -2 : 2) / h; w_[i] = (x * e - w * a - y * d + z * c) * s;
     w_[i + 1] = (y * e - w * c + x * d - z * a) * s; w_[i + 2] = (z * e - w * d - x * c + y * a) * s;
   }
-  function substep(h: number, at: number, odd: boolean): void {
-    if (!first && odd) held(); n = 0; beat = h; for (let c = 0; c < C.n * 12; c++) C.m[c] = C.a[c] + (C.b[c] - C.a[c]) * at;
+  function substep(h: number, at: number): void {
+    if (!first) held(); n = 0; beat = h; for (let c = 0; c < C.n * 12; c++) C.m[c] = C.a[c] + (C.b[c] - C.a[c]) * at;
     X0.set(X); Q0.set(Q);
     for (let b = first; b < parts; b++) {
       const i = b * 3, k = b * 4, v = Math.sqrt(V[i] * V[i] + V[i + 1] * V[i + 1] + V[i + 2] * V[i + 2]), drag = 1 - 0.004 * v * h; V[i] *= drag; V[i + 1] = V[i + 1] * drag - G * h; V[i + 2] *= drag; X[i] += V[i] * h;
@@ -787,7 +788,7 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
         flexion(j); OVER[j * 2] = Math.max(0, FLEX[0] - T[12]); OVER[j * 2 + 1] = Math.max(0, T[12] - FLEX[1]);
       }
       for (const j of SOCKETS) { swing(j); OVER[j * 2] = Math.max(0, T[8] - T[9]); OVER[j * 2 + 1] = Math.max(0, Math.abs(T[10]) - TWIST[j]); }
-      BY.fill(0); segments(); for (let i = 0; i < NP; i++) { closest(PE[i], PF[i]); SLACK[i] = Math.max(0, thick(PE[i], T[4]) + thick(PF[i], T[5]) - T[3]); }
+      BY.fill(0); n = 0; segments(); for (let i = 0; i < NP; i++) { closest(PE[i], PF[i]); SLACK[i] = Math.max(0, thick(PE[i], T[4]) + thick(PF[i], T[5]) - T[3]); }
       for (let l = 0; l < NL; l++) LONG[l] = Math.hypot(SEG[l * 6] - SEG[l * 6 + 3], SEG[l * 6 + 1] - SEG[l * 6 + 4], SEG[l * 6 + 2] - SEG[l * 6 + 5]) + 2 * Math.max(thick(l, 0), thick(l, 1));
       V.fill(0); W.fill(0); measure(); const s = o.spin ?? [0, 0, 0];
       for (let i = 0; i < PARTS; i++) { const r: P3 = [X[i * 3] - mid[0], X[i * 3 + 1] - mid[1], X[i * 3 + 2] - mid[2]]; V.set(add(o.v, cross(s, r)), i * 3); W.set(s, i * 3); } V.set(o.board?.v ?? o.v, B * 3);
@@ -810,7 +811,7 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
         }
         muscles(); rest();
       } const had = first ? 0 : energy();
-      const k = clamp(Math.ceil(Math.max(fast, brisk) * DT / 0.016), least, fast > 0 ? 24 : 8), h = DT / k; for (let i = 0; i < k; i++) substep(h, (i + 1) / k, (i & 1) > 0); loose = k; let pushed = false;
+      const k = clamp(Math.ceil(Math.max(fast, brisk) * DT / 0.016), least, fast > 0 ? 24 : 8), h = DT / k; for (let i = 0; i < k; i++) substep(h, (i + 1) / k); loose = k; let pushed = false;
       for (let c = 0; c < C.n; c++) if (C.hit[c] > 0) pushed = true; if (!first && !pushed) temper(had); if (!first) clear();
       measure(); publish(now); brisk = 0; for (let b = 0; b < PARTS * 3; b += 3) { const x = V[b] - vel[0], y = V[b + 1], z = V[b + 2] - vel[2]; brisk = Math.max(brisk, x * x + y * y + z * z); } brisk = Math.sqrt(brisk);
       // still is who has not really moved for a while, whatever flickers from one step to the next; and who only creeps in the end may stop

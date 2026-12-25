@@ -12,6 +12,7 @@ import { exactly, reshape, type Passing } from '../game/manners.ts';
 import { createHazards, type Hazards } from '../game/obstacles.ts';
 import { createFilm, type Film } from '../game/film.ts';
 import type { Command, Input } from '../game/input.ts';
+import { createWatch, type Watch } from '../game/others.ts';
 import { blankRider } from '../game/rider.ts';
 import { createSession, type SessionPlus } from '../game/session.ts';
 import { asRoad } from '../game/track.ts';
@@ -51,7 +52,7 @@ const RIVALS = 3, LATE = 60000, LAST_CALL = 150000, FULL = 16;
 
 export function createGame(p: Parts): Game {
   const { ui, audio, input, model: m, store } = p, saved = store.data, net = createMultiplayer({ lead: true, stragglersMs: LAST_CALL }), coach = createCoach(saved.learned, store.save), times = createTimes(() => { m.fastest = times.top; }), calm = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
-  let w: World, film: Film | null = null, ride: Ride | null = null, spectator: { camera: ChaseCamera; state: RiderState; id: string } | null = null;
+  let w: World, film: Film | null = null, ride: Ride | null = null, spectator: { camera: ChaseCamera; state: RiderState; id: string } | null = null, seat: { id: string; race: Watch } | null = null;
   let time = 30, now = performance.now(), last = 0, hudOn = true, held = false, stood = 0, skipped = '', notice = '', joining = false, inRoom = false, soundT = 0, fade = 0, cut = true, sea = 0.3, trees = 0, mood = '';
   const pose: CameraPose = { x: 0, y: 0, z: 0, tx: 0, ty: 0, tz: 1, roll: 0, fov: 1, focus: 6, aperture: 0 }, views: RiderView[] = [], hero: V3 = [0, 0, 0]; let cars: readonly CarView[] = [], pace = 0, frameDt = 0;
   const clip: Clip = createClip(p.canvas, 30, r => ui.toast(r.text)), page = document.querySelector<HTMLMetaElement>('meta[name="duskline-page"]')?.content;
@@ -96,7 +97,7 @@ export function createGame(p: Parts): Game {
       gearOf: id => lookOf(id).gear, shapes: w.engine.shapes, figure: id => w.stage.riders?.figure(id) ?? null,
     });
     ride = { id: o.id, online: o.online, seed: o.seed, mode: o.mode, time: o.time, skills: o.skills, rockets: o.rockets, won: null, unlocked: [], session, camera: follow(session.traffic), road: createRoadView(w.track), bots: o.bots, clock: o.clock, count: 9, intro: o.intro, over: 0, shown: false, closed: false, best: false, slow: 1, crash: null, firm: solids, who, people: new Map(), done: new Map(), list: [], rows: [], rowsAt: 0 };
-    spectator = null; coach.reset(); m.results = null; m.crash = null; m.hud.section = ''; cut = true; fade = 0; music('ride'); open('ride');
+    spectator = seat = null; coach.reset(); m.results = null; m.crash = null; m.hud.section = ''; cut = true; fade = 0; music('ride'); open('ride');
     if (saved.rides++ === 0 || saved.rides % 10 === 0) store.save();
   }
   const solo = (again = false, mode: 0 | 1 = m.mode, light: 0 | 1 = m.time): void => {
@@ -273,17 +274,20 @@ export function createGame(p: Parts): Game {
   function waiting(dt: number): void {
     const list = [...net.players.values()], asRd = asRoad(w.track); stood += dt; views.length = 0; cars = [];
     if (net.race.phase === 'racing' && watch(dt, list.map(q => q.id))) return;
-    spectator = null; list.slice(0, 12).forEach((q, i) => { const g = gridSpot(asRd, i); views.push(person(q.id, q.look, { s: g.s, d: g.d * (0.62 + 0.25 * (i >> 1) / 4) })); });
+    spectator = seat = null; list.slice(0, 12).forEach((q, i) => { const g = gridSpot(asRd, i); views.push(person(q.id, q.look, { s: g.s, d: g.d * (0.62 + 0.25 * (i >> 1) / 4) })); });
     const r = w.track.at(w.track.start + 5.2), f = w.track.at(w.track.start - 3 - Math.min(5, list.length)), sway = 0.9 * Math.sin(stood * 0.17); set(r.x + r.rx * sway, r.y + 1.15 + 0.12 * Math.sin(stood * 0.23), r.z + r.rz * sway, f.x + f.rx * 0.3, f.y + 0.95, f.z + f.rz * 0.3, 0.86, 6.5, 0.3); place(f.x, f.y, f.z);
   }
-  /** Latecomers see the race that is going on. */
+  /** Latecomers see the race that is going on: everybody who rides, the cars, and whoever is thrown by one of them. */
   function watch(dt: number, ids: string[]): boolean {
-    let lead: string | null = null, far = -1; const states = new Map<string, RiderNetState>();
-    for (const id of ids) { const st = net.sample(id, now, newNetState()); if (!st) continue; states.set(id, st); views.push({ id, look: lookOf(id), state: st, up: roadUp(st.s, st.x, st.z) }); if (!(st.flags & RiderFlags.Finished) && st.s > far) { far = st.s; lead = id; } }
-    if (!lead) { views.length = 0; return false; } const st = states.get(lead)!;
-    if (spectator?.id !== lead) { spectator = { id: lead, camera: follow(), state: blankRider() }; cut = true; }
-    const o = spectator.state; Object.assign(o, st); o.speed = Math.hypot(st.vx, st.vy, st.vz); o.d = w.track.project(st.x, st.z, st.s).d; o.crash = st.flags & RiderFlags.Crashed ? { cause: 'bend', time: 1, speed: 0, x: st.x, y: st.y, z: st.z } : null;
-    Object.assign(pose, spectator.camera.update(dt, o, { fovScale: 1, shake: 0.3, reduced: false })); cut ||= spectator.camera.cut; place(st.x, st.y, st.z); pace = o.speed; return true;
+    const { race } = net, clock = now - race.startAt, people: OtherRider[] = []; let lead: OtherRider | null = null;
+    for (const id of ids) { const state = net.sample(id, now, newNetState()); if (!state) continue; const o = { id, name: '', bot: false, state, news: net.heard(id) }; people.push(o); if (!(state.flags & RiderFlags.Finished) && state.s > (lead?.state.s ?? -1)) lead = o; }
+    if (!lead) return false; const { id } = lead; firm();
+    if (seat?.id !== race.id) { seat = { id: race.id, race: createWatch(w.track, w.engine.shared.land, beside, { seed: race.seed, traffic: race.settings.traffic, whoOf: id => lookOf(id).who, gearOf: id => lookOf(id).gear, shapes: w.engine.shapes, figure: id => w.stage.riders?.figure(id) ?? null }) }; spectator = null; }
+    for (const e of seat.race.update(clock, people)) { w.stage.happened(e); for (const n of rattle.of(e, clock, e.type === 'thrown' && isAlien(lookOf(e.id).who))) sound(n.cue, n); }
+    if (spectator?.id !== id) { spectator = { id, camera: follow(seat.race.traffic), state: blankRider() }; cut = true; } cars = seat.race.cars; const o = spectator.state;
+    for (const q of people) { const st = seat.race.drawn(q, lookOf(q.id).gear), body = seat.race.fallen(q.id); views.push({ id: q.id, look: lookOf(q.id), state: st, up: roadUp(st.s, st.x, st.z), body }); if (q === lead) { Object.assign(o, st); o.crash = body ? { cause: 'bend', time: 1, speed: 0, x: st.x, y: st.y, z: st.z, high: body.fall.high } : null; } }
+    o.t = clock; o.speed = Math.hypot(o.vx, o.vy, o.vz); o.d = w.track.project(o.x, o.z, o.s).d;
+    Object.assign(pose, spectator.camera.update(dt, o, { fovScale: 1, shake: 0.3, reduced: false })); cut ||= spectator.camera.cut; place(o.x, o.y, o.z); pace = o.speed; return true;
   }
   const set = (x: number, y: number, z: number, tx: number, ty: number, tz: number, fov: number, focus: number, aperture: number) => { pose.x = x; pose.y = y; pose.z = z; pose.tx = tx; pose.ty = ty; pose.tz = tz; pose.roll = 0; pose.fov = fov; pose.focus = focus; pose.aperture = aperture; };
   const place = (x: number, y: number, z: number) => { hero[0] = x; hero[1] = y; hero[2] = z; pace = 0; };

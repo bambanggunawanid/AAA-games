@@ -48,6 +48,23 @@ describe.skipIf(!drawable)('a fall in the picture', () => {
     for (const f of falls) { expect(f.high).toBeLessThan(LIMITS.high + 0.9); expect(f.far).toBeLessThan(LIMITS.far + 6); expect(f.time).toBeGreaterThan(T.respawnMin - 0.05); expect(f.time).toBeLessThan(T.respawnMax + 0.1); }
   });
 
+  it('stays on the bridge, however far he leans over the parapet when he runs into it, and is never faster than he came', () => {
+    // who, on what, how fast, how steeply, metres down the bridge, metres right of the middle
+    const cases = [[2, 1, 28, 1.13, 97, -2.55], [4, 1, 26.8, -1.14, 35, 2.32], [2, 1, 14.8, 1.34, 105, -2.37], [2, 1, 25.2, 0.91, 121, -1.9], [4, 1, 15.4, -1.16, 74, 3.24], [4, 1, 18.7, -1.13, 124, 3.51], [1, 1, 24.8, 1.08, 94, -2.71], [0, 1, 25.4, -1.19, 111, 3.28],
+      [4, 1, 27.8, 1.09, 13, -1.56], [0, 1, 26.1, 1.07, 47, -1.9], [5, 1, 14.8, 1.03, 26, -3.32], [2, 0, 13.2, 0.38, 13, -0.96], [2, 1, 25.2, -1.31, 76, 3.32], [4, 1, 21.7, -1.22, 78, 2.54], [5, 1, 9.5, 0.71, 72, -3.66], [6, 3, 17.6, -0.41, 63, 3.15], [0, 0, 11, -0.9, 60, 2], [3, 1, 20, 1.2, 60, -2]] as const;
+    // the land of the tests is flat beside the bridge; here there is a valley
+    const { s0, s1 } = track.data.bridge, q = { s: s0, d: 0 }, valley = { ...ground, height: (x: number, z: number) => { track.projectTo(x, z, q.s, q); return q.s > s0 && q.s < s1 && Math.abs(q.d) > track.halfWidth(q.s, q.d) + 1.36 ? track.surfaceY(q.s, 0) - 45 : ground.height(x, z); } }; let falls = 0, out = 0, fast = 0, note = '';
+    for (const [who, gear, v, turn, s, d] of cases) for (const more of [0, 0.03]) {
+      const stage = createStage(track), ride = createSession(track, valley, createHazards([]), { seed: 1, bots: 0, traffic: 0, gridIndex: 0, assist: 0, solo: true, who, gear, shapes, figure: stage.figure }); let ms = 0, fell = false; ride.update(ms += FRAME, still, []); ride.put(s0 + s, d, v, turn + more * Math.sign(turn));
+      for (let i = 0; i < 60 * 4; i++) {
+        const down = ride.fallen('me'); if (!fell) stage.draw([{ id: 'me', who, gear, state: ride.rider, hero: true, body: null }], 1 / 60, []); else if (!down) break; ride.update(ms += FRAME, still, []); const b = ride.fallen('me'); if (!b) continue; if (!fell) falls++; fell = true;
+        const [x, , z] = b.fall.mid, at = track.project(x, z, ride.rider.s), over = Math.abs(at.d) - track.halfWidth(at.s, at.d) - 0.86; if (over > out) { out = over; note = `${characterOf(who).name} on ${gear} with ${v} m/s`; } fast = Math.max(fast, Math.hypot(...b.fall.vel) - v);
+      }
+    }
+    console.log(`  ${falls} falls, the middle of him at most ${(out * 100).toFixed(0)} cm beyond the face of the parapet (${note || 'never'}), at most ${fast.toFixed(1)} m/s faster than he came`);
+    expect(falls).toBeGreaterThan(30); expect(out, note).toBeLessThan(0.05); expect(fast, note).toBeLessThan(2);
+  });
+
   /** Every vertex drawn of somebody, by what it belongs to. */
   const skinOf = (stage: Drawn, id: string) => { const out = new Map<string, number[]>(); stage.each(id, (x, y, z, _, part = 'skin') => { let l = out.get(part); if (!l) out.set(part, l = []); l.push(x, y, z); }); return out; };
   it('begins in the very pose of the picture before it, for everybody, on everything, with everything he wears', () => {

@@ -470,6 +470,9 @@ html { font-size: clamp(13px, 7px + 1vh, 40px); }
   .dk .friends { .menu { margin-top: .3rem; } input { width: 10rem; } .item, .code .label { font-size: 1.7rem; } .lead .item { font-size: 2.2rem; } }
   .dk .lobby { .code { font-size: min(3rem, 145cqi / var(--n, 13)); } header .entry { margin-top: .2rem; } .menu .item { font-size: 1.5rem; } .menu .lead .item { font-size: 2.1rem; } }
   .dk .flash { top: 1.2rem; strong { font-size: 3.1rem; } &.long { top: 3.7rem; strong { font-size: 2.2rem; } } }
+  /* whoever falls flies through the middle of the picture, and here that is nearly all of it: the words go below him, where nobody needs the numbers and the thumbs just now */
+  .dk .crash { inset: auto 1.2rem max(1rem, var(--safe-b, env(safe-area-inset-bottom)) + .5rem); &::before { height: 11rem; } strong { font-size: 2.3rem; } span { margin-top: .15rem; font-size: 1.25rem; } }
+  .dk .speed { transition: opacity .25s ease-out; } .dk:has(.crash.on) .speed { opacity: 0; }
   .dk[data-view=ride] .top { inset: calc(var(--y) + 6.7rem) auto auto var(--x); justify-items: start; text-align: left; translate: none; }
   .dk[data-view=ride]:has(.foes:not([hidden])) .top { top: calc(var(--y) + 9.2rem); translate: none; }
   .dk:has(.warn.on) .flash { translate: 0 5rem; }
