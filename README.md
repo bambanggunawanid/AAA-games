@@ -26,7 +26,7 @@ against three rivals or against the aliens. **Ride with friends** opens a room, 
 **On Android** there is also an app that holds the whole game and needs neither internet nor a server: [`android/README.md`](android/README.md) says how to install and how to build it. In a phone's browser
 *Add to home screen* gives the page an icon of its own and the full screen.
 
-Tablets and phones get a light way of drawing that follows their speed. On a computer, **Settings** has pictures from Low to Ultra:
+Tablets and phones get a light way of drawing that follows their speed. On a computer, **Settings** has pictures from Least to Ultra:
 
 | | |
 |---|---|
@@ -99,9 +99,11 @@ Rivals, aliens, cars and crates follow from the race's seed and clock, so everyb
 npm run dev          # development server
 npm test             # tests of simulation, networking, sound and interface
 npm run test:phone   # the same network tests against the room server inside the Android app, and how phones find each other; needs a JDK
-node tools/nearby.mjs   # two phones and a friend with only a browser ride together, headless, after "npm run build"
-npm run shot         # still pictures from the renderer, headless
 npm run android      # the app for Android, see android/README.md
+
+# everything below uses a headless browser, which has to be fetched once: npm install --no-save playwright && npx playwright install chromium
+npm run shot         # still pictures from the renderer
+node tools/nearby.mjs   # two phones and a friend with only a browser ride together, after "npm run build"
 node tools/phone.mjs # every screen of the interface in the sizes of phones, and what does not fit
 node tools/app.mjs   # plays the packed app without a phone
 node tools/upscaling.mjs toy out && node tools/upscaling.mjs judge out     # how close the rebuilt picture comes to the truth

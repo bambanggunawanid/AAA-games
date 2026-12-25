@@ -1,6 +1,6 @@
 /** Builds what the Android app carries into dist-android/assets/www: the program, and the assets as the light way of drawing needs them.
  *  Phones draw nothing else. It makes large pictures small while it loads them, so here they already come in that size; models are packed as for the
- *  web; sound is Opus only, which every web view reads. Same picture, faster start, half the size.
+ *  web. Same picture, faster start, half the size.
  *    node tools/build-phone.mjs [--assets-only]          (then android/build.sh makes the APK) */
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -17,8 +17,8 @@ const root = fileURLToPath(new URL('..', import.meta.url)), me = fileURLToPath(i
 export const modelPicture = (file, material, role) => (/^(rider|alien)/.test(file) && (role === 'data' || !/shirt|skin/.test(material)) ? 512 : 1024);
 /** The same for the pictures of the land: `picture()` and `tiles()` in src/engine/engine.ts. */
 export const landPicture = file => (/^(asphalt|cracks)/.test(file) ? 1024 : /^clouds/.test(file) ? 2048 : 512);
-/** MP3 is for browsers that cannot read Opus, the list of textures is only for the scripts in art/. */
-const UNUSED = /^(tex\.json|.*\.mp3)$/;
+/** Only for the scripts in art/. The app never plays the MP3 files, but friends without it get the game from this phone, and older iPhones cannot read Opus. */
+const UNUSED = /^tex\.json$/;
 
 /** Half as wide and high: four pixels become one. `cut`: leaves and fences, where colour counts as much as it can be seen, so that edges do not get a dark rim. */
 function halve(px, w, h, ch, cut) {
