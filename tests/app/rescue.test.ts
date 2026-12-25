@@ -37,6 +37,7 @@ it('a computer never starts again by itself, and never changes the way of drawin
 describe('a phone that has failed with WebGPU before', () => {
   beforeEach(() => { const { data, save } = openStore(); data.webgl = PHONE; save(); vi.runAllTimers(); });
   it('begins with WebGL until its browser is another one', () => { expect(open(null).rescue.first).toBe(true); expect(open(null, false).rescue.first).toBe(false); vi.stubGlobal('navigator', { userAgent: PHONE.replace('150', '151') }); expect(open({}).rescue.first).toBe(false); expect(remembered()).toBe(''); });
+  it('knows a browser with a very long name again', async () => { const long = PHONE + ' app'.repeat(200); vi.stubGlobal('navigator', { userAgent: long }); await open({}).lose(); vi.runAllTimers(); expect(open(null).rescue.first).toBe(true); });
   it('forgets that when WebGL does not open and WebGPU does', () => { open({}); expect(remembered()).toBe(''); });
   it('forgets that when neither opens, so that everything gets another chance', async () => { const a = open(null); expect(await a.rescue.why(new Unsupported('adapter'))).toBe('nothing'); expect([remembered(), reloads]).toEqual(['', 0]); });
 });
@@ -48,6 +49,10 @@ describe('loading that ends with an error', () => {
     for (const e of [new Error('world/track.json: 404'), new Error('rider_a did not arrive'), new Error('gl/naga.wasm: this is another file'), new TypeError('Failed to fetch dynamically imported module: https://duskline.example/app/device-BD.js')]) expect(await why(e), e.message).toEqual(['files', false, false, 0]);
   });
   it('makes a phone start again with WebGL when WebGPU was at fault', async () => { expect(await why(new Error('shader objects: unknown name'), {})).toEqual(['driver', true, true, 1]); });
+  it('gives WebGPU another chance when WebGL was only remembered, and only one', async () => {
+    kept['duskline.1'] = JSON.stringify({ webgl: PHONE }); const no = new Error('WebGL: terrain: ERROR'); expect(await why(no)).toEqual(['driver', true, false, 1]); expect(open(null).rescue.first).toBe(false);
+    expect(await why(no)).toEqual(['driver', false, false, 1]); kept['duskline.1'] = JSON.stringify({ webgl: PHONE }); expect(await why(no)).toEqual(['driver', false, false, 1]);
+  });
   it('leaves a computer with a message', async () => { expect(await why(new TypeError("Failed to execute 'createTexture' on 'GPUDevice'"), {}, false)).toEqual(['driver', false, false, 0]); });
   it('waits for the word of a card that takes others with it', async () => {
     const a = open({}), ended = vi.fn(), w = a.rescue.why(new Error('A valid external Instance reference no longer exists.')).then(ended);

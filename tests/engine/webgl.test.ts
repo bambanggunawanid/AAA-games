@@ -43,7 +43,7 @@ describe.skipIf(!canServe)('pipelines with the same shaders', () => {
     const one = make('back', 'vs'), two = make('none', 'vs'), other = make('back', 'still'), view = D.createTexture({ size: [4, 4], format: 'rgba8unorm', usage: 16 }).createView(); await g.gl!.settled();
     const turns: [GPURenderPipeline, number][] = [[one, 0], [two, 1], [one, 2], [other, 0], [two, 1], [one, 2], [one, 2], [two, 2], [two, 0], [one, 0], [two, 5], [other, 0], [one, 4], [two, 5]]; f.reset(); f.loud = true;
     for (let picture = 0; picture < 2; picture++) { const p = D.createCommandEncoder().beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }] }); for (const [pipe, first] of turns) { p.setPipeline(pipe); p.draw(3, 1, 0, first); } p.end(); }
-    expect(f.drawn).toEqual([...turns, ...turns].map(t => t[1])); expect(errors).toEqual([]); expect(new Set(f.log.filter(([k]) => k === 'useProgram').map(([, a]) => a[0])).size).toBe(2);
+    expect(f.drawn).toEqual([...turns, ...turns].map(t => t[1])); expect(errors).toEqual([]); expect(new Set(f.log.filter(([k]) => k === 'useProgram').map(([, a]) => a[0])).size).toBe(2); expect(() => make('back', 'nobody')).toThrow(/^WebGL: /);
   });
 });
 

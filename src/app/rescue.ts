@@ -16,7 +16,7 @@ export interface Page { mobile: boolean; store: { data: Saved; save(): void }; o
 export const inShort = (e: unknown): string => { const t = String((e as Error)?.message ?? e).trim().split('\n')[0].replace(/^WebGL: /, ''); return t.length > 140 ? `${t.slice(0, 139)}…` : t; };
 
 export function createRescue({ mobile, store, over, leave }: Page): Rescue {
-  const { data } = store, agent = navigator.userAgent, first = mobile && data.webgl === agent; let card: Card | null = null;
+  const { data } = store, agent = navigator.userAgent.slice(0, 400), first = mobile && data.webgl === agent; let card: Card | null = null;
   const remember = (what: string) => { if (data.webgl !== what) { data.webgl = what; store.save(); } };
   /** Phones lose their graphics card now and then, most of all in the background, and nothing of it can be brought back. So the page starts again as soon as somebody looks at it, but for each reason only once a minute. */
   function restart(reason: string): boolean {
@@ -35,7 +35,8 @@ export function createRescue({ mobile, store, over, leave }: Page): Rescue {
     async why(e) {
       if (e instanceof Unsupported) { if (first) remember(''); return 'nothing'; }                          // the next start tries everything again
       if (card) await Promise.race([card.lost, new Promise(ok => setTimeout(ok, 300))]);                    // a card that goes away may say so only after others have stumbled over it
-      if (!/^(Error: )?shader|WebGL|GPU|pipeline/i.test(String(e))) return 'files'; if (!over()) other(); return 'driver';
+      if (!/^(Error: )?shader|WebGL|GPU|pipeline/i.test(String(e))) return 'files'; if (over()) return 'driver';
+      if (first && card?.gl) { remember(''); restart('duskline.other'); } else other(); return 'driver';     // WebGL was only there because WebGPU had failed once: better that than nothing
     },
   };
 }

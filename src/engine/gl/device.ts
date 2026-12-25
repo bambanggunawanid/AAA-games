@@ -191,7 +191,8 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
   function compile(kind: number, code: string): WebGLShader { const s = gl.createShader(kind)!; gl.shaderSource(s, code); gl.compileShader(s); return s; }
   function stageOf(m: Module, vertex: boolean, entry: string, constants: Record<string, number> | undefined, upright: boolean): { stage: Stage; gl: WebGLShader; key: string } {
     const key = `${m.id} ${entry} ${vertex && upright} ${constants ? JSON.stringify(constants) : ''}`; let s = m.stages.get(key);
-    if (!s) { const stage = naga!.stage(m.shader, vertex, entry, constants); s = { stage, gl: compile(vertex ? gl.VERTEX_SHADER : gl.FRAGMENT_SHADER, finishGl(stage, vertex, upright, !!clip)) }; m.stages.set(key, s); } return { ...s, key };
+    if (!s) try { const stage = naga!.stage(m.shader, vertex, entry, constants); s = { stage, gl: compile(vertex ? gl.VERTEX_SHADER : gl.FRAGMENT_SHADER, finishGl(stage, vertex, upright, !!clip)) }; m.stages.set(key, s); } catch (e) { throw new Error(`WebGL: ${m.label}: ${(e as Error).message}`); }
+    return { ...s, key };
   }
   function createRenderPipeline(d: GPURenderPipelineDescriptor): Pipe {
     const v = d.vertex, f = d.fragment, z = d.depthStencil, to = [...(f?.targets ?? [])][0], screen = to?.format === 'bgra8unorm', buffers = [...(v.buffers ?? [])] as GPUVertexBufferLayout[], id = JSON.stringify(buffers); let a = layouts.get(id);
