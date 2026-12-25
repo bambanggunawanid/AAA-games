@@ -7,18 +7,19 @@ export interface Gpu {
   /** Rewrites every shader before it is compiled; set by the light way of drawing. */
   patch?: (code: string) => string;
   /** The block compression this chip reads: desktop, or tablets and phones. */
-  pack: 'bc' | 'mobile' | null; timestamps: boolean; adapter: string; software: boolean; lost: Promise<GPUDeviceLostInfo>;
+  pack: 'bc' | 'mobile' | null; timestamps: boolean; adapter: string; software: boolean; /** Resolves when nothing more can be drawn, whoever has ended it. */ lost: Promise<GPUDeviceLostInfo>;
   /** Set where WebGL 2 stands in for WebGPU: only the light way of drawing, no compute, things are chosen and grass is planted in JavaScript. */
   gl?: Extra;
 }
 
 export class Unsupported extends Error {}
 
-/** The graphics card through WebGPU, or else through WebGL 2 on `second.canvas`. `force` asks for WebGL at once; `plain` leaves out what few phones have, for tests. */
-export async function createGpu(onError: (msg: string, outOfMemory: boolean) => void, only?: 'mobile' | 'none', second?: { canvas: HTMLCanvasElement; force?: boolean; plain?: boolean }): Promise<Gpu> {
-  try { if (second?.force) throw new Unsupported('webgl'); return await openWebGpu(onError, only); } catch (e) {
-    const g = second && (await import('./gl/device.ts')).createGl(second.canvas, onError, second.plain); if (g) return g; throw e;
-  }
+/** The graphics card through WebGPU, or else through WebGL 2 on `second.canvas`. `first`: the other way round. `force`: WebGL or nothing. `plain` leaves out what few phones have, for tests. */
+export async function createGpu(onError: (msg: string, outOfMemory: boolean) => void, only?: 'mobile' | 'none', second?: { canvas: HTMLCanvasElement; first?: boolean; force?: boolean; plain?: boolean }): Promise<Gpu> {
+  const webgl = async () => (second ? (await import('./gl/device.ts')).createGl(second.canvas, onError, second.plain) : null), early = second?.first || second?.force;
+  if (early) { const g = await webgl(); if (g) return g; if (second.force) throw new Unsupported('webgl'); }
+  try { const g = await openWebGpu(onError, only); if (early && !second.canvas.getContext('webgpu')) throw new Unsupported('canvas'); return g; }          // a canvas that WebGL has opened in vain is of no use any more
+  catch (e) { const g = early ? null : await webgl(); if (g) return g; throw e; }
 }
 async function openWebGpu(onError: (msg: string, outOfMemory: boolean) => void, only?: 'mobile' | 'none'): Promise<Gpu> {
   if (!('gpu' in navigator) || !navigator.gpu) throw new Unsupported('webgpu');

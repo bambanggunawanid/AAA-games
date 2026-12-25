@@ -330,7 +330,10 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
   const screen: View = { tex: { width: 0, height: 0 } as Tex, mip: 0, mips: 1, layer: 0, fbos: null, screen: true }, sheet = { createView: () => screen };
   const extra: Extra = {
     gl, names, memory: () => ({ ...memory }), knows: f => f in FORMAT, blocks: ferryBlocks, read(t) { const px = new Uint8Array(t.width * t.height * 4); readFrom(t as unknown as Tex, 0, 0); gl.readPixels(0, 0, t.width, t.height, gl.RGBA, gl.UNSIGNED_BYTE, px); return px; }, context: { configure() { /* nothing to set */ }, getCurrentTexture: () => sheet } as unknown as GPUCanvasContext,
-    patch: patchGl, async open(file) { naga ??= await openTranslator(file); },
+    patch: patchGl,
+    async open(file) {
+      if (new DataView(file).getUint32(0) !== 0x0061736d) throw new Error('gl/naga.wasm: this is another file'); try { naga ??= await openTranslator(file); } catch (e) { throw new Error(`WebGL: the translator does not start: ${(e as Error).message}`); }
+    },
     async settled(spare) { const all: string[] = []; for (let p; (p = opening.shift());) { while (!compiled(p)) await pause(8); if (!works(p) && p.own.why && !spare?.test(p.label)) all.push(`${p.label}: ${p.own.why}`); } const e = gl.getError(); if (e === gl.OUT_OF_MEMORY) onError('out of memory', true); else if (e && e !== gl.CONTEXT_LOST_WEBGL) onError(`WebGL error 0x${e.toString(16)}`, false); if (all.length) throw new Error(`WebGL: ${all.join('\n')}`); },
   };
   const device = {

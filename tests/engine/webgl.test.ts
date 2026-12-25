@@ -36,7 +36,7 @@ describe('tables', () => {
 describe.skipIf(!canServe)('pipelines with the same shaders', () => {
   it('share one program, and each draw still gets the number of its own first instance', async () => {
     const f = fakeGl(), errors: string[] = [], g = createGl({ getContext: () => f.gl, addEventListener() { /* never lost */ } } as unknown as HTMLCanvasElement, m => errors.push(m))!, D = g.device;
-    await g.gl!.open(readFileSync(join(assets, 'gl/naga.wasm')) as unknown as ArrayBuffer);
+    await g.gl!.open(new Uint8Array(readFileSync(join(assets, 'gl/naga.wasm'))).buffer);
     const module = D.createShaderModule({ code: `@vertex fn vs(@builtin(instance_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i)); }
       @vertex fn still() -> @builtin(position) vec4f { return vec4f(0.0); } @fragment fn fs() -> @location(0) vec4f { return vec4f(1.0); }` });
     const make = (cullMode: GPUCullMode, entryPoint: string) => D.createRenderPipeline({ layout: 'auto', vertex: { module, entryPoint }, fragment: { module, entryPoint: 'fs', targets: [{ format: 'rgba8unorm' }] }, primitive: { topology: 'triangle-list', cullMode } });
@@ -60,6 +60,10 @@ describe.skipIf(!canServe)('the translator', async () => {
     naga.forget(s); expect(() => naga.stage(s, true, 'vs')).toThrow();
   });
   it('says what is wrong with a shader, and where', () => { expect(() => naga.read('fn a() {}\nfn b() -> f32 { return c; }')).toThrow(/line 2/); expect(() => naga.read('fn a() -> f32 { return 1u; }')).toThrow(); const s = naga.read('@fragment fn fs() {}'); expect(() => naga.stage(s, false, 'nobody')).toThrow(/nobody/); });
+  it('tells a browser that does not take it from a file that is another one', async () => {
+    const { gl } = createGl({ getContext: () => fakeGl().gl, addEventListener() { /* never lost */ } } as unknown as HTMLCanvasElement, () => { /* no matter */ })!, wasm = new Uint8Array(readFileSync(join(assets, 'gl/naga.wasm')));
+    await expect(gl!.open(new TextEncoder().encode('<!doctype html><title>Not found</title>').buffer as ArrayBuffer)).rejects.toThrow(/^gl\/naga\.wasm/); await expect(gl!.open(wasm.slice(0, 5000).buffer)).rejects.toThrow(/^WebGL: the translator/); await gl!.open(wasm.buffer);
+  });
   it('writes loops that a phone can unroll', () => {
     const c = naga.stage(naga.read('@fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f { var s = 0.0; for (var i = 0; i < 5; i++) { if (p.x > f32(i)) { continue; } for (var j = 0u; j < 3u; j += 1u) { s += f32(j); } } return vec4f(s); }'), false, 'fs').code; expect(c).not.toContain('loop_init'); expect(c.match(/while\(true\)/g)!.length).toBe(2); expect(c.match(/i = \(_e\d+ \+ 1\);/g)!.length).toBe(2);          // the step stands before `continue` and at the end
   });
@@ -87,6 +91,16 @@ describe('the choice of a way to draw', () => {
   const none = () => { /* nothing goes wrong */ }, page = (gl: unknown) => ({ canvas: { getContext: () => gl, addEventListener: none } as unknown as HTMLCanvasElement }), offer = (gpu: unknown) => vi.stubGlobal('navigator', gpu === undefined ? {} : { gpu }); afterAll(() => { vi.unstubAllGlobals(); });
   it('is WebGL where there is no WebGPU, or no card for it, or one that does not open', async () => {
     for (const gpu of [undefined, { requestAdapter: async () => null }, { requestAdapter: async () => ({ features: new Set(), limits: {}, info: {}, requestDevice: async () => { throw new Error('no device'); } }) }]) { offer(gpu); const g = await createGpu(none, undefined, page(fakeGl().gl)); expect(g.gl).toBeDefined(); expect(g.pack).toBeNull(); expect(g.hdr).toBe('rg11b10ufloat'); }
+  });
+  it('begins with WebGL where WebGPU has failed before, and still tries WebGPU if that does not open, unless somebody wants WebGL and nothing else', async () => {
+    const device = { features: new Set(), queue: {}, lost: new Promise(none), addEventListener: none }, asked: string[] = [], canvas = (...can: string[]) => ({ canvas: { getContext: (k: string) => { asked.push(k); return k === 'webgl2' && can.includes(k) ? fakeGl().gl : can.includes(k) ? {} : null; }, addEventListener: none } as unknown as HTMLCanvasElement });
+    offer({ requestAdapter: async () => ({ features: new Set(), limits: {}, info: {}, requestDevice: async () => (asked.push('device'), device) }), getPreferredCanvasFormat: () => 'bgra8unorm' });
+    const got = async (o: Parameters<typeof createGpu>[2]) => { asked.length = 0; return createGpu(none, undefined, o).then(g => (g.gl ? 'WebGL' : 'WebGPU'), e => `${e instanceof Unsupported} ${e.message}`); };
+    expect([await got(canvas('webgl2', 'webgpu')), asked.join()]).toEqual(['WebGPU', 'device']); expect([await got({ ...canvas('webgl2', 'webgpu'), first: true }), asked.join()]).toEqual(['WebGL', 'webgl2']);
+    expect([await got({ ...canvas('webgpu'), first: true }), asked.join()]).toEqual(['WebGPU', 'webgl2,device,webgpu']); expect([await got({ ...canvas('webgpu'), force: true }), asked.join()]).toEqual(['true webgl', 'webgl2']);
+    // WebGL has opened the canvas but cannot draw what is needed: nobody else can have the canvas then
+    expect(await got({ canvas: { getContext: (k: string) => (k === 'webgl2' ? fakeGl([]).gl : null), addEventListener: none } as unknown as HTMLCanvasElement, first: true })).toBe('true canvas');
+    offer(undefined); expect([await got({ ...canvas(), first: true }), asked.join()]).toEqual(['true webgpu', 'webgl2']);
   });
   it('does without small bright numbers and without depth from 0 to 1', async () => { offer(undefined); const g = await createGpu(none, undefined, page(fakeGl(ALL_EXTENSIONS.filter(x => x === 'EXT_color_buffer_half_float')).gl)); expect(g.hdr).toBe('rgba16float'); });
   it('says that nothing works where there is neither, or a card that cannot draw what is brighter than white', async () => { offer(undefined); await expect(createGpu(none, undefined, page(null))).rejects.toThrow(Unsupported); await expect(createGpu(none, undefined, page(fakeGl([]).gl))).rejects.toThrow(Unsupported); });
