@@ -1,0 +1,5 @@
+# Another compiler makes another file. rustup fetches this one by itself.
+[toolchain]
+channel = "1.97.0"
+targets = ["wasm32-unknown-unknown"]
+profile = "minimal"

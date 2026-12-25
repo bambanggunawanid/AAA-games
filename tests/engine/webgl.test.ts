@@ -64,6 +64,7 @@ describe.skipIf(!canServe)('the translator', async () => {
     const { gl } = createGl({ getContext: () => fakeGl().gl, addEventListener() { /* never lost */ } } as unknown as HTMLCanvasElement, () => { /* no matter */ })!, wasm = new Uint8Array(readFileSync(join(assets, 'gl/naga.wasm')));
     await expect(gl!.open(new TextEncoder().encode('<!doctype html><title>Not found</title>').buffer as ArrayBuffer)).rejects.toThrow(/^gl\/naga\.wasm/); await expect(gl!.open(wasm.slice(0, 5000).buffer)).rejects.toThrow(/^WebGL: the translator/); await gl!.open(wasm.buffer);
   });
+  it('names no folder of the machine that has built it', () => { const t = readFileSync(join(assets, 'gl/naga.wasm')).toString('latin1'); expect(t).toContain('cargo/registry/'); expect(t.match(/(\.cargo|[/\\](root|home|Users)[/\\])[\w./\\-]{0,60}/g)).toBeNull(); });
   it('writes loops that a phone can unroll', () => {
     const c = naga.stage(naga.read('@fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f { var s = 0.0; for (var i = 0; i < 5; i++) { if (p.x > f32(i)) { continue; } for (var j = 0u; j < 3u; j += 1u) { s += f32(j); } } return vec4f(s); }'), false, 'fs').code; expect(c).not.toContain('loop_init'); expect(c.match(/while\(true\)/g)!.length).toBe(2); expect(c.match(/i = \(_e\d+ \+ 1\);/g)!.length).toBe(2);          // the step stands before `continue` and at the end
   });
