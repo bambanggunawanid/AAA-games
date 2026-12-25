@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 8 to 11: only what the player has saved (name, best time, riders won), nothing of what the web view keeps for itself. -->
+<full-backup-content>
+    <include domain="root" path="app_webview/Default/Local Storage" />
+</full-backup-content>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Duskline</string>
+
+    <string name="old">The web view of this phone is too old</string>
+    <string name="old_text">Duskline is drawn by “Android System WebView”, a part of Android that the store keeps up to date. Update it there, then come back.</string>
+    <string name="old_go">Open the store</string>
+
+    <string name="full">Not enough memory</string>
+    <string name="full_text">The phone had to close the picture several times. Close other apps, then start again with the lightest picture.</string>
+    <string name="full_go">Start again</string>
+</resources>

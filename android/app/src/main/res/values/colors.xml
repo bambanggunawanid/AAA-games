@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- the dark of the page before the first picture, as in index.html -->
+    <color name="night">#15121a</color>
+    <!-- the tile of the emblem, as in src/ui/icon.svg -->
+    <color name="tile">#1d191d</color>
+    <color name="sun">#ffd23f</color>
+</resources>
