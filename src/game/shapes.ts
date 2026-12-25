@@ -27,8 +27,11 @@ const METRES = Float32Array.from({ length: 256 }, (_, b) => { const a = Math.abs
 
 function shape(f: Float32Array, [nx, ny, nz]: number[], step: number, [x0, y0, z0]: number[]): Shape {
   const min: [number, number, number] = [9, 9, 9], max: [number, number, number] = [-9, -9, -9];
-  for (let x = 0, i = 0; x < nx; x++) for (let y = 0; y < ny; y++) for (let z = 0; z < nz; z++, i++) if (f[i] < 0 && y0 + y * step > 0) { const p = [x0 + x * step, y0 + y * step, z0 + z * step]; for (let a = 0; a < 3; a++) { min[a] = Math.min(min[a], p[a]); max[a] = Math.max(max[a], p[a]); } }
-  const top = new Float32Array(nx * nz); for (let x = 0; x < nx; x++) for (let z = 0; z < nz; z++) for (let y = ny - 2; y >= 0; y--) { const i = (x * ny + y) * nz + z; if (f[i] < 0) { top[x * nz + z] = Math.max(0, y0 + (y + f[i] / (f[i] - f[i + nz])) * step); break; } }
+  for (let x = 0, i = 0; x < nx; x++) for (let y = 0; y < ny; y++) for (let z = 0; z < nz; z++, i++) if (f[i] < 0 && y0 + y * step > 0) {
+    const p = [x0 + x * step, y0 + y * step, z0 + z * step]; for (let a = 0; a < 3; a++) { min[a] = Math.min(min[a], p[a]); max[a] = Math.max(max[a], p[a]); }
+  }
+  const top = new Float32Array(nx * nz);
+  for (let x = 0; x < nx; x++) for (let z = 0; z < nz; z++) for (let y = ny - 2; y >= 0; y--) { const i = (x * ny + y) * nz + z; if (f[i] < 0) { top[x * nz + z] = Math.max(0, y0 + (y + f[i] / (f[i] - f[i + nz])) * step); break; } }
   return { f, nx, ny, nz, step, x0, y0, z0, min, max, top };
 }
 /** How high the car is at (x, z) of its own frame, 0 beside it. */
@@ -52,7 +55,12 @@ export function boxShapes(step = 0.12): Shapes {
   return Object.fromEntries(KINDS.map(k => {
     const f = new Float32Array(n[0] * n[1] * n[2]);
     for (let x = 0, i = 0; x < n[0]; x++) for (let y = 0; y < n[1]; y++) for (let z = 0; z < n[2]; z++, i++) {
-      let d = 9; for (const [w, h, z0, z1] of BOXES[k]) { const u = Math.abs(at[0] + x * step) - w, v = at[1] + y * step - h, t = Math.max(z0 - at[2] - z * step, at[2] + z * step - z1), out = Math.hypot(Math.max(u, 0), Math.max(v, 0), Math.max(t, 0)); d = Math.min(d, out > 0 ? out : Math.max(u, v, t)); } f[i] = d;
+      let d = 9;
+      for (const [w, h, z0, z1] of BOXES[k]) {
+        const u = Math.abs(at[0] + x * step) - w, v = at[1] + y * step - h, t = Math.max(z0 - at[2] - z * step, at[2] + z * step - z1), out = Math.hypot(Math.max(u, 0), Math.max(v, 0), Math.max(t, 0));
+        d = Math.min(d, out > 0 ? out : Math.max(u, v, t));
+      }
+      f[i] = d;
     }
     return [k, shape(f, n, step, at)];
   })) as Record<CarKind, Shape>;
@@ -69,14 +77,18 @@ export function probe(s: Shape, x: number, y: number, z: number, out: Float64Arr
   const e00 = d000 + (d001 - d000) * c, e01 = d010 + (d011 - d010) * c, e10 = d100 + (d101 - d100) * c, e11 = d110 + (d111 - d110) * c, g0 = e00 + (e01 - e00) * b, g1 = e10 + (e11 - e10) * b;
   let gx = g1 - g0, gy = (e01 - e00) * (1 - a) + (e11 - e10) * a, gz = ((d001 - d000) * (1 - b) + (d011 - d010) * b) * (1 - a) + ((d101 - d100) * (1 - b) + (d111 - d110) * b) * a, d = g0 + (g1 - g0) * a;
   const n = Math.sqrt(gx * gx + gy * gy + gz * gz); if (n < 1e-9) { gx = 0; gy = 1; gz = 0; } else { gx /= n; gy /= n; gz /= n; }
-  if (ox !== 0 || oy !== 0 || oz !== 0) { ox *= s.step; oy *= s.step; oz *= s.step; const in_ = Math.max(d, 0); d = Math.sqrt(ox * ox + oy * oy + oz * oz + in_ * in_); gx = gx * in_ + ox; gy = gy * in_ + oy; gz = gz * in_ + oz; const l = 1 / Math.sqrt(gx * gx + gy * gy + gz * gz); gx *= l; gy *= l; gz *= l; }
+  if (ox !== 0 || oy !== 0 || oz !== 0) {
+    ox *= s.step; oy *= s.step; oz *= s.step; const in_ = Math.max(d, 0); d = Math.sqrt(ox * ox + oy * oy + oz * oz + in_ * in_); gx = gx * in_ + ox; gy = gy * in_ + oy; gz = gz * in_ + oz;
+    const l = 1 / Math.sqrt(gx * gx + gy * gy + gz * gz); gx *= l; gy *= l; gz *= l;
+  }
   out[0] = gx; out[1] = gy; out[2] = gz; return d;
 }
 
 /** The frame of a car in the world: its X, Y and Z axis and its origin, twelve numbers. The turn is Ry(yaw) Rx(-pitch) Rz(roll). */
 export function frameOf(c: CarPose, m: Float64Array, at = 0): Float64Array {
   const sy = Math.sin(c.yaw), cy = Math.cos(c.yaw), sp = Math.sin(-c.pitch), cp = Math.cos(c.pitch), sr = Math.sin(c.roll), cr = Math.cos(c.roll);
-  m[at] = cy * cr + sy * sp * sr; m[at + 1] = cp * sr; m[at + 2] = cy * sp * sr - sy * cr; m[at + 3] = sy * sp * cr - cy * sr; m[at + 4] = cp * cr; m[at + 5] = sy * sr + cy * sp * cr; m[at + 6] = sy * cp; m[at + 7] = -sp; m[at + 8] = cy * cp; m[at + 9] = c.x; m[at + 10] = c.y; m[at + 11] = c.z; return m;
+  m[at] = cy * cr + sy * sp * sr; m[at + 1] = cp * sr; m[at + 2] = cy * sp * sr - sy * cr; m[at + 3] = sy * sp * cr - cy * sr; m[at + 4] = cp * cr; m[at + 5] = sy * sr + cy * sp * cr; m[at + 6] = sy * cp; m[at + 7] = -sp;
+  m[at + 8] = cy * cp; m[at + 9] = c.x; m[at + 10] = c.y; m[at + 11] = c.z; return m;
 }
 
 const own = new Float64Array(3);
