@@ -53,7 +53,7 @@ final class Nearby implements Bridge.Phone {
   private static final String PAGE = "https://appassets.androidplatform.net", TYPE = "_duskline._tcp", HELLO = "duskline-nearby";
   /** From target SDK 37 on Android asks the player before an app may talk to others on the Wi-Fi. */
   private static final String LOCAL = "android.permission.ACCESS_LOCAL_NETWORK";
-  private static final int ASKED = 8787 & 0xff;
+  private static final int ASKED = 87;                     // the number of that question, any that nobody else in the app uses
 
   private final Activity activity; private final Handler main = new Handler(Looper.getMainLooper());
   private final ConnectivityManager net; private NsdManager nsd; private final WifiManager.MulticastLock ears; private final WifiManager.WifiLock pace;
@@ -102,7 +102,7 @@ final class Nearby implements Bridge.Phone {
   /* ---------- the way between page and phone ---------- */
 
   /** `DusklineNearby` in JavaScript. Its only call asks for a channel, everything else goes over that: a channel keeps the order and holds up neither side. */
-  private final class Door { @JavascriptInterface public void open() { main.post(Nearby.this::greet); } }
+  private final class Door { @JavascriptInterface public void open() { main.post(() -> { try { greet(); } catch (RuntimeException e) { e.printStackTrace(); } }); } }        // riding alone goes on without friends
 
   private void greet() {
     WebView w = web; String at = w == null ? null : w.getUrl(); if (over || at == null || !at.startsWith(PAGE + "/")) return;                 // no other page ever loads in the app, and none would get in
@@ -129,7 +129,12 @@ final class Nearby implements Bridge.Phone {
 
   /* ---------- what the bridge asks for, on its own thread ---------- */
 
-  @Override public void announce(String name, int port) { main.post(() -> { this.name = name; open = over ? 0 : port; if (open > 0 && !allowed()) ask(); announce(); ears(); }); }
+  @Override public void announce(String name, int port) {
+    main.post(() -> {
+      if (announcement != null && port == open && name.equals(this.name)) return;                                        // said already
+      this.name = name; open = over ? 0 : port; if (open > 0 && !allowed()) ask(); announce(); ears();
+    });
+  }
   /** Asked for again it begins anew: a search that began before the Wi-Fi was there may have missed something. */
   @Override public void look(boolean on) { main.post(() -> { wanted = on && !over; if (wanted && !allowed()) ask(); if (search != null) { search.end(); search = null; } look(); ears(); }); }
   @Override public void busy(boolean on) { main.post(() -> hurry(on && !over)); }
@@ -139,15 +144,15 @@ final class Nearby implements Bridge.Phone {
    *  looked at, without those that lead to a mobile network or through a tunnel. If there is a hotspot it comes first: somebody has switched it on for his friends. */
   @Override public List<String> addresses() {
     Set<String> stations = new HashSet<>(), outside = new HashSet<>(); TreeMap<Integer, String> found = new TreeMap<>(); int count = 0;
-    for (Network n : networks()) { LinkProperties p = net.getLinkProperties(n); String at = p == null ? null : p.getInterfaceName(); if (at != null) (local(n) ? stations : outside).add(at); }
     try {
+      for (Network n : networks()) { LinkProperties p = net.getLinkProperties(n); String at = p == null ? null : p.getInterfaceName(); if (at != null) (local(n) ? stations : outside).add(at); }
       Enumeration<NetworkInterface> all = NetworkInterface.getNetworkInterfaces(); if (all == null) return new ArrayList<>();
       for (NetworkInterface i : Collections.list(all)) {
         String at = i.getName(); if (!i.isUp() || i.isLoopback() || i.isPointToPoint() || outside.contains(at) || at.matches("(?:v4-|clat|tun|ppp|ipsec|dummy|p2p|rmnet|r_rmnet|rev_rmnet|ccmni|ccemni|pdp|seth|wwan).*")) continue;
         int rank = stations.contains(at) ? 100 : at.matches("(?:ap|swlan|softap|wlan|wifi).*") ? 0 : 200;
         for (InetAddress a : Collections.list(i.getInetAddresses())) if (a instanceof Inet4Address && a.isSiteLocalAddress()) found.put(rank + count++, a.getHostAddress());
       }
-    } catch (SocketException e) { /* then there are none */ }
+    } catch (SocketException | RuntimeException e) { /* then there are none */ }
     return new ArrayList<>(found.values());
   }
   /** A Wi-Fi without internet, a friend's hotspot for example, is not what Android sends connections over by itself. So the line is tied to the network in which the address lies. */

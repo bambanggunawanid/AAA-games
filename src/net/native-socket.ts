@@ -92,8 +92,9 @@ export function createNative(port: MessagePort): Native {
 }
 
 const HELLO = 'duskline-nearby';
-/** The way into the app, or null where there is none. The app hands over one end of a channel, so that nothing the two say waits for the picture. */
-export function openNative(patience = 3000): Promise<Native | null> {
+/** The way into the app, or null where there is none. The app hands over one end of a channel, so that nothing the two say waits for the picture. A slow phone may take seconds for that
+ *  while it starts, and whoever is told "null" stays without friends until the next start; the world takes as long to load, so nobody waits for this. */
+export function openNative(patience = 12000): Promise<Native | null> {
   const door = (globalThis as { DusklineNearby?: { open?: () => void } }).DusklineNearby;
   if (typeof door?.open !== 'function') return Promise.resolve(null);
   return new Promise((done) => {

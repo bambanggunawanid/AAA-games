@@ -484,7 +484,7 @@ html { font-size: clamp(13px, 7px + 1vh, 40px); }
   .dk:has(.warn.on) .flash { translate: 0 5rem; }
   /* news goes where these two views have room */
   .dk[data-view=lobby] .top { inset: auto 0 var(--foot); }
-  .dk[data-view=results] .top { inset: auto auto calc(var(--foot) + 8.2rem) var(--side); justify-items: start; text-align: left; }
+  .dk[data-view=results] .top { inset: auto auto calc(var(--foot) + 10rem) var(--side); justify-items: start; text-align: left; }
 }
 
 @media (max-height: 480px) and (max-width: 700px) {

@@ -59,7 +59,8 @@ public final class RoomServer {
     this.o = o; worker.allowCoreThreadTimeOut(true); door = ServerSocketChannel.open();
     InetSocketAddress at = o.host == null ? new InetSocketAddress(o.port) : new InetSocketAddress(InetAddress.getByName(o.host), o.port);
     try { door.socket().setReuseAddress(true); door.socket().bind(at, 128); } catch (IOException | RuntimeException e) { door.close(); throw e; }
-    times = new Times(o.data == null ? null : new File(o.data, "times.json"), worker); loop = new Loop("duskline-rooms");
+    try { loop = new Loop("duskline-rooms"); } catch (IOException e) { door.close(); throw e; }
+    times = new Times(o.data == null ? null : new File(o.data, "times.json"), worker);
     Rooms[] made = {null}; rooms = made[0] = new Rooms(loop, o.limits, () -> { roomCount = made[0].rooms(); playerCount = made[0].players(); });
     loop.soon(() -> { try { new Door(); } catch (IOException e) { e.printStackTrace(); } sweep(); });
   }
@@ -106,7 +107,7 @@ public final class RoomServer {
   private void sweep() {
     if (closing) return; double now = Loop.now(); loop.after(1000, this::sweep);
     for (Visit v : visits) if (v.busy && v.guest) guestAt = now;
-    for (Visit v : new ArrayList<>(visits)) if (v.busy ? now - Math.max(v.wire.movedAt, v.since) > STUCK : now - v.since > (v.ending ? LAST : v.served && !v.started ? IDLE + 1000 : FIRST)) v.wire.destroy();
+    for (Visit v : new ArrayList<>(visits)) if (v.tired(now)) v.wire.destroy();
   }
 
   private static final class Request {
@@ -133,6 +134,7 @@ public final class RoomServer {
       r.heads.put(name, was == null ? value : was + ", " + value);
     }
     if (!r.old && !r.heads.containsKey("host")) return null;
+    if (r.heads.containsKey("transfer-encoding") && !r.head("transfer-encoding").equalsIgnoreCase("chunked")) return null;
     if (r.heads.containsKey("content-length") && (r.heads.containsKey("transfer-encoding") || !r.head("content-length").matches("\\d{1,18}"))) return null;
     r.brings = r.heads.containsKey("transfer-encoding") || (r.heads.containsKey("content-length") && Long.parseLong(r.head("content-length")) > 0);
     if (r.target.regionMatches(true, 0, "http://", 0, 7)) { int at = r.target.indexOf('/', 7); r.target = at < 0 ? "/" : r.target.substring(at); }
@@ -178,6 +180,8 @@ public final class RoomServer {
       }
       if (ending) in.position(in.limit()); else if (busy) wire.pause();
     }
+    /** Whether this has taken too long. As long as something is on its way to him, only standing still counts: a weak Wi-Fi is no offence. */
+    boolean tired(double now) { double moved = Math.max(wire.movedAt, since); return busy || wire.waiting() > 0 ? now - moved > STUCK : ending ? now - moved > LAST : now - since > FIRST || (served && !started && now - moved > IDLE + 1000); }
     @Override public void drained() { pump(); }
     @Override public void ended() { if (!busy) wire.end(); else ending = asked.last = true; }
     @Override public void closed() { visits.remove(this); shut(); gone(peer); }
@@ -201,7 +205,7 @@ public final class RoomServer {
         if (get) { reply(200, times.list(asked.query("me")), JSON, ANYWHERE); return; }
         if (!asked.method.equals("POST")) { reply(405, "{\"error\":\"GET or POST\"}", JSON, ANYWHERE); return; }
         if (!times.allowed(addressOf(asked, peer))) { reply(429, "{\"error\":\"Too many times at once\"}", JSON, ANYWHERE); return; }
-        chunks = asked.head("transfer-encoding").toLowerCase(Locale.ROOT).contains("chunked"); more = chunks ? -1 : asked.heads.containsKey("content-length") ? Long.parseLong(asked.head("content-length")) : 0; body = new ByteArrayOutputStream();
+        chunks = asked.heads.containsKey("transfer-encoding"); more = chunks ? -1 : asked.heads.containsKey("content-length") ? Long.parseLong(asked.head("content-length")) : 0; body = new ByteArrayOutputStream();
         if (asked.head("expect").equalsIgnoreCase("100-continue")) wire.send(ByteBuffer.wrap("HTTP/1.1 100 Continue\r\n\r\n".getBytes(StandardCharsets.US_ASCII)));
         if (more == 0 && !chunks) time();
         return;
