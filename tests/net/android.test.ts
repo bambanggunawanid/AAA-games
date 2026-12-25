@@ -91,10 +91,10 @@ describe.runIf(JAVA)('the app on a phone', () => {
   });
 
   it('knows its own addresses, and which of them lead to the mobile network', { timeout: 10000 }, async (t) => {
-    const all = Object.entries(networkInterfaces()).flatMap(([name, list]) => list!.filter((a) => a.family === 'IPv4' && !a.internal && isNear(a.address)).map((a) => ({ name, at: a.address })));
-    const own = all.filter((a) => !/^(?:rmnet|ccmni|tun)/.test(a.name)); if (!own.length) return t.skip();
-    const me = await home(), { native } = me, [{ name }] = own, left = own.filter((a) => a.name !== name); native.refresh(); await until(() => own.every((a) => native.state.addresses.includes(a.at)));
-    expect(native.state.addresses).toHaveLength(own.length); me.say('home in', { net: { mobile: true, name } }); await until(() => native.state.addresses.length === left.length);
-    expect(left.every((a) => native.state.addresses.includes(a.at))).toBe(true);
+    const all = Object.entries(networkInterfaces()).flatMap(([name, list]) => list!.filter((a) => a.family === 'IPv4' && !a.internal).map((a) => ({ name, at: a.address }))), on = (at: string) => all.find((a) => a.at === at)?.name;
+    const { native, say } = await home(), told: string[][] = []; native.onState((s) => told.push(s.addresses)); native.refresh(); await until(() => told.length);
+    const own = told.at(-1)!; if (!own.length) return t.skip();                     // this computer is in no such network
+    expect(own.every((at) => isNear(at) && on(at) && !/^(?:rmnet|ccmni|tun)/.test(on(at)!))).toBe(true);          // the names that mobile networks and tunnels have on phones
+    say('home in', { net: { mobile: true, name: on(own[0]) } }); await until(() => !native.state.addresses.includes(own[0])); expect(native.state.addresses).toEqual(own.filter((at) => on(at) !== on(own[0])));
   });
 });

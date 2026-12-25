@@ -217,7 +217,7 @@ class Nearby implements Bridge.Phone {
     }
     private void tell() { if (bridge != null) bridge.found(new ArrayList<>(names), gateway); }
 
-    @Override public void onServiceFound(NsdServiceInfo i) { main.post(() -> { if (on() && names.size() < 40 && names.add(i.getServiceName())) tell(); }); }
+    @Override public void onServiceFound(NsdServiceInfo i) { main.post(() -> { if (on() && names.size() < 40 && i.getServiceName() != null && names.add(i.getServiceName())) tell(); }); }
     @Override public void onServiceLost(NsdServiceInfo i) { main.post(() -> { if (on() && names.remove(i.getServiceName())) tell(); }); }
     @Override public void onStartDiscoveryFailed(String type, int code) { main.postDelayed(() -> { if (on()) { search = null; look(); } }, 3000); }
     @Override public void onDiscoveryStarted(String type) { }
