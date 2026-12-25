@@ -141,8 +141,8 @@ export function createChaseCamera(given: Track, ground: Ground, solid?: Hazards,
     const bx = q.x - fz * 0.1 - ex + fz * 0.55 * q.park, by = q.y + lerp(0.45, 0.95, q.park) + 0.12 * q.fly - ey, bz = q.z - ez - fx * 0.55 * q.park, bl = 12 / Math.hypot(bx, by, bz);
     let tx = lerp(lx * 12, bx * bl, still), ty = lerp(up * 12, by * bl, still), tz = lerp(lz * 12, bz * bl, still);
 
-    // beside a car the lens goes far aside. He does not leave the picture for that: the view turns with him
-    { const f = lying && !q.cut ? 1 : 0, off = wrap(Math.atan2(lerp(q.x, r.x, f) - ex, lerp(q.z, r.z, f) - ez) - Math.atan2(tx, tz)), m = Math.abs(off) - Math.min(MARGIN, 0.55 * Math.atan(Math.tan(pose.fov / 2) * (o.aspect ?? 16 / 9))), over = m <= -0.12 ? 0 : m >= 0.12 ? m : (m + 0.12) ** 2 / 0.48; if (over) { const c = Math.cos(over), n = Math.sin(over) * Math.sign(off), x = tx; tx = x * c + tz * n; tz = tz * c - x * n; } }
+    // beside a car the lens goes far aside. He does not leave the picture for that: the view turns with him, in an upright picture with himself and not with the point that follows him
+    { const own = lying && !q.cut && (o.aspect ?? 16 / 9) < 1, off = wrap(Math.atan2((own ? r.x : q.x) - ex, (own ? r.z : q.z) - ez) - Math.atan2(tx, tz)), m = Math.abs(off) - Math.min(MARGIN, 0.55 * Math.atan(Math.tan(pose.fov / 2) * (o.aspect ?? 16 / 9))), over = m <= -0.12 ? 0 : m >= 0.12 ? m : (m + 0.12) ** 2 / 0.48; if (over) { const c = Math.cos(over), n = Math.sin(over) * Math.sign(off), x = tx; tx = x * c + tz * n; tz = tz * c - x * n; } }
 
     // hands holding the camera: speed, broken ground, wobble, and the blow of a crash
     let roll = q.roll;

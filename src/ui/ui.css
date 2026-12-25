@@ -537,7 +537,7 @@ html { --safe-l: max(env(safe-area-inset-left, 0px), var(--cut-l, 0px)); --safe-
     .pictures .set { justify-content: space-between; margin: 0 -.2rem; label { flex: 1; padding: .55rem .35rem; } svg { width: 100%; } }
     .gearsays { margin-left: 0; } .write input { width: 100%; } .row::before { top: 1.1rem; } hr { margin: .4rem 0; }
   }
-  .dk .rider { --wide: calc(100vw - var(--right)); > .scroll { margin-top: auto; height: 50vh; } > .entry:last-child { margin-top: 0; } }
+  .dk .rider { --wide: calc(100vw - var(--right)); .cast .set { flex-wrap: wrap; } > .scroll { margin-top: auto; height: 50vh; } > .entry:last-child { margin-top: 0; } }
 
   .dk .lobby { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); row-gap: 1.3rem; .who { grid-area: 2 / 1; } .menu { grid-area: 3 / 1; } }
   .dk .rules { max-height: 27vh; }
