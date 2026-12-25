@@ -34,6 +34,10 @@ describe('a race in a room', () => {
     const r = await room(), points = r.all.map(p => rider(p).score); r.sleep('Ada'); await r.w.run(nap); r.wake('Ada'); const [metres, ms] = await watch(r, 9); expect(metres).toBeLessThan(FALL); expect(ms).toBeLessThan(1); r.all.forEach((p, i) => { expect(rider(p).s).toBeGreaterThan(800); expect(rider(p).score).toBeGreaterThanOrEqual(points[i]); });
     const clocks = r.all.map(p => p.game.state.clock); await r.w.run(nap * 10); const later = r.all.map(p => p.game.state.clock); expect(Math.max(...later) - Math.min(...later)).toBeLessThan(100); expect(Math.min(...clocks)).toBeGreaterThan(60000);                                        // and in the end all clocks agree again
   }, 90000);
+  it('goes on for everybody when that phone sleeps for half a minute, and the server in it as well, so that nobody hears anything', async () => {
+    const r = await room(), points = r.all.map(p => rider(p).score), [, b, c] = r.all; r.sleep('Ada'); await r.w.run(7); for (const p of [b, c]) by(p.name, () => p.line.plug(false)); await r.w.run(23); r.wake('Ada'); for (const p of [b, c]) by(p.name, () => p.line.plug(true));
+    const [metres, ms] = await watch(r, 12); expect(metres).toBeLessThan(FALL); expect(ms).toBeLessThan(1); r.all.forEach((p, i) => { expect(p.model.screen).toBe('ride'); expect(rider(p).s).toBeGreaterThan(800); expect(rider(p).score).toBeGreaterThanOrEqual(points[i]); });
+  }, 90000);
   it.each([[1.6, 2.5], [3, 2.5]])('goes on for a guest who hears everything %f s late for %f s', async (lag, spell) => { const r = await room(); r.late.ms = lag * 1000; const a = await watch(r, spell); r.late.ms = 0; const b = await watch(r, 9); expect(Math.max(a[0], b[0])).toBeLessThan(FALL); expect(Math.max(a[1], b[1])).toBeLessThan(1); expect(rider(r.all[1]).s).toBeGreaterThan(800); }, 90000);
   it('leaves everybody the time of the finish, whatever phone sleeps afterwards', async () => {
     const r = await room(), b = r.all[1]; by('Bert', () => { b.game.state.ride.put(track.finish - 40, 0, 16); }); await r.w.run(5); const time = b.game.state.ride.finished; expect(time).toBeGreaterThan(55000);

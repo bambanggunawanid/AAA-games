@@ -226,8 +226,8 @@ export function createGame(p: Parts): Game {
 
   function rideStep(r: Ride, dt: number, controls: Controls, commands: readonly Command[]): void {
     const s = r.session, stop = m.paused && !r.online; if (!stop) r.slow += (1 - r.slow) * (1 - Math.exp(-dt / (r.slow < 0.5 ? 0.75 : 0.35))); const sdt = stop ? 0 : dt * (r.online ? 1 : r.slow);
-    // the start may turn out to lie later than thought (the host's phone slept, a line was late): the ride goes a tenth slower until both agree, for a session takes a clock that jumps back for a new start
-    if (r.online) { const c = now - net.race.startAt; r.clock = r.clock > 0 && c < r.clock && c > r.clock - 20000 ? Math.max(c, r.clock + sdt * 900) : c; } else r.clock += sdt * 1000;
+    // the start may turn out to lie later than thought (the host's phone slept, a line was late): the ride goes a tenth slower until both agree, for a session takes a clock that jumps back for a new start. A new race always is a new ride
+    if (r.online) { const c = now - net.race.startAt; r.clock = r.clock > 0 && c < r.clock ? Math.max(c, r.clock + sdt * 900) : c; } else r.clock += sdt * 1000;
     time += sdt; frameDt = sdt;
     const n = Math.ceil(-r.clock / 1000); if (n !== r.count && n >= 0 && n <= 3 && !stop) { if (n < r.count) { ui.count(n); sound(n ? 'count' : 'go'); } r.count = n; }
 
