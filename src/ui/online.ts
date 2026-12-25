@@ -97,7 +97,7 @@ export function lobby(act: UiActions): View {
     back() { if (document.activeElement === leave.btn && leaving) act.leaveRoom(); else { leave.btn.focus(); leaving = true; } },
     update(m) {
       const l = m.lobby;
-      if (document.activeElement !== leave.btn) leaving = false;
+      if (document.activeElement !== leave.btn) leaving = false; leave.mark(leaving);          // yellow: once more, and you are out
       if (!l) { say('Connecting.'); return; }
       url = l.link; on = l.selfReady; host = l.isHost;
       if (setCode(l.code)) { had = false; code.style.setProperty('--n', String(Math.max(8, l.code.length))); } had ||= l.settings.rockets; setLink(l.link.replace(/^https?:\/\/(www\.)?/, '')); copy.show(!!l.link);
@@ -165,7 +165,7 @@ export function results(act: UiActions): View {
     first() { body.querySelector('.self')?.scrollIntoView({ block: 'nearest' }); return again.el; },
     update(m) {
       const r = m.results;
-      if (!r) return; online = r.online; if (document.activeElement !== leave.btn) sure = false;
+      if (!r) return; online = r.online; if (document.activeElement !== leave.btn) sure = false; leave.mark(sure);
       first = null; let place = 0;
       for (const x of r.rows) { if (x.timeMs != null && (first == null || x.timeMs < first)) first = x.timeMs; if (x.self) place = x.place; }
       const own = r.timeMs == null ? 'Not finished' : place && r.rows.length > 1 ? placeWords(place) : 'At the beach', fight = r.mode === 1;
