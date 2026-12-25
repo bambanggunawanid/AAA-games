@@ -114,9 +114,11 @@ const PULL = [0, 170, 30, 55, 20, 55, 20, 100, 36, 10, 100, 36, 10];
 /** Metres between the points at which the ground is asked for, and how many are kept. */
 const MESH = 0.4, KEEP = 64;
 const MOST = 160, CARS = 3;                                    // contacts in a substep, cars at a time
-/** How hard contacts hold against how heavy he is, and limits against how hard he is to turn; the most that a limit turns a joint back in one substep, rad;
+/** How hard contacts hold against how heavy he is, and limits against how hard he is to turn; the most that a hinge is straightened in one substep, rad;
  *  the speed along a surface below which a spot may stick to it, m/s. */
 const FIRM = 4e4, TIGHT = 600, STIFF = 0.12, GRIP = 0.4;
+/** Old errors must not become speed: at most so fast a limit turns a joint back, rad/s, and so fast somebody gets out of a car or of anything else, m/s, on top of stopping what still comes closer. */
+const BACK = 5, OUT_CAR = 6, OUT_REST = 3;
 
 export type Body = ReturnType<typeof createBody>;
 /** `plan` and `deck` say who falls, `place` where, `shapes` what cars are like. Everything is allocated here; stepping allocates nothing. */
@@ -182,25 +184,26 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
   }
   /** What the limits of a joint ask for right now, as stiff springs between child and parent: their directions add up in K (upper half of a symmetric matrix), the wanted turn times the stiffness in KE. */
   const K = f64(6), KE = f64(3); let bound = false, again = false;
-  function hold(x: number, y: number, z: number, angle: number): void { bound = true; K[0] += TIGHT * x * x; K[1] += TIGHT * x * y; K[2] += TIGHT * x * z; K[3] += TIGHT * y * y; K[4] += TIGHT * y * z; K[5] += TIGHT * z * z; const e = TIGHT * clamp(angle, -STIFF, STIFF); KE[0] += e * x; KE[1] += e * y; KE[2] += e * z; }
+  function hold(j: number, x: number, y: number, z: number, angle: number): void {
+    const p = PARENT[j] * 3, i = j * 3, came = again ? 0 : Math.max(0, ((W0[i] - W0[p]) * x + (W0[i + 1] - W0[p + 1]) * y + (W0[i + 2] - W0[p + 2]) * z) * (angle < 0 ? 1 : -1)), most = (came + BACK) * beat; angle = clamp(angle, -most, most); bound = true; K[0] += TIGHT * x * x; K[1] += TIGHT * x * y; K[2] += TIGHT * x * z; K[3] += TIGHT * y * y; K[4] += TIGHT * y * z; K[5] += TIGHT * z * z; const e = TIGHT * angle; KE[0] += e * x; KE[1] += e * y; KE[2] += e * z; }
   function socket(j: number): void {
     const p = PARENT[j], k = j * 13; swing(j); const dx = T[12], dy = T[13], dz = T[14], over = T[8] - T[9] - OVER[j * 2] * give, t = T[10], most = TWIST[j] + OVER[j * 2 + 1] * give;
-    if (over > 0) { const cx = CONE[k + 4], cy = CONE[k + 5], cz = CONE[k + 6], ax = cy * dz - cz * dy, ay = cz * dx - cx * dz, az = cx * dy - cy * dx, n = 1 / (Math.sqrt(ax * ax + ay * ay + az * az) || 1e-9); rot(p, ax * n, ay * n, az * n, 4); hold(T[4], T[5], T[6], -over); }
-    if (t > most || t < -most) { rot(p, dx, dy, dz, 4); hold(T[4], T[5], T[6], t > 0 ? most - t : -most - t); }
+    if (over > 0) { const cx = CONE[k + 4], cy = CONE[k + 5], cz = CONE[k + 6], ax = cy * dz - cz * dy, ay = cz * dx - cx * dz, az = cx * dy - cy * dx, n = 1 / (Math.sqrt(ax * ax + ay * ay + az * az) || 1e-9); rot(p, ax * n, ay * n, az * n, 4); hold(j, T[4], T[5], T[6], -over); }
+    if (t > most || t < -most) { rot(p, dx, dy, dz, 4); hold(j, T[4], T[5], T[6], t > 0 ? most - t : -most - t); }
   }
   /** Angle of a hinge into T[12], its axis into T[9..11]. */
   function flexion(j: number): void { const p = PARENT[j], k = j * 12; rot(p, HA[k], HA[k + 1], HA[k + 2], 9); rot(p, HA[k + 6], HA[k + 7], HA[k + 8], 0); rot(j, HA[k + 9], HA[k + 10], HA[k + 11], 3); T[12] = Math.atan2((T[1] * T[5] - T[2] * T[4]) * T[9] + (T[2] * T[3] - T[0] * T[5]) * T[10] + (T[0] * T[4] - T[1] * T[3]) * T[11], T[0] * T[3] + T[1] * T[4] + T[2] * T[5]); }
   function hinge(j: number): void {
     const p = PARENT[j], k = j * 12; rot(p, HA[k], HA[k + 1], HA[k + 2], 9); rot(j, HA[k + 3], HA[k + 4], HA[k + 5], 12); const a = T[9], b = T[10], c = T[11], x = T[13] * c - T[14] * b, y = T[14] * a - T[12] * c, z = T[12] * b - T[13] * a, s = Math.sqrt(x * x + y * y + z * z), l = TIGHT * (s > STIFF ? STIFF / s : 1);
     bound = true; K[0] = TIGHT * (1 - a * a); K[1] = -TIGHT * a * b; K[2] = -TIGHT * a * c; K[3] = TIGHT * (1 - b * b); K[4] = -TIGHT * b * c; K[5] = TIGHT * (1 - c * c); KE[0] = x * l; KE[1] = y * l; KE[2] = z * l;               // both axes along each other
-    flexion(j); const f = T[12] < -2 ? T[12] + 2 * Math.PI : T[12], lo = FLEX[0] - OVER[j * 2] * give, hi = FLEX[1] + OVER[j * 2 + 1] * give; if (f > hi) hold(a, b, c, hi - f); else if (f < lo) hold(a, b, c, lo - f);
+    flexion(j); const f = T[12] < -2 ? T[12] + 2 * Math.PI : T[12], lo = FLEX[0] - OVER[j * 2] * give, hi = FLEX[1] + OVER[j * 2 + 1] * give; if (f > hi) hold(j, a, b, c, hi - f); else if (f < lo) hold(j, a, b, c, lo - f);
   }
 
   /* ---------- contact ---------- */
   const NEXT = new Int32Array(MOST), FELT = new Uint8Array(MOST), HEAD = new Int32Array(N), CB = new Int32Array(MOST), CO = new Uint8Array(MOST), CI = new Int32Array(MOST), CW = new Int32Array(MOST), CV = f64(MOST * 12), CS = f64(MOST * 4), DEEP = f64(MOST), STUCK = new Uint8Array(MOST), CT = f64(MOST * 6); let n = 0;
   /** Part b touches with the spot r from its middle something `deep` within, whose surface moves with s. The way out, friction and bounce follow when all contacts are known. */
   function meet(b: number, rx: number, ry: number, rz: number, nx: number, ny: number, nz: number, deep: number, sx: number, sy: number, sz: number, rub: number, bounce: number, on: number, ref: number, wheel: number): void {
-    if (n >= MOST) return; const l = 0, k = n * 12;
+    if (n >= MOST) return; const l = 0, k = n * 12, o = b * 3, came = -((V0[o] + W0[o + 1] * rz - W0[o + 2] * ry - sx) * nx + (V0[o + 1] + W0[o + 2] * rx - W0[o] * rz - sy) * ny + (V0[o + 2] + W0[o] * ry - W0[o + 1] * rx - sz) * nz); deep = Math.min(deep, (Math.max(0, came) + (on === CAR ? OUT_CAR : OUT_REST)) * beat);
     // a spot that hardly moves along the surface sticks to it: it wants back to where it was before this substep. The sweep lets go of it when that takes more than friction can give
     STUCK[n] = 0; if (b < B && !wheel) { const i = b * 3, x = V0[i] + W0[i + 1] * rz - W0[i + 2] * ry - sx, y = V0[i + 1] + W0[i + 2] * rx - W0[i] * rz - sy, z = V0[i + 2] + W0[i] * ry - W0[i + 1] * rx - sz, u = x * nx + y * ny + z * nz, tx = x - u * nx, ty = y - u * ny, tz = z - u * nz; if (tx * tx + ty * ty + tz * tz < GRIP * GRIP) { const t = n * 6; STUCK[n] = 1; CT[t] = CT[t + 3] = -tx * beat; CT[t + 1] = CT[t + 4] = -ty * beat; CT[t + 2] = CT[t + 5] = -tz * beat; } }
      NEXT[n] = HEAD[b]; HEAD[b] = n; CB[n] = b; CO[n] = on; CI[n] = ref; CW[n] = wheel; CV[k] = CV[k + 9] = rx; CV[k + 1] = CV[k + 10] = ry; CV[k + 2] = CV[k + 11] = rz; CV[k + 3] = nx; CV[k + 4] = ny; CV[k + 5] = nz; CV[k + 6] = sx; CV[k + 7] = sy; CV[k + 8] = sz; CS[n * 4] = l; CS[n * 4 + 1] = rub; CS[n * 4 + 2] = bounce; CS[n * 4 + 3] = DEEP[n] = deep; n++;
@@ -352,14 +355,19 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
     const uu = ux * ux + uy * uy + uz * uz + 1e-9, vv = vx * vx + vy * vy + vz * vz + 1e-9, uv = ux * vx + uy * vy + uz * vz, uw = ux * wx + uy * wy + uz * wz, vw = vx * wx + vy * wy + vz * wz; let s = clamp01((uv * vw - uw * vv + 0.005 * uu * vv) / (uu * vv - uv * uv + 0.01 * uu * vv)); const t = clamp01((uv * s + vw) / vv); s = clamp01((uv * t - uw) / uu);
     const x = wx + ux * s - vx * t, y = wy + uy * s - vy * t, z = wz + uz * s - vz * t; T[0] = x; T[1] = y; T[2] = z; T[3] = Math.sqrt(x * x + y * y + z * z); T[4] = s; T[5] = t;
   }
+  /** For each part the way out of what held it in the last substep, a unit vector, or nothing. */
+  const HELD = f64(N * 3);
+  function held(): void { HELD.fill(0); for (let c = 0; c < n; c++) { const i = CB[c] * 3, k = c * 12; for (let a = 0; a < 3; a++) HELD[i + a] += CV[k + 3 + a] * (0.01 + Math.max(0, CS[c * 4])); } for (let i = 0; i < N * 3; i += 3) { const l = Math.sqrt(HELD[i] * HELD[i] + HELD[i + 1] * HELD[i + 1] + HELD[i + 2] * HELD[i + 2]) || 1; HELD[i] /= l; HELD[i + 1] /= l; HELD[i + 2] /= l; } }
   const thick = (l: number, t: number) => BR[L0[l]] + (BR[L1[l]] - BR[L0[l]]) * t;
   /** Limbs keep out of the trunk and of each other. The sweep knows nothing of this, so somebody who lies on his own arm would be pressed into it and pushed out again for ever: the more his joints
    *  hold him, the less this does. */
   function apart(): void {
     if (!live) return; segments(); for (let k = 0; k < live; k++) {
-      const m = LIVE[k], e = PE[m], f = PF[m]; closest(e, f); const d = T[3], deep = thick(e, T[4]) + thick(f, T[5]) - d - SLACK[m] * give, soft = 1 - Math.min(NUMB[LP[e] || 1], NUMB[LP[f] || 1]); if (deep <= 0 || d < 1e-6 || soft < 0.02) continue; const nx = T[0] / d, ny = T[1] / d, nz = T[2] / d, s = T[4], t = T[5], p = LP[e], o = LP[f], a = e * 6, c = f * 6;
+      const m = LIVE[k], e = PE[m], f = PF[m]; closest(e, f); const d = T[3], deep = thick(e, T[4]) + thick(f, T[5]) - d - SLACK[m] * give, soft = 1 - Math.min(1, NUMB[LP[e] || 1], NUMB[LP[f] || 1]); if (deep <= 0 || d < 1e-6 || soft < 0.02) continue; const nx = T[0] / d, ny = T[1] / d, nz = T[2] / d, s = T[4], t = T[5], p = LP[e], o = LP[f], a = e * 6, c = f * 6;
       const rx = SEG[a] + (SEG[a + 3] - SEG[a]) * s - X[p * 3], ry = SEG[a + 1] + (SEG[a + 4] - SEG[a + 1]) * s - X[p * 3 + 1], rz = SEG[a + 2] + (SEG[a + 5] - SEG[a + 2]) * s - X[p * 3 + 2], qx = SEG[c] + (SEG[c + 3] - SEG[c]) * t - X[o * 3], qy = SEG[c + 1] + (SEG[c + 4] - SEG[c + 1]) * t - X[o * 3 + 1], qz = SEG[c + 2] + (SEG[c + 5] - SEG[c + 2]) * t - X[o * 3 + 2];
-      const l = Math.min(deep * 0.35, 0.004) * soft / (gives(p, nx, ny, nz, rx, ry, rz) + gives(o, nx, ny, nz, qx, qy, qz)); push(p, nx * l, ny * l, nz * l, rx, ry, rz); push(o, -nx * l, -ny * l, -nz * l, qx, qy, qz);
+      const i = p * 3, j = o * 3, came = -((V0[i] + W0[i + 1] * rz - W0[i + 2] * ry - V0[j] - W0[j + 1] * qz + W0[j + 2] * qy) * nx + (V0[i + 1] + W0[i + 2] * rx - W0[i] * rz - V0[j + 1] - W0[j + 2] * qx + W0[j] * qz) * ny + (V0[i + 2] + W0[i] * ry - W0[i + 1] * rx - V0[j + 2] - W0[j] * qy + W0[j + 1] * qx) * nz);
+      const u = 1 - 0.98 * smooth(0.05, 0.6, -HELD[i] * nx - HELD[i + 1] * ny - HELD[i + 2] * nz), w = 1 - 0.98 * smooth(0.05, 0.6, HELD[j] * nx + HELD[j + 1] * ny + HELD[j + 2] * nz);             // what lies on something hard does not give
+      const l = Math.min(deep * 0.35, (Math.max(0, came) + 1) * beat) * soft / (gives(p, nx, ny, nz, rx, ry, rz) * u + gives(o, nx, ny, nz, qx, qy, qz) * w), lu = l * u, lw = -l * w; push(p, nx * lu, ny * lu, nz * lu, rx, ry, rz); push(o, nx * lw, ny * lw, nz * lw, qx, qy, qz);
     }
   }
 
@@ -405,7 +413,7 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
   /** Head, arms, legs and the back go numb one by one, each after it has been lying still for a moment: what still hangs in the air falls first. After a while all of him does, whatever still twitches. */
   let worn = 0; const NUMB = f64(PARTS), IDLE = f64(6), CHAINS = [[1], [2], [3, 4], [5, 6], [7, 8, 9], [10, 11, 12]];
   function rest(): void {
-    worn = tired >= 1 ? worn + DT : 0; const all = smooth(0.05, 0.5, worn);
+    worn = tired >= 1 ? worn + DT : 0; const all = smooth(0.05, 0.5, worn) + 2 * smooth(0.5, 1, worn);
     for (let g = 0; g < 6; g++) { const c = CHAINS[g], i = c[c.length - 1] * 3, v = V[i] * V[i] + V[i + 1] * V[i + 1] + V[i + 2] * V[i + 2]; IDLE[g] = tired <= 0 ? 0 : v < 0.04 ? IDLE[g] + DT : Math.max(0, IDLE[g] - 2 * DT); const k = Math.max(all, tired * smooth(0.08, 0.35, IDLE[g])); for (let n = 0; n < c.length; n++) NUMB[c[n]] = k; }
   }
 
@@ -415,7 +423,7 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
   function publish(o: Pose): void { for (let i = 0; i < N; i++) { const h = hang[i]; rot(i, h[0], h[1], h[2], 0); for (let c = 0; c < 3; c++) o.p[i * 3 + c] = X[i * 3 + c] + T[c]; } o.q.set(Q); }
 
   function substep(h: number, at: number, odd: boolean): void {
-    n = 0; beat = h; for (let c = 0; c < C.n * 12; c++) C.m[c] = C.a[c] + (C.b[c] - C.a[c]) * at;
+    if (!first && odd) held(); n = 0; beat = h; for (let c = 0; c < C.n * 12; c++) C.m[c] = C.a[c] + (C.b[c] - C.a[c]) * at;
     X0.set(X); Q0.set(Q);
     for (let b = first; b < parts; b++) {
       const i = b * 3, k = b * 4, v = Math.sqrt(V[i] * V[i] + V[i + 1] * V[i + 1] + V[i + 2] * V[i + 2]), drag = 1 - 0.004 * v * h; V[i] *= drag; V[i + 1] = V[i + 1] * drag - G * h; V[i + 2] *= drag; X[i] += V[i] * h; X[i + 1] += V[i + 1] * h; X[i + 2] += V[i + 2] * h;
@@ -429,6 +437,13 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
       const x = Q[k], y = Q[k + 1], z = Q[k + 2], w = Q[k + 3], a = Q0[k], c = Q0[k + 1], d = Q0[k + 2], e = Q0[k + 3], s = (w * e + x * a + y * c + z * d < 0 ? -2 : 2) / h; W[i] = (x * e - w * a - y * d + z * c) * s; W[i + 1] = (y * e - w * c + x * d - z * a) * s; W[i + 2] = (z * e - w * d - x * c + y * a) * s;
     }
     speeds(h);
+  }
+
+  /** Movement and height of the body, J. */
+  function energy(): number { let e = 0; for (let b = 0; b < PARTS; b++) { const i = b * 3, m = mass[b], x = W[i], y = W[i + 1], z = W[i + 2], a = x * U[i] + y * U[i + 1] + z * U[i + 2], t = 1 / IT[b]; e += m * (V[i] * V[i] + V[i + 1] * V[i + 1] + V[i + 2] * V[i + 2]) / 2 + m * G * X[i + 1] + (t * (x * x + y * y + z * z - a * a) + a * a / IA[b]) / 2; } return e; }
+  /** Nothing but a car and his own muscles can give him energy. Where he is wedged in and the corrections would, it is taken out again. */
+  function temper(before: number): void {
+    const more = energy() - before - 0.5 - 4 * vigour; if (more <= 0) return; let e = 0; for (let i = 0; i < PARTS * 3; i++) e += mass[i / 3 | 0] * X[i] * (i % 3 === 1 ? G : 0); const moving = energy() - e, k = Math.sqrt(Math.max(0, 1 - more / Math.max(moving, 1e-6))); for (let i = 0; i < PARTS * 3; i++) { V[i] *= k; W[i] *= k; }
   }
 
   /** Cars that may come near him or the board within the next tenth of a second. */
@@ -490,11 +505,11 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
       give = 1 - smooth(0, 0.4, age); if (!first) {
         segments(); live = 0; for (let k = 0; k < NP; k++) { const e = PE[k], f = PF[k], a = e * 6, c = f * 6, x = SEG[a] + SEG[a + 3] - SEG[c] - SEG[c + 3], y = SEG[a + 1] + SEG[a + 4] - SEG[c + 1] - SEG[c + 4], z = SEG[a + 2] + SEG[a + 5] - SEG[c + 2] - SEG[c + 5], r = LONG[e] + LONG[f] + 0.2; if (x * x + y * y + z * z < r * r) LIVE[live++] = k; }
         muscles(); rest();
-      }
-      const k = clamp(Math.ceil(Math.max(fast, brisk) * DT / 0.016), least, fast > 0 ? 24 : 8), h = DT / k; for (let i = 0; i < k; i++) substep(h, (i + 1) / k, (i & 1) > 0); loose = k;
+      } const had = first ? 0 : energy();
+      const k = clamp(Math.ceil(Math.max(fast, brisk) * DT / 0.016), least, fast > 0 ? 24 : 8), h = DT / k; for (let i = 0; i < k; i++) substep(h, (i + 1) / k, (i & 1) > 0); loose = k; let pushed = false; for (let c = 0; c < C.n; c++) if (C.hit[c] > 0) pushed = true; if (!first && !pushed) temper(had);
       measure(); publish(now); brisk = 0; for (let b = 0; b < PARTS * 3; b += 3) { const x = V[b] - vel[0], y = V[b + 1], z = V[b + 2] - vel[2]; brisk = Math.max(brisk, x * x + y * y + z * z); } brisk = Math.sqrt(brisk);
-      // still is who has not really moved for a while, whatever flickers from one step to the next
-      calm += DT; for (let b = 0; b < PARTS && calm > 0; b++) { const p = now.p, l = laid.p, q = now.q, m = laid.q, i = b * 3, k = b * 4, x = p[i] - l[i], y = p[i + 1] - l[i + 1], z = p[i + 2] - l[i + 2]; if (x * x + y * y + z * z > 6e-4 || Math.abs(q[k] * m[k] + q[k + 1] * m[k + 1] + q[k + 2] * m[k + 2] + q[k + 3] * m[k + 3]) < 0.997) { calm = 0; l.set(p); m.set(q); } }
+      // still is who has not really moved for a while, whatever flickers from one step to the next; and who only creeps in the end may stop
+      calm += DT; const lax = 6e-4 + 4e-3 * clamp01(worn); for (let b = 0; b < PARTS && calm > 0; b++) { const p = now.p, l = laid.p, q = now.q, m = laid.q, i = b * 3, k = b * 4, x = p[i] - l[i], y = p[i + 1] - l[i + 1], z = p[i + 2] - l[i + 2]; if (x * x + y * y + z * z > lax || Math.abs(q[k] * m[k] + q[k + 1] * m[k + 1] + q[k + 2] * m[k + 2] + q[k + 3] * m[k + 3]) < 0.997) { calm = 0; l.set(p); m.set(q); } }
       if (calm > 0.4 && !asleep) { asleep = true; for (let i = 0; i < PARTS * 3; i++) V[i] = W[i] = 0; }
       quiet = deck && Math.hypot(V[i], V[i + 1], V[i + 2]) + 0.1 * Math.hypot(W[i], W[i + 1], W[i + 2]) < 0.12 ? quiet + DT : 0; if (quiet > 0.5) { gone = true; V.fill(0, i); W.fill(0, i); }
     },

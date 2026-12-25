@@ -95,11 +95,15 @@ export function createFall(plan: Plan, deck: Deck | null, place: Place, shapes: 
       hit = null; if (struck < 0) for (let c = 0; c < 3; c++) before[c] = vel[c];
       if (body.age > 0) { const x = mid[0], z = mid[2]; slope[0] = (body.floor(x + 1, z) - body.floor(x - 1, z)) / 2; slope[1] = (body.floor(x, z + 1) - body.floor(x, z - 1)) / 2; }
       // muscles: a moment of surprise, then he makes himself small and holds his arms before his head; they give in with the first blows and as he slows down
-      const age = body.age, speed = Math.hypot(vel[0], vel[1], vel[2]), high = body.age > 0 ? mid[1] - body.floor(mid[0], mid[2]) : 1; down = high < 0.55 ? Math.min(1, down + DT / 0.35) : Math.max(0, down - DT / 0.2); const calm = down * (1 - smooth(0.6, 3.5, speed));
-      body.vigour = smooth(0.02, 0.22, age - hurt) * (1 - 0.55 * down) * (1 - calm); body.limp = calm; body.step(ms); const C = body.cars;
+      const age = body.age, speed = Math.hypot(vel[0], vel[1], vel[2]), high = body.age > 0 ? mid[1] - body.floor(mid[0], mid[2]) : 1; down = high < 0.65 ? Math.min(1, down + DT / 0.35) : Math.max(0, down - DT / 0.2); const calm = down * (1 - smooth(0.6, 3.5, speed));
+      // on his head and one foot he does not lie yet: joints that were stiff now would hold him up like a trestle
+      const X = body.X, prop = body.age > 0 ? smooth(0.28, 0.42, Math.max(X[1] - body.floor(X[0], X[2]), X[4] - body.floor(X[3], X[5]))) : 1;
+      const late = smooth(1.6, 3, age - hurt);
+      if (prop * calm > 0.1 && speed < 2) { const x = X[3] - X[0], z = X[5] - X[2], l = Math.hypot(x, z), k = 6 * prop * calm * DT * (hash(7, seed) < 0.5 ? -1 : 1) / l; if (l > 0.1) body.shove(0, 0, 0, x * k, 0, z * k); }               // he tips over to one side
+      body.vigour = smooth(0.02, 0.22, age - hurt) * (1 - 0.55 * down) * (1 - calm); body.limp = calm * (1 - 0.8 * prop); body.step(ms); const C = body.cars; let pushed = led > 0; for (let c = 0; c < C.n; c++) if (C.hit[c] > 0) pushed = true;
       // the road tears at clothes and skin, the more the faster he slides, and the last slow roll ends in a sigh
-      if (down > 0.2 && body.still < 0.4) { const v = Math.hypot(vel[0], vel[2]) || 1e-6, k = Math.min(0.5, (Math.min(v * 6, 1.5 + 0.12 * v) * down + v * 3.5 * calm) * DT / v); body.turning(spin); const r = 3 * calm * DT; body.shove(-vel[0] * k, 0, -vel[2] * k, -spin[0] * r, -spin[1] * r, -spin[2] * r); }
-      tired = down === 1 && speed < 0.6 && high < 0.5 ? Math.min(1, tired + DT / 0.7) : Math.max(0, tired - DT / 0.3); body.tired = tired;
+      if (down > 0.2 && body.still < 0.4 && !pushed) { const v = Math.hypot(vel[0], vel[2]) || 1e-6, k = Math.min(0.5, (Math.min(v * 6, (1.5 + 0.25 * v) * (1 + 1.2 * late)) * down + v * 3.5 * calm) * DT / v); body.turning(spin); const r = 3 * calm * DT; body.shove(-vel[0] * k, 0, -vel[2] * k, -spin[0] * r, -spin[1] * r, -spin[2] * r); }
+      tired = pushed ? 0 : down === 1 && speed < 0.6 && high < 0.5 ? Math.min(1, tired + DT / 0.7 * (1 - 0.85 * prop * (1 - late)) * (1 + late)) : Math.max(0, tired - DT / 0.3); body.tired = tired;
       // soft as he is, he does not go on rolling down the hill like a barrel
       if (tired > 0.2 && body.still < 0.4) { const k = 0.5 * tired * tired; body.turning(spin); body.shove(-vel[0] * k, -vel[1] * k, -vel[2] * k, -spin[0] * k, -spin[1] * k, -spin[2] * k); }
       if (led > 0) {                                           // on the way that was chosen, while the car still pushes
