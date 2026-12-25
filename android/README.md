@@ -14,7 +14,29 @@ With a cable and a computer: switch on USB debugging on the phone (tap **Build n
 adb install -r dist-android/duskline.apk
 ```
 
-A newer APK installs over the old one. Name, best time and riders stay.
+A newer APK installs over the old one, as long as both are signed with the same key. Name, best time and riders stay.
+
+**Before it goes to friends**, please read [the next part](#before-it-goes-to-friends): from 2027 on Android asks who has made an app.
+
+## Before it goes to friends
+
+Android is changing who may hand out apps. It concerns every phone and tablet with Google's services, from Android 8 on:
+
+* **Since 30 September 2026** some app stores in Brazil, Indonesia, Singapore and Thailand only offer apps of registered developers. An APK that you send to somebody is not affected yet.
+* **During 2027** the rule comes to all countries and to every way of installing. An app that nobody has registered can then only be installed or updated
+  * **with `adb`** and a cable, as above. Nothing changes there.
+  * or after the owner of the phone has gone once through what Google calls the **advanced flow**: switch on developer mode, say that nobody is urging you, restart the phone, wait a day, confirm.
+
+So for your friends the steps above work today and may stop working next year. Two things keep it simple:
+
+1. **Sign with a key of your own from the first APK that you give away**, see [Keys](#keys). A phone only takes updates that carry the same key. If you change it later, everybody has to remove the app first, and what was saved goes with it.
+2. **Register the app**, which joins its name, `id.bambanggunawan.duskline`, to you and to your key. This is done in the [Android Developer Console](https://developer.android.com/developer-verification/guides/android-developer-console):
+   * A [limited distribution account](https://developer.android.com/developer-verification/guides/limited-distribution) is free, needs no identity card and is enough for **50 devices**. Their owners agree by a link or a QR code.
+   * For more devices there is the full account (25 dollars, once, with an identity document), or the [Play Console](#later-the-play-store) if the game is going to the store anyway.
+   * The console asks for the fingerprint of the key. `keytool -list -v -keystore ~/duskline.jks -alias duskline` shows it as *SHA256*.
+   * As a proof that the key is yours it may give you a small file for the app's *assets* folder. Put it into `dist-android/assets/`, run `android/build.sh` with your key and upload that APK.
+
+`debug.keystore` from this repository is no key to register: everybody who can read the repository has it. The rules above are those of December 2026; [Google's page](https://developer.android.com/developer-verification) says how they stand today.
 
 ## Build it
 
@@ -38,9 +60,10 @@ The app is one window with a web view that shows the game out of the APK, at the
 
 | | |
 |---|---|
-| `MainActivity.java` | the window: full screen, camera cutout, back button, coming and going, starting again when the phone runs out of memory, another way of drawing after its graphics driver has stumbled |
+| `MainActivity.java` | the window: full screen, camera cutout, back button, coming and going, starting again with the picture *Least* when the phone runs out of memory, another way of drawing after its graphics driver has stumbled |
 | `App.java` | what the page may ask of the phone (`DusklineApp` in JavaScript, the other end is `src/app/host.ts`): vibration, refresh rate, sharing, clips for the gallery |
 | `Site.java` | which file an address means. Tested without a phone: `npx vitest run tests/android` |
+| `Sound.java` | shares the speaker with other apps: silence in a call, quieter while somebody says the way, other music stops while the game plays its own |
 | `Clips.java` | saves filmed clips in Movies/Duskline |
 | `Extra.java` | the place for more bridges, see `extras()` in `MainActivity.java` |
 | `tools/build-phone.mjs` | the game and its assets as phones need them: smaller pictures, one kind of sound |
@@ -52,9 +75,9 @@ The picture comes from "Android System WebView", a part of Android that the Play
 
 ## Keys
 
-Every APK is signed, and a phone only takes an update that is signed with the same key. `debug.keystore` lies in the repository on purpose: so every APK replaces the one before, no matter who has built it. But everybody who can read the repository can also sign with it. That is fine among friends and not for the store.
+Every APK is signed, and a phone only takes an update that is signed with the same key. `debug.keystore` lies in the repository on purpose: so every APK replaces the one before, no matter who has built it. But everybody who can read the repository can also sign with it, and pass off an app of theirs as an update of this one. That is fine for trying the game on your own phones, and for nothing else.
 
-**A key of your own**, for the Play Store:
+**A key of your own**, for friends and for the Play Store:
 
 ```bash
 keytool -genkeypair -v -keystore ~/duskline.jks -alias duskline -keyalg RSA -keysize 4096 -validity 10000
@@ -66,7 +89,7 @@ Keep the file and its password in two safe places. **Never put them into the rep
 export DUSKLINE_KEYSTORE=~/duskline.jks DUSKLINE_KEYSTORE_PASSWORD='...' DUSKLINE_KEY_ALIAS=duskline
 ```
 
-`npm run android` and Gradle both take the key from there. An app that was signed with the old key has to be removed from a phone first, and what was saved goes with it.
+`npm run android` and Gradle both take the key from there. An app that was signed with another key, `debug.keystore` for example, has to be removed from a phone first, and what was saved goes with it.
 
 ## Later: the Play Store
 
