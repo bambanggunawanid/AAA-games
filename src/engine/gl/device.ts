@@ -38,7 +38,10 @@ export interface Extra {
   /** Waits until everything asked for so far is compiled, and says what went wrong. */
   settled(): Promise<void>;
   /** Stands in for the canvas's context of WebGPU. */ readonly context: GPUCanvasContext;
-  /** Bytes in buffers, textures and render targets now. */ memory(): { buffers: number; textures: number; targets: number };
+  /** Bytes in buffers, textures and whatever is drawn anew in every picture. */ memory(): { buffers: number; textures: number; targets: number };
+  /** Whether textures can have this format. */ knows(format: GPUTextureFormat): boolean;
+  /** Takes a picture of four whole numbers a pixel for the blocks of one level of a compressed texture. */ blocks(from: GPUTexture, to: GPUTexture, level: number): void;
+  /** The pixels of an rgba8 picture, at once. The card has to finish everything first, so this is for tests while loading. */ read(t: GPUTexture): Uint8Array;
   readonly gl: GL; readonly names: string;
 }
 
@@ -64,8 +67,12 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
   const memory = { buffers: 0, textures: 0, targets: 0 }, bad: string[] = [], opening: Pipe[] = []; let naga: Translator | null = null, gone = false;
   const FORMAT: Partial<Record<GPUTextureFormat, [internal: number, format: number, type: number, bytes: number]>> = {
     rgba8unorm: [gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, 4], 'rgba8unorm-srgb': [gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, 4], bgra8unorm: [gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, 4], r8unorm: [gl.R8, gl.RED, gl.UNSIGNED_BYTE, 1], rg8unorm: [gl.RG8, gl.RG, gl.UNSIGNED_BYTE, 2],
-    r32float: [gl.R32F, gl.RED, gl.FLOAT, 4], rg16float: [gl.RG16F, gl.RG, gl.HALF_FLOAT, 4], rgba16float: [gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, 8], rg11b10ufloat: [gl.R11F_G11F_B10F, gl.RGB, gl.UNSIGNED_INT_10F_11F_11F_REV, 4], depth32float: [clip ? gl.DEPTH_COMPONENT32F : gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, clip ? gl.FLOAT : gl.UNSIGNED_INT, 4],
+    r32float: [gl.R32F, gl.RED, gl.FLOAT, 4], rgba32uint: [gl.RGBA32UI, gl.RGBA_INTEGER, gl.UNSIGNED_INT, 16], r16float: [gl.R16F, gl.RED, gl.HALF_FLOAT, 2], rg16float: [gl.RG16F, gl.RG, gl.HALF_FLOAT, 4], rgba16float: [gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, 8], rg11b10ufloat: [gl.R11F_G11F_B10F, gl.RGB, gl.UNSIGNED_INT_10F_11F_11F_REV, 4], depth32float: [clip ? gl.DEPTH_COMPONENT32F : gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, clip ? gl.FLOAT : gl.UNSIGNED_INT, 4],
   };
+  /** Four by four pixels in sixteen bytes. The first pair is what phones have, the second one computers. */
+  const astc = gl.getExtension('WEBGL_compressed_texture_astc'), etc = gl.getExtension('WEBGL_compressed_texture_etc') as { COMPRESSED_RG11_EAC: number } | null, bptc = gl.getExtension('EXT_texture_compression_bptc'), rgtc = gl.getExtension('EXT_texture_compression_rgtc'), packed = (n: number): [number, number, number, number] => [n, 0, 0, 1];
+  if (astc) { FORMAT['astc-4x4-unorm'] = packed(astc.COMPRESSED_RGBA_ASTC_4x4_KHR); FORMAT['astc-4x4-unorm-srgb'] = packed(astc.COMPRESSED_SRGB8_ALPHA8_ASTC_4x4_KHR); } if (etc) FORMAT['eac-rg11unorm'] = packed(etc.COMPRESSED_RG11_EAC);
+  if (bptc) { FORMAT['bc7-rgba-unorm'] = packed(bptc.COMPRESSED_RGBA_BPTC_UNORM_EXT); FORMAT['bc7-rgba-unorm-srgb'] = packed(bptc.COMPRESSED_SRGB_ALPHA_BPTC_UNORM_EXT); } if (rgtc) FORMAT['bc5-rg-unorm'] = packed(rgtc.COMPRESSED_RED_GREEN_RGTC2_EXT);
   const how = (f: GPUTextureFormat) => { const x = FORMAT[f]; if (!x) throw new Error(`no ${f} in WebGL mode`); return x; };
 
   /* ---------- what is bound now ---------- */
@@ -116,7 +123,7 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
   /* ---------- textures ---------- */
   const sizeOf = (s: GPUExtent3DStrict): [number, number, number] => (Array.isArray(s) ? [s[0], s[1] ?? 1, s[2] ?? 1] : [(s as GPUExtent3DDict).width, (s as GPUExtent3DDict).height ?? 1, (s as GPUExtent3DDict).depthOrArrayLayers ?? 1]);
   function createTexture({ label = '', size, format, usage, mipLevelCount: mips = 1, sampleCount = 1 }: GPUTextureDescriptor): Tex {
-    const [w, h, n] = sizeOf(size as GPUExtent3DStrict), [internal, , , each] = how(format), kind = n > 1 ? gl.TEXTURE_2D_ARRAY : gl.TEXTURE_2D, seen = usage & 16 ? 'targets' : 'textures'; let bytes = 0; for (let m = 0; m < mips; m++) bytes += Math.max(1, w >> m) * Math.max(1, h >> m) * n * each * sampleCount;
+    const [w, h, n] = sizeOf(size as GPUExtent3DStrict), [internal, , , each] = how(format), kind = n > 1 ? gl.TEXTURE_2D_ARRAY : gl.TEXTURE_2D, seen = usage & 16 && !(usage & 2) ? 'targets' : 'textures'; let bytes = 0; for (let m = 0; m < mips; m++) bytes += Math.max(1, w >> m) * Math.max(1, h >> m) * n * each * sampleCount;
     const t: Tex = {
       label, width: w, height: h, depthOrArrayLayers: n, mipLevelCount: mips, format, sampleCount, gl: null, rb: null, target: kind, lo: 0, hi: mips - 1, whole: null, frames: [], bytes,
       createView(d) {
@@ -224,7 +231,8 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
       else texture(to, gl.TEXTURE_2D, s.buf!.table![s.buf!.now]);
     }
   }
-  function vertices(a: Arrays, indexed: boolean): void {
+  /** `base`: the vertex that counts as the first one. */
+  function vertices(a: Arrays, indexed: boolean, base: number): void {
     const n = a.slots.length, x = indexed ? ib : null, b0 = n > 0 ? vb[0] : null, b1 = n > 1 ? vb[1] : null; let v = a.last;
     if (!v || v.b[0] !== b0 || v.b[1] !== b1 || v.ib !== x) {
       v = null; for (const m of a.made) if (m.b[0] === b0 && m.b[1] === b1 && m.ib === x) { v = m; break; }
@@ -232,21 +240,21 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
       a.last = v;
     }
     vertexArray(v.vao);
-    for (let i = 0; i < n; i++) if (v.at[i] !== vbAt[i]) { const s = a.slots[i], at = v.at[i] = vbAt[i]; arrays(vb[i]!.gl); for (const t of s.attrs) { if (t.int) gl.vertexAttribIPointer(t.loc, t.n, t.type, s.stride, at + t.at); else gl.vertexAttribPointer(t.loc, t.n, t.type, t.norm, s.stride, at + t.at); } }
+    for (let i = 0; i < n; i++) { const s = a.slots[i], at = vbAt[i] + (s.each ? 0 : base * s.stride); if (v.at[i] === at) continue; v.at[i] = at; arrays(vb[i]!.gl); for (const t of s.attrs) { if (t.int) gl.vertexAttribIPointer(t.loc, t.n, t.type, s.stride, at + t.at); else gl.vertexAttribPointer(t.loc, t.n, t.type, t.norm, s.stride, at + t.at); } }
   }
   /** Brings everything the next draw needs into the context; false if its program does not work. */
-  function ready(indexed: boolean, first: number): boolean {
+  function ready(indexed: boolean, first: number, base: number): boolean {
     const p = pipe!; let fresh = stale, other = stale; stale = false; if (p !== live) { if (!p.open && !openPipe(p)) return false; settle(p); live = p; fresh = other = true; }
     for (let i = 0; i < 4; i++) { const g = wanted[i]; if (g && (fresh || g !== bound[i])) { bindGroup(g, p.uses[i]); if (i < 2 && g !== bound[i]) other = true; bound[i] = g; } }                 // samplers lie in the first two groups only
     if (other) for (const m of p.images) sampler(m.unit, m.group < 0 ? null : wanted[m.group]!.by[m.sb]!.samp);
-    if (p.first && p.firstIs !== first) gl.uniform1ui(p.first, p.firstIs = first); vertices(p.arrays, indexed); return true;
+    if (p.first && p.firstIs !== first) gl.uniform1ui(p.first, p.firstIs = first); vertices(p.arrays, indexed, base); return true;
   }
   const DEPTH_ONLY = [gl.DEPTH_ATTACHMENT], COLOUR_ONLY = [gl.COLOR_ATTACHMENT0]; let upside = true, open: { into: View | null; depth: boolean; keep: boolean } | null = null;
   const pass = {
     setPipeline(p: Pipe) { pipe = p; }, setBindGroup(i: number, g: Group) { wanted[i] = g; }, setVertexBuffer(i: number, b: Buf, at = 0) { vb[i] = b; vbAt[i] = at; }, setIndexBuffer(b: Buf, f: string) { ib = b; ibType = f === 'uint16' ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT; ibSize = f === 'uint16' ? 2 : 4; },
     setViewport(x: number, y: number, w: number, h: number) { gl.viewport(x, y, w, h); },
-    draw(n: number, many = 1, first = 0, from = 0) { if (n && many && ready(false, from)) { if (many === 1 && !pipe!.arrays.many) gl.drawArrays(pipe!.mode, first, n); else gl.drawArraysInstanced(pipe!.mode, first, n, many); } },
-    drawIndexed(n: number, many = 1, first = 0, base = 0, from = 0) { if (base) throw new Error('indices have to count from the first vertex of the buffer here'); if (n && many && ready(true, from)) { if (many === 1 && !pipe!.arrays.many) gl.drawElements(pipe!.mode, n, ibType, first * ibSize); else gl.drawElementsInstanced(pipe!.mode, n, ibType, first * ibSize, many); } },
+    draw(n: number, many = 1, first = 0, from = 0) { if (n && many && ready(false, from, 0)) { if (many === 1 && !pipe!.arrays.many) gl.drawArrays(pipe!.mode, first, n); else gl.drawArraysInstanced(pipe!.mode, first, n, many); } },
+    drawIndexed(n: number, many = 1, first = 0, base = 0, from = 0) { if (n && many && ready(true, from, base)) { if (many === 1 && !pipe!.arrays.many) gl.drawElements(pipe!.mode, n, ibType, first * ibSize); else gl.drawElementsInstanced(pipe!.mode, n, ibType, first * ibSize, many); } },
     end() {
       if (open?.depth && !open.keep) gl.invalidateFramebuffer(gl.FRAMEBUFFER, DEPTH_ONLY);
       if (open?.into) {                                                                                 // the four samples of every pixel become one
@@ -287,6 +295,12 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
       if (!o.way || o.way.w * o.way.h !== w * h || o.way.float !== float) gl.bufferData(gl.PIXEL_PACK_BUFFER, n, gl.STREAM_READ); o.way = { w, h, row: b.bytesPerRow ?? w * 4, float, format: t.format }; gl.readPixels(0, 0, w, h, gl.RGBA, float ? gl.FLOAT : gl.UNSIGNED_BYTE, 0); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     },
   };
+  let ferry: WebGLBuffer | null = null, ferryRoom = 0;
+  function ferryBlocks(a: GPUTexture, b: GPUTexture, level: number): void {
+    const from = a as unknown as Tex, to = b as unknown as Tex, w = Math.max(1, to.width >> level), h = Math.max(1, to.height >> level), n = ((w + 3) >> 2) * ((h + 3) >> 2) * 16; readFrom(from, 0, 0); ferry ??= gl.createBuffer();
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, ferry); if (n > ferryRoom) gl.bufferData(gl.PIXEL_PACK_BUFFER, ferryRoom = n, gl.STREAM_COPY); gl.readPixels(0, 0, (w + 3) >> 2, (h + 3) >> 2, gl.RGBA_INTEGER, gl.UNSIGNED_INT, 0); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    work(to); gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, ferry); gl.compressedTexSubImage2D(to.target, level, 0, 0, w, h, how(to.format)[0], n, 0); gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null);
+  }
   const waiting: { sync: WebGLSync | null; ok(): void }[] = []; let looking = false;
   /** Resolves when the card has done everything it was told so far. */
   const done = () => new Promise<void>(ok => { waiting.push({ sync: gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0), ok }); gl.flush(); if (!looking) { looking = true; setTimeout(look, 1); } });
@@ -303,7 +317,7 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
   canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); if (gone) return; gone = true; look(); lose({ reason: 'unknown', message: 'the WebGL context was lost' } as GPUDeviceLostInfo); });
   const screen: View = { tex: { width: 0, height: 0 } as Tex, mip: 0, mips: 1, layer: 0, fbos: null, screen: true }, sheet = { createView: () => screen };
   const extra: Extra = {
-    gl, names, memory: () => ({ ...memory }), context: { configure() { /* nothing to set */ }, getCurrentTexture: () => sheet } as unknown as GPUCanvasContext,
+    gl, names, memory: () => ({ ...memory }), knows: f => f in FORMAT, blocks: ferryBlocks, read(t) { const px = new Uint8Array(t.width * t.height * 4); readFrom(t as unknown as Tex, 0, 0); gl.readPixels(0, 0, t.width, t.height, gl.RGBA, gl.UNSIGNED_BYTE, px); return px; }, context: { configure() { /* nothing to set */ }, getCurrentTexture: () => sheet } as unknown as GPUCanvasContext,
     patch: patchGl, async open(file) { naga ??= await openTranslator(file); },
     async settled() { while (opening.length) { const p = opening[0]; while (!compiled(p)) await pause(8); openPipe(p); opening.shift(); } const e = gl.getError(); if (e === gl.OUT_OF_MEMORY) onError('out of memory', true); else if (e && e !== gl.CONTEXT_LOST_WEBGL) onError(`WebGL error 0x${e.toString(16)}`, false); if (bad.length) throw new Error(bad.splice(0).join('\n')); },
   };

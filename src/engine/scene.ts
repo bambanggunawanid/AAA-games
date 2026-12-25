@@ -228,7 +228,7 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
   const drawDyn = (p: GPURenderPassEncoder, shadow: boolean, box?: Float32Array, planes?: Float32Array) => {
     p.setVertexBuffer(0, lib.vertices()); p.setIndexBuffer(lib.indices(), 'uint32');
     for (const it of dynItems) {
-      if (it.cast !== shadow || it.prim.mat.glass || !inside(it.c, it.r, box, planes)) continue; const kind = it.skin ? 'skin' : 'dyn'; p.setPipeline(pipe(kind, it.prim.mat, shadow)); if (it.skin) p.setVertexBuffer(1, lib.skins());
+      if (it.cast !== shadow || it.prim.mat.glass || !inside(it.c, it.r, box, planes)) continue; const kind = it.skin ? 'skin' : 'dyn'; p.setPipeline(pipe(kind, it.prim.mat, shadow)); if (it.skin) p.setVertexBuffer(1, lib.skins(), it.prim.skin);
       p.setBindGroup(2, it.prim.mat.group); p.drawIndexed(it.prim.count, 1, it.prim.first, it.prim.base, it.at);
     }
   };
@@ -277,7 +277,7 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
     drawSpot(p, i, planes) { drawDyn(p, true, undefined, planes); if (wantedSpot[i].length) p.executeBundles(wantedSpot[i]); }, spots(n) { if (n !== lampViews) { lampViews = n; stale = true; ahead_ = 0; } },
     drawGlass(p, pipes) {
       p.setVertexBuffer(0, lib.vertices()); p.setIndexBuffer(lib.indices(), 'uint32');
-      for (const it of dynItems) if (it.prim.mat.glass) { p.setPipeline(it.skin ? pipes.skin : pipes.dyn); if (it.skin) p.setVertexBuffer(1, lib.skins()); p.setBindGroup(2, it.prim.mat.group); p.drawIndexed(it.prim.count, 1, it.prim.first, it.prim.base, it.at); }
+      for (const it of dynItems) if (it.prim.mat.glass) { p.setPipeline(it.skin ? pipes.skin : pipes.dyn); if (it.skin) p.setVertexBuffer(1, lib.skins(), it.prim.skin); p.setBindGroup(2, it.prim.mat.group); p.drawIndexed(it.prim.count, 1, it.prim.first, it.prim.base, it.at); }
       if (S.glass.length) p.setPipeline(pipes.inst); for (const it of S.glass) {
         if (soft) { const n = S.cull.count[it.list]; if (!n) continue; p.setBindGroup(2, it.prim.mat.group); p.setVertexBuffer(1, lists[turn].b, S.cull.start[it.list] * 4); p.drawIndexed(it.prim.count, n, it.prim.first); continue; }
         p.setBindGroup(2, it.prim.mat.group); p.setVertexBuffer(1, S.list, it.at); p.drawIndexedIndirect(S.args, it.index * 20);

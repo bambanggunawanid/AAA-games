@@ -7,7 +7,8 @@ import { MODEL } from './wgsl/gbuffer.ts';
 
 export const MATERIAL_SLOTS: Slot[] = ['uniform', 'tex', 'tex', 'tex'];
 export interface Material { name: string; group: GPUBindGroup; cutout: boolean; twoSided: boolean; glass: boolean; rock: boolean; foliage: boolean; /** Neither leaves in the wind nor cheering people: its vertices need nothing of the material. */ still: boolean; order: number }
-export interface Prim { first: number; count: number; base: number; mat: Material }
+/** `skin`: where joints and weights of the first vertex of the buffer would lie, in bytes; may be before its beginning. */
+export interface Prim { first: number; count: number; base: number; mat: Material; skin?: number }
 /** `casts`: what throws the shadow. Parts that need no picture for that are one draw, whatever they are made of. */
 export interface Lod { prims: Prim[]; casts: Prim[]; tris: number }
 export interface Model { name: string; file: string; lods: Lod[]; center: V3; radius: number; min: V3; max: V3; pivot: V3; node: number }
@@ -43,8 +44,8 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
   const models = new Map<string, Model>(), gltf = new Map<string, Gltf>(), ml = layout(g, 'material', MATERIAL_SLOTS);
   /** One big buffer each for corners, joints and triangles. It keeps some room, so that models which come later are only appended. */
   interface Heap { buf: GPUBuffer | null; used: number; add: Uint8Array[]; room: number; label: string; usage: number }
-  const heap = (label: string, usage: number, room: number): Heap => ({ buf: null, used: 0, add: [], room, label, usage: usage | U.copyDst | U.copySrc }), V = heap('vertices', U.vertex, 24 << 20), K = heap('skin weights', U.vertex, 6 << 20), I = heap('indices', U.index, 10 << 20);
-  let nv = 0, ni = 0, dirty = false, version = 0, gentle = false, line: Promise<void> = Promise.resolve(), since = 0;
+  const heap = (label: string, usage: number, room: number): Heap => ({ buf: null, used: 0, add: [], room, label, usage: usage | U.copyDst | U.copySrc }), V = heap('vertices', U.vertex, 26 << 20), K = heap('skin weights', U.vertex, g.gl ? 2 << 20 : 7 << 20), I = heap('indices', U.index, 10 << 20);              // room for all that comes after the title, so that nothing is made twice
+  let nv = 0, ni = 0, nk = 0, dirty = false, version = 0, gentle = false, line: Promise<void> = Promise.resolve(), since = 0;
   const pause = (ms: number) => new Promise<void>(ok => setTimeout(ok, ms)), turn = () => (gentle ? (line = line.then(() => pause(20))) : line);          // one upload every other picture
   const breathe = async () => { if (gentle && performance.now() - since > 4) { await pause(10); since = performance.now(); } };
   function settle(h: Heap): void {
@@ -103,9 +104,9 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
             for (let a = 0; a < 4; a++) { sk[i * 8 + a] = J[i * 4 + a]; const w = Math.round(W[i * 4 + a] / (sum || 1) * 255); sk[i * 8 + 4 + a] = w; left -= w; if (W[i * 4 + a] > W[i * 4 + big]) big = a; }
             sk[i * 8 + 4 + big] += left;
           }
-          // WebGL cannot begin to count at another vertex, so there every number counts from the first one of the buffer
-          const zero = g.gl ? 0 : from; prims.push({ first: ni, count: p.indices.length, base: zero, mat }); const off = nv - zero, index = off ? Uint32Array.from(p.indices, i => i + off) : p.indices;
-          V.add.push(new Uint8Array(buf)); K.add.push(sk); I.add.push(new Uint8Array(index.buffer, index.byteOffset, index.byteLength)); nv += count; ni += p.indices.length; tris += p.indices.length / 3; await breathe();
+          // WebGL cannot begin to count at another vertex, so there every number counts from the first one of the buffer. But bones are only kept for whoever has some, and then it has to
+          const bones = !!(J && W), zero = g.gl && !bones ? 0 : from; prims.push({ first: ni, count: p.indices.length, base: zero, mat, skin: g.gl && bones ? (nk - nv) * 8 : 0 }); const off = nv - zero, index = off ? Uint32Array.from(p.indices, i => i + off) : p.indices;
+          V.add.push(new Uint8Array(buf)); if (!g.gl || bones) { K.add.push(sk); nk += count; } I.add.push(new Uint8Array(index.buffer, index.byteOffset, index.byteLength)); nv += count; ni += p.indices.length; tris += p.indices.length / 3; await breathe();
         }
         const casts = casters(prims); prims.sort((a, b) => a.mat.order - b.mat.order);
         let model = made.get(name);
