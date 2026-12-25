@@ -27,7 +27,8 @@ export interface Focus {
 
 export function createFocus(layer: HTMLElement, act: Pick<UiActions, 'move' | 'confirm' | 'back'>, onInput: (by: Input) => void): Focus {
   let view: HTMLElement | null = null, goBack: (() => void) | undefined, row: HTMLElement | null = null;
-  let by: Input = matchMedia('(any-pointer: fine)').matches ? 'keys' : 'touch', open = 0;
+  // some phones claim to have a mouse as well, because of their pen
+  let by: Input = matchMedia('(any-pointer: fine)').matches && !/android|iphone|ipad/i.test(navigator.userAgent) ? 'keys' : 'touch', open = 0;
   const down = new Set<string>();                // keys pressed since the view opened: a key held from the ride must not act here
   const off = new AbortController(), on = { signal: off.signal }, first = { signal: off.signal, capture: true };
 

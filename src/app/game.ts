@@ -24,6 +24,7 @@ import type { GameUi, ResultRow, Settings, UiActions, UiModel } from '../ui/type
 import { createClip, type Clip } from './clip.ts';
 import { createCoach } from './coach.ts';
 import { type Team, createEar, fightHud, teamOf, tell } from './fight.ts';
+import { host } from './host.ts';
 import { rivalLook } from './looks.ts';
 import type { Stage } from './stage.ts';
 import type { Saved } from './store.ts';
@@ -82,8 +83,11 @@ export function createGame(p: Parts): Game {
   const shining = (st: RiderNetState, on = true): RiderNetState => { if (night && on && !(st.flags & RiderFlags.Gone)) st.flags |= RiderFlags.Lamp; return st; };
   const distance = (metres: number) => (saved.settings.units === 'mph' ? `${Math.round(metres * FEET)} ft` : `${Math.round(metres)} m`);
 
+  /** Some pictures only come with a fresh start. An app has no button to load the page again, so it does that by itself the next time the title comes up, as soon as the choice is saved. */
+  let stale = false; const fresh = () => { setTimeout(() => location.reload(), 300); }, anew = (text: string) => { stale = host.app; ui.toast(host.app ? 'The game starts again with this picture when you are back at the title' : text); };
+
   /* ---------- modes ---------- */
-  function toTitle(): void { ride = null; spectator = null; music('title'); cut = true; fade = 0; w.stage.clear(); film ??= createFilm(w.track, w.engine.shared.land, 5, w.engine.shared.land.info.shots); film.skip(); open('title'); m.results = null; m.crash = null; m.hud.recording = false; }
+  function toTitle(): void { if (stale) return fresh(); ride = null; spectator = null; music('title'); cut = true; fade = 0; w.stage.clear(); film ??= createFilm(w.track, w.engine.shared.land, 5, w.engine.shared.land.info.shots); film.skip(); open('title'); m.results = null; m.crash = null; m.hud.recording = false; }
 
   function begin(o: { id: string; online: boolean; seed: number; mode: 0 | 1; time: 0 | 1; skills: boolean; rockets: boolean; bots: number; traffic: 0 | 1 | 2; grid: number; clock: number; intro: number; late?: number; order?: readonly string[] }): void {
     if (!o.online) m.lobby = null;                               // what an earlier attempt to join left behind
@@ -305,7 +309,7 @@ export function createGame(p: Parts): Game {
   const look = (n: string, l: Appearance) => { saved.name = cleanName(n); saved.look = { ...l }; m.name = saved.name; m.look = saved.look; store.save(); if (inRoom) net.setProfile({ name: saved.name, look: saved.look }); };
   function settle(s: Partial<Settings>): void {
     Object.assign(saved.settings, s); m.settings = { ...saved.settings }; store.save(); const v = saved.settings; audio.volumes({ master: v.master, effects: v.effects, music: v.music }); w?.engine.tune(v);
-    if (s.quality && w) { const q = qualityFor(v.quality, w.engine.g.adapter, p.mobile), was = w.engine.loaded; w.engine.setQuality(q); saved.light = false; store.save(); if (q.lite !== was.lite) ui.toast('This picture comes after a reload'); else if (Math.min(q.maxTexture, 2048) > Math.min(was.maxTexture, 2048) || q.terrain > was.terrain + 0.15) ui.toast('Finer textures and terrain come after a reload'); }
+    if (s.quality && w) { const q = qualityFor(v.quality, w.engine.g.adapter, p.mobile), was = w.engine.loaded; w.engine.setQuality(q); saved.light = false; store.save(); if (q.lite !== was.lite) anew('This picture comes after a reload'); else if (Math.min(q.maxTexture, 2048) > Math.min(was.maxTexture, 2048) || q.terrain > was.terrain + 0.15) anew('Finer textures and terrain come after a reload'); }
     // another share of the pixels or another aim is a new trial: Auto starts from its first guess again
     else if ((s.upscaling || s.smooth) && v.quality === 'auto' && w && !w.engine.quality.lite) { const q = qualityFor('auto', w.engine.g.adapter, p.mobile); if (q.name !== w.engine.quality.name) w.engine.setQuality(q); }
   }
@@ -319,7 +323,7 @@ export function createGame(p: Parts): Game {
     },
     open(s) {
       wish++; m.unlocks = { ...saved.unlocks };                  // another tab may have won something
-      if (s === 'title' && inRoom) return; if (s !== 'friends') { if (joining) void net.leave(); if (!inRoom) m.lobby = null; }                  // going elsewhere calls off a room that is still opening
+      if (s === 'title' && inRoom) return; if (s === 'title' && stale) return fresh(); if (s !== 'friends') { if (joining) void net.leave(); if (!inRoom) m.lobby = null; }                  // going elsewhere calls off a room that is still opening
       if (s === 'friends') void online(); if (s === 'rider') { cut = true; fade = 0; w.stage.clear(); } else if (m.screen === 'rider') { cut = true; fade = 0; w.stage.clear(); film?.skip(); } open(s);
     },
     findRooms: () => void findRooms(), quickMatch: () => void quickMatch(),
@@ -350,7 +354,7 @@ export function createGame(p: Parts): Game {
       if (inRoom) followRace(); sky();
       // a share of the pixels that the player chose is no proof against the quality, nor is an aim above sixty against this way of drawing
       if (saved.settings.quality === 'auto' && w.engine.struggling && (w.engine.quality.lite || saved.settings.upscaling === 'auto' || saved.settings.upscaling === 'performance')) { const now_ = w.engine.quality, next = ({ ultra: 'high', high: 'medium', medium: 'low' } as const)[now_.name as 'high'], q = next && qualityFor(next, '', p.mobile);
-        if (q && q.lite === now_.lite) w.engine.setQuality(q); else if (q && !saved.light && saved.settings.smooth <= 60) { saved.light = true; store.save(); ui.toast('Reload the page for a lighter, smoother picture'); } }
+        if (q && q.lite === now_.lite) w.engine.setQuality(q); else if (q && !saved.light && saved.settings.smooth <= 60) { saved.light = true; store.save(); anew('Reload the page for a lighter, smoother picture'); } }
       if (w.engine.quality.lite && w.engine.step !== saved.step && ride && ride.clock > 25000) { saved.step = w.engine.step; store.save(); }
       const busy = w.stage.riders?.prepare(ride ? 2 : 4, !ride);                    // characters that have just arrived are measured in small pieces
       if (ride) rideStep(ride, dt, input.controls, commands); else { time += dt; if (!busy && (idle += dt) > 1.2) { idle = 0; firm(); } if (m.screen === 'rider') studio(dt); else if (m.screen === 'lobby') waiting(dt); else filmStep(dt); }
