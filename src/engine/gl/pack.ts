@@ -15,7 +15,7 @@ export function packCode(code: string, srgb: boolean): string {
   if (/@compute|dst\[|\bp\.\w/.test(c)) throw new Error('the encoders have changed, see gl/pack.ts'); return c;
 }
 
-type Packer = (src: GPUTexture, normals: boolean, srgb: boolean, label: string) => GPUTexture | null;
+interface Packer { (src: GPUTexture, normals: boolean, srgb: boolean, label: string): GPUTexture | null; /** Whether colours can be packed at all. */ able(): boolean }
 const packers = new WeakMap<Gpu, Packer>();
 /** Makes a compressed copy of a texture with all its levels; null where this device cannot. */
 export function packerOf(g: Gpu): Packer { let p = packers.get(g); if (!p) packers.set(g, p = createPacker(g)); return p; }
@@ -41,5 +41,6 @@ function createPacker(g: Gpu): Packer {
       if (worst <= 10) return way; console.warn(`${format} is off by ${worst} here, textures stay as they are`);
     } return null;
   }
-  return (src, normals, srgb, label) => { const key = `${normals} ${srgb}`; let way = ways.get(key); if (way === undefined) { try { way = find(normals, srgb); } catch (e) { console.warn('no compression:', String(e)); way = null; } ways.set(key, way); } return way && run(way, src, label); };
+  const wayOf = (normals: boolean, srgb: boolean) => { const key = `${normals} ${srgb}`; let way = ways.get(key); if (way === undefined) { try { way = find(normals, srgb); } catch (e) { console.warn('no compression:', String(e)); way = null; } ways.set(key, way); } return way; };
+  return Object.assign((src: GPUTexture, normals: boolean, srgb: boolean, label: string) => { const way = wayOf(normals, srgb); return way && run(way, src, label); }, { able: () => !!wayOf(false, true) });
 }

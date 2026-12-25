@@ -23,6 +23,7 @@ import { createLite, type Lite } from './lite.ts';
 import { type Surface, createSurface, litGroups, noisePicture, patch } from './surface.ts';
 import { type Effects, createEffects, createGlass, createWires } from './extras.ts';
 import { type Quality, STEPS } from './quality.ts';
+import { packerOf } from './gl/pack.ts';
 import { type Mode, createPacer, jitterSteps } from './pace.ts';
 import { createSpots } from './spots.ts';
 import { type Mat4, type V3, clamp, frustumPlanes, m4, v3 } from './math.ts';
@@ -113,7 +114,8 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const tiles = (s: string) => Promise.all(TILES.map(n => picture(`tex/${n}_${s}`, 512)));
   const flat = (r: number, gg: number, b: number, a = 255) => () => bank.solid(r, gg, b, a);
   /** Smaller pictures where the chip cannot compress them. `keep`: skeletons and motion are asked for by name later. */
-  const how = (m: string) => { const person = /^(rider|alien)/.test(m); return { maxTexture: g.pack ? q.maxTexture : Math.min(q.maxTexture, person ? 1024 : 512), keep: person || m === 'gear' || m === 'hover' || m === 'event' || m === 'street', fine: lite && person ? /shirt|skin/ : undefined, shrink: lite }; };
+  const half = gl && !packerOf(g).able() ? 0.5 : 1;          // WebGL that cannot pack them either is an old phone with little memory
+  const how = (m: string) => { const person = /^(rider|alien)/.test(m); return { maxTexture: half * (g.pack ? q.maxTexture : Math.min(q.maxTexture, person ? 1024 : 512)), keep: person || m === 'gear' || m === 'hover' || m === 'event' || m === 'street', fine: lite && person ? /shirt|skin/ : undefined, shrink: lite }; };
   const sky = computeSky(SUN, { haze: EVENING.haze });
   const first = FIRST.map(m => optional(lib.add(m, how(m)), () => null));
   const more = Promise.all(['dress', 'crowd'].map(async n => (files.has(`world/${n}.json`) ? files.json<LateFile>(`world/${n}.json`).catch(() => null) : null)));

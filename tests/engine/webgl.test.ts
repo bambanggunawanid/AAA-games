@@ -63,6 +63,7 @@ const MODELS = ['rider_a', 'rider_anim', 'board', 'wagon', 'van', 'pickup', 'gra
 describe.skipIf(!canServe)('the whole light way without WebGPU', () => {
   let b: Bench; beforeAll(async () => { b = await bench(MODELS); for (let i = 0; i < 12; i++) b.frame(300 + i * 0.4, i === 0); }, 60000); afterAll(() => b?.engine.destroy());
   it('runs without a complaint', () => { expect(b.errors).toEqual([]); expect(b.engine.quality.lite).toBe(true); expect(b.fake.calls.get('drawElementsInstanced')).toBeGreaterThan(300); expect(b.fake.calls.get('blitFramebuffer')).toBe(12); });
+  it('takes textures of half the size where nothing packs them', () => { const m = b.engine.g.gl!.memory(), mb = (n: number) => n / 1048576; expect(mb(m.textures)).toBeLessThan(160); expect(mb(m.buffers)).toBeLessThan(85); expect(mb(m.targets)).toBeLessThan(50); });
   it('writes only what GLSL ES 3.00 knows', () => { expect(b.fake.shaders.length).toBeGreaterThan(30); for (const s of b.fake.shaders) { expect(s.code.startsWith('#version 300 es')).toBe(true); expect(s.code).not.toMatch(/gl_SampleMask|textureGather|\bbuffer\b|image2D|loop_init/); } });
   it('asks for no more than every device has', () => { const n = (c: string, r: RegExp) => (c.match(r) ?? []).length; for (const s of b.fake.shaders) { expect(n(s.code, /^uniform .*sampler.*;$/gm)).toBeLessThanOrEqual(16); expect(n(s.code, /^(smooth|flat) (in|out) /gm)).toBeLessThanOrEqual(15); expect(n(s.code, /^layout\(std140\) uniform /gm)).toBeLessThanOrEqual(12); } });
   it('makes nothing new from picture to picture', async () => {
