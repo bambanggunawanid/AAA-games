@@ -9,7 +9,8 @@ import { FRAME, MATHS } from './wgsl/common.ts';
 import { DEPTH, GBUFFER, GROUND } from './wgsl/gbuffer.ts';
 import { HEIGHT } from './terrain.ts';
 import { WIND } from './wgsl/objects.ts';
-import { type Material, VERTEX_LAYOUT } from './models.ts';
+import { type Material, type Model, VERTEX_LAYOUT } from './models.ts';
+import { softGrass } from './gl/grass.ts';
 import { BLEND, SHOULDER } from './land.ts';
 
 /** Name, share of the plants, room in the list relative to the others. Order matters to the shader. */
@@ -98,7 +99,7 @@ fn blade(i: VI, t: f32) -> vec3f {
 @fragment fn fs_s(i: SO) { if (textureSample(tBase, sAniso, i.uv).a < 0.38) { discard; } }`;
 
 export function createGrass(s: Shared): Layer {
-  const { g, lib } = s, D = g.device, kinds = SPECIES.map(n => lib.models.get(n) ?? lib.models.get('grass_tall_a')); if (!kinds[0] || g.gl) return {};
+  const { g, lib } = s, D = g.device, kinds = SPECIES.map(n => lib.models.get(n) ?? lib.models.get('grass_tall_a')); if (!kinds[0]) return {}; if (g.gl) return softGrass(s, DRAW, kinds as Model[]);              // no compute: planted in JavaScript
   // the light way plants a smaller field, and only every other frame
   // a denser field needs wider lattices, or it would thin out sooner; multiples of 8
   const lite = s.surface.lite, side = (grass: number) => (lite ? 96 : grass > 1.6 ? 224 : 160), RINGS = lite ? 4 : 5;

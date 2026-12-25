@@ -1,0 +1,125 @@
+/** Grass without compute shaders. The rules are those of PLANT in grass.ts, down to the same random numbers, so the same tufts stand in the same places. But the shader
+ *  asks every place again in every picture; here a tile of eight by eight places is planted once, when it comes near, and stays in a table on the card. In each
+ *  picture only short lists of numbers are made, one for each species and level; whole tiles at a time wherever nothing divides them.
+ *  Each of four rings has places twice as far apart as the one inside it. How far a tuft has faded out at the edge of its ring, the vertex shader sees by itself.
+ *  No clock and no graphics card in here. */
+import { BLEND, NEAR, NEAR_N, SHOULDER } from '../land.ts';
+
+export interface Fields { /** Heights and the road, see land.ts. */ near: Float32Array; road: Float32Array; /** control.png and light.png, RGBA. */ control: Uint8Array; light: Uint8Array; /** Smooth noise, see surface.ts. */ noise: Uint8Array }
+export interface Look { eye: ArrayLike<number>; planes: Float32Array; /** Shadow boxes, null where none is drawn now. */ boxes: readonly (Float32Array | null)[]; /** Metres between the places of the finest ring, reach of all grass, distances where the first two levels end, reach of the shadows. */ spacing: number; far: number; lod0: number; lod1: number; cast: number }
+
+export const RINGS = 4, SIDE = 8, KINDS = 8;
+const GRID = 16, HALF = 48, PER = SIDE * SIDE, TILES = RINGS * GRID * GRID, MAPS = 1024, F = Math.fround;
+/** Numbers of a plant: place, size | turn, tint, lean of the ground (each two or three small numbers in one), distance where it fades out (0: it stays). */
+export const PLANT = 8, PLANTS = TILES * PER;
+/** Lists of a species: three levels, and what throws shadows into each of the two boxes. */
+export const PARTS = 5;
+
+const mix = (a: number, b: number, t: number) => a + (b - a) * t, sat = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x), step = (a: number, b: number, x: number) => { const t = sat((x - a) / (b - a)); return t * t * (3 - 2 * t); }, fract = (x: number) => F(x - Math.floor(x));
+const K1 = F(0.1031), K2 = F(0.1030), K3 = F(0.0973), K = F(33.33); let h0 = 0, h1 = 0;
+/** hash22 and hash21 of wgsl/common.ts with the rounding of the graphics card. */
+function hash22(x: number, y: number): void { let a = fract(F(x * K1)), b = fract(F(y * K2)), c = fract(F(x * K3)); const d = F(F(F(a * F(b + K)) + F(b * F(c + K))) + F(c * F(a + K))); a = F(a + d); b = F(b + d); c = F(c + d); h0 = fract(F(F(a + b) * c)); h1 = fract(F(F(a + c) * b)); }
+function hash21(x: number, y: number): number { let a = fract(F(x * K1)), b = fract(F(y * K1)), c = a; const d = F(F(F(a * F(b + K)) + F(b * F(c + K))) + F(c * F(a + K))); a = F(a + d); b = F(b + d); c = F(c + d); return fract(F(F(a + b) * c)); }
+
+export interface Meadow {
+  readonly plants: Float32Array;
+  /** Tiles that have been planted since they were last asked for. */ readonly fresh: number[];
+  /** Goes over all tiles around the eye. `may` says whether there is time to plant another one. */
+  update(o: Look, may: () => boolean): void;
+  /** Numbers of plants, list after list; where the list of species * 5 + part begins, and how long it is. */ readonly ids: Uint32Array; readonly used: number; readonly start: Uint32Array; readonly count: Uint32Array;
+  /** Tiles that should be seen and are not planted yet. */ readonly missing: number;
+}
+
+export function createMeadow(f: Fields): Meadow {
+  const plants = new Float32Array(PLANTS * PLANT), sway = new Float32Array(PLANTS), tx = new Int32Array(TILES).fill(1 << 30), tz = new Int32Array(TILES), low = new Float32Array(TILES), high = new Float32Array(TILES), first = new Uint8Array(TILES * (KINDS + 1)), fresh: number[] = [];
+  const lists = Array.from({ length: KINDS * PARTS }, () => new Uint32Array(256)), len = new Uint32Array(KINDS * PARTS), start = new Uint32Array(KINDS * PARTS), count = new Uint32Array(KINDS * PARTS); let ids = new Uint32Array(8192), used = 0, spacing = 0, missing = 0;
+  const put = (list: number, id: number) => { let a = lists[list]; const n = len[list]; if (n === a.length) { const b = new Uint32Array(n * 2); b.set(a); a = lists[list] = b; } a[n] = id; len[list] = n + 1; };
+
+  /** One of the two smooth noises, as the card reads them: between four texels of a picture that repeats every 64 units. */
+  const noise = (x: number, y: number, c: number): number => {
+    const u = x * 8 - 0.5, v = y * 8 - 0.5, i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j, i0 = i & 511, i1 = (i + 1) & 511, j0 = (j & 511) * 512, j1 = ((j + 1) & 511) * 512, N = f.noise;
+    return ((N[(j0 + i0) * 2 + c] * (1 - a) + N[(j0 + i1) * 2 + c] * a) * (1 - b) + (N[(j1 + i0) * 2 + c] * (1 - a) + N[(j1 + i1) * 2 + c] * a) * b) / 255;
+  };
+  /** Place between the texels of a map for the reads that follow. */
+  let i0 = 0, i1 = 0, j0 = 0, j1 = 0, wa = 0, wb = 0; const aim = (x: number, z: number, n: number) => { const u = (x / NEAR + 0.5) * n - 0.5, v = (z / NEAR + 0.5) * n - 0.5, i = Math.floor(u), j = Math.floor(v); wa = u - i; wb = v - j; i0 = Math.max(0, i); i1 = Math.min(n - 1, i + 1); j0 = Math.max(0, j) * n; j1 = Math.min(n - 1, j + 1) * n; };
+  const map = (a: ArrayLike<number>, by: number, c: number) => (a[(j0 + i0) * by + c] * (1 - wa) + a[(j0 + i1) * by + c] * wa) * (1 - wb) + (a[(j1 + i0) * by + c] * (1 - wa) + a[(j1 + i1) * by + c] * wa) * wb;
+  /** hSmooth of terrain.ts. */
+  const height = (x: number, z: number): number => {
+    const H = f.near, u = Math.min(Math.max((x / NEAR + 0.5) * NEAR_N - 0.5, 2), NEAR_N - 4), v = Math.min(Math.max((z / NEAR + 0.5) * NEAR_N - 0.5, 2), NEAR_N - 4), i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j, p = 1 - a, q = 1 - b;
+    const a0 = p * p * p / 6, a1 = (4 - 6 * a * a + 3 * a * a * a) / 6, a2 = (4 - 6 * p * p + 3 * p * p * p) / 6, a3 = a * a * a / 6, b0 = q * q * q / 6, b1 = (4 - 6 * b * b + 3 * b * b * b) / 6, b2 = (4 - 6 * q * q + 3 * q * q * q) / 6, b3 = b * b * b / 6, o = (j - 1) * NEAR_N + i - 1, r = o + NEAR_N, s = r + NEAR_N, t = s + NEAR_N;
+    return (H[o] * a0 + H[o + 1] * a1 + H[o + 2] * a2 + H[o + 3] * a3) * b0 + (H[r] * a0 + H[r + 1] * a1 + H[r + 2] * a2 + H[r + 3] * a3) * b1 + (H[s] * a0 + H[s + 1] * a1 + H[s + 2] * a2 + H[s + 3] * a3) * b2 + (H[t] * a0 + H[t + 1] * a1 + H[t + 2] * a2 + H[t + 3] * a3) * b3;
+  };
+  /** Level parts of the ground's normal, between four texels of the map that terrain.ts makes of the heights. */
+  let nx = 0, nz = 0; const slope = (k: number, w: number) => {
+    const H = f.near, N = NEAR_N, i = k % N, l = i > 0 ? -1 : 0, r = i < N - 1 ? 1 : 0, u = k >= N ? -N : 0, d = k < N * (N - 1) ? N : 0, a = H[k + u + l], b = H[k + u + r], c = H[k + d + l], e = H[k + d + r];
+    const x = (H[k + l] - H[k + r]) * 2 + a - b + c - e, z = (H[k + u] - H[k + d]) * 2 + a - c + b - e, y = NEAR / NEAR_N * 8, s = w / Math.sqrt(x * x + y * y + z * z); nx += x * s; nz += z * s;
+  };
+
+  /* ---------- planting ---------- */
+  const kindOf = new Uint8Array(PER), row = new Float32Array(PER * PLANT), swing = new Float32Array(PER);
+  function plant(t: number, ring: number, ti: number, tj: number): void {
+    const by = 1 << ring, s = spacing, wide = 1.1 * Math.min(by, 2), reach = s * by * (HALF - 2), grown = 1 + 0.2 * Math.max(ring - 1, 0); let n = 0, lo = 1e9, hi = -1e9;
+    for (let q = 0; q < PER; q++) {
+      const gx = ti * SIDE + (q & (SIDE - 1)), gz = tj * SIDE + (q >> 3), cx = gx * by, cz = gz * by; hash22(cx + 0.5, cz + 0.5); const a0 = h0, a1 = h1, x = (cx + (a0 - 0.5) * wide) * s, z = (cz + (a1 - 0.5) * wide) * s; if (Math.max(Math.abs(x), Math.abs(z)) >= NEAR * 0.5 - 1.5) continue;
+      aim(x, z, NEAR_N); const edge = map(f.road, 2, 0); if (edge < 0.12) continue; const lift = map(f.road, 2, 1), verge = step(0.1, 2.6, edge);
+      aim(x, z, MAPS); const g0 = map(f.control, 4, 0) / 255, g1 = map(f.control, 4, 1) / 255, g3 = map(f.control, 4, 3) / 255, sand = map(f.light, 4, 2) / 255, damp = map(f.light, 4, 3) / 255;
+      const density = g0 * (0.55 + 0.75 * step(0.25, 0.6, noise(x / 3.7 + 11, z / 3.7 + 11, 1))) * (1 - 0.85 * g3) * (1 - 0.6 * g1) * (1 - sand) * mix(0.34, 1, verge); hash22(F(F(cx * F(1.7)) + F(91.3)), F(F(cz * F(1.7)) + F(91.3))); const b0 = h0, b1 = h1; if (b0 > density * 1.25) continue;
+      let y = height(x, z); if (edge < BLEND) y += lift * (1 - step(SHOULDER, BLEND, edge)); if (y < 1.6) continue;
+      aim(x, z, NEAR_N); nx = nz = 0; slope(j0 + i0, (1 - wa) * (1 - wb)); slope(j0 + i1, wa * (1 - wb)); slope(j1 + i0, (1 - wa) * wb); slope(j1 + i1, wa * wb); const ny = Math.sqrt(Math.max(0.05, 1 - nx * nx - nz * nz)); if (ny < 0.62) continue;
+      const big = noise(x / 90, z / 90, 1), mid = noise(x / 13 + 40, z / 13 + 40, 1), drift = noise(x / 9 + 70, z / 9 + 70, 0) + (b1 - 0.5) * 0.55; let kind = drift > 0.68 ? 2 : drift > 0.42 ? 1 : 0; if (verge < 0.75 + (a0 - 0.5) * 0.6 || density < 0.32) kind = 3;
+      const bloom = noise(x / 21 + 5, z / 21 + 5, 0), which = noise(x / 34 + 30, z / 34 + 30, 0), spot = hash21(F(F(cx * F(3.1)) + 7), F(F(cz * F(3.1)) + 7)); if (bloom > 0.66 && spot < (bloom - 0.62) * 2.1) kind = which < 0.42 ? 4 : which > 0.58 ? 6 : 5; else if (spot > 0.985) kind = 7;
+      const o = n * PLANT, straw = mix(0.80, 1.18, big) * mix(0.88, 1.12, mid) * mix(0.88, 1.12, b1) * 0.5, green = kind < 4 ? damp * 0.7 : 0, turn = a0 * 6.2832, L = Math.abs(nx) + ny + Math.abs(nz); let ox = nx / L, oy = ny / L; if (nz < 0) { const m = (1 - Math.abs(oy)) * (ox >= 0 ? 1 : -1); oy = 1 - Math.abs(ox); ox = m; }
+      const byte = (v: number) => Math.floor(sat(v) * 255 + 0.5), fine = (v: number) => Math.round((Math.min(1, Math.max(-1, v)) * 0.5 + 0.5) * 4095);
+      row[o] = x; row[o + 1] = y -= 0.035; row[o + 2] = z; row[o + 3] = mix(0.72, 1.28, a1) * mix(0.78, 1.16, big) * mix(0.62, 1, verge) * grown;
+      row[o + 4] = fine(Math.cos(turn)) + 4096 * fine(Math.sin(turn)); row[o + 5] = byte(straw * mix(1.05, 0.98, a0) * mix(1, 0.74, green)) + 256 * byte(straw * mix(0.94, 1, a0)) + 65536 * byte(straw * mix(0.80, 1.02, a0) * mix(1, 0.60, green)); row[o + 6] = fine(ox) + 4096 * fine(oy); row[o + 7] = (gx & 1) === 0 && (gz & 1) === 0 ? 0 : reach;
+      kindOf[n] = kind; swing[n++] = mix(0.9, 1.1, b0); if (y < lo) lo = y; if (y > hi) hi = y;
+    }
+    // sorted by species, so that a tile gives each list one piece
+    let at = 0; for (let k = 0; k < KINDS; k++) { first[t * (KINDS + 1) + k] = at; for (let i = 0; i < n; i++) if (kindOf[i] === k) { const o = (t * PER + at) * PLANT; for (let c = 0; c < PLANT; c++) plants[o + c] = row[i * PLANT + c]; sway[t * PER + at++] = swing[i]; } } first[t * (KINDS + 1) + KINDS] = at;
+    tx[t] = ti; tz[t] = tj; low[t] = lo; high[t] = hi; fresh.push(t);
+  }
+
+  /* ---------- choosing ---------- */
+  function choose(o: Look, t: number, inner: number, reach: number, inside: boolean, seen: boolean, near: number, wide: number): void {
+    const ex = o.eye[0], ey = o.eye[1], ez = o.eye[2], base = t * PER, fk = t * (KINDS + 1), dy0 = Math.max(low[t] - ey, ey - high[t], 0), dy1 = Math.max(Math.abs(low[t] - ey), Math.abs(high[t] - ey)), close = Math.sqrt(near * near + dy0 * dy0), away = Math.sqrt(wide * wide + dy1 * dy1), shade = close < o.cast;
+    if (!seen && !shade) return;
+    if (inside && !shade && near >= inner && wide < reach) { // nothing divides this tile
+      const l = close * 0.9 >= o.lod1 ? 2 : close * 0.9 >= o.lod0 && away * 1.1 < o.lod1 ? 1 : -1; if (l >= 0) { for (let k = 0; k < KINDS; k++) for (let i = first[fk + k], end = first[fk + k + 1]; i < end; i++) put(k * PARTS + l, base + i); return; }
+    }
+    const P = plants, V = o.planes; for (let k = 0; k < KINDS; k++) for (let i = first[fk + k], end = first[fk + k + 1]; i < end; i++) {
+      const id = base + i, q = id * PLANT, x = P[q], y = P[q + 1], z = P[q + 2], dx = x - ex, dy = y - ey, dz = z - ez, flat = dx * dx + dz * dz; if (flat >= reach * reach || flat < inner * inner) continue; const d = Math.sqrt(flat + dy * dy);
+      if (d < o.cast && k !== 3) for (let b = 0; b < o.boxes.length; b++) { const m = o.boxes[b]; if (m && Math.abs(m[0] * x + m[4] * y + m[8] * z + m[12]) <= 1 + 1.6 * Math.hypot(m[0], m[4], m[8]) && Math.abs(m[1] * x + m[5] * y + m[9] * z + m[13]) <= 1 + 1.6 * Math.hypot(m[1], m[5], m[9])) put(k * PARTS + 3 + b, id); }
+      if (!seen) continue; let on = true; if (!inside) { const r = -P[q + 3] - 1.6; for (let p = 0; p < 24; p += 4) if (V[p] * x + V[p + 1] * (y + 0.4) + V[p + 2] * z + V[p + 3] < r) { on = false; break; } } if (!on) continue;
+      const j = d * sway[id]; put(k * PARTS + (j < o.lod0 ? 0 : j < o.lod1 ? 1 : 2), id);
+    }
+  }
+  /** 0 outside of the picture, 1 partly in it, 2 inside; with some room, because the lists may serve for two pictures. */
+  function within(V: Float32Array, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): number {
+    let all = 2; for (let p = 0; p < 24; p += 4) { const a = V[p], b = V[p + 1], c = V[p + 2], w = V[p + 3] + 2.4; if (a * (a > 0 ? x1 : x0) + b * (b > 0 ? y1 : y0) + c * (c > 0 ? z1 : z0) + w < 0) return 0; if (a * (a > 0 ? x0 : x1) + b * (b > 0 ? y0 : y1) + c * (c > 0 ? z0 : z1) + w < 0) all = 1; } return all;
+  }
+  /** All tiles around the eye. `rest`: what is neither seen nor throws a shadow is planted too, for later. */
+  function walk(o: Look, may: () => boolean, rest: boolean): void {
+    const ex = o.eye[0], ez = o.eye[2];
+    for (let ring = 0; ring < RINGS; ring++) {
+      const place = spacing * (1 << ring), reach = Math.min(place * (HALF - 2), o.far), inner = ring ? place * (HALF - 2) / 2 : 0; if (inner >= o.far) return; const tile = place * SIDE, room = 0.55 * Math.min(1 << ring, 2) * spacing;
+      for (let tj = Math.floor((ez - reach - room) / tile), jn = Math.floor((ez + reach + room) / tile); tj <= jn; tj++) for (let ti = Math.floor((ex - reach - room) / tile), n = Math.floor((ex + reach + room) / tile); ti <= n; ti++) {
+        const x0 = ti * tile - room, z0 = tj * tile - room, x1 = x0 + tile - place + 2 * room, z1 = z0 + tile - place + 2 * room, ax = Math.max(x0 - ex, ex - x1, 0), az = Math.max(z0 - ez, ez - z1, 0), bx = Math.max(ex - x0, x1 - ex), bz = Math.max(ez - z0, z1 - ez), near = Math.sqrt(ax * ax + az * az), wide = Math.sqrt(bx * bx + bz * bz); if (near >= reach || wide < inner) continue;
+        const t = ring * GRID * GRID + (tj & (GRID - 1)) * GRID + (ti & (GRID - 1)), there = tx[t] === ti && tz[t] === tj; if (rest) { if (!there) { if (!may()) return; plant(t, ring, ti, tj); } continue; }
+        // how high a tile lies is not known before it is planted: the land under its middle, and some room
+        let lo = 0, hi = 0; if (there) { if (!first[t * (KINDS + 1) + KINDS]) continue; lo = low[t] - 0.3; hi = high[t] + 1.6; } else { const at = (v: number) => Math.min(NEAR_N - 1, Math.max(0, Math.floor((v / NEAR + 0.5) * NEAR_N))), h = f.near[at((z0 + z1) / 2) * NEAR_N + at((x0 + x1) / 2)]; lo = h - tile; hi = h + tile; }
+        const seen = within(o.planes, x0, lo, z0, x1, hi, z1); if (!seen && near >= o.cast) continue;
+        if (!there) { if (!may()) { missing++; continue; } plant(t, ring, ti, tj); if (!first[t * (KINDS + 1) + KINDS]) continue; }
+        choose(o, t, inner, reach, seen === 2, seen > 0, near, wide);
+      }
+    }
+  }
+  return {
+    plants, fresh, start, count, get ids() { return ids; }, get used() { return used; }, get missing() { return missing; },
+    update(o, may) {
+      if (o.spacing !== spacing) { spacing = o.spacing; tx.fill(1 << 30); }                                  // another picture quality: everything anew
+      len.fill(0); used = missing = 0; walk(o, may, false);
+      for (let l = 0; l < KINDS * PARTS; l++) { const m = count[l] = len[l], a = lists[l]; if (!m) continue; if (used + m > ids.length) { const more = new Uint32Array((used + m) * 2); more.set(ids); ids = more; } start[l] = used; for (let i = 0; i < m; i++) ids[used + i] = a[i]; used += m; }
+      walk(o, may, true);
+    },
+  };
+}

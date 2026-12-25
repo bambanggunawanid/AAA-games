@@ -135,11 +135,12 @@ export function patch(code: string): string {
 }
 
 /** Smooth noise and the sum of three octaves of it, 64 cells wide, repeating. */
-export function noisePicture(g: Gpu): GPUTexture {
-  const N = 512, C = 64, px = new Uint8Array(N * N * 2), h = (i: number, j: number, m: number, seed: number) => { let x = Math.imul(((i % m) + m) % m + 374761393 * seed, 668265263) ^ Math.imul(((j % m) + m) % m + 1, 2147483647 - 58); x = Math.imul(x ^ (x >>> 13), 1274126177); return ((x ^ (x >>> 16)) >>> 0) / 4294967296; };
+let noise_: Uint8Array | null = null; export const noisePicture = (g: Gpu): GPUTexture => dataTexture(g, 'noise', 512, 512, 'rg8unorm', noisePixels(), 2);
+export function noisePixels(): Uint8Array {
+  if (noise_) return noise_; const N = 512, C = 64, px = new Uint8Array(N * N * 2), h = (i: number, j: number, m: number, seed: number) => { let x = Math.imul(((i % m) + m) % m + 374761393 * seed, 668265263) ^ Math.imul(((j % m) + m) % m + 1, 2147483647 - 58); x = Math.imul(x ^ (x >>> 13), 1274126177); return ((x ^ (x >>> 16)) >>> 0) / 4294967296; };
   const noise = (x: number, y: number, m: number, seed: number) => { const i = Math.floor(x), j = Math.floor(y), f = x - i, k = y - j, u = f * f * (3 - 2 * f), v = k * k * (3 - 2 * k), a = h(i, j, m, seed), b = h(i + 1, j, m, seed), c = h(i, j + 1, m, seed), d = h(i + 1, j + 1, m, seed); return (a + (b - a) * u) * (1 - v) + (c + (d - c) * u) * v; };
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
     const x = (i + 0.5) / N * C, y = (j + 0.5) / N * C, a = noise(x, y, C, 1); px[(j * N + i) * 2] = a * 255 + 0.5; px[(j * N + i) * 2 + 1] = (a * 0.53 + noise(x * 2, y * 2, C * 2, 2) * 0.28 + noise(x * 4, y * 4, C * 4, 3) * 0.19) * 255 + 0.5;
   }
-  return dataTexture(g, 'noise', N, N, 'rg8unorm', px, 2);
+  return noise_ = px;
 }
