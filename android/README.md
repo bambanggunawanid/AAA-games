@@ -18,6 +18,16 @@ A newer APK installs over the old one, as long as both are signed with the same 
 
 **Before it goes to friends**, please read [the next part](#before-it-goes-to-friends): from 2027 on Android asks who has made an app.
 
+## Ride together
+
+Nobody needs a server for that. All phones join the same Wi-Fi, or the hotspot of one of them, which works without any internet too.
+
+1. One phone: **Ride with friends**, **Open a room on this phone**. The app has to stay on the screen there, because this phone is the server now.
+2. The others: **Ride with friends**. The room appears by itself.
+3. Friends without the app, on a laptop or an iPhone, type the address that the lobby shows into their browser. They get the whole game from that phone.
+
+Hotels, schools and some guest networks keep devices apart. Then the hotspot of the phone with the room helps. For friends far away the game needs a server on the internet, see [`deploy/README.md`](../deploy/README.md); its address can be typed in on the same screen.
+
 ## Before it goes to friends
 
 Android is changing who may hand out apps. It concerns every phone and tablet with Google's services, from Android 8 on:
@@ -66,6 +76,7 @@ The app is one window with a web view that shows the game out of the APK, at the
 | `Sound.java` | shares the speaker with other apps: silence in a call, quieter while somebody says the way, other music stops while the game plays its own |
 | `Clips.java` | saves filmed clips in Movies/Duskline |
 | `Extra.java` | the place for more bridges, see `extras()` in `MainActivity.java` |
+| `Nearby.java`, `Bridge.java`, `RoomServer.java` and the small files beside them | rooms on this phone and on others in the same Wi-Fi, the Java twin of `server/`. Tested without a phone: `npm run test:phone` and `node tools/nearby.mjs` |
 | `tools/build-phone.mjs` | the game and its assets as phones need them: smaller pictures, one kind of sound |
 | `tools/icons.mjs` | draws all icons out of `src/ui/icon.svg` |
 | `tools/phone.mjs` | looks at every screen in the sizes of phones and says what does not fit |

@@ -7,6 +7,7 @@ import { DEPTH } from './wgsl/gbuffer.ts';
 import type { Surface } from './surface.ts';
 import { MAX_SPOTS } from './wgsl/common.ts';
 import { type Mat4, type V3, quat, rng } from './math.ts';
+import { LISTS, createCull } from './gl/cull.ts';
 
 export const VIEW_SLOTS: Slot[] = ['uniform', 'read', 'read', 'read'];
 export const CASCADES = 4;
@@ -78,7 +79,7 @@ function onWheels(f: InstanceFile, lib: Library): InstanceFile {
 }
 
 /** Sorts the members of a kind into squares of 80 m. */
-function squares(own: number[], f: Float32Array, size: number): { members: Uint32Array; cells: Float32Array } {
+export function squares(own: number[], f: Float32Array, size: number): { members: Uint32Array; cells: Float32Array } {
   const by = new Map<number, number[]>(); for (const i of own) { const key = Math.floor(f[i * 12] / 80 + 512) * 1024 + Math.floor(f[i * 12 + 2] / 80 + 512), a = by.get(key); if (a) a.push(i); else by.set(key, [i]); }
   const members = new Uint32Array(own.length), cells = new Float32Array(by.size * 8); let n = 0, c = 0;
   for (const list of by.values()) {
@@ -89,10 +90,11 @@ function squares(own: number[], f: Float32Array, size: number): { members: Uint3
 }
 
 export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayout: GPUBindGroupLayout, shadowFormat: GPUTextureFormat, look_: Surface, /** Things that can be run into, by their place in the list. */ firm: ReadonlySet<number> = new Set()): Scene {
-  const cullPass = computePass(g, 'cull', CULL, ['uniform', 'read', 'read', 'read', 'write', 'write']), argPass = computePass(g, 'args', ARGS, ['read', 'read', 'write']), cu = new Float32Array(24 + 64 + 12), cub = buffer(g, 'cull', cu.byteLength, U.uniform);
-  interface Item { slot: number; prim: Model['lods'][0]['prims'][0]; at: number; index: number }
+  /** No compute (WebGL): JavaScript chooses with the same rules, and every list that is not empty is one plain draw (gl/cull.ts). */
+  const soft = !!g.gl, cullPass = soft ? null! : computePass(g, 'cull', CULL, ['uniform', 'read', 'read', 'read', 'write', 'write']), argPass = soft ? null! : computePass(g, 'args', ARGS, ['read', 'read', 'write']), cu = new Float32Array(24 + 64 + 12), cub = soft ? null! : buffer(g, 'cull', cu.byteLength, U.uniform);
+  interface Item { slot: number; prim: Model['lods'][0]['prims'][0]; at: number; index: number; /** Its list in gl/cull.ts. */ list: number }
   /** What the survey needs to know about a kind of thing: who they are, how far they are seen, and which draws belong to each view and level. */
-  interface Fact { members: Uint32Array; /** Squares of 80 m that hold some of them: middle, radius, smallest and largest scale, first and last member. */ cells: Float32Array; reach: number; off: number; lod: number[]; levels: number; casts: boolean; stretch: number; groups: Map<number, Item[]>; bits: number; all: number }
+  interface Fact { members: Uint32Array; /** Squares of 80 m that hold some of them: middle, radius, smallest and largest scale, first and last member. */ cells: Float32Array; reach: number; off: number; lod: number[]; levels: number; casts: boolean; stretch: number; groups: Map<number, Item[]>; bits: number; all: number; center: V3; radius: number; small: boolean }
   /** Lays out everything that stands still. Done once more when the rest of the land has been loaded, while the game goes on: `yield` marks where it can pause. */
   function* place(file: InstanceFile) {
   file = onWheels(file, lib);
@@ -102,7 +104,7 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
   for (let k = 0; k < n; k++) {
     if (k % 2000 === 1999) yield; const i = keep[k], o = k * 12, t = kindOf[file.type[i]]; per[t]++; own[t].push(k);
     f[o] = file.pos[i * 3] / 100; f[o + 1] = file.pos[i * 3 + 1] / 100; f[o + 2] = file.pos[i * 3 + 2] / 100; f[o + 3] = file.scale[i] / 1000;
-    const q = quat.norm([file.quat[i * 4], file.quat[i * 4 + 1], file.quat[i * 4 + 2], file.quat[i * 4 + 3]]); f.set(q, o + 4); u[o + 8] = file.tint[i] ?? 0xffffff; u[o + 9] = t; const r = rnd(); f[o + 10] = firm.has(i) ? r * 0.34 : r; f[o + 11] = sways[t];           // the seed also decides who is left out where few small things are drawn (Quality.density)
+    const q = quat.norm([file.quat[i * 4], file.quat[i * 4 + 1], file.quat[i * 4 + 2], file.quat[i * 4 + 3]]); f.set(q, o + 4); if (soft) { f[o + 8] = file.tint[i] ?? 0xffffff; f[o + 9] = t; } else { u[o + 8] = file.tint[i] ?? 0xffffff; u[o + 9] = t; } const r = rnd(); f[o + 10] = firm.has(i) ? r * 0.34 : r; f[o + 11] = sways[t];           // the seed also decides who is left out where few small things are drawn (Quality.density)
   }
   yield; const instBuf = buffer(g, 'instances', new Uint8Array(data), U.storage);
 
@@ -111,20 +113,32 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
   const items: Item[][] = [[], [], [], [], []], draws: number[] = [], glass: Item[] = [], facts: Fact[] = [];
   for (let k = 0; k < used.length; k++) {
     yield; const name = used[k], m = models[k], [, r, sh] = RANGES.find(([re]) => re.test(name))!, L = Math.min(4, m.lods.length), lod = [1e9, 1e9, 1e9, r[r.length - 1]]; for (let i = 0; i < L - 1; i++) lod[i] = r[Math.min(i, r.length - 2)];
-    const small = m.radius < 1 && /^(rock|pebbles)/.test(name), flat = (small && name === 'pebbles_a') || (look_.lite && /^(weed|leaf_litter|branch_litter|iceplant|pebbles)/.test(name)), groups = new Map<number, Item[]>(); let all = 0;
-    kf.set([...m.center, m.radius, ...lod], k * 12); ku[k * 12 + 8] = L; ku[k * 12 + 9] = (flat ? 0 : 1) | (/^(shrub|pebbles|rock_[a-f]$|agave|pampas|iceplant|ceanothus|manzanita|fern|reeds|weed|branch|leaf|driftwood|fan_)/.test(name) ? 2 : 0); kf[k * 12 + 10] = sh;
+    const small = m.radius < 1 && /^(rock|pebbles)/.test(name), flat = (small && name === 'pebbles_a') || (look_.lite && /^(weed|leaf_litter|branch_litter|iceplant|pebbles)/.test(name)), groups = new Map<number, Item[]>(), few = /^(shrub|pebbles|rock_[a-f]$|agave|pampas|iceplant|ceanothus|manzanita|fern|reeds|weed|branch|leaf|driftwood|fan_)/.test(name); let all = 0;
+    kf.set([...m.center, m.radius, ...lod], k * 12); ku[k * 12 + 8] = L; ku[k * 12 + 9] = (flat ? 0 : 1) | (few ? 2 : 0); kf[k * 12 + 10] = sh;
     for (let v = 0; v < 5; v++) for (let l = 0; l < 4; l++) {
       const s = k * 20 + v * 4 + l; base[s] = total; if (l >= L) continue; total += per[k];
-      for (const prim of v ? m.lods[l].casts : m.lods[l].prims) { const it = { slot: s, prim, at: base[s] * 4, index: draws.length / 4 }; if (prim.mat.glass) glass.push(it); else { items[v].push(it); const key = s % 20 + 20 * prim.mat.order, at = groups.get(key); if (at) at.push(it); else groups.set(key, [it]); } draws.push(prim.count, prim.first, prim.base, s); }
+      for (const prim of v ? m.lods[l].casts : m.lods[l].prims) { const it = { slot: s, prim, at: base[s] * 4, index: draws.length / 4, list: k * LISTS + v * 4 + l }; if (prim.mat.glass) glass.push(it); else { items[v].push(it); const key = s % 20 + 20 * prim.mat.order, at = groups.get(key); if (at) at.push(it); else groups.set(key, [it]); } draws.push(prim.count, prim.first, prim.base, s); }
       if (!v || !flat) all |= 1 << (v * 4 + l);
     }
-    facts.push({ ...squares(own[k], f, m.radius + Math.hypot(m.center[0], m.center[1], m.center[2])), reach: m.radius, off: Math.hypot(m.center[0], m.center[1], m.center[2]), lod, levels: L, casts: !flat, stretch: sh, groups, bits: 0, all });
+    facts.push({ ...squares(own[k], f, m.radius + Math.hypot(m.center[0], m.center[1], m.center[2])), reach: m.radius, off: Math.hypot(m.center[0], m.center[1], m.center[2]), lod, levels: L, casts: !flat, stretch: sh, groups, bits: 0, all, center: m.center, radius: m.radius, small: few });
   }
+  const facts_ = { file, used, n, instBuf, items, facts, glass, fresh: true, slot: new Map(keep.map((i, k) => [i, k])), sizes: f, draws: draws.length / 4 };
+  // solid before cut-out, then everything of one material: with WebGL a change of material costs more than what a better order would hide
+  const looks = new Map<Material, number>(); if (soft) for (const it of items[0]) if (!looks.has(it.prim.mat)) looks.set(it.prim.mat, looks.size); const nth = (it: Item) => it.prim.mat.order * 4096 + (looks.get(it.prim.mat) ?? 0);
+  if (soft) return { ...facts_, cull: createCull(facts, f, n), order: items.slice(0, 3).map(v => v.slice().sort((a, b) => nth(a) - nth(b) || a.list - b.list)), gone: [instBuf], list: null!, counts: null!, args: null!, zero: null!, cg: null!, ag: null! };
   const list = buffer(g, 'visible', Math.max(4, total * 4), U.storage | U.vertex), counts = buffer(g, 'counts', slots * 4, U.storage), args = buffer(g, 'args', Math.max(20, draws.length / 4 * 20), U.storage | U.indirect | U.copySrc), zero = new Uint32Array(slots);
   const cg = cullPass.bind([cub, instBuf, buffer(g, 'kinds', new Uint8Array(kinds), U.storage), buffer(g, 'bases', base, U.storage), counts, list]), ag = argPass.bind([buffer(g, 'draws', new Uint32Array(draws.length ? draws : [0, 0, 0, 0]), U.storage), counts, args]);
-  return { file, used, n, instBuf, items, facts, glass, list, counts, args, zero, cg, ag, fresh: true, slot: new Map(keep.map((i, k) => [i, k])), sizes: f, draws: draws.length / 4, gone: [instBuf, list, counts, args] };
+  return { ...facts_, cull: null!, order: null!, list, counts, args, zero, cg, ag, gone: [instBuf, list, counts, args] };
   }
   type Placed = ReturnType<typeof place> extends Generator<unknown, infer R> ? R : never;
+  /** The lists of JavaScript on their way to the card; three in turn, because the ones before may still be read. */
+  const lists: { b: GPUBuffer; size: number }[] = []; let turn = 0;
+  const send = () => { const { ids, used } = S.cull, bytes = used * 4; if (!used) return; turn = (turn + 1) % 3; let l = lists[turn]; if (!l || l.size < bytes) { l?.b.destroy(); const size = Math.max(65536, bytes * 1.5 & ~3); l = lists[turn] = { b: buffer(g, `visible ${turn}`, size, U.vertex), size }; } write(g, l.b, 0, ids, bytes); };
+  /** What stands still, for the camera or a shadow box, as far as `run` has found any of it. The shadow of what neither moves nor has holes is the same whatever it is made of. */
+  const stand = (p: GPURenderPassEncoder, view: number) => {
+    const { start, count } = S.cull; let last: Material | null = null, was: GPURenderPipeline | null = null, calm: Material | null = null; p.setVertexBuffer(0, lib.vertices()); p.setIndexBuffer(lib.indices(), 'uint32');
+    for (const it of S.order[view]) { const n = count[it.list]; if (!n) continue; const m = it.prim.mat, q = pipe('inst', m, view > 0), look = view && m.still && !m.cutout ? calm ??= m : m; if (q !== was) p.setPipeline(was = q); if (look !== last) p.setBindGroup(2, (last = look).group); p.setVertexBuffer(1, lists[turn].b, start[it.list] * 4); p.drawIndexed(it.prim.count, n, it.prim.first); calls++; }
+  };
   const atOnce = (it: ReturnType<typeof place>): Placed => { for (;;) { const r = it.next(); if (r.done) return r.value; } };
   let S = atOnce(place(file)); const hidden = new Set<number>();
 
@@ -136,14 +150,15 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
   // a lamp has nothing to flatten: what is behind it throws no shadow
   const module = shader(g, 'objects', look_.lite ? OBJECTS : OBJECTS.replace('c.z = max(c.z, 0.0);', 'if (view.opts.x == 0.0) { c.z = max(c.z, 0.0); }')), [pl, plLit] = [frameLayout, look_.layout].map(l => g.device.createPipelineLayout({ bindGroupLayouts: [l, viewLayout, lib.layout] })), cache = new Map<string, GPURenderPipeline>();
   const idLayout: GPUVertexBufferLayout = { arrayStride: 4, stepMode: 'instance', attributes: [{ shaderLocation: 5, offset: 0, format: 'uint32' }] };
-  const pipe = (kind: 'inst' | 'dyn' | 'skin', m: Material, shadow: boolean) => {
-    const key = named(kind, m, shadow); let p = cache.get(key); if (!p) cache.set(key, p = g.device.createRenderPipeline(recipe(kind, m, shadow))); return p;
+  const quick = new WeakMap<Material, GPURenderPipeline[]>(), pipe = (kind: 'inst' | 'dyn' | 'skin', m: Material, shadow: boolean) => {
+    let own = quick.get(m); if (!own) quick.set(m, own = []); const i = (kind === 'inst' ? 0 : kind === 'dyn' ? 2 : 4) + (shadow ? 1 : 0); if (own[i]) return own[i];
+    const key = named(kind, m, shadow); let p = cache.get(key); if (!p) cache.set(key, p = g.device.createRenderPipeline(recipe(kind, m, shadow))); return own[i] = p;
   };
   type Look = Pick<Material, 'cutout' | 'twoSided' | 'rock'>; const named = (kind: string, m: Look, shadow: boolean) => `${kind}${shadow ? 's' : 'g'}${m.cutout ? 'c' : ''}${m.twoSided && !shadow ? '2' : ''}${m.rock && !shadow ? 'r' : ''}`;
   const recipe = (kind: 'inst' | 'dyn' | 'skin', m: Look, shadow: boolean): GPURenderPipelineDescriptor => {
     const key = named(kind, m, shadow); return {
-      label: `objects ${key}`, layout: shadow ? pl : plLit, ...(shadow ? {} : look_.samples()), vertex: { module, entryPoint: `vs_${kind}${shadow ? '_s' : ''}`, buffers: [VERTEX_LAYOUT, ...(kind === 'inst' ? [idLayout] : kind === 'skin' ? [SKIN_LAYOUT] : [])] },
-      fragment: shadow ? (m.cutout ? { module, entryPoint: 'fs_s', targets: [] } : undefined) : { module, entryPoint: 'fs', targets: look_.opaque, constants: { CUT: m.cutout ? 1 : 0, ROCK: m.rock ? 1 : 0 } },
+      label: `objects ${key}`, layout: shadow ? pl : plLit, ...(shadow ? {} : look_.samples(soft && (m.cutout || kind === 'inst'))), vertex: { module, entryPoint: `vs_${kind}${shadow ? '_s' : ''}`, buffers: [VERTEX_LAYOUT, ...(kind === 'inst' ? [idLayout] : kind === 'skin' ? [SKIN_LAYOUT] : [])] },
+      fragment: shadow ? (m.cutout ? { module, entryPoint: 'fs_s', targets: [] } : undefined) : { module, entryPoint: 'fs', targets: look_.opaque, constants: { CUT: m.cutout ? 1 : 0, ROCK: m.rock ? 1 : 0, ...(soft ? { FADE: kind === 'inst' ? 1 : 0 } : {}) } },
       primitive: { topology: 'triangle-list', cullMode: m.twoSided || shadow ? 'none' : 'back' },
       depthStencil: shadow ? { format: shadowFormat, depthCompare: 'less', depthWriteEnabled: true, depthBias: 1, depthBiasSlopeScale: 1.5 } : { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: true },
     };
@@ -213,16 +228,21 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
   const drawDyn = (p: GPURenderPassEncoder, shadow: boolean, box?: Float32Array, planes?: Float32Array) => {
     p.setVertexBuffer(0, lib.vertices()); p.setIndexBuffer(lib.indices(), 'uint32');
     for (const it of dynItems) {
-      if (it.cast !== shadow || it.prim.mat.glass || !inside(it.c, it.r, box, planes)) continue; const kind = it.skin ? 'skin' : 'dyn'; p.setPipeline(pipe(kind, it.prim.mat, shadow)); if (it.skin) p.setVertexBuffer(1, lib.skins());
+      if (it.cast !== shadow || it.prim.mat.glass || !inside(it.c, it.r, box, planes)) continue; const kind = it.skin ? 'skin' : 'dyn'; p.setPipeline(pipe(kind, it.prim.mat, shadow)); if (it.skin) p.setVertexBuffer(1, lib.skins(), it.prim.skin);
       p.setBindGroup(2, it.prim.mat.group); p.drawIndexed(it.prim.count, 1, it.prim.first, it.prim.base, it.at);
     }
   };
   const putMatrix = (o: number, m: ArrayLike<number>) => { for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) dyn[o + r * 4 + c] = m[c * 4 + r]; };
   let frameGroup: GPUBindGroup | null = null, litGroup: GPUBindGroup | null = null;
+  /** For tests: the arguments of all draws as they were for the last picture. */
+  const drawn = async (): Promise<Uint32Array> => {
+    if (soft) { const a = new Uint32Array(S.draws * 5); for (const its of S.order) for (const it of its) { a[it.index * 5] = it.prim.count; a[it.index * 5 + 1] = S.cull.count[it.list]; } return a; }
+    const b = g.device.createBuffer({ size: S.args.size, usage: U.copyDst | U.mapRead }), e = g.device.createCommandEncoder(); e.copyBufferToBuffer(S.args, 0, b, 0, S.args.size); g.queue.submit([e.finish()]); await b.mapAsync(1); const a = new Uint32Array(b.getMappedRange()).slice(); b.destroy(); return a;
+  };
 
   return {
     viewLayout, get instances() { return { file: S.file, buffer: S.instBuf, names: S.used }; }, get count() { return S.n; },
-    hide(i, away) { if (away) hidden.add(i); else hidden.delete(i); const k = S.slot.get(i); if (k !== undefined) g.queue.writeBuffer(S.instBuf, k * 48 + 12, new Float32Array([away ? 0 : S.sizes[k * 12 + 3]])); },
+    hide(i, away) { if (away) hidden.add(i); else hidden.delete(i); const k = S.slot.get(i); if (k !== undefined) { const o = k * 12, size = away ? 0 : S.sizes[o + 3]; g.queue.writeBuffer(S.instBuf, k * 48, new Float32Array([S.sizes[o], S.sizes[o + 1], S.sizes[o + 2], size])); S.cull?.hide(k, size); } },
     warm,
     async fill(f) {
       const it = place(f); let next: Placed | null = null;
@@ -246,26 +266,30 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
     setView(slot, m, opts) { const v = views[slot]; v.d.set(m); if (opts) v.d.set(opts, 16); write(g, v.b, 0, v.d); },
     viewGroup: slot => views[slot].group,
     prepare(enc, planes, cascades, active, eye, lodScale, density = 1, ahead = [0, 0, 1]) {
-      look.set(planes.subarray(0, 24)); survey(eye, ahead, lodScale, cascades.slice(0, look_.lite ? 2 : CASCADES));
+      look.set(planes.subarray(0, 24)); if (!soft) survey(eye, ahead, lodScale, cascades.slice(0, look_.lite ? 2 : CASCADES));
       if (nd) write(g, dynBuf, 0, dyn, nd * 128); if (nj) write(g, jointBuf, 0, jt, nj * 16);
+      if (soft) { calls = 0; S.cull.run(planes, cascades, active, eye, lodScale, density); send(); return; }
       cu.set(planes.subarray(0, 24)); cascades.forEach((c, i) => cu.set(c, 24 + i * 16)); cu.set([...eye, lodScale], 88); cu.set(active.map(a => (a ? 1 : 0)), 92); cu[96] = density; cu[97] = look_.lite ? 1 : 0; write(g, cub, 0, cu); write(g, S.counts, 0, S.zero);
       if (!S.n) return; const p = enc.beginComputePass({ label: 'cull' }); p.setPipeline(cullPass.pipeline); p.setBindGroup(0, S.cg); p.dispatchWorkgroups(Math.ceil(S.n / 64)); p.setPipeline(argPass.pipeline); p.setBindGroup(0, S.ag); p.dispatchWorkgroups(Math.ceil(S.draws / 64)); p.end();
     },
-    draw(p) { drawDyn(p, false); if (wanted[0].length) p.executeBundles(wanted[0]); }, get calls() { return calls; },
-    drawShadow(p, c) { drawDyn(p, true, views[c + 1].d); if (wanted[c + 1].length) p.executeBundles(wanted[c + 1]); },
+    draw(p) { drawDyn(p, false); if (soft) stand(p, 0); else if (wanted[0].length) p.executeBundles(wanted[0]); }, get calls() { return calls; },
+    drawShadow(p, c) { drawDyn(p, true, views[c + 1].d); if (soft) stand(p, c + 1); else if (wanted[c + 1].length) p.executeBundles(wanted[c + 1]); },
     drawSpot(p, i, planes) { drawDyn(p, true, undefined, planes); if (wantedSpot[i].length) p.executeBundles(wantedSpot[i]); }, spots(n) { if (n !== lampViews) { lampViews = n; stale = true; ahead_ = 0; } },
     drawGlass(p, pipes) {
       p.setVertexBuffer(0, lib.vertices()); p.setIndexBuffer(lib.indices(), 'uint32');
-      for (const it of dynItems) if (it.prim.mat.glass) { p.setPipeline(it.skin ? pipes.skin : pipes.dyn); if (it.skin) p.setVertexBuffer(1, lib.skins()); p.setBindGroup(2, it.prim.mat.group); p.drawIndexed(it.prim.count, 1, it.prim.first, it.prim.base, it.at); }
-      if (S.glass.length) p.setPipeline(pipes.inst); for (const it of S.glass) { p.setBindGroup(2, it.prim.mat.group); p.setVertexBuffer(1, S.list, it.at); p.drawIndexedIndirect(S.args, it.index * 20); }
+      for (const it of dynItems) if (it.prim.mat.glass) { p.setPipeline(it.skin ? pipes.skin : pipes.dyn); if (it.skin) p.setVertexBuffer(1, lib.skins(), it.prim.skin); p.setBindGroup(2, it.prim.mat.group); p.drawIndexed(it.prim.count, 1, it.prim.first, it.prim.base, it.at); }
+      if (S.glass.length) p.setPipeline(pipes.inst); for (const it of S.glass) {
+        if (soft) { const n = S.cull.count[it.list]; if (!n) continue; p.setBindGroup(2, it.prim.mat.group); p.setVertexBuffer(1, lists[turn].b, S.cull.start[it.list] * 4); p.drawIndexed(it.prim.count, n, it.prim.first); continue; }
+        p.setBindGroup(2, it.prim.mat.group); p.setVertexBuffer(1, S.list, it.at); p.drawIndexedIndirect(S.args, it.index * 20);
+      }
     },
     setFrame(fg, lit = fg) { if (fg === frameGroup && lit === litGroup) return; frameGroup = fg; litGroup = lit; forget(); },
     async check() {
-      const b = g.device.createBuffer({ size: S.args.size, usage: U.copyDst | U.mapRead }), e = g.device.createCommandEncoder(); e.copyBufferToBuffer(S.args, 0, b, 0, S.args.size); g.queue.submit([e.finish()]); await b.mapAsync(1); const a = new Uint32Array(b.getMappedRange()).slice(); b.destroy(); const missing: string[] = [], tris = [0, 0, 0, 0, 0], by = new Map<string, [number, number]>(); let all = 0;
-      S.items.forEach((its, v) => { for (const it of its) { all++; const n = a[it.index * 5 + 1], k = Math.floor(it.slot / 20), asked = S.facts[k].bits & 1 << it.slot % 20, name = S.used[k]; tris[v] += a[it.index * 5] / 3 * n; if (asked) { const c = by.get(name) ?? [0, 0]; c[v ? 1 : 0]++; by.set(name, c); } else if (n) missing.push(`view ${v} ${name} level ${it.slot % 4}: ${n}`); } }); return { missing, tris, all, by };
+      const a = await drawn(); const missing: string[] = [], tris = [0, 0, 0, 0, 0], by = new Map<string, [number, number]>(); let all = 0;
+      S.items.forEach((its, v) => { for (const it of its) { all++; const n = a[it.index * 5 + 1], k = Math.floor(it.slot / 20), asked = soft ? n : S.facts[k].bits & 1 << it.slot % 20, name = S.used[k]; tris[v] += a[it.index * 5] / 3 * n; if (asked) { const c = by.get(name) ?? [0, 0]; c[v ? 1 : 0]++; by.set(name, c); } else if (n) missing.push(`view ${v} ${name} level ${it.slot % 4}: ${n}`); } }); return { missing, tris, all, by };
     },
     async tally() {
-      const b = g.device.createBuffer({ size: S.args.size, usage: U.copyDst | U.mapRead }), e = g.device.createCommandEncoder(); e.copyBufferToBuffer(S.args, 0, b, 0, S.args.size); g.queue.submit([e.finish()]); await b.mapAsync(1); const a = new Uint32Array(b.getMappedRange()).slice(); b.destroy(); const out: { view: number; model: string; lod: number; n: number; tris: number }[] = [];
+      const a = await drawn(); const out: { view: number; model: string; lod: number; n: number; tris: number }[] = [];
       S.items.forEach((its, v) => { const by = new Map<number, { n: number; tris: number }>(); for (const it of its) { const c = a[it.index * 5], n = a[it.index * 5 + 1], o = by.get(it.slot) ?? { n: 0, tris: 0 }; o.n = Math.max(o.n, n); o.tris += c / 3 * n; by.set(it.slot, o); } for (const [slot, o] of by) if (o.n) out.push({ view: v, model: S.used[Math.floor(slot / 20)], lod: slot % 4, n: o.n, tris: o.tris }); });
       for (const it of dynItems) if (!it.cast) out.push({ view: 0, model: 'moving', lod: 0, n: 1, tris: it.prim.count / 3 }); return out;
     },

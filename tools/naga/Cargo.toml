@@ -1,0 +1,21 @@
+# The translator that the game carries for browsers without WebGPU: WGSL in, GLSL for WebGL 2 out. build.sh makes public/assets/gl/naga.wasm of it.
+[package]
+name = "duskline-naga"
+version = "1.0.0"
+edition = "2021"
+publish = false
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib"]
+test = false
+
+[dependencies]
+naga = { version = "=31.0.1", default-features = false, features = ["wgsl-in", "glsl-out"] }
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

@@ -7,7 +7,8 @@ import { MODEL } from './wgsl/gbuffer.ts';
 
 export const MATERIAL_SLOTS: Slot[] = ['uniform', 'tex', 'tex', 'tex'];
 export interface Material { name: string; group: GPUBindGroup; cutout: boolean; twoSided: boolean; glass: boolean; rock: boolean; foliage: boolean; /** Neither leaves in the wind nor cheering people: its vertices need nothing of the material. */ still: boolean; order: number }
-export interface Prim { first: number; count: number; base: number; mat: Material }
+/** `skin`: where joints and weights of the first vertex of the buffer would lie, in bytes; may be before its beginning. */
+export interface Prim { first: number; count: number; base: number; mat: Material; skin?: number }
 /** `casts`: what throws the shadow. Parts that need no picture for that are one draw, whatever they are made of. */
 export interface Lod { prims: Prim[]; casts: Prim[]; tris: number }
 export interface Model { name: string; file: string; lods: Lod[]; center: V3; radius: number; min: V3; max: V3; pivot: V3; node: number }
@@ -19,8 +20,9 @@ export interface Library {
   models: Map<string, Model>;                     // "oak_a", "wagon", "wagon/wheel_fl" ...
   gltf: Map<string, Gltf>;                        // by file name without extension, kept for skins and animations
   /** `fine`: the materials that deserve `maxTexture`, all others and every roughness picture get half of it. */
+  /** `cut`: the same as `maxTexture` for pictures with holes. Small ones lose thin stems and blades, and then the tree stands there without its trunk. */
   /** `shrink`: pictures are made small before they reach the graphics chip, for devices with little memory. */
-  add(file: string, o?: { maxTexture?: number; keep?: boolean; fine?: RegExp; shrink?: boolean }): Promise<Gltf | null>;
+  add(file: string, o?: { maxTexture?: number; keep?: boolean; fine?: RegExp; cut?: number; shrink?: boolean }): Promise<Gltf | null>;
   /** Uploads what has been added since the last call. */
   flush(): void;
   vertices(): GPUBuffer; skins(): GPUBuffer; indices(): GPUBuffer;
@@ -41,12 +43,18 @@ export const VERTEX_LAYOUT: GPUVertexBufferLayout = {
 };
 export const SKIN_LAYOUT: GPUVertexBufferLayout = { arrayStride: 8, attributes: [{ shaderLocation: 6, offset: 0, format: 'uint8x4' }, { shaderLocation: 7, offset: 4, format: 'unorm8x4' }] };
 
+/** Where in its picture a plant keeps the cards that stand for it far away: left, top, right, bottom, from 0 to 1. */
+export function farCards(src: Pick<Gltf, 'nodes' | 'meshes' | 'materials'>, m: GMaterial): [number, number, number, number] | null {
+  const at: [number, number, number, number] = [1, 1, 0, 0], own = src.materials.indexOf(m); for (const n of src.nodes) if (n.mesh >= 0 && /_LOD3$/.test(n.name)) for (const p of src.meshes[n.mesh].prims) { const uv = p.attrs.TEXCOORD_0 && toFloat(p.attrs.TEXCOORD_0); if (!uv || p.material !== own) continue; for (let i = 0; i < uv.length; i++) { const k = i & 1; at[k] = Math.min(at[k], uv[i]); at[k + 2] = Math.max(at[k + 2], uv[i]); } }
+  return at[2] > at[0] && at[0] >= 0 && at[1] >= 0 && at[2] <= 1 && at[3] <= 1 ? at : null;
+}
+
 export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
   const models = new Map<string, Model>(), gltf = new Map<string, Gltf>(), ml = layout(g, 'material', MATERIAL_SLOTS);
   /** One big buffer each for corners, joints and triangles. It keeps some room, so that models which come later are only appended. */
   interface Heap { buf: GPUBuffer | null; used: number; add: Uint8Array[]; room: number; label: string; usage: number }
-  const heap = (label: string, usage: number, room: number): Heap => ({ buf: null, used: 0, add: [], room, label, usage: usage | U.copyDst | U.copySrc }), V = heap('vertices', U.vertex, 24 << 20), K = heap('skin weights', U.vertex, 6 << 20), I = heap('indices', U.index, 10 << 20);
-  let nv = 0, ni = 0, dirty = false, version = 0, gentle = false, line: Promise<void> = Promise.resolve(), since = 0;
+  const heap = (label: string, usage: number, room: number): Heap => ({ buf: null, used: 0, add: [], room, label, usage: usage | U.copyDst | U.copySrc }), V = heap('vertices', U.vertex, 26 << 20), K = heap('skin weights', U.vertex, g.gl ? 2 << 20 : 7 << 20), I = heap('indices', U.index, 10 << 20);              // room for all that comes after the title, so that nothing is made twice
+  let nv = 0, ni = 0, nk = 0, dirty = false, version = 0, gentle = false, line: Promise<void> = Promise.resolve(), since = 0;
   const pause = (ms: number) => new Promise<void>(ok => setTimeout(ok, ms)), turn = () => (gentle ? (line = line.then(() => pause(20))) : line);          // one upload every other picture
   const breathe = async () => { if (gentle && performance.now() - since > 4) { await pause(10); since = performance.now(); } }; let spare = 1;
   function settle(h: Heap): void {
@@ -58,13 +66,13 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
     for (const x of h.add) { g.queue.writeBuffer(h.buf, h.used, x.buffer as ArrayBuffer, x.byteOffset, x.length); h.used += x.length; } h.add = [];
   }
 
-  async function material(m: GMaterial | undefined, src: Gltf, file: string, max: number, shared: Map<string, Promise<GPUTexture>>, fine?: RegExp, shrink = false): Promise<Material> {
+  async function material(m: GMaterial | undefined, src: Gltf, file: string, max: number, shared: Map<string, Promise<GPUTexture>>, fine?: RegExp, shrink = false, cut?: number): Promise<Material> {
     const load = (i: number, kind: TexKind, none: GPUTexture) => {                       // materials of one file may share an image
       if (i < 0) return none; const key = `${i} ${kind}`; let t = shared.get(key);
-      const most = fine && (kind === 'data' || !fine.test(m!.name)) ? max / 2 : max;
+      const most = cut && kind === 'color-cut' ? cut : fine && (kind === 'data' || !fine.test(m!.name)) ? max / 2 : max;
       if (!t) shared.set(key, t = src.images[i]().then(async im => {
         const k = most / Math.max(im.width, im.height); if (shrink && k < 1) { const big = im; im = await createImageBitmap(big, { resizeWidth: Math.max(4, Math.round(big.width * k)), resizeHeight: Math.max(4, Math.round(big.height * k)), resizeQuality: 'medium', premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); big.close(); }
-        await turn(); const o = tex.upload(im, kind, `${file}/${m!.name}/${kind}`, most); im.close(); return o;
+        await turn(); const o = tex.upload(im, kind, `${file}/${m!.name}/${kind}`, most, kind === 'color-cut' ? farCards(src, m!) : null); im.close(); return o;
       })); return t;
     };
     const mm: GMaterial = m ?? { name: 'default', shader: 'standard', tint: false, color: [0.6, 0.6, 0.6, 1], rough: 0.8, metal: 0, emissive: [0, 0, 0], cutout: false, twoSided: false, normalScale: 1, base: -1, normal: -1, orm: -1, emit: -1, extras: {} };
@@ -81,7 +89,7 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
     async add(file, o = {}) {
       const path = modelPath(files, file); if (!path) return null;
       let src: Gltf; try { src = await parseGltf(files, path); } catch (e) { console.warn(`model ${file} left out: ${(e as Error).message}`); return null; }
-      const seen = new Map<string, Promise<GPUTexture>>(), one = (m: GMaterial) => material(m, src, file, o.maxTexture ?? 4096, seen, o.fine, o.shrink), mats: Material[] = []; if (o.shrink || gentle) for (const m of src.materials) mats.push(await one(m)); else mats.push(...await Promise.all(src.materials.map(one))); const fallback = src.materials.length ? null : await material(undefined, src, file, 64, seen);
+      const seen = new Map<string, Promise<GPUTexture>>(), one = (m: GMaterial) => material(m, src, file, o.maxTexture ?? 4096, seen, o.fine, o.shrink, o.cut), mats: Material[] = []; if (o.shrink || gentle) for (const m of src.materials) mats.push(await one(m)); else mats.push(...await Promise.all(src.materials.map(one))); const fallback = src.materials.length ? null : await material(undefined, src, file, 64, seen);
       // nobody sees a model before all of it is there
       const made = new Map<string, Model>(); since = performance.now();
       for (const [at, node] of src.nodes.entries()) {
@@ -105,8 +113,9 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
             for (let a = 0; a < 4; a++) { sk[i * 8 + a] = J[i * 4 + a]; const w = Math.round(W[i * 4 + a] / (sum || 1) * 255); sk[i * 8 + 4 + a] = w; left -= w; if (W[i * 4 + a] > W[i * 4 + big]) big = a; }
             sk[i * 8 + 4 + big] += left;
           }
-          prims.push({ first: ni, count: p.indices.length, base: from, mat }); const off = nv - from, index = off ? Uint32Array.from(p.indices, i => i + off) : p.indices;
-          V.add.push(new Uint8Array(buf)); K.add.push(sk); I.add.push(new Uint8Array(index.buffer, index.byteOffset, index.byteLength)); nv += count; ni += p.indices.length; tris += p.indices.length / 3; await breathe();
+          // WebGL cannot begin to count at another vertex, so there every number counts from the first one of the buffer. But bones are only kept for whoever has some, and then it has to
+          const bones = !!(J && W), zero = g.gl && !bones ? 0 : from; prims.push({ first: ni, count: p.indices.length, base: zero, mat, skin: g.gl && bones ? (nk - nv) * 8 : 0 }); const off = nv - zero, index = off ? Uint32Array.from(p.indices, i => i + off) : p.indices;
+          V.add.push(new Uint8Array(buf)); if (!g.gl || bones) { K.add.push(sk); nk += count; } I.add.push(new Uint8Array(index.buffer, index.byteOffset, index.byteLength)); nv += count; ni += p.indices.length; tris += p.indices.length / 3; await breathe();
         }
         const casts = casters(prims); prims.sort((a, b) => a.mat.order - b.mat.order);
         let model = made.get(name);

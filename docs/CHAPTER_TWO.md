@@ -136,3 +136,9 @@ the lighthouse beam, camp fires, fireworks over the beach when somebody finishes
 ## 11. Tablets
 
 The renderer gets a second, light path (one pass, no history). Everything drawn must work in both: no model may rely on more than base, normal, ORM, tint, glow and the vertex colour rules above.
+
+## 12. Phones without WebGPU
+
+The light path also runs over WebGL 2 (`src/engine/gl`, `?gl=1`). Its shaders are the same: they are translated when the game starts, so nothing has to be written twice, but whatever is added to the light path keeps to what WebGL can do.
+Tables are `var<storage, read>` arrays of the types listed as `ITEMS` in `gl/patch.ts`; no compute shaders (things are chosen in `gl/cull.ts`, grass is planted in `gl/meadow.ts`), no depth written by a shader, at most 16 textures in one shader, formats that `gl/device.ts` knows, and what a pass needs is written before the pass draws. `tests/engine/webgl.test.ts` runs the whole engine that way in Node and says what is missing; `tools/shot.mjs … --gl 1` draws it.
+Phones whose browser knows WebGPU begin with that: Chrome, the web view inside Android apps (both since version 121) and Safari since iOS 26. If it is lost, or fails before the ride has begun, the page starts again with WebGL and remembers it until the browser is a newer one (`src/app/rescue.ts`). So look at a new kind of phone both ways: as it is, and with `?gl=1`.

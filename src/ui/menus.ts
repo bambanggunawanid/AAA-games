@@ -34,7 +34,7 @@ export function unsupported(): View {
     el,
     update({ unsupported: u, app }) {
       press.show(!!u.press); if (u.press) { press.label(u.press[0]); go = u.press[1]; } setTitle(u.title || (app ? 'This phone cannot draw the ride' : 'This browser cannot draw the ride'));
-      setBody(u.text || (app ? 'It is drawn by the web view of this phone, and that is too old or too weak. The store may have a newer one.' : 'Duskline needs WebGPU. Open it in a current Chrome, Edge or Safari, on a computer or phone from the last few years.'));
+      setBody(u.text || (app ? 'It is drawn by the web view of this phone, and that is too old or too weak. The store may have a newer one.' : 'Duskline needs WebGPU or WebGL 2. Open it in a current Chrome, Edge, Firefox or Safari, on a computer or phone from the last few years.'));
     },
   };
 }
@@ -105,8 +105,8 @@ export function settings(act: UiActions, back: () => void): View {
   const el = view('settings', h('h1', null, 'Settings'), h('div', { class: 'scroll' }, ...one, h('hr'), ...two, h('hr'), ...three), item('Back', back, { back: true }).el);
   return {
     el, back,
-    update({ settings: s, lite, app }) {
-      rows.quality.update(s.quality); const heavy = !lite && !/^(least|low)$/.test(s.quality); rows.upscaling.show(heavy); showHow(heavy); crisp(heavy); tell(PICTURES[s.quality]); tellHow(SCALES[s.upscaling]);          // the light way of drawing has neither
+    update({ settings: s, lite, app, plain }) {
+      rows.quality.update(s.quality); const least = s.quality === 'least'; rows.quality.show(!plain || least); const heavy = !lite && !/^(least|low)$/.test(s.quality); rows.upscaling.show(heavy); showHow(heavy); crisp(heavy); tell(plain && !least ? `This ${app ? 'phone' : 'browser'} draws with WebGL, which has one picture: the light one.` : PICTURES[s.quality]); tellHow(SCALES[s.upscaling]);          // the light way of drawing has neither
        rows.upscaling.update(s.upscaling); rows.sharpness.update(s.sharpness); rows.smooth.update(s.smooth); rows.motionBlur.update(s.motionBlur); rows.fov.update(s.fov); rows.shake.update(s.shake); rows.buzz.update(s.buzz); rows.buzz.show(app); rows.showStats.update(s.showStats);
       rows.units.update(s.units); rows.assist.update(s.assist); rows.master.update(s.master); rows.effects.update(s.effects); rows.music.update(s.music);
       full.update(!!document.fullscreenElement); full.show(!app && !!document.fullscreenEnabled);          // the app always fills the screen

@@ -2,7 +2,7 @@
 
 A downhill race on a coast road, near sunset or under the moon, for one rider or a room full of friends:
 on longboards, wheel shoes and jet boards, and against aliens on hoverboards.
-It runs in the browser on **WebGPU**, without a game engine: the renderer, the simulation, the sound and the online layer
+It runs in the browser on **WebGPU**, or on WebGL 2 where there is none, without a game engine: the renderer, the simulation, the sound and the online layer
 are written for this game, and every model and texture is made by the **Blender** scripts in `art/`.
 
 ![Pip on wheel shoes beside a station wagon, the sun low between the oaks](docs/pictures/ride.jpg)
@@ -32,6 +32,7 @@ Tablets and phones get a light way of drawing that follows their speed. On a com
 |---|---|
 | Least | the light way with smaller pictures and only the land around the road, in less than half the memory. A phone that has run out of memory turns to it by itself |
 | Low | the light way of the tablets |
+| without WebGPU | the same light picture over WebGL 2, by itself: phones and tablets since about 2017, Firefox, pages without https (`?gl=1` asks for it) |
 | Medium | soft shadows, thick grass, haze in the light |
 | High | adds light that bounces between things, cars, cliffs and lamps mirrored in water, glass and paint, shadows from your head lamp, leaves, dust, spray and fireflies in the air |
 | Ultra | everything on: shadows from four lamps, depth in gravel and soil, the thickest grass, the finest sea, the longest view |
@@ -77,7 +78,7 @@ rocket launcher into every race and makes Zix and Brugg riders of yours.
 A room holds up to 16 riders. The host picks the ride, rivals or aliens, traffic, light, skills and rockets, and whether anybody may join, then starts the race.
 Rivals, aliens, cars and crates follow from the race's seed and clock, so everybody sees the same ones. **Quick match** joins the fullest open room.
 
-* **On the internet:** run it on any host with Node 22.12 or newer, `docker build -f server/Dockerfile -t duskline .` works too. One program serves the game and the rooms on one port. It has to sit behind HTTPS, because browsers only offer WebGPU on `https://` pages and on `localhost`; [`server/README.md`](server/README.md) has ready recipes, including a tunnel from your own computer, and [`deploy/README.md`](deploy/README.md) the way to a machine of your own that GitHub keeps up to date.
+* **On the internet:** run it on any host with Node 22.12 or newer, `docker build -f server/Dockerfile -t duskline .` works too. One program serves the game and the rooms on one port. It should sit behind HTTPS, because browsers only offer WebGPU on `https://` pages and on `localhost`, and everybody else gets the light picture; [`server/README.md`](server/README.md) has ready recipes, including a tunnel from your own computer, and [`deploy/README.md`](deploy/README.md) the way to a machine of your own that GitHub keeps up to date.
 * **As a hosted Claude artifact:** `npm run artifact -- --page <address of the page>` writes `dist-artifact/`, which uses the page's own rooms instead of a server.
 * **On the same Wi-Fi, without any server:** in the Android app one phone opens a room and the others find it, also on a phone's hotspot. Friends without the app, on a laptop or another phone, type the address from the lobby into their browser and get the whole game from that phone. Some guest networks keep devices apart; then join the hotspot of the phone with the room.
 
@@ -85,10 +86,11 @@ Rivals, aliens, cars and crates follow from the race's seed and clock, so everyb
 
 | folder | what |
 |---|---|
-| `src/engine` | the renderer: GPU-culled instances drawn from render bundles, a quadtree terrain, a deferred pass with cascaded shadows, contact shadows, ambient occlusion, light that bounces once, reflections found in the picture, lamps with shadow maps of their own, light shafts, temporal anti-aliasing and upscaling with a controller that keeps the ride smooth, motion blur, bloom and film grading, an ocean, grass scattered on the GPU, skinned riders whose hands, knees and elbows know the body; and a second, light way of drawing for tablets and phones: one pass, lit as it is drawn, textures packed into ASTC on the GPU, detail that follows the frame rate |
+| `src/engine` | the renderer: GPU-culled instances drawn from render bundles, a quadtree terrain, a deferred pass with cascaded shadows, contact shadows, ambient occlusion, light that bounces once, reflections found in the picture, lamps with shadow maps of their own, light shafts, temporal anti-aliasing and upscaling with a controller that keeps the ride smooth, motion blur, bloom and film grading, an ocean, grass scattered on the GPU, skinned riders whose hands, knees and elbows know the body; and a second, light way of drawing for tablets and phones: one pass, lit as it is drawn, textures packed into ASTC on the GPU, detail that follows the frame rate; and a stand-in that lets the same code draw over WebGL 2 (`src/engine/gl`): shaders translated while the game loads, things chosen and grass planted in JavaScript |
 | `src/game` | track, rider physics at 120 steps a second, contact with everything that stands beside the road, bodies that fall and fly when a car hits them, gear, skills and fights, rivals, traffic, camera, input; no DOM and no GPU, so it runs in tests |
 | `src/net`, `server` | rooms, clock agreement, smoothing of other riders, and the small WebSocket server |
 | `src/audio`, `src/ui`, `src/app` | synthesised sound and music, the interface, and the game around it all |
+| `tools/naga` | the translator from WGSL to GLSL, a small Rust crate around naga; `build.sh` makes `public/assets/gl/naga.wasm` of it |
 | `art` | Blender and Python scripts for every model, texture, the land, the sky and the sound, with the `.blend` sources |
 | `docs` | the contracts between the parts, and the art direction |
 | `android` | the app for phones and tablets: a window around the game, plain Java |
@@ -103,7 +105,7 @@ npm run android      # the app for Android, see android/README.md
 node tools/phone.mjs # every screen of the interface in the sizes of phones, and what does not fit
 node tools/app.mjs   # plays the packed app without a phone
 node tools/upscaling.mjs toy out && node tools/upscaling.mjs judge out     # how close the rebuilt picture comes to the truth
-node tools/play.mjs title ride:20 finish results --out shots   # plays the real game headless and takes pictures (--night 1, --mode 1, --q low, --who 3 --gear 1)
+node tools/play.mjs title ride:20 finish results --out shots   # plays the real game headless and takes pictures (--night 1, --mode 1, --q low, --who 3 --gear 1, --gl 1 for WebGL)
 node tools/falls.ts fall.png --seed 1 --hit 6                  # one hit by a car, moment by moment, drawn without a browser (--road takes the real road)
 node tools/crash.mjs --car van --speed 16 --out van.png        # the same in the real game as a film strip, from its own camera and from the side (--offset, --cross, --night 1, --who 3; --rail 1, --tree 1, --cause highside)
 node tools/bake-cars.mjs                                       # measures the cars again after a change of their models; whoever falls runs into these shapes
@@ -115,3 +117,4 @@ Rebuilding art needs Blender 5.3 as a Python module (`pip install bpy numpy scip
 
 Code, models, textures, sound and music are made for this project. The riders' anatomy starts from the MakeHuman base mesh
 (CC0, see `art/third_party`). Fonts: Barlow and Young Serif (SIL Open Font License, texts in `src/ui/fonts`).
+The shader translator for WebGL is naga (MIT, texts in `public/assets/gl/licenses.txt`).

@@ -1,0 +1,146 @@
+/** Drawing without WebGPU: the stand-in for its device (src/engine/gl), on a context that only writes down what it is told. */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { createGl, fromByte, repack, toHalf } from '../../src/engine/gl/device.ts';
+import { openTranslator } from '../../src/engine/gl/naga.ts';
+import { openFiles, parseGltf } from '../../src/engine/files.ts';
+import { opacity, packCode, packerOf } from '../../src/engine/gl/pack.ts';
+import { TABLE_WIDTH, patchGl } from '../../src/engine/gl/patch.ts';
+import { FULLSCREEN, U, Unsupported, createGpu } from '../../src/engine/gpu.ts';
+import { farCards } from '../../src/engine/models.ts';
+import { patch } from '../../src/engine/surface.ts';
+import { BC, MOBILE } from '../../src/engine/textures.ts';
+import { OBJECTS } from '../../src/engine/wgsl/objects.ts';
+import { ALL_EXTENSIONS, type Bench, assets, bench, canServe, fakeGl, listen, serve } from './webgl.ts';
+
+describe('numbers on their way back', () => {
+  it('fit into half floats', () => { for (const [v, h] of [[0, 0], [1, 0x3c00], [-2, 0xc000], [65504, 0x7bff], [1e9, 0x7bff], [0.5, 0x3800], [6.103515625e-5, 0x0400], [5.960464477539063e-8, 1], [1e-12, 0]]) expect(toHalf(v), String(v)).toBe(h); });
+  it('look like the format they came from', () => {
+    const px = new Float32Array([1, 0.5, 2, 1, 0, 0.25, 4, 1]), a = new ArrayBuffer(256), b = new ArrayBuffer(256); repack(px, 2, 1, 256, 'rg11b10ufloat', a); repack(px, 2, 1, 256, 'rgba16float', b);
+    const f = (bits: number, m: number) => { const e = bits >> m, x = (bits & ((1 << m) - 1)) / (1 << m); return e ? 2 ** (e - 15) * (1 + x) : x * 2 ** -14; }, u = new Uint32Array(a), h = new Uint16Array(b);
+    expect([0, 1].flatMap(i => [f(u[i] & 2047, 6), f((u[i] >> 11) & 2047, 6), f(u[i] >>> 22, 5)])).toEqual([1, 0.5, 2, 0, 0.25, 4]); expect([...h.subarray(0, 8)].map(x => f(x, 10))).toEqual([...px]);
+  });
+});
+
+describe('tables', () => {
+  it('get every number into its place, wherever a piece begins and ends', () => {
+    const f = fakeGl(), g = createGl({ getContext: () => f.gl, addEventListener() { /* never lost */ } } as unknown as HTMLCanvasElement, m => { throw new Error(m); })!, n = 4 * TABLE_WIDTH, b = g.device.createBuffer({ size: n * 16, usage: U.storage | U.copyDst }), have = new Float32Array(n * 4), want = new Float32Array(n * 4); f.loud = true;
+    for (const [at, items, skip] of [[0, n, 0], [5, 3, 0], [TABLE_WIDTH - 4, 9, 2], [TABLE_WIDTH, 2 * TABLE_WIDTH, 0], [1000, 2100, 7], [n - 1, 1, 1]]) {
+      const px = Float32Array.from({ length: (items + skip) * 4 }, (_, i) => at * 10 + i + 1); f.log.length = 0; g.queue.writeBuffer(b, at * 16, px, skip * 4, items * 4); want.set(px.subarray(skip * 4), at * 4);
+      for (const [k, a] of f.log) if (k === 'texSubImage2D') { const [, , x, y, w, h, , , data, from] = a as [number, number, number, number, number, number, number, number, Float32Array, number]; expect(x + w).toBeLessThanOrEqual(TABLE_WIDTH); for (let r = 0; r < h; r++) have.set(data.subarray(from + r * w * 4, from + (r + 1) * w * 4), ((y + r) * TABLE_WIDTH + x) * 4); } expect(have).toEqual(want);
+    }
+  });
+});
+
+describe.skipIf(!canServe)('pipelines with the same shaders', () => {
+  it('share one program, and each draw still gets the number of its own first instance', async () => {
+    const f = fakeGl(), errors: string[] = [], g = createGl({ getContext: () => f.gl, addEventListener() { /* never lost */ } } as unknown as HTMLCanvasElement, m => errors.push(m))!, D = g.device;
+    await g.gl!.open(new Uint8Array(readFileSync(join(assets, 'gl/naga.wasm'))).buffer);
+    const module = D.createShaderModule({ code: `@vertex fn vs(@builtin(instance_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i)); }
+      @vertex fn still() -> @builtin(position) vec4f { return vec4f(0.0); } @fragment fn fs() -> @location(0) vec4f { return vec4f(1.0); }` });
+    const make = (cullMode: GPUCullMode, entryPoint: string) => D.createRenderPipeline({ layout: 'auto', vertex: { module, entryPoint }, fragment: { module, entryPoint: 'fs', targets: [{ format: 'rgba8unorm' }] }, primitive: { topology: 'triangle-list', cullMode } });
+    const one = make('back', 'vs'), two = make('none', 'vs'), other = make('back', 'still'), view = D.createTexture({ size: [4, 4], format: 'rgba8unorm', usage: 16 }).createView(); await g.gl!.settled();
+    const turns: [GPURenderPipeline, number][] = [[one, 0], [two, 1], [one, 2], [other, 0], [two, 1], [one, 2], [one, 2], [two, 2], [two, 0], [one, 0], [two, 5], [other, 0], [one, 4], [two, 5]]; f.reset(); f.loud = true;
+    for (let picture = 0; picture < 2; picture++) { const p = D.createCommandEncoder().beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }] }); for (const [pipe, first] of turns) { p.setPipeline(pipe); p.draw(3, 1, 0, first); } p.end(); }
+    expect(f.drawn).toEqual([...turns, ...turns].map(t => t[1])); expect(errors).toEqual([]); expect(new Set(f.log.filter(([k]) => k === 'useProgram').map(([, a]) => a[0])).size).toBe(2); expect(() => make('back', 'nobody')).toThrow(/^WebGL: /);
+  });
+});
+
+describe('brightness squeezed into bytes', () => {
+  it('comes back as it was, from shade to ten times white', () => { for (const v of [0, 0.02, 0.18, 1, 3, 10]) { const e = Math.round(Math.sqrt(v / (1 + v)) * 255); expect(Math.abs(fromByte(e) - v)).toBeLessThan(0.004 + v * (v > 2 ? 0.09 : 0.03)); } expect(fromByte(255)).toBeLessThan(80); });
+});
+
+describe.skipIf(!canServe)('the translator', async () => {
+  const naga = canServe ? await openTranslator(readFileSync(join(assets, 'gl/naga.wasm'))) : null!;
+  it('says what has to be bound, and to what', () => {
+    const s = naga.read(`struct U { k: vec4f } @group(1) @binding(0) var<uniform> u: U; @group(0) @binding(2) var s: sampler; @group(2) @binding(3) var t: texture_2d<f32>; @group(2) @binding(4) var h: texture_2d<f32>; override N = 2;
+      @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f { return u.k * textureSampleLevel(t, s, p.xy, 0.0) + textureLoad(h, vec2i(p.xy), 0) * f32(N); } @vertex fn vs(@builtin(instance_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i)); }`);
+    const f = naga.stage(s, false, 'fs', { N: 7 }), v = naga.stage(s, true, 'vs'); expect(f.blocks.map(b => [b.group, b.binding])).toEqual([[1, 0]]); expect(f.images.map(i => [i.group, i.binding, i.sg, i.sb])).toEqual([[2, 3, 0, 2], [2, 4, -1, -1]]); expect(f.code).toContain('7'); for (const x of [...f.blocks, ...f.images]) expect(f.code).toContain(x.name); expect([f.first, v.first]).toEqual([false, true]); expect(v.code).toContain('naga_vs_first_instance');
+    naga.forget(s); expect(() => naga.stage(s, true, 'vs')).toThrow();
+  });
+  it('says what is wrong with a shader, and where', () => { expect(() => naga.read('fn a() {}\nfn b() -> f32 { return c; }')).toThrow(/line 2/); expect(() => naga.read('fn a() -> f32 { return 1u; }')).toThrow(); const s = naga.read('@fragment fn fs() {}'); expect(() => naga.stage(s, false, 'nobody')).toThrow(/nobody/); });
+  it('tells a browser that does not take it from a file that is another one', async () => {
+    const { gl } = createGl({ getContext: () => fakeGl().gl, addEventListener() { /* never lost */ } } as unknown as HTMLCanvasElement, () => { /* no matter */ })!, wasm = new Uint8Array(readFileSync(join(assets, 'gl/naga.wasm')));
+    await expect(gl!.open(new TextEncoder().encode('<!doctype html><title>Not found</title>').buffer as ArrayBuffer)).rejects.toThrow(/^gl\/naga\.wasm/); await expect(gl!.open(wasm.slice(0, 5000).buffer)).rejects.toThrow(/^WebGL: the translator/); await gl!.open(wasm.buffer);
+  });
+  it('names no folder of the machine that has built it', () => { const t = readFileSync(join(assets, 'gl/naga.wasm')).toString('latin1'); expect(t).toContain('cargo/registry/'); expect(t.match(/(\.cargo|[/\\](root|home|Users)[/\\])[\w./\\-]{0,60}/g)).toBeNull(); });
+  it('writes loops that a phone can unroll', () => {
+    const c = naga.stage(naga.read('@fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f { var s = 0.0; for (var i = 0; i < 5; i++) { if (p.x > f32(i)) { continue; } for (var j = 0u; j < 3u; j += 1u) { s += f32(j); } } return vec4f(s); }'), false, 'fs').code; expect(c).not.toContain('loop_init'); expect(c.match(/while\(true\)/g)!.length).toBe(2); expect(c.match(/i = \(_e\d+ \+ 1\);/g)!.length).toBe(2);          // the step stands before `continue` and at the end
+  });
+  it('turns the encoders of textures.ts into fragment shaders', () => { for (const [code, names] of [[MOBILE, ['astc', 'eac']], [BC, ['bc7', 'bc5']]] as const) for (const srgb of [false, true]) { const s = naga.read(FULLSCREEN + packCode(code, srgb)); for (const n of names) expect(naga.stage(s, false, n).code).toContain('out uvec4'); } });
+});
+
+describe('shaders for WebGL', () => {
+  const c = patchGl(patch(OBJECTS));
+  it('read tables from textures', () => { expect(c).not.toContain('var<storage'); expect(c).toContain('let o = insts_at(id & 0xfffffu);'); expect(c).toContain('fn insts_at(i: u32) -> Inst'); expect(c).not.toMatch(/\b(insts|dyns|joints)\[/); });
+  it('leave out how things move', () => { expect(c).not.toContain('prevViewProj *'); expect(c).not.toContain('let pq ='); });
+  it('say how many samples are covered, not which', () => { expect(c).not.toContain('sample_mask'); expect(c).toContain('return Shared(vec4f(out.c.rgb, mask));'); expect(() => patchGl(patch(OBJECTS).replace('var mask = 15u;', 'var mask = 7u;'))).toThrow(); });
+  it('cut the leaves as if their pictures were not smaller than with WebGPU', () => {
+    const line = 'let s = a * (1.0 + mip * keen);', now = 'let s = a * (1.0 + (mip + 1.0) * keen);'; expect(c).toContain(line); const small = patchGl(patch(OBJECTS), 1); expect(small).toContain(now); expect(small.replace(now, line)).toBe(c); expect(patchGl('fn other() {}', 1)).toBe('fn other() {}'); expect(() => patchGl(patch(OBJECTS).replace(line, 'let s = a;'), 1)).toThrow(/cut/);
+  });
+  it('two levels that change places always cover a pixel together', () => {
+    const count = (f: number, n: number) => Math.min(4, Math.max(0, Math.ceil(4 * Math.min(f < 0 ? -2 * f : 2 - 2 * f, 1) - n))); for (let f = 0.01; f < 1; f += 0.01) for (let n = 0; n < 1; n += 0.07) expect(Math.max(count(f, n), count(-f - 0.001, n)), `${f} ${n}`).toBe(4);
+  });
+});
+
+describe('far trees', () => {
+  it.skipIf(!canServe)('are found in the pictures of their leaves', async () => {
+    const done = serve(['oak_a', 'wagon']); try { const files = await openFiles('./assets/'), oak = await parseGltf(files, 'models/oak_a.glb'), car = await parseGltf(files, 'models/wagon.glb'), at = farCards(oak, oak.materials.find(m => m.cutout)!)!; expect(at[0]).toBeLessThan(0.01); expect(at[1]).toBeGreaterThan(0.74); expect(at[2]).toBeGreaterThan(0.99); expect(at[3]).toBeLessThan(1); for (const m of [oak.materials.find(m => !m.cutout)!, ...car.materials]) expect(farCards(car, m)).toBeNull(); } finally { done(); }
+  });
+  it('are as opaque as most of their crown', () => { const w = 16, px = new Uint8Array(w * w * 4); for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) px[(y * w + x) * 4 + 3] = y < 8 ? 255 : x < 9 ? 0 : x < 11 ? 40 + y : 79; expect(opacity(px, w, 0, 8, w, w)).toBe(79); expect(opacity(px, w, 0, 0, w, 8)).toBe(255); expect(opacity(px, w, 0, 8, 9, w)).toBe(0); });
+});
+
+describe('the choice of a way to draw', () => {
+  const none = () => { /* nothing goes wrong */ }, page = (gl: unknown) => ({ canvas: { getContext: () => gl, addEventListener: none } as unknown as HTMLCanvasElement }), offer = (gpu: unknown) => vi.stubGlobal('navigator', gpu === undefined ? {} : { gpu }); afterAll(() => { vi.unstubAllGlobals(); });
+  it('is WebGL where there is no WebGPU, or no card for it, or one that does not open', async () => {
+    for (const gpu of [undefined, { requestAdapter: async () => null }, { requestAdapter: async () => ({ features: new Set(), limits: {}, info: {}, requestDevice: async () => { throw new Error('no device'); } }) }]) { offer(gpu); const g = await createGpu(none, undefined, page(fakeGl().gl)); expect(g.gl).toBeDefined(); expect(g.pack).toBeNull(); expect(g.hdr).toBe('rg11b10ufloat'); }
+  });
+  it('begins with WebGL where WebGPU has failed before, and still tries WebGPU if that does not open, unless somebody wants WebGL and nothing else', async () => {
+    const device = { features: new Set(), queue: {}, lost: new Promise(none), addEventListener: none }, asked: string[] = [], canvas = (...can: string[]) => ({ canvas: { getContext: (k: string) => { asked.push(k); return k === 'webgl2' && can.includes(k) ? fakeGl().gl : can.includes(k) ? {} : null; }, addEventListener: none } as unknown as HTMLCanvasElement });
+    offer({ requestAdapter: async () => ({ features: new Set(), limits: {}, info: {}, requestDevice: async () => (asked.push('device'), device) }), getPreferredCanvasFormat: () => 'bgra8unorm' });
+    const got = async (o: Parameters<typeof createGpu>[2]) => { asked.length = 0; return createGpu(none, undefined, o).then(g => (g.gl ? 'WebGL' : 'WebGPU'), e => `${e instanceof Unsupported} ${e.message}`); };
+    expect([await got(canvas('webgl2', 'webgpu')), asked.join()]).toEqual(['WebGPU', 'device']); expect([await got({ ...canvas('webgl2', 'webgpu'), first: true }), asked.join()]).toEqual(['WebGL', 'webgl2']);
+    expect([await got({ ...canvas('webgpu'), first: true }), asked.join()]).toEqual(['WebGPU', 'webgl2,device,webgpu']); expect([await got({ ...canvas('webgpu'), force: true }), asked.join()]).toEqual(['true webgl', 'webgl2']);
+    // WebGL has opened the canvas but cannot draw what is needed: nobody else can have the canvas then
+    expect(await got({ canvas: { getContext: (k: string) => (k === 'webgl2' ? fakeGl([]).gl : null), addEventListener: none } as unknown as HTMLCanvasElement, first: true })).toBe('true canvas');
+    offer(undefined); expect([await got({ ...canvas(), first: true }), asked.join()]).toEqual(['true webgpu', 'webgl2']);
+  });
+  it('does without small bright numbers and without depth from 0 to 1', async () => { offer(undefined); const g = await createGpu(none, undefined, page(fakeGl(ALL_EXTENSIONS.filter(x => x === 'EXT_color_buffer_half_float')).gl)); expect(g.hdr).toBe('rgba16float'); });
+  it('says that nothing works where there is neither, or a card that cannot draw what is brighter than white', async () => { offer(undefined); await expect(createGpu(none, undefined, page(null))).rejects.toThrow(Unsupported); await expect(createGpu(none, undefined, page(fakeGl([]).gl))).rejects.toThrow(Unsupported); });
+});
+
+const MODELS = ['rider_a', 'rider_anim', 'board', 'wagon', 'van', 'pickup', 'grass', 'oak_a', 'oak_b', 'shrubs', 'rocks', 'props'];
+describe.skipIf(!canServe)('the whole light way without WebGPU', () => {
+  let b: Bench; beforeAll(async () => { b = await bench([...MODELS, 'event']); for (let i = 0; i < 12; i++) b.frame(300 + i * 0.4, i === 0); }, 60000); afterAll(() => b?.engine.destroy());
+  it('runs without a complaint', () => { expect(b.errors).toEqual([]); expect(b.engine.quality.lite).toBe(true); expect(b.fake.calls.get('drawElementsInstanced')).toBeGreaterThan(300); expect(b.fake.calls.get('blitFramebuffer')).toBe(12); });
+  it('takes textures of half the size where nothing packs them', () => { const m = b.engine.g.gl!.memory(), mb = (n: number) => n / 1048576; expect(mb(m.textures)).toBeLessThan(160); expect(mb(m.buffers)).toBeLessThan(85); expect(mb(m.targets)).toBeLessThan(50); });
+  it('leaves thin trunks and blades enough pixels: as many as with WebGPU, and where nothing packs textures half of them, cut by the same rule', async () => {
+    const look = async (able: boolean) => {
+      const wide = new Map<string, number>(), x = await bench([...MODELS, 'gull'], undefined, 2, null, g => { if (able) packerOf(g).able = () => true; const make = g.device.createTexture; g.device.createTexture = d => { wide.set(d.label!, (d.size as number[])[0]); return make(d); }; });
+      const all = ['oak_a/leaves/color-cut', 'shrubs/leaves/color-cut', 'grass/grass_blades/color-cut', 'gull/gull_wing/color-cut', 'rider_a/hair/color-cut', 'oak_a/bark/color', 'rider_a/shirt/color'].map(n => wide.get(n)), cut = x.fake.shaders.filter(s => /\bmip\w* \+ 1\.0\)/.test(s.code)).length; x.engine.destroy(); return [...all, cut > 0];
+    };
+    expect(await look(true)).toEqual([1024, 1024, 1024, 1024, 512, 512, 1024, false]); expect(await look(false)).toEqual([512, 512, 512, 512, 256, 256, 512, true]);
+  }, 60000);
+  it('writes only what GLSL ES 3.00 knows', () => { expect(b.fake.shaders.length).toBeGreaterThan(30); for (const s of b.fake.shaders) { expect(s.code.startsWith('#version 300 es')).toBe(true); expect(s.code).not.toMatch(/gl_SampleMask|textureGather|\bbuffer\b|image2D|loop_init/); } });
+  it('asks for no more than every device has', () => { const n = (c: string, r: RegExp) => (c.match(r) ?? []).length; for (const s of b.fake.shaders) { expect(n(s.code, /^uniform .*sampler.*;$/gm)).toBeLessThanOrEqual(16); expect(n(s.code, /^(smooth|flat) (in|out) /gm)).toBeLessThanOrEqual(15); expect(n(s.code, /^layout\(std140\) uniform /gm)).toBeLessThanOrEqual(12); } });
+  it('makes nothing new from picture to picture', async () => {
+    for (let i = 0; i < 24; i++) { b.frame(305 + i * 0.4); await new Promise(ok => setTimeout(ok, 4)); } b.fake.reset(); for (let i = 0; i < 7; i++) { b.frame(314.6 + i * 0.01); await new Promise(ok => setTimeout(ok, 4)); } expect(b.fake.made).toBe(0); expect(b.fake.calls.get('readPixels')).toBeGreaterThan(0);
+  });
+  it('says nothing twice', () => {
+    b.fake.reset(); b.fake.loud = true; b.frame(315); b.fake.loud = false; const now = new Map<string, unknown>(); let twice = 0; for (const [k, a] of b.fake.log) { const key = { useProgram: 'p', bindVertexArray: 'v', depthFunc: 'd', depthMask: 'm', frontFace: 'f', bindSampler: `s${a[0]}`, bindBufferBase: `u${a[1]}` }[k]; if (!key) continue; const v = a[a.length - 1]; if (now.has(key) && now.get(key) === v) twice++; now.set(key, v); } expect(twice).toBe(0);
+  });
+  it('puts every moving thing at its own place, whatever is drawn before it', async () => {
+    const { scene, lib } = b.engine.shared, done = serve([...MODELS, 'event']); try { await lib.add('event', { maxTexture: 16, shrink: true }); lib.flush(); } finally { done(); }
+    // the cloth of a balloon can be seen from both sides, all the others only from outside: two pipelines, one program
+    expect(lib.models.get('balloon_a')!.lods[0].prims.some(p => p.mat.twoSided && !p.mat.cutout)).toBe(true);
+    const { begin } = scene, things = ['wagon', 'balloon_a', 'van', 'pickup'], heard = listen(b.fake, b.engine.g.device);
+    scene.begin = () => { begin(); things.forEach((model, i) => { const p = b.track.at(335 + i * 9), m = Float32Array.of(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, p.x, p.y, p.z, 1); scene.add({ model, m, prev: m }); }); };
+    b.fake.reset(); b.fake.loud = true; for (let i = 0; i < 8; i++) { b.frame(320); if (i % 2) things.unshift(things.pop()!); } b.fake.loud = false; scene.begin = begin; expect(heard.asked.length).toBeGreaterThan(100); expect(new Set(heard.asked)).toEqual(new Set([0, 1, 2, 3])); expect(heard.got).toEqual(heard.asked);
+  });
+  it('goes on without what a driver does not take, unless there is no picture without it', async () => {
+    const x = await bench(MODELS, undefined, 2, /\bglows_t\(/); expect(x.errors.length).toBe(1); expect(x.errors[0]).toMatch(/^WebGL: glows/); const { begin, orb } = x.engine.glows; x.engine.glows.begin = () => { begin(); orb([0, 0, 0], 1, [1, 1, 1]); }; x.fake.loud = true; x.frame(300, true); x.frame(300); expect(x.errors.length).toBe(1); expect(x.fake.calls.get('blitFramebuffer')).toBe(2);
+    expect(x.fake.log.filter(([k, a]) => k === 'useProgram' && (a[0] as { codes: string[] }).codes.some(c => /\bglows_t\(/.test(c)))).toEqual([]); x.engine.destroy(); await expect(bench(MODELS, undefined, 2, /\bhSmooth\(/)).rejects.toThrow(/^WebGL: terrain/);
+  }, 60000);
+  it('draws every picture but the last one upside down', () => { const v = b.fake.shaders.filter(s => s.code.includes('gl_Position = _tmp')); expect(v.filter(s => !s.code.includes('gl_Position.y = -gl_Position.y;')).length).toBe(1); });
+});

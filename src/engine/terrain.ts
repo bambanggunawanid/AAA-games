@@ -5,6 +5,8 @@ import { DEPTH, DEPTHS, GBUFFER, GROUND } from './wgsl/gbuffer.ts';
 import type { Surface } from './surface.ts';
 import { FAR, FAR_N, NEAR, NEAR_N, type Land } from './land.ts';
 import { halves } from './atmosphere.ts';
+import { packerOf } from './gl/pack.ts';
+import { DEEP, RISE } from './gl/patch.ts';
 import type { V3 } from './math.ts';
 
 export const GROUND_SLOTS: Slot[] = ['tex-uf', 'tex-uf', 'tex', 'tex', 'tex', 'tex', 'tex', 'array', 'array'];
@@ -79,7 +81,8 @@ export interface GroundTextures { control: GPUTexture; light: GPUTexture; tilesA
 export function createTerrain(g: Gpu, land: Land, tex: GroundTextures, viewLayout: GPUBindGroupLayout, look: Surface, split = 2.1, steps = 0): Terrain {
   const heightTex = heightPyramid(g, 'height', land.near, NEAR_N), farTex = heightPyramid(g, 'far height', land.far, FAR_N);
   const normalTex = normalMap(g, 'terrain normal', land.near, NEAR_N, NEAR / NEAR_N), farNormal = normalMap(g, 'far normal', land.far, FAR_N, FAR / FAR_N);
-  const roadTex = dataTexture(g, 'road corridor', NEAR_N, NEAR_N, 'rg16float', halves(land.road), 4);
+  // without compute nobody asks the card how high the road lies over the land, only how far away it is
+  const away = new Float32Array(g.gl ? NEAR_N * NEAR_N : 0); for (let i = 0; i < away.length; i++) away[i] = land.road[i * 2]; const roadTex = g.gl ? dataTexture(g, 'road corridor', NEAR_N, NEAR_N, 'r16float', halves(away), 2) : dataTexture(g, 'road corridor', NEAR_N, NEAR_N, 'rg16float', halves(land.road), 4);
   const groundLayout = layout(g, 'ground', GROUND_SLOTS, 1 | 2 | 4);
   const ground = g.device.createBindGroup({ label: 'ground', layout: groundLayout, entries: [heightTex, farTex, normalTex, farNormal, tex.control, tex.light, roadTex, tex.tilesA, tex.tilesN].map((t, i) => ({ binding: i, resource: t.createView(i > 6 ? { dimension: '2d-array' } : {}) })) });
 
@@ -92,7 +95,7 @@ export function createTerrain(g: Gpu, land: Land, tex: GroundTextures, viewLayou
   }); let pipeline = g.device.createRenderPipeline(plan(steps));
   const idx = new Uint16Array(QUADS * QUADS * 6), R = QUADS + 1; let k = 0;
   for (let j = 0; j < QUADS; j++) for (let i = 0; i < QUADS; i++) { const a = j * R + i, b = a + 1, c = a + R, d = c + 1; idx.set((i + j) & 1 ? [a, c, b, b, c, d] : [a, c, d, a, d, b], k); k += 6; }
-  const ib = buffer(g, 'patch', idx, U.index), nodes = new Float32Array(MAX_NODES * 4), nb = buffer(g, 'patches', nodes.byteLength, U.vertex);
+  const ib = buffer(g, 'patch', idx, U.index), nodes = new Float32Array(MAX_NODES * 4), sorted = new Float32Array(MAX_NODES * 4), nb = buffer(g, 'patches', nodes.byteLength, U.vertex);
 
   // lowest and highest ground per quadtree cell, from coarse to fine
   const bounds: Float32Array[] = [], n0 = FAR / LEAF;
@@ -132,17 +135,16 @@ export function createTerrain(g: Gpu, land: Land, tex: GroundTextures, viewLayou
       };
       visit(LEVELS, 0, 0);
       // near patches first, for early depth rejection
-      const order = Array.from({ length: count }, (_, i) => i).sort((a, b) => nodes[a * 4 + 3] - nodes[b * 4 + 3]), sorted = new Float32Array(count * 4);
-      order.forEach((o, i) => sorted.set(nodes.subarray(o * 4, o * 4 + 4), i * 4)); if (count) write(g, nb, 0, sorted);
+      let n = 0; for (let l = 0; l <= LEVELS; l++) for (let i = 0; i < count; i++) if (nodes[i * 4 + 3] === l) for (let k = 0; k < 4; k++) sorted[n++] = nodes[i * 4 + k]; if (count) write(g, nb, 0, sorted, count * 16);
     },
     draw(p) { p.setPipeline(pipeline); p.setBindGroup(2, ground); p.setVertexBuffer(0, nb); p.setIndexBuffer(ib, 'uint16'); p.drawIndexed(idx.length, count); },
   };
 }
 
 function heightPyramid(g: Gpu, label: string, h: Float32Array, N: number) {
-  const mips = Math.min(8, mipCount(N, N)), t = g.device.createTexture({ label, size: [N, N], format: 'r32float', usage: T.sampled | T.copyDst, mipLevelCount: mips });
+  const mips = Math.min(8, mipCount(N, N)), t = g.device.createTexture({ label, size: [N, N], format: g.gl ? 'r16uint' : 'r32float', usage: T.sampled | T.copyDst, mipLevelCount: mips });
   for (let m = 0, a = h, n = N; m < mips; m++) {
-    g.queue.writeTexture({ texture: t, mipLevel: m }, a.buffer as ArrayBuffer, { offset: a.byteOffset, bytesPerRow: n * 4, rowsPerImage: n }, [n, n]);
+    const px = g.gl ? new Uint16Array(n * n) : a; if (g.gl) for (let i = 0; i < px.length; i++) px[i] = Math.max(0, (a[i] - DEEP) / RISE + 0.5); g.queue.writeTexture({ texture: t, mipLevel: m }, px.buffer as ArrayBuffer, { offset: px.byteOffset, bytesPerRow: n * px.BYTES_PER_ELEMENT, rowsPerImage: n }, [n, n]);
     const q = n >> 1, b = new Float32Array(q * q); for (let j = 0; j < q; j++) for (let i = 0; i < q; i++) { const k = (j * n + i) * 2; b[j * q + i] = (a[k] + a[k + 1] + a[k + n] + a[k + n + 1]) / 4; }
     a = b; n = q;
   }
@@ -156,5 +158,5 @@ function normalMap(g: Gpu, label: string, h: Float32Array, N: number, cell: numb
     const y = cell * 8, l = 127.5 / Math.sqrt(x * x + y * y + z * z), k = (j * N + i) * 4; px[k] = x * l + 127.5; px[k + 1] = z * l + 127.5; px[k + 2] = 255; px[k + 3] = 255;
   }
   const t = g.device.createTexture({ label, size: [N, N], format: 'rgba8unorm', usage: T.sampled | T.copyDst | T.target, mipLevelCount: mipCount(N, N) });
-  g.queue.writeTexture({ texture: t }, px, { bytesPerRow: N * 4, rowsPerImage: N }, [N, N]); generateMips(g, t, 'normal'); return t;
+  g.queue.writeTexture({ texture: t }, px, { bytesPerRow: N * 4, rowsPerImage: N }, [N, N]); generateMips(g, t, 'normal'); const small = g.gl && packerOf(g)(t, true, false, label); if (small) t.destroy(); return small || t;
 }

@@ -20,3 +20,4 @@ __pycache__/
 dist-artifact.json
 /public/assets/manifest.json
 .claude/worktrees/
+/tools/naga/target/

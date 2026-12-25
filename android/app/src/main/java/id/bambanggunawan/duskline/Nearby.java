@@ -47,7 +47,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *  In the manifest: INTERNET, ACCESS_NETWORK_STATE, ACCESS_WIFI_STATE, CHANGE_WIFI_MULTICAST_STATE, and WAKE_LOCK, without which the Wi-Fi naps between two messages. No clear text traffic has to
  *  be allowed for this: these lines are plain sockets, the web view itself never opens an address without https.
  *  All state in here belongs to the main thread, except for what Bridge asks on its own (addresses, route). */
-class Nearby implements Bridge.Phone {
+class Nearby implements Bridge.Phone, Extra {
   private static final String PAGE = "https://appassets.androidplatform.net", TYPE = "_duskline._tcp", HELLO = "duskline-nearby";
   /** From target SDK 37 on Android asks the player before an app may talk to others on the Wi-Fi. */
   private static final String LOCAL = "android.permission.ACCESS_LOCAL_NETWORK";

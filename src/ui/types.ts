@@ -102,6 +102,7 @@ export interface UiModel {
   rooms: { list: OpenRoom[]; busy: boolean; matching?: boolean };       // open rooms for the friends screen; matching: a quick match waits for the list
   touch: boolean;                // draw touch controls
   lite: boolean;                 // the picture is drawn the light way, made for tablets: no upscaling, no sharpening
+  plain: boolean;                // it is drawn with WebGL: the light way is the only one
   stats: string;                 // small text when settings.showStats
 }
 

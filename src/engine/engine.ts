@@ -24,6 +24,7 @@ import { createLite, type Lite } from './lite.ts';
 import { type Surface, createSurface, litGroups, noisePicture, patch } from './surface.ts';
 import { type Effects, createEffects, createGlass, createWires } from './extras.ts';
 import { type Quality, STEPS } from './quality.ts';
+import { packerOf } from './gl/pack.ts';
 import { type Mode, createPacer, jitterSteps } from './pace.ts';
 import { createSpots } from './spots.ts';
 import { type Mat4, type V3, clamp, frustumPlanes, m4, v3 } from './math.ts';
@@ -41,10 +42,11 @@ export interface Layer {
   over?(p: GPURenderPassEncoder, c: FrameContext): void;
   resize?(c: Shared): void;
 }
-export interface FrameContext { time: number; dt: number; eye: V3; planes: Float32Array; viewProj: Mat4; speed: number; frame: number; frameGroup: GPUBindGroup; quality: Quality ; /** Group 0 while surfaces are lit and blended. */ litGroup: GPUBindGroup; night: boolean; /** Which of `targets.hist` holds the picture before this one. */ last: number }
+export interface FrameContext { time: number; dt: number; eye: V3; planes: Float32Array; viewProj: Mat4; speed: number; frame: number; frameGroup: GPUBindGroup; quality: Quality ; /** Group 0 while surfaces are lit and blended. */ litGroup: GPUBindGroup; night: boolean; /** Shadow boxes, and which of them are drawn this time. */ boxes: readonly Mat4[]; active: readonly boolean[]; /** Which of `targets.hist` holds the picture before this one. */ last: number }
 /** What layers may bind. Size-dependent textures change on resize. */
 export interface Shared {
   g: Gpu; surface: Surface; files: Files; frameLayout: GPUBindGroupLayout; viewLayout: GPUBindGroupLayout; terrain: Terrain; land: Land; lib: Library; scene: Scene; sky: SkyData; quality: Quality; track: Track;
+  /** Two of the maps as they came, RGBA, where JavaScript has to read them (gl/grass.ts). */ maps: { control: Uint8Array; light: Uint8Array } | null;
   tex: { skyLut: GPUTexture; clouds: GPUTexture; pano: GPUTexture; sunvis: GPUTexture; light: GPUTexture; control: GPUTexture; shadow: GPUTexture; shadowSampler: GPUSampler; tilesA: GPUTexture; tilesN: GPUTexture };
   targets: { depth: GPUTexture; vol: GPUTexture; hdrFormat: GPUTextureFormat; /** Depth of the finished surfaces, to read while more is drawn over them (one pixel if quality.mirror is 0), and the last two pictures. */ behind: GPUTexture; hist: GPUTexture[] };
   /** Asks for a model file that is not loaded at the start (characters, gear); true once it is there. */
@@ -96,8 +98,9 @@ export const LATER: readonly string[] = ['crowd', 'street', 'places', 'trees2', 
 export const ANYTIME: readonly string[] = ['gear', 'hover', 'alien_a', 'alien_b', 'ufo', 'rider_c', 'rider_d', 'rider_e', 'rider_f'];
 
 export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: string, track: Track | ((f: Files) => Promise<Track>), quality: Quality, progress: (p: number, label: string) => void, offscreen = false, start = 1): Promise<Engine> {
-  const files = await openFiles(base), bank = textureBank(g), lib = createLibrary(g, files, bank), dev = g.device; let q = quality;
-  const lite = q.lite; if (lite) g.patch = patch;
+  const files = await openFiles(base); if (g.gl) await g.gl.open(await files.bytes('gl/naga.wasm'));                                     // without WebGPU the shaders are translated first
+  const bank = textureBank(g), lib = createLibrary(g, files, bank), dev = g.device; let q = quality;
+  const lite = q.lite, { gl } = g; let coarser = 0; if (lite) g.patch = gl ? c => gl.patch(patch(c), coarser) : patch;
   progress(0, 'Looking at the map'); const tr = typeof track === 'function' ? await track(files) : track;
   const tick = setInterval(() => progress(files.progress() * 0.92, 'Fetching the coast'), 100); if (!q.whole) lib.spare = 0.15;
   /** `most`: longest side in pixels on the light way, which has little memory and cannot always compress; half of it where even that is too much. */
@@ -107,14 +110,15 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   };
   const png = async (path: string, format: GPUTextureFormat, bpp: number, mips = false) => {
     const d = await decodePng(await files.bytes(path)), px = d.ch === bpp ? d.data : expand(d.data as Uint8Array, d.ch, bpp), t = dev.createTexture({ label: path, size: [d.w, d.h], format, usage: T.sampled | T.copyDst | T.target, mipLevelCount: mips ? Math.floor(Math.log2(d.w)) + 1 : 1 });
-    g.queue.writeTexture({ texture: t }, px.buffer as ArrayBuffer, { offset: px.byteOffset, bytesPerRow: d.w * bpp, rowsPerImage: d.h }, [d.w, d.h]); if (mips) generateMips(g, t); return t;
-  };
+    g.queue.writeTexture({ texture: t }, px.buffer as ArrayBuffer, { offset: px.byteOffset, bytesPerRow: d.w * bpp, rowsPerImage: d.h }, [d.w, d.h]); if (mips) generateMips(g, t); if (gl && bpp === 4) kept.set(path, px as Uint8Array); return t;
+  }, kept = new Map<string, Uint8Array>();
   const optional = <A,>(p: Promise<A>, or: () => A) => p.catch(e => { console.warn('using a stand-in:', String(e)); return or(); });
   const TILES = ['drygrass', 'scrub', 'dirt', 'rock', 'sand', 'gravel', 'concrete'];
   const tiles = (s: string) => Promise.all(TILES.map(n => picture(`tex/${n}_${s}`, 512)));
   const flat = (r: number, gg: number, b: number, a = 255) => () => bank.solid(r, gg, b, a);
   /** Smaller pictures where the chip cannot compress them. `keep`: skeletons and motion are asked for by name later. */
-  const how = (m: string) => { const person = /^(rider|alien)/.test(m); return { maxTexture: g.pack ? q.maxTexture : Math.min(q.maxTexture, person ? 1024 : 512), keep: person || m === 'gear' || m === 'hover' || m === 'event' || m === 'street', fine: lite && person ? /shirt|skin/ : undefined, shrink: lite }; };
+  const half = gl && !packerOf(g).able() ? 0.5 : 1; if (gl) coarser = Math.log2(1024 / (half * q.maxTexture));          // WebGL that cannot pack them either is an old phone with little memory
+  const how = (m: string) => { const person = /^(rider|alien)/.test(m); return { maxTexture: half * (g.pack ? q.maxTexture : Math.min(q.maxTexture, person ? 1024 : 512)), keep: person || m === 'gear' || m === 'hover' || m === 'event' || m === 'street', fine: lite && person ? /shirt|skin/ : undefined, cut: gl && !person ? half * q.maxTexture : undefined, shrink: lite }; };
   const sky = computeSky(SUN, { haze: EVENING.haze });
   const first = FIRST.map(m => optional(lib.add(m, how(m)), () => null));
   const bodies = optional(files.bytes('world/cars.png').then(decodePng).then(p => { const s = readShapes(p); if (!s) throw new Error('world/cars.png does not hold the shapes of the cars'); return s; }), boxShapes);
@@ -212,11 +216,11 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   }, { taa, tile1, tile2, blurPass, down0, down, up, finalPass, stillPass } = lite ? {} as ReturnType<typeof fixed> : fixed();
   const blurU = buffer(g, 'blur options', 16, U.uniform), finalU = buffer(g, 'final options', 16, U.uniform);
   const layers: Layer[] = [];
-  const shared: Shared = { g, surface, files, frameLayout, viewLayout: scene.viewLayout, terrain, land, lib, scene, sky, quality: q, track: tr, tex: { skyLut, clouds: cl, pano, sunvis, light, control, shadow, shadowSampler: sShadow, tilesA: tA, tilesN: tN }, targets: { depth: null as any, vol: null as any, hdrFormat: hdr, behind: null as any, hist: [] }, need };
-  progress(0.96, 'Filling the sea'); const effects = createEffects(shared, lite ? 220 : 700), glows = createGlows(shared); layers.push(createOcean(shared), createGrass(shared), createWires(shared), createGlass(shared), createAir(shared), effects, glows); await shadersReady();
+  const shared: Shared = { g, surface, files, frameLayout, viewLayout: scene.viewLayout, terrain, land, lib, scene, sky, quality: q, track: tr, maps: gl ? { control: kept.get('world/control.png')!, light: kept.get('world/light.png')! } : null, tex: { skyLut, clouds: cl, pano, sunvis, light, control, shadow, shadowSampler: sShadow, tilesA: tA, tilesN: tN }, targets: { depth: null as any, vol: null as any, hdrFormat: hdr, behind: null as any, hist: [] }, need };
+  progress(0.96, 'Filling the sea'); const effects = createEffects(shared, lite ? 220 : 700), glows = createGlows(shared); layers.push(createOcean(shared), createGrass(shared), createWires(shared), createGlass(shared), createAir(shared), effects, glows); await shadersReady(); await gl?.settled(/^(marks|vs_puff|vs_mote|glows|ocean|grass|wires|glass|to a file)/);
 
   /* ---- targets ---- */
-  const ctx = offscreen ? null : canvas.getContext('webgpu')!; ctx?.configure({ device: dev, format: g.format, alphaMode: 'opaque' }); let screenTex: GPUTexture | null = null;
+  const ctx = offscreen ? null : gl?.context ?? canvas.getContext('webgpu')!; ctx?.configure({ device: dev, format: g.format, alphaMode: 'opaque' }); let screenTex: GPUTexture | null = null;
   interface Targets { g: GPUTexture[]; depth: GPUTexture; behind: GPUTexture; ao: GPUTexture[]; vol: GPUTexture; hdr: GPUTexture; /** The picture before particles and lights in the air were drawn over it. */ plain: GPUTexture; hist: GPUTexture[]; tiles: GPUTexture[]; post: GPUTexture; bloom: GPUTexture[]; groups: Record<string, GPUBindGroup[]> }
   /** Step of the light way (see STEPS), and the highest one that has not failed yet. */
   let most = q.whole ? STEPS.length - 1 : 1, step1 = clamp(start, 0, most); if (lite) q = { ...q, ...STEPS[step1] };
@@ -263,8 +267,8 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const pacer = createPacer(q.minScale, q.scale);
 
   function encode(enc: GPUCommandEncoder, out: GPUTextureView, f: FrameInput, still: boolean) {
-    const c: FrameContext = { time: f.time, dt: f.dt, eye: [f.camera.x, f.camera.y, f.camera.z], planes, viewProj: clean, speed: f.speed, frame, frameGroup, litGroup, quality: q, night, last: flip };
-    const fresh = f.cut || !valid, active = lite ? [true, frame % 2 === 0 || fresh, false, false] : [true, true, frame % 2 === 0 || fresh, frame % 4 === 1 || fresh], fwd = v3.norm(v3.sub([f.camera.tx, f.camera.ty, f.camera.tz], c.eye));
+    const c: FrameContext = { time: f.time, dt: f.dt, eye: [f.camera.x, f.camera.y, f.camera.z], planes, viewProj: clean, speed: f.speed, frame, frameGroup, litGroup, quality: q, night, last: flip, boxes, active: [] };
+    const fresh = f.cut || !valid, active = c.active = lite ? [true, frame % 2 === 0 || fresh, false, false] : [true, true, frame % 2 === 0 || fresh, frame % 4 === 1 || fresh], fwd = v3.norm(v3.sub([f.camera.tx, f.camera.ty, f.camera.tz], c.eye));
     for (let i = 0; i < CASCADES; i++) if (active[i]) { fitBox(i, c.eye, fwd, fu[F.lens], fu[F.lens + 1]); scene.setView(i + 1, boxes[i]); }
     if (spots) { spots.place(fu, burning, burnt, q.lampShadows, c.eye, fwd, f.hero, f.dt, fresh); scene.spots(night ? Math.min(MAX_SPOTS, q.lampShadows) : 0); for (let i = 0; i < MAX_SPOTS; i++) if (spots.on[i]) scene.setView(CASCADES + 1 + i, spots.views[i], ONE); }
     scene.setView(0, vp); write(g, fb, 0, fu);

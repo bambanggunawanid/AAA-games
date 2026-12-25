@@ -72,7 +72,7 @@ public final class MainActivity extends Activity {
   private boolean fell;
 
   /** The place for further bridges between page and phone. */
-  private Extra[] extras() { return new Extra[] { /* new Nearby(this) */ }; }
+  private Extra[] extras() { return new Extra[] { new Nearby(this) }; }
 
   @SuppressWarnings("deprecation")                     // on Android 11 to 14 the window still has to be told to go under the bars
   @Override protected void onCreate(Bundle saved) {

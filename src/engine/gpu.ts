@@ -1,16 +1,27 @@
-/** Thin helpers over WebGPU: device set-up, layouts from short descriptions, full-screen passes, texture upload with mips. */
+/** Thin helpers over WebGPU: device set-up, layouts from short descriptions, full-screen passes, texture upload with mips.
+ *  Where there is no WebGPU, gl/device.ts stands in for the device; then its names (GPUBuffer, ...) do not exist either, so nothing may ask for them. */
+import type { Extra } from './gl/device.ts';
 
 export interface Gpu {
   device: GPUDevice; queue: GPUQueue; format: GPUTextureFormat; hdr: GPUTextureFormat;
   /** Rewrites every shader before it is compiled; set by the light way of drawing. */
   patch?: (code: string) => string;
   /** The block compression this chip reads: desktop, or tablets and phones. */
-  pack: 'bc' | 'mobile' | null; timestamps: boolean; adapter: string; software: boolean; lost: Promise<GPUDeviceLostInfo>;
+  pack: 'bc' | 'mobile' | null; timestamps: boolean; adapter: string; software: boolean; /** Resolves when nothing more can be drawn, whoever has ended it. */ lost: Promise<GPUDeviceLostInfo>;
+  /** Set where WebGL 2 stands in for WebGPU: only the light way of drawing, no compute, things are chosen and grass is planted in JavaScript. */
+  gl?: Extra;
 }
 
 export class Unsupported extends Error {}
 
-export async function createGpu(onError: (msg: string, outOfMemory: boolean) => void, only?: 'mobile' | 'none'): Promise<Gpu> {
+/** The graphics card through WebGPU, or else through WebGL 2 on `second.canvas`. `first`: the other way round. `force`: WebGL or nothing. `plain` leaves out what few phones have, for tests. */
+export async function createGpu(onError: (msg: string, outOfMemory: boolean) => void, only?: 'mobile' | 'none', second?: { canvas: HTMLCanvasElement; first?: boolean; force?: boolean; plain?: boolean }): Promise<Gpu> {
+  const webgl = async () => (second ? (await import('./gl/device.ts')).createGl(second.canvas, onError, second.plain, only) : null), early = second?.first || second?.force;
+  if (early) { const g = await webgl(); if (g) return g; if (second.force) throw new Unsupported('webgl'); }
+  try { const g = await openWebGpu(onError, only); if (early && !second.canvas.getContext('webgpu')) throw new Unsupported('canvas'); return g; }          // a canvas that WebGL has opened in vain is of no use any more
+  catch (e) { const g = early ? null : await webgl(); if (g) return g; throw e; }
+}
+async function openWebGpu(onError: (msg: string, outOfMemory: boolean) => void, only?: 'mobile' | 'none'): Promise<Gpu> {
   if (!('gpu' in navigator) || !navigator.gpu) throw new Unsupported('webgpu');
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
   if (!adapter) throw new Unsupported('adapter');
@@ -62,7 +73,7 @@ export const layout = (g: Gpu, label: string, slots: Slot[], vis = V | F | C) =>
   g.device.createBindGroupLayout({ label, entries: slots.map((s, i) => layoutEntry(s, i, vis)) });
 
 export type Res = GPUBuffer | GPUTexture | GPUTextureView | GPUSampler | GPUBufferBinding;
-const asResource = (r: Res): GPUBindingResource => (r instanceof GPUBuffer ? { buffer: r } : r instanceof GPUTexture ? r.createView() : r);
+const asResource = (r: Res): GPUBindingResource => ('getMappedRange' in r ? { buffer: r } : 'createView' in r ? r.createView() : r);
 export const bind = (g: Gpu, l: GPUBindGroupLayout, res: Res[], label?: string) =>
   g.device.createBindGroup({ label, layout: l, entries: res.map((r, i) => ({ binding: i, resource: asResource(r) })) });
 
@@ -124,7 +135,7 @@ export const T = { copySrc: 1, copyDst: 2, sampled: 4, storage: 8, target: 16 } 
 
 export function buffer(g: Gpu, label: string, data: ArrayBufferView | number, usage: number): GPUBuffer {
   const size = typeof data === 'number' ? data : data.byteLength;
-  const b = g.device.createBuffer({ label, size: Math.max(16, (size + 3) & ~3), usage: usage | U.copyDst });
+  const b = g.device.createBuffer({ label, size: Math.max(16, (size + 3) & ~3), usage: usage | U.copyDst, stream: typeof data === 'number' } as GPUBufferDescriptor);     // the last one is for gl/device.ts: it will be written again and again
   if (typeof data !== 'number' && data.byteLength) write(g, b, 0, data);
   return b;
 }
