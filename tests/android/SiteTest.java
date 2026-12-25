@@ -1,6 +1,6 @@
 package id.bambanggunawan.duskline;
 
-/** Runs on a plain JVM, started by java.test.ts: what Site.java says about addresses, types, web views and refresh rates.
+/** Runs on a plain JVM, started by java.test.ts: what Site.java says about addresses, types, starts, web views and refresh rates.
  *  With words behind it, it only answers: `types glb wasm …` prints one content type a line, `files <address> …` one file a line, and `answer` does so for every address
  *  that comes in, with type and letters, for tools/app.mjs. */
 final class SiteTest {
@@ -23,6 +23,7 @@ final class SiteTest {
     same(Site.letters("text/javascript"), "utf-8", "letters of a program"); same(Site.letters("application/wasm"), null, "wasm must come without them"); same(Site.letters("model/gltf-binary"), null, "models have none");
     same(Site.engine("Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/UD1A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/143.0.7499.34 Mobile Safari/537.36"), 143, "web view");
     same(Site.engine("Mozilla/5.0 (Linux; Android 8.0.0; wv) Version/4.0 Chrome/58.0.3029.125 Mobile Safari/537.36"), 58, "an old one"); same(Site.engine("something else"), 0, "no version"); same(Site.engine(null), 0, "nothing"); same(Site.engine("Chrome/"), 0, "cut off");
+    same(Site.ask(0, false), "", "a normal start"); same(Site.ask(0, true), "?light", "after a lack of memory"); same(Site.ask(1, false), "?gl", "after a fall"); same(Site.ask(2, true), "?light&gl", "after both"); same(Site.file(home + Site.ask(2, true)), "www/index.html", "always the same page");
     float[] phone = { 120, 60, 90, 24, 48 }; same(Site.rate(phone, 60), 1, "60 of many"); same(Site.rate(phone, 120), 0, "120 of many"); same(Site.rate(phone, 90), 2, "90 of many"); same(Site.rate(phone, 240), 0, "more than there is");
     same(Site.rate(new float[] { 59.94f }, 60), 0, "nearly 60"); same(Site.rate(new float[] { 144, 60.000004f }, 120), 0, "144 for 120"); same(Site.rate(new float[] { 50, 59.94f, 120 }, 60), 1, "a hair below 60"); same(Site.rate(new float[0], 60), -1, "nothing to choose from");
     if (bad > 0) System.exit(1); System.out.println("all right");

@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.app.GameManager;
 import android.app.GameState;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.res.AssetManager;
@@ -62,9 +63,12 @@ public final class MainActivity extends Activity {
   /** Read by App on its own thread. */
   volatile String edges = "0,0,0,0";
   private boolean here, riding;
-  /** What the page is told when it has to be started again as soon as somebody looks; null = nothing to do. */
-  private String again;
+  /** The game has to be started again as soon as somebody looks. */
+  private boolean again;
   private int falls; private long fellAt;
+  /** Kept between two runs: "here" while somebody looks at the game, "falls", and "with" which web view and which version of the app they happened. See stumbles(). */
+  private SharedPreferences notes;
+  private boolean fell;
 
   /** The place for further bridges between page and phone. */
   private Extra[] extras() { return new Extra[] { /* new Nearby(this) */ }; }
@@ -81,18 +85,19 @@ public final class MainActivity extends Activity {
     setContentView(frame = new FrameLayout(this)); immersive();
     if (Build.VERSION.SDK_INT < 30) w.getDecorView().setOnSystemUiVisibilityChangeListener(seen -> { if ((seen & View.SYSTEM_UI_FLAG_FULLSCREEN) == 0) immersive(); });
     if (Build.VERSION.SDK_INT >= 33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::back);
-    app = new App(this); extras = extras(); open("");
+    notes = getSharedPreferences("start", MODE_PRIVATE); fell = notes.getBoolean("here", false);
+    app = new App(this); extras = extras(); open(false);
   }
 
   /* ---------- the web view ---------- */
 
-  /** Starts the game. `how` is what the page has to know: "?light" asks for the lightest picture. */
+  /** Starts the game. `light` asks for the lightest picture. */
   @SuppressLint("SetJavaScriptEnabled")                // the game is a program
-  private void open(String how) {
-    again = null; frame.removeAllViews(); int engine = 0;
+  private void open(boolean light) {
+    again = false; frame.removeAllViews(); int engine = 0;
     // the store may be exchanging the web view in this very moment, or somebody has switched it off
     try { engine = Site.engine(WebSettings.getDefaultUserAgent(this)); web = new WebView(this); } catch (RuntimeException e) { web = null; }
-    if (web == null || (engine > 0 && engine < OLDEST)) { close(); notice(R.string.old, R.string.old_text, R.string.old_go, app::store); again = ""; return; }
+    if (web == null || (engine > 0 && engine < OLDEST)) { close(); notice(R.string.old, R.string.old_text, R.string.old_go, app::store); again = true; return; }
 
     WebSettings s = web.getSettings();
     s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true); s.setMediaPlaybackRequiresUserGesture(false);
@@ -110,8 +115,16 @@ public final class MainActivity extends Activity {
 
     ViewGroup.LayoutParams all = new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
     frame.addView(web, all); emblem = new View(this); emblem.setBackgroundResource(R.drawable.splash); frame.addView(emblem, all); emblem.postDelayed(this::shown, 8000);
-    web.requestFocus(); web.loadUrl(Site.HOME + how);
+    web.requestFocus(); boolean now = fell; int n = stumbles(engine); web.loadUrl(Site.HOME + Site.ask(n, light || (now && n > 1)));
   }
+
+  /** A web view draws inside the app itself. When a graphics driver stumbles, and WebGPU is new to all of them on phones, the whole app is gone, and would be again at every start. So there is
+   *  a note for as long as somebody looks. Whoever finds one at the start has fallen: this phone then draws with WebGL, until the web view or the app is a newer one. */
+  private int stumbles(int engine) {
+    String with = engine + " " + app.version(); int n = with.equals(notes.getString("with", "")) ? notes.getInt("falls", 0) + (fell ? 1 : 0) : 0; fell = false;
+    notes.edit().putString("with", with).putInt("falls", n).apply(); return n;
+  }
+  private void look(boolean yes) { here = yes; notes.edit().putBoolean("here", yes).apply(); }
 
   private void close() {
     if (web == null) return;
@@ -145,8 +158,8 @@ public final class MainActivity extends Activity {
     @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail why) {
       if (view != web) return true;
       long now = SystemClock.elapsedRealtime(); falls = now - fellAt < 120_000 ? falls + 1 : 1; fellAt = now; close();
-      if (!here) again = "";                                                        // the phone needed the room for somebody else: that says nothing about the picture
-      else if (falls < 3) frame.post(() -> open("?light")); else notice(R.string.full, R.string.full_text, R.string.full_go, () -> { falls = 0; open("?light"); });
+      if (!here) again = true;                                                       // the phone needed the room for somebody else: that says nothing about the picture
+      else if (falls < 3) frame.post(() -> open(true)); else notice(R.string.full, R.string.full_text, R.string.full_go, () -> { falls = 0; open(true); });
       return true;
     }
   }
@@ -209,10 +222,10 @@ public final class MainActivity extends Activity {
   @Override public void onBackPressed() { back(); }
 
   /** The page hears that nobody looks (visibilitychange): a ride alone waits, the sound goes. */
-  @Override protected void onPause() { here = false; if (web != null) web.onPause(); for (Extra x : extras) x.onPause(); super.onPause(); }
+  @Override protected void onPause() { look(false); if (web != null) web.onPause(); for (Extra x : extras) x.onPause(); super.onPause(); }
   @Override protected void onResume() {
-    super.onResume(); here = true; immersive(); if (web != null) web.onResume(); for (Extra x : extras) x.onResume();
-    if (web == null && again != null) open(again);
+    super.onResume(); look(true); immersive(); if (web != null) web.onResume(); for (Extra x : extras) x.onResume();
+    if (web == null && again) open(false);
   }
   @Override protected void onDestroy() { for (Extra x : extras) x.onDestroy(); app.clips.drop(); close(); super.onDestroy(); }
   @Override public void onWindowFocusChanged(boolean has) { super.onWindowFocusChanged(has); if (has) immersive(); }

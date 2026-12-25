@@ -75,6 +75,10 @@ final class Site {
     return n;
   }
 
+  /** What the page is asked for at the start. `falls`: how often the whole app has ended while somebody was looking at it. Then it draws with WebGL, which graphics drivers have known for
+   *  ten years longer than WebGPU. `light`: with the lightest picture, because the phone ran out of memory. */
+  static String ask(int falls, boolean light) { return light && falls > 0 ? "?light&gl" : light ? "?light" : falls > 0 ? "?gl" : ""; }
+
   /** Which of these refresh rates suits a player who aims for `aim` frames a second: the slowest that is fast enough, and if none is, the fastest.
    *  A faster one would show some frames longer than others and empty the battery. -1 for an empty list. */
   static int rate(float[] rates, int aim) {

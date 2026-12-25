@@ -68,7 +68,7 @@
 @media (max-height: 480px) and (min-width: 881px) and (max-width: 1000px) { .dk .results.fought h1 { max-width: 17rem; text-wrap: balance; } }
 
 /* on low screens the line for a code says itself what belongs there */
-@media (pointer: coarse) and (max-height: 370px) { .dk .friends .code:not(.address, :has(input:focus)) .label { position: absolute; width: 1px; height: 1px; min-height: 0; overflow: hidden; clip-path: inset(50%); } }
+@media (pointer: coarse) and (max-height: 370px) { .dk .friends .code:not(.address, :has(input:focus)) .label { position: absolute; width: 1px; height: 1px; min-height: 0; overflow: hidden; clip-path: inset(50%); } .dk .friends.nearby .lead { margin-bottom: 0; } }
 
 /* a phone set to the largest display size has only some 300 lines left */
 @media (pointer: coarse) and (max-height: 340px) {

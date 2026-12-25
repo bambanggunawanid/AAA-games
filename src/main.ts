@@ -18,7 +18,7 @@ import type { UiActions, UiModel } from './ui/types.ts';
 
 const BASE = './assets/', query = new URLSearchParams(location.search), test = query.has('test');
 const canvas = document.getElementById('view') as HTMLCanvasElement, store = openStore(), saved = store.data;
-if (query.has('light')) { Object.assign(saved, { light: true, step: 0 }); saved.settings.quality = 'low'; store.save(); try { history.replaceState(null, '', location.pathname); } catch { /* it is said again next time */ } }          // the app had to start the page again because the phone ran out of memory
+if (query.has('light')) { Object.assign(saved, { light: true, step: 0 }); saved.settings.quality = 'low'; store.save(); const rest = new URLSearchParams(query); rest.delete('light'); try { history.replaceState(null, '', location.pathname + (rest.size ? `?${rest}` : '')); } catch { /* it is said again next time */ } }          // the app had to start the page again because the phone ran out of memory
 const mobile = /android|iphone|ipad|mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && matchMedia('(pointer: coarse)').matches);
 const none = new Float32Array(0);
 const model: UiModel = {

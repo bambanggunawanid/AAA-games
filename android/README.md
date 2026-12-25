@@ -38,7 +38,7 @@ The app is one window with a web view that shows the game out of the APK, at the
 
 | | |
 |---|---|
-| `MainActivity.java` | the window: full screen, camera cutout, back button, coming and going, starting again when the phone runs out of memory |
+| `MainActivity.java` | the window: full screen, camera cutout, back button, coming and going, starting again when the phone runs out of memory, another way of drawing after its graphics driver has stumbled |
 | `App.java` | what the page may ask of the phone (`DusklineApp` in JavaScript, the other end is `src/app/host.ts`): vibration, refresh rate, sharing, clips for the gallery |
 | `Site.java` | which file an address means. Tested without a phone: `npx vitest run tests/android` |
 | `Clips.java` | saves filmed clips in Movies/Duskline |
@@ -46,8 +46,9 @@ The app is one window with a web view that shows the game out of the APK, at the
 | `tools/build-phone.mjs` | the game and its assets as phones need them: smaller pictures, one kind of sound |
 | `tools/icons.mjs` | draws all icons out of `src/ui/icon.svg` |
 | `tools/phone.mjs` | looks at every screen in the sizes of phones and says what does not fit |
+| `tools/app.mjs` | plays the packed game with several fingers, by the rules of the app, without a phone |
 
-The picture comes from "Android System WebView", a part of Android that the Play Store updates. The game needs version 111 (2023) or newer and says so when it is older.
+The picture comes from "Android System WebView", a part of Android that the Play Store updates. The game needs version 111 (2023) or newer and says so when it is older. It draws with WebGPU where the web view offers it and with WebGL 2 everywhere else, always the light way.
 
 ## Keys
 
