@@ -4,10 +4,10 @@ import { get as httpGet, type IncomingMessage } from 'node:http';
 import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket as Client } from 'ws';
-import { startServer, type RunningServer, type ServerOptions } from '../../server/index.mjs';
 import { createMultiplayer, type MultiplayerOptions } from '../../src/net/index.ts';
 import type { NetLink } from '../../src/net/link.ts';
 import { createServerTransport, probeServer } from '../../src/net/transport-server.ts';
+import { JAVA, startServer, type RunningServer, type ServerOptions } from './serve.ts';
 import { LOOK, blank, weave } from './sim.ts';
 
 globalThis.WebSocket ??= Client as never;                                       // Node 20 has none of its own
@@ -516,7 +516,7 @@ describe('a game over real connections', () => {
   });
 });
 
-describe('the program', () => {
+describe.skipIf(JAVA)('the program', () => {
   const run = (env: Record<string, string>) => {
     const child = spawn(process.execPath, ['server/index.mjs'], { env: { PATH: process.env.PATH, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
     let text = '';

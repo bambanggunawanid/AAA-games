@@ -1,0 +1,48 @@
+/** Which server the tests talk to: ours in Node, or with JAVA_SERVER=1 the one inside the Android app, run by the java on this computer.
+ *  Both have to pass the same tests, so a friend who rides over somebody's phone notices no difference. */
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import type { RunningServer, ServerOptions } from '../../server/index.mjs';
+
+export type { RunningServer, ServerOptions };
+export const JAVA = !!process.env.JAVA_SERVER;
+
+const SOURCES = 'android/app/src/main/java/id/bambanggunawan/duskline', DESK = 'tests/net/phone/Desk.java';
+/** Everything in the app that knows nothing of Android, compiled once per state of the files, and with no more than Java 8 has: that is what old phones offer. */
+function classes(): string {
+  const files = [...readdirSync(SOURCES).filter((f) => f.endsWith('.java')).map((f) => join(SOURCES, f)).filter((f) => !/^import (android|dalvik)\./m.test(readFileSync(f, 'utf8'))), DESK].sort();
+  const hash = createHash('sha256'); for (const f of files) hash.update(f).update(readFileSync(f));
+  const dir = join(tmpdir(), `duskline-java-${hash.digest('hex').slice(0, 16)}`); if (existsSync(dir)) return dir;
+  const made = mkdtempSync(join(tmpdir(), 'duskline-javac-'));
+  execFileSync('javac', ['--release', '8', '-Xlint:-options', '-encoding', 'UTF-8', '-d', made, ...files], { stdio: ['ignore', 'inherit', 'inherit'] });
+  try { renameSync(made, dir); } catch { rmSync(made, { recursive: true, force: true }); }      // another test was quicker
+  return dir;
+}
+
+type Told = Record<string, any>;
+let desk: { child: ChildProcess; ask(m: Told, hear: (t: Told) => boolean): void } | null = null, count = 0;
+/** One Java program serves a whole test file. It ends when its input does. */
+export function phone() {
+  if (desk) return desk;
+  const child = spawn('java', ['-cp', classes(), 'id.bambanggunawan.duskline.Desk'], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, LC_ALL: 'C.UTF-8' } }), waiting = new Map<number, (t: Told) => boolean>();
+  createInterface({ input: child.stderr! }).on('line', (l) => { if (!/^Picked up /.test(l)) console.error(`[java] ${l}`); });
+  createInterface({ input: child.stdout! }).on('line', (l) => { const t = JSON.parse(l) as Told, hear = waiting.get(t.id); if (hear && !hear(t)) waiting.delete(t.id); });
+  child.unref(); for (const s of [child.stdin, child.stdout, child.stderr]) (s as unknown as { unref?(): void }).unref?.();
+  return desk = { child, ask(m, hear) { const id = ++count; waiting.set(m.id ??= id, hear); child.stdin!.write(`${JSON.stringify(m)}\n`); } };
+}
+
+async function startPhone(o: ServerOptions): Promise<RunningServer> {
+  const d = phone(), m: Told = { do: 'start', port: o.port ?? 8787, host: o.host, dist: o.dist, trustProxy: o.trustProxy, data: o.data, limits: o.limits };
+  let stats = { rooms: 0, players: 0 }, closed: Promise<void> | null = null;
+  const port = await new Promise<number>((done, fail) => d.ask(m, (t) => {
+    if (t.error) { fail(Object.assign(new Error(t.error), { code: t.error })); return false; }
+    if (t.port) done(t.port); else if (t.rooms !== undefined) stats = { rooms: t.rooms, players: t.players };
+    return true;
+  }));
+  return { port, stats: () => ({ ...stats }), close: () => closed ??= new Promise<void>((done) => d.ask({ do: 'close', id: m.id }, () => { done(); return false; })) };
+}
+export const startServer = async (o: ServerOptions = {}): Promise<RunningServer> => (JAVA ? startPhone(o) : (await import('../../server/index.mjs')).startServer(o));
