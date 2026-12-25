@@ -113,7 +113,7 @@ describe('trouble', () => {
     for (const yaw of [2.6, -2.6]) { const L = lab({}, { v: 3, d: 0 }); L.q.yaw = yaw; L.run(8); expect(Math.abs(L.st.yaw)).toBeLessThan(0.6); expect(L.st.speed).toBeGreaterThan(2); expect(L.st.crash).toBeNull(); }
   });
   it('puts a rider back who is stuck in the grass or rolls onto another pass of the road', () => {
-    const L = lab({}, { v: 1, d: 9 }); L.q.yaw = -1.5; const t = L.run(8, {}, () => L.events.some(e => e.type === 'reset')); expect(t).toBeLessThan(6); expect(Math.abs(L.st.d)).toBeLessThan(3);
+    const L = lab({}, { v: 1, d: 9 }); L.q.yaw = -1.5; const has = (type: string) => () => L.events.some(e => e.type === type), off = L.run(8, {}, has('crash')), t = L.run(8, {}, has('reset')); expect(off).toBeLessThan(3.2); expect(t).toBeLessThan(T.respawnMax + 0.1); expect(Math.abs(L.st.d)).toBeLessThan(3);        // how long he rolls and until his head has lolled over is another every time
     const M = lab({ kappa: s => (s > 160 && s < 160 + Math.PI * 17 ? 1 / 17 : 0) }, { s: 150, v: 8, d: 3 }), last = M.st.s; M.q.yaw = -1.2; M.run(6, {}, () => M.events.length > 0); expect(M.st.s - last).toBeLessThan(40);
   });
   it('says what was hit', () => {

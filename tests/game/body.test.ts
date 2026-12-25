@@ -12,7 +12,7 @@ import { carShapes, evenPlace, hitCases, pastRail, people, ready, realRoad, road
 function sound(r: Report, note: string): void {
   const at = (what: string) => `${what}: ${note}`;
   expect(r.nan, at('numbers')).toBe(false); expect(r.gap, at('joints hold together')).toBeLessThan(0.015); expect(r.strain, at('joints bend as they can')).toBeLessThan(0.5);
-  expect(r.backward, at('no knee or elbow bends backwards')).toBeLessThan(0.15);
+  expect(r.backward, at('no knee or elbow bends backwards')).toBeLessThan(0.15); expect(r.limb, at('an arm or a leg in his own body, s')).toBeLessThan(0.3);
   expect(r.car, at('in the car')).toBeLessThan(0.03); expect(r.ground, at('in the ground')).toBeLessThan(0.03); expect(r.thing, at('in a thing')).toBeLessThan(0.035); expect(r.board, at('the board in the car or the ground')).toBeLessThan(0.03);
   expect(r.jump, at('energy from nowhere in one step')).toBeLessThan(45); expect(r.gained, at('energy from nowhere')).toBeLessThan(350); expect(r.high, at('height')).toBeLessThan(6);
 }
@@ -24,6 +24,8 @@ describe.skipIf(!ready)('somebody hit by a car', () => {
   for (const seed of [1, 2, 3]) it(`80 hits, seed ${seed}: never inside car or road, joints hold, everything ends`, () => {
     const all = hitCases(crowd, shapes, 80, seed).map(c => { const r = run(c, shapes); sound(r, c.note); expect(r.rest, c.note).toBeLessThan(4.3); return { ...c, r }; }), hits = all.filter(a => a.r.hit), fast = hits.filter(a => a.speed > 14);
     expect(middle(all.map(a => a.r.rest), 0.95)).toBeLessThan(3.6); expect(middle(all.map(a => a.r.strain), 0.9)).toBeLessThan(0.2);
+    // a quick arm is through his chest within a step or two: it has to come out where it went in
+    expect(all.reduce((s, a) => s + a.r.limbs, 0), 'arms and legs in his own body, s in all').toBeLessThan(1.5);
     // a real throw, and never a silly one
     expect(hits.length).toBeGreaterThan(60); expect(Math.max(...hits.map(a => a.r.high))).toBeLessThan(LIMITS.high + 0.4); expect(Math.max(...hits.map(a => a.r.far))).toBeLessThan(30);
     expect(middle(fast.map(a => a.r.high))).toBeGreaterThan(1.8); expect(middle(fast.map(a => a.r.far))).toBeGreaterThan(7);
@@ -111,6 +113,21 @@ describe.skipIf(!ready)('somebody hit by a car', () => {
     const shod = await people(['rider_b', 'rider_e', 'alien_a'], 0.095); for (const c of hitCases(shod, shapes, 18, 51)) { const r = run({ ...c, deck: null }, shapes); sound(r, c.note); expect(r.rest, c.note).toBeLessThan(4.3); }
   }, 60000);
 
+  it('a braid swings after her, lies on the road, on her back and on cars, and hangs down in the end', async () => {
+    const mika = await people(['rider_b']), [{ plan }] = mika, tail = plan.tail!; expect(tail.length).toBe(4); expect((await people(['rider_a']))[0].plan.tail ?? []).toEqual([]);
+    const out = new Float64Array(3), M = new Float64Array(12), car = {} as CarView, long = tail.map((t, i) => (i ? Math.hypot(...t.p.map((x, k) => x - tail[i - 1].p[k])) : 0)); let ground = 0, inCar = 0, inHer = 0, stretch = 0, up = 0, still = 0, swings = 0;
+    for (const c of hitCases(mika, shapes, 24, 71)) run({ ...c, every: (f, ms, i) => {
+      if (i % 2) return; const P = f.pose(1, newPose()), t = P.tail!, B = f.body.balls(), head = B.subarray(4 * plan.balls.findIndex(b => b.part === PART.head && b.on === 'head')); c.place.traffic!.pose(0, ms, car); frameOf(car, M);
+      for (let k = 1; k < 4; k++) {
+        const x = t[k * 3], y = t[k * 3 + 1], z = t[k * 3 + 2], l = Math.hypot(x - t[k * 3 - 3], y - t[k * 3 - 2], z - t[k * 3 - 1]); expect(Number.isFinite(x + y + z)).toBe(true); stretch = Math.max(stretch, Math.abs(l / long[k] - 1));
+        ground = Math.max(ground, tail[k].r - (y - c.ground(x, z)) * 0.99); inCar = Math.max(inCar, -distanceTo(shapes[c.kind], M, 0, x, y, z, out)); plan.balls.forEach((b, n) => { if (b.part < 3) inHer = Math.max(inHer, B[n * 4 + 3] - Math.hypot(x - B[n * 4], y - B[n * 4 + 1], z - B[n * 4 + 2])); });
+      }
+      // how far the tip is from where it would be on a stiff braid
+      const q = [...P.q.subarray(8, 12)], stiff = quat.rot(q as [number, number, number, number], [0, 1, 2].map(k => tail[3].p[k] - tail[0].p[k]) as V3); if (Math.hypot(t[9] - t[0] - stiff[0], t[10] - t[1] - stiff[1], t[11] - t[2] - stiff[2]) > 0.1) swings++;
+      if (f.still > 0.1) { still++; if (t[10] > head[1] + head[3] + 0.05) up++; }
+    } }, shapes);
+    expect(ground).toBeLessThan(0.02); expect(inCar).toBeLessThan(0.02); expect(inHer).toBeLessThan(0.03); expect(stretch).toBeLessThan(0.35); expect(swings).toBeGreaterThan(1000); expect(still).toBeGreaterThan(200); expect(up / still, 'stands up although she lies still').toBeLessThan(0.12);
+  }, 60000);
   it('works without the file of the shapes, with boxes', () => {
     const boxes = boxShapes();
     for (const c of hitCases(crowd, shapes, 9, 31)) { const r = run(c, boxes); expect(r.nan).toBe(false); expect(r.gap, c.note).toBeLessThan(0.02); expect(r.car, c.note).toBeLessThan(0.04); expect(r.rest, c.note).toBeLessThan(4.5); }
@@ -123,8 +140,19 @@ describe.skipIf(!roadReady)('falls on the real road', () => {
     const all = trafficCases(w, crowd, shapes, 56, 5).map(c => { const r = run(c, shapes); sound(r, c.note); for (const m of r.mid) expect(pastRail(w, m[0], m[2], c.s), `past a rail: ${c.note}`).toBeLessThan(0); return r; });
     expect(all.filter(r => r.hit).length).toBeGreaterThan(45); expect(middle(all.map(r => r.rest), 0.95)).toBeLessThan(4);
   }, 60000);
+  it('rocks and trees are to him what is drawn: he lies on them and at them, never in them, also on stones that wheels roll over', () => {
+    const r = rng(12), list = w.solids.filter(o => o.form && shapes.nature?.has(o.form.model)), out = new Float64Array(3); expect(list.filter(o => o.low).length).toBeGreaterThan(300); let n = 0, met = 0, trees = 0, low = 0;
+    for (let k = 0; n < 45 && k < 9000; k++) {
+      const o = list[Math.floor(r() * list.length)], q = { s: 0, d: 0 }; let best = 1e9; if (n % 3 === 0 && o.kind !== 'tree' || n % 3 === 1 && !o.low) continue; for (let u = 60; u < 4200; u += 25) { const t = w.track.at(u), e = Math.hypot(t.x - o.x, t.z - o.z); if (e < best) { best = e; q.s = u; } }
+      w.track.projectTo(o.x, o.z, q.s, q); if (Math.abs(q.d) > 11 || q.s < 80) continue; const d = Math.sign(q.d) * Math.max(3.4, Math.abs(q.d) - 2.5), v = 6 + r() * 9, t = w.track.at(q.s - 5), l = 1 / Math.hypot(t.tx, t.tz), x = t.x - t.tz * l * d, z = t.z + t.tx * l * d; let on = false;
+      if (w.hazards.under(x, z).some(t => (!t.light || t.soft) && gap(t, x, z) < 1.3)) continue;                                 // he does not begin within a wall
+      const c = roadCase(w, crowd[n % 8], q.s - 5, d, v, (q.d - d) / 5 * v, r() * 2.5, ['cruise', 'tuck', 'airbrake'][n % 3], n, { spin: [(r() - 0.3) * 4, (r() - 0.5) * 4, (r() - 0.5) * 4], seconds: 6 }), note = `#${n} ${o.form!.model} at s ${q.s.toFixed(0)} d ${q.d.toFixed(1)}`;
+      const got = run({ ...c, every: f => { for (const t of f.touches) if (t.thing?.form) { on = true; if (t.thing.kind === 'tree') trees++; if (t.thing.low) low++; expect(Math.abs(distanceTo(shapes.nature!.get(t.thing.form.model)!, t.thing.form.frame, 0, t.x, t.y, t.z, out, t.thing.form.k)), `touches the air: ${note}`).toBeLessThan(0.1); } } }, shapes);
+      sound(got, note); expect(got.rest, note).toBeLessThan(5.6); if (on) met++; n++;
+    } expect(n).toBe(45); expect(met).toBeGreaterThan(20); expect(trees).toBeGreaterThan(5); expect(low).toBeGreaterThan(5);
+  }, 60000);
   it('falls of every kind: rails, the bridge, rocks, trees and parked cars hold him', () => {
-    const r = rng(8), firm = w.solids.filter(o => !o.light || o.soft), near = new Map<Solid, { s: number; d: number }>(); let n = 0;
+    const r = rng(8), firm = w.solids.filter(o => (!o.light || o.soft) && !o.low), near = new Map<Solid, { s: number; d: number }>(); let n = 0;
     for (let k = 0; n < 60 && k < 4000; k++) {
       let s = 60 + r() * 4100, d = (r() * 2 - 1) * 3.4, v = 6 + r() * 22, side = (r() - 0.5) * 14; const f = w.track.flagsAt(s), mode = n % 3;
       if (mode === 0) { if (!(f & 7)) continue; side = (f & 1 || f & 4 && r() < 0.5 ? -1 : 1) * (4 + r() * 6); }                    // at a rail or the parapet
@@ -142,6 +170,13 @@ describe.skipIf(!roadReady)('falls on the real road', () => {
 });
 
 describe('the body alone', () => {
+  it('falls like a stone where the ground ends, not faster, and hangs neither on the edge nor on the air above it', () => {
+    const edge = (x: number) => (x > 0.8 ? -40 : 0); for (const [v, up] of [[5, 0], [9, 3], [2.5, 0]] as const) for (const turn of [0, 0.7]) {
+      const F = createFall(PLAN, DECKS.board, { ...evenPlace({ grade: 0 }), height: edge }, boxShapes()); F.start({ at: standing(PLAN, 0, 0.3, 0, [0, Math.sin(turn / 2), 0, Math.cos(turn / 2)]), ms: 0, v: [v, up, 0], spin: [0, 0, -1] }); let last: number = up, most = 0, gone = 0;
+      for (let i = 1; i <= 300 && F.mid[1] > -36; i++) { F.step(i * 1000 / 120); const y = F.vel[1]; if (F.mid[0] > 1.6) { gone++; most = Math.max(most, last - y); expect(Math.hypot(F.vel[0], F.vel[2])).toBeLessThan(v + 0.5); } last = y; }
+      expect(gone, `${v} m/s`).toBeGreaterThan(100); expect(most, `${v} m/s`).toBeLessThan(9.81 / 120 + 0.03); expect(F.mid[1]).toBeLessThan(-20);
+    }
+  });
   const shapes = boxShapes(), flat = (o: Even = {}) => evenPlace({ grade: 0, ...o }), drop = (y: number, turn = [0, 0, 0, 1], plan = PLAN): Pose => standing(plan, 0, y, 0, turn);
   it('begins exactly where it is put, blends between steps, and comes to rest', () => {
     const F = createFall(PLAN, DECKS.board, flat(), shapes), at = drop(0.4, [0.1, 0.2, 0, 0.97468]), a = newPose(), b = newPose(), m = newPose(); F.start({ at, ms: 0, v: [0, 0, 6] }); F.pose(1, a);

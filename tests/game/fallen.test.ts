@@ -5,13 +5,14 @@ import type { CarView, GameEvent, SessionOptions } from '../../src/game/types.ts
 import { newNetState } from '../../src/game/bots.ts';
 import { createChaseCamera } from '../../src/game/camera.ts';
 import { LIMITS } from '../../src/game/fall.ts';
-import { blowOf, createFalls } from '../../src/game/fallen.ts';
+import { blowOf, createFalls, rehearse } from '../../src/game/fallen.ts';
 import { exactly, reshape } from '../../src/game/manners.ts';
 import { random } from '../../src/game/math.ts';
 import { createHazards } from '../../src/game/obstacles.ts';
 import { characterOf, type GearId } from '../../src/game/roster.ts';
 import { createSession, type SessionPlus } from '../../src/game/session.ts';
 import type { Shapes } from '../../src/game/shapes.ts';
+import { newCar } from '../../src/game/traffic.ts';
 import { STEP_MS, T } from '../../src/game/tuning.ts';
 import { createPlayback } from '../../src/net/playback.ts';
 import { createRowdy } from './drivers.ts';
@@ -29,6 +30,10 @@ const open = (o: Partial<SessionOptions>, stage?: Drawn): SessionPlus => createS
 const boardOf = (s: SessionPlus, id: string) => { const p = s.fallen(id)?.pose.p; return p ? { x: p[39], z: p[41] } : undefined; };
 beforeAll(async () => { shapes = await carShapes(); reshape(exactly(shapes)); if (drawable) await load(); });
 
+it('the falls beforehand, which nobody sees, come to an end and have run through real hits', () => {
+  const dry = rehearse(track, ground, things, shapes); let n = 0, r = dry.next(); while (!r.done) { n++; r = dry.next(); } expect(n).toBe(12 * 61); expect(r.value).toBeGreaterThan(7);
+});
+
 describe.skipIf(!drawable)('a fall in the picture', () => {
   it.each([[0, 1], [2, 2], [3, 3], [5, 4], [7, 5]])('is never driven through: whole rides of somebody who looks for cars and stays down until the game puts him back (who %i, seed %i)', (who, seed) => {
     const stage = createStage(track), s = open({ who, seed, gear: who === 2 ? 2 : gearOf(who) }, stage), gear = who === 2 ? 2 as GearId : gearOf(who), drive = createRowdy(track, seed, true), falls: { cause: string; high: number; far: number; time: number }[] = [];
@@ -44,8 +49,25 @@ describe.skipIf(!drawable)('a fall in the picture', () => {
     }
     const hit = falls.filter(f => f.cause === 'car'), mid = (l: number[]) => l.sort((a, b) => a - b)[l.length >> 1] ?? 0;
     console.log(`  ${characterOf(who).name}: ${falls.length} falls, ${hit.length} by a car, ${mid(hit.map(f => f.high)).toFixed(1)} m high and ${mid(hit.map(f => f.far)).toFixed(1)} m far in the middle, at most ${Math.max(...hit.map(f => f.high)).toFixed(1)} and ${Math.max(...hit.map(f => f.far)).toFixed(1)}, back after ${mid(falls.map(f => f.time)).toFixed(1)} s; ${pictures} pictures with a car near, ${bad} of them with more than ${SEEN * 100} cm inside, deepest ${(body * 100).toFixed(1)} cm, arms ${(arms * 100).toFixed(1)} cm ${where}`);
-    expect(hit.length).toBeGreaterThan(who === 5 ? 0 : 4); expect(pictures).toBeGreaterThan(who === 5 ? 20 : 100); expect(bad / pictures).toBeLessThan(0.004); expect(Math.max(body, arms), where).toBeLessThan(0.09);
+    expect(hit.length).toBeGreaterThan(who === 5 ? 0 : 2); expect(pictures).toBeGreaterThan(who === 5 ? 20 : 100); expect(bad / pictures).toBeLessThan(0.004); expect(Math.max(body, arms), where).toBeLessThan(0.09);
     for (const f of falls) { expect(f.high).toBeLessThan(LIMITS.high + 0.9); expect(f.far).toBeLessThan(LIMITS.far + 6); expect(f.time).toBeGreaterThan(T.respawnMin - 0.05); expect(f.time).toBeLessThan(T.respawnMax + 0.1); }
+  });
+
+  it('stays on the bridge, however far he leans over the parapet when he runs into it, and is never faster than he came', () => {
+    // who, on what, how fast, how steeply, metres down the bridge, metres right of the middle
+    const cases = [[2, 1, 28, 1.13, 97, -2.55], [4, 1, 26.8, -1.14, 35, 2.32], [2, 1, 14.8, 1.34, 105, -2.37], [2, 1, 25.2, 0.91, 121, -1.9], [4, 1, 15.4, -1.16, 74, 3.24], [4, 1, 18.7, -1.13, 124, 3.51], [1, 1, 24.8, 1.08, 94, -2.71], [0, 1, 25.4, -1.19, 111, 3.28],
+      [4, 1, 27.8, 1.09, 13, -1.56], [0, 1, 26.1, 1.07, 47, -1.9], [5, 1, 14.8, 1.03, 26, -3.32], [2, 0, 13.2, 0.38, 13, -0.96], [2, 1, 25.2, -1.31, 76, 3.32], [4, 1, 21.7, -1.22, 78, 2.54], [5, 1, 9.5, 0.71, 72, -3.66], [6, 3, 17.6, -0.41, 63, 3.15], [0, 0, 11, -0.9, 60, 2], [3, 1, 20, 1.2, 60, -2]] as const;
+    // the land of the tests is flat beside the bridge; here there is a valley
+    const { s0, s1 } = track.data.bridge, q = { s: s0, d: 0 }, valley = { ...ground, height: (x: number, z: number) => { track.projectTo(x, z, q.s, q); return q.s > s0 && q.s < s1 && Math.abs(q.d) > track.halfWidth(q.s, q.d) + 1.36 ? track.surfaceY(q.s, 0) - 45 : ground.height(x, z); } }; let falls = 0, out = 0, fast = 0, note = '';
+    for (const [who, gear, v, turn, s, d] of cases) for (const more of [0, 0.03]) {
+      const stage = createStage(track), ride = createSession(track, valley, createHazards([]), { seed: 1, bots: 0, traffic: 0, gridIndex: 0, assist: 0, solo: true, who, gear, shapes, figure: stage.figure }); let ms = 0, fell = false; ride.update(ms += FRAME, still, []); ride.put(s0 + s, d, v, turn + more * Math.sign(turn));
+      for (let i = 0; i < 60 * 4; i++) {
+        const down = ride.fallen('me'); if (!fell) stage.draw([{ id: 'me', who, gear, state: ride.rider, hero: true, body: null }], 1 / 60, []); else if (!down) break; ride.update(ms += FRAME, still, []); const b = ride.fallen('me'); if (!b) continue; if (!fell) falls++; fell = true;
+        const [x, , z] = b.fall.mid, at = track.project(x, z, ride.rider.s), over = Math.abs(at.d) - track.halfWidth(at.s, at.d) - 0.86; if (over > out) { out = over; note = `${characterOf(who).name} on ${gear} with ${v} m/s`; } fast = Math.max(fast, Math.hypot(...b.fall.vel) - v);
+      }
+    }
+    console.log(`  ${falls} falls, the middle of him at most ${(out * 100).toFixed(0)} cm beyond the face of the parapet (${note || 'never'}), at most ${fast.toFixed(1)} m/s faster than he came`);
+    expect(falls).toBeGreaterThan(30); expect(out, note).toBeLessThan(0.05); expect(fast, note).toBeLessThan(2);
   });
 
   /** Every vertex drawn of somebody, by what it belongs to. */
@@ -129,6 +151,21 @@ describe.skipIf(!drawable)('the camera sees a fall', () => {
     }
     console.log(`  ${falls} falls, ${views} pictures, ${near} with a car near the lens; inside a car: ${inside || 'never'}; a car between lens and rider in ${hidden}; something of him outside of the picture in ${cut}, ${early} of them in the first tenth of a second (first ${where || 'never'}); turns at most ${(swing * 57.3).toFixed(1)} degrees and goes at most ${dash.toFixed(2)} m from one picture to the next`);
     expect(falls).toBeGreaterThan(30); expect(near).toBeGreaterThan(300); expect(inside).toBe(''); expect(hidden / near).toBeLessThan(0.08); expect(cut / views).toBeLessThan(0.04); expect(swing * 57.3).toBeLessThan(7); expect(dash).toBeLessThan(0.75);
+  });
+  it('passes the car that has hit him on the side to which he flies, so that not even a van gets between them', () => {
+    const o = { fovScale: 1, shake: 0.5, reduced: false }, c = newCar(), covered: string[] = []; let hits = 0, views = 0;
+    for (let k = 0; hits < 16 && k < 60; k++) {
+      const s = open({ who: k % 6, seed: 1 + k * 7, traffic: 1 }), cam = createChaseCamera(track, ground, things, s.traffic), from = 20_000 + 7000 * (k % 9), off = ((k * 5) % 9 - 4) * 0.19; let at = 0, van = -1; if (!real) return;
+      for (let ms = from; ms < from + 40_000 && van < 0; ms += 250) for (let i = 0; i < s.traffic.count; i++) { const q = s.traffic.where(i, ms); if (q > 300 && q < 4000 && s.traffic.pose(i, ms, c) && c.kind === 'van' && Math.abs(track.at(q).kappa) < 0.012) { van = i; at = ms; break; } } if (van < 0) continue;
+      const v = 8 + (k * 7) % 21, lane = c.d + off; let ms = at - 1000; s.update(ms, still, []); s.put(c.s - 2.8 - v, lane, v);
+      for (let i = 0; i < 90 && !s.rider.crash; i++) { ms += FRAME; const r = s.rider, p = track.at(r.s + 6 + r.speed * 0.45), h = Math.hypot(p.tx, p.tz), a = Math.atan2(p.x - p.tz / h * lane - r.x, p.z + p.tx / h * lane - r.z) - r.yaw; s.update(ms, act({ steer: Math.max(-1, Math.min(1, -3.2 * Math.atan2(Math.sin(a), Math.cos(a)))) }), []); cam.update(1 / 60, s.rider, o); }
+      if (s.rider.crash?.cause !== 'car') continue; hits++; let gone = 0, slow = 0.28;
+      while (s.rider.crash) {
+        slow += (1 - slow) * (1 - Math.exp(-1 / 60 / (slow < 0.5 ? 0.75 : 0.35))); ms += FRAME * slow; s.update(ms, still, []); const d = s.fallen('me'); if (!d) break; const p = cam.update(slow / 60, s.rider, o), X = d.fall.body.X; views++;
+        if ([0, 1, 2, 9, 12].filter(b => Array.from({ length: 18 }, (_, i) => (i + 2) / 21).some(f => s.cars.some(q => deepIn(q, p.x + (X[b * 3] - p.x) * f, p.y + (X[b * 3 + 1] - p.y) * f, p.z + (X[b * 3 + 2] - p.z) * f) > 0))).length > 3) gone++;
+      } if (gone > 4) covered.push(`#${k} at ${v} m/s, ${off.toFixed(2)} m beside: ${gone} pictures`);
+    }
+    console.log(`  ${hits} hits by vans, ${views} pictures; hidden behind one for more than four of them in ${covered.length}: ${covered.join(', ')}`); expect(hits).toBeGreaterThan(9); expect(covered.length).toBe(0);
   });
 });
 

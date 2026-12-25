@@ -93,7 +93,9 @@ describe('obstacles', () => {
   });
   it('knows parked cars along their whole length, names what was hit, and lets riders roll over small stones', () => {
     const names = ['wagon', 'haybale', 'rock_c'], list = collectObstacles(put([{ type: 0, s: 200, d: 11 }, { type: 1, s: 300, d: 7.6, yaw: Math.PI / 2 }, { type: 2, s: 320, d: 6, scale: 0.3 }, { type: 2, s: 330, d: 6, scale: 0.6 }]), names, track), h = createHazards(list);
-    expect(list.filter(o => o.kind === 'rock').length).toBe(1); expect(list.find(o => Math.abs(track.project(o.x, o.z, 300).s - 300) < 1)?.what).toBe('the hay bales');
+    // only somebody who lies there feels the small one
+    expect(list.filter(o => o.kind === 'rock' && !o.low).length).toBe(1); const small = list.find(o => o.low)!; expect(small.kind).toBe('rock'); expect(h.near(small.x, small.z)).not.toContain(small); expect(h.under(small.x, small.z)).toContain(small); expect(h.hit(small.x, small.y, small.z, 0.3)).toBeNull();
+    expect(list.find(o => Math.abs(track.project(o.x, o.z, 300).s - 300) < 1)?.what).toBe('the hay bales');
     for (let s = 197.8; s < 202.3; s += 0.3) { const p = track.at(s); expect(h.hit(p.x - p.tz * 10, p.y, p.z + p.tx * 10, 0.3)?.what).toBe('a parked car'); }
   });
   it('answers which one a body touches', () => {

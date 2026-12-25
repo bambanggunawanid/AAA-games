@@ -5,11 +5,11 @@ import { PLAN, deckOf, newPose, standing, type P3, type Plan, type Pose, type To
 import { createFall, type Fall } from './fall.ts';
 import type { Passing } from './manners.ts';
 import { hash, wrap } from './math.ts';
-import type { Hazards } from './obstacles.ts';
-import { roadPlace } from './place.ts';
+import { roadPlace, type Things } from './place.ts';
 import { Gear, type GearId } from './roster.ts';
 import { boxShapes, type Shapes } from './shapes.ts';
 import type { Road } from './track.ts';
+import { createTraffic, newCar } from './traffic.ts';
 
 /** How somebody is drawn right now: his measures, where all his parts, his board and every ball of him are, and the place and heading that picture was made for. The engine gives it (Riders.figure). */
 export interface Figure { plan: Plan; at: Pose; balls: Float64Array; x: number; y: number; z: number; yaw: number }
@@ -25,7 +25,7 @@ export interface Down { readonly id: string; readonly fall: Fall; readonly pose:
 export type Falls = ReturnType<typeof createFalls>;
 let boxes: Shapes | null = null;
 
-export function createFalls(track: Road, ground: Ground, hazards: Pick<Hazards, 'near'>, o: { cars?: Passing | null; shapes?: Shapes; figure?: Drawn } = {}) {
+export function createFalls(track: Road, ground: Ground, hazards: Things, o: { cars?: Passing | null; shapes?: Shapes; figure?: Drawn } = {}) {
   type Body = { fall: Fall; place: ReturnType<typeof roadPlace> };
   const spare = new Map<Plan, Body[]>(), used = new Map<Down, Body>(), all = new Map<string, Down>();
   function end(id: string): void { const d = all.get(id); if (!d) return; all.delete(id); const b = used.get(d)!; used.delete(d); const l = spare.get(b.fall.body.plan); if (l) l.push(b); else spare.set(b.fall.body.plan, [b]); }
@@ -43,10 +43,22 @@ export function createFalls(track: Road, ground: Ground, hazards: Pick<Hazards, 
   };
 }
 
+/** Code that a browser has never run is slow: the first hit of a fresh page stood still for two pictures. So a few people are run over beforehand where nobody sees them. Every call of next() goes on by
+ *  about a millisecond; in the end it says how many of them a car has hit. Each of them gets a new body: code that has only ever seen one is made for that one, and thrown away at the next. */
+export function* rehearse(track: Road, ground: Ground, hazards: Things, shapes: Shapes, times = 12): Generator<void, number> {
+  const cars = createTraffic(track, 7, 2), car = newCar(); let hits = 0;
+  for (let n = 0, ms = 30000; n < times && ms < 3e5; ms += 900) {
+    const i = n * 5 % cars.count, at = cars.where(i, ms), s = at - shapes.wagon.max[2] - 0.8; if (at < 100 || at > track.length - 100 || !cars.pose(i, ms, car)) continue; const p = track.at(s), l = Math.hypot(p.tx, p.tz), d = car.d + 0.6 * hash(n, 3) - 0.3, v = 9 + n;
+    const falls = createFalls(track, ground, hazards, { cars, shapes }), { fall } = falls.begin('dry', { who: 0, gear: 0, x: p.x - p.tz / l * d, y: track.surfaceY(s, d), z: p.z + p.tx / l * d, yaw: Math.atan2(p.tx, p.tz), board: 0, s }, ms, { v: [p.tx * v, p.ty * v, p.tz * v] }); n++; yield;
+    let hit = false; for (let k = 1; k <= 60; k++) { fall.step(ms + k * 1000 / 120); if (fall.hit) hit = true; falls.show(0.5); yield; } if (hit) hits++;
+  }
+  return hits;
+}
+
 /** The pose of the last picture, moved to where he is now and turned as he has turned since. */
 function carried(p: Figure, f: Faller): { at: Pose; balls: Float64Array } {
-  const a = wrap(f.yaw - p.yaw), c = Math.cos(a), s = Math.sin(a), h = Math.sin(a / 2), w = Math.cos(a / 2), at: Pose = { p: p.at.p.slice(), q: p.at.q.slice() }, balls = p.balls.slice(), dy = f.y - p.y;
-  for (const l of [at.p, balls]) for (let i = 0; i < l.length; i += 3) { const x = l[i] - p.x, z = l[i + 2] - p.z; l[i] = f.x + c * x + s * z; l[i + 1] += dy; l[i + 2] = f.z - s * x + c * z; }
+  const a = wrap(f.yaw - p.yaw), c = Math.cos(a), s = Math.sin(a), h = Math.sin(a / 2), w = Math.cos(a / 2), at: Pose = { p: p.at.p.slice(), q: p.at.q.slice(), tail: p.at.tail?.slice() }, balls = p.balls.slice(), dy = f.y - p.y;
+  for (const l of at.tail ? [at.p, balls, at.tail] : [at.p, balls]) for (let i = 0; i < l.length; i += 3) { const x = l[i] - p.x, z = l[i + 2] - p.z; l[i] = f.x + c * x + s * z; l[i + 1] += dy; l[i + 2] = f.z - s * x + c * z; }
   for (let i = 0; i < at.q.length; i += 4) { const x = at.q[i], y = at.q[i + 1], z = at.q[i + 2], q = at.q[i + 3]; at.q[i] = w * x + h * z; at.q[i + 1] = w * y + h * q; at.q[i + 2] = w * z - h * x; at.q[i + 3] = w * q - h * y; }
   return { at, balls };
 }

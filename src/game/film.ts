@@ -1,6 +1,7 @@
 /** The title film: a small pack of riders and some traffic, cut from the title shots, running for as long as the title is open. */
 import type { BotView, CameraPose, CarView, Ground, Track } from './types.ts';
-import { createBots } from './bots.ts';
+import { RiderFlags } from '../net/types.ts';
+import { createBots, newNetState } from './bots.ts';
 import { PACK, titleShots, type TitleShot, type WorldShot } from './camera.ts';
 import { createLens, createManners } from './manners.ts';
 import { smooth } from './math.ts';
@@ -23,13 +24,14 @@ export interface Film {
   skip(): void;
 }
 
-const DIP = 0.4;
+/** Seconds of a dip, and in how many seconds it is looked where the lens is going. */
+const DIP = 0.4, H = 0.05;
 
 export function createFilm(given: Track, ground: Ground, seed = 5, shots?: readonly WorldShot[] | null): Film {
   const track = asRoad(given), list = titleShots(track, shots, ground), bots = createBots(track, seed, PACK.length), traffic = createTraffic(track, seed, 1), manners = createManners(track, traffic), lens = createLens(track, traffic), states = bots.views.map(b => b.state);
   const order = bots.views.map((_, i) => i).sort((a, b) => bots.views[b].skill - bots.views[a].skill), from = order.map(() => 0);
   const q = { index: -1, t: 0, clock: 26_000, fresh: true, cut: true, light: 0, star: order[2] };
-  const pose: CameraPose = { x: 0, y: 0, z: 0, tx: 0, ty: 0, tz: 1, roll: 0, fov: 1, focus: 5, aperture: 0 };
+  const pose: CameraPose = { x: 0, y: 0, z: 0, tx: 0, ty: 0, tz: 1, roll: 0, fov: 1, focus: 5, aperture: 0 }, next = { ...pose }, later = newNetState(), at = { s: 0, d: 0 };
 
   function begin(): void {
     q.index = (q.index + 1) % list.length; q.t = 0; q.fresh = true;
@@ -46,7 +48,10 @@ export function createFilm(given: Track, ground: Ground, seed = 5, shots?: reado
       for (let i = 0; i < from.length; i++) bots.at(i, from[i] + q.t * 1000, bots.views[i].state);
       traffic.sample(q.clock); manners.give(states, q.clock);
       q.light = smooth(0, DIP, q.t) * (1 - smooth(list[q.index].seconds - DIP, list[q.index].seconds, q.t));
-      const star = states[q.star]; list[q.index].pose(q.t, star, pose); const by = lens.aside(q.clock, q.cut ? 9 : dt, star, pose.x, pose.y, pose.z); pose.x += by.x; pose.z += by.z; return pose;
+      const star = states[q.star], shot = list[q.index]; shot.pose(q.t, star, pose);
+      // Only what comes near the lens itself counts, and it goes aside on its own side of a car: most of these cameras stand far from the riders, some of them across the road
+      shot.pose(q.t + H, Object.assign(later, star, { x: star.x + star.vx * H, y: star.y + star.vy * H, z: star.z + star.vz * H, s: star.s + Math.hypot(star.vx, star.vz) * H }), next); track.projectTo(pose.x, pose.z, star.s, at);
+      const by = lens.aside(q.clock, q.cut ? 9 : dt, { x: pose.x, y: pose.y, z: pose.z, vx: (next.x - pose.x) / H, vz: (next.z - pose.z) / H, s: at.s, flags: RiderFlags.Crashed }, pose.x, pose.y, pose.z); pose.x += by.x; pose.z += by.z; return pose;
     },
     skip: begin,
   };

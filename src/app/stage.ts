@@ -54,14 +54,24 @@ export function createStage(engine: Engine): Stage {
   }
 
   /** What flies up where a body, or the board that has left it, drags over something: dust and grit from cloth and wood, sparks from the metal below the board. Little on asphalt: in low sun it
-   *  soon hides the one it comes from. */
+   *  soon hides the one it comes from. It comes up behind him and stays there; when he has become so slow that it would overtake him there is none any more. */
   function drag(d: Down, o: { smoke: number; dust: number; spark: number }, dt: number, near: number): void {
+    const pace = Math.hypot(d.fall.vel[0], d.fall.vel[2]), fast = smooth(3.5, 7.5, pace), bx = -d.fall.vel[0] / (pace || 1) * 0.6, bz = -d.fall.vel[2] / (pace || 1) * 0.6, dark = engine.night ? 0.5 : 1;
     const { surface } = d.fall.body.place, loose = surface === 'gravel' || surface === 'grass', c = (k: 'smoke' | 'dust' | 'spark', rate: number) => { o[k] += rate * near * dt; const n = Math.floor(o[k]); o[k] -= n; return Math.min(n, 8); };
     for (let k = 0; k < 2; k++) {
-      const s = d.fall.scrape[k], hard = smooth(0.8, 11, s.slip) * smooth(10, k ? 90 : 420, s.press); if (hard < 0.02) continue; const at: V3 = [s.x, s.y + 0.03, s.z], v = k ? [0, 0, 0] : d.fall.vel, ground = s.on === 'ground';
-      if (ground && loose) { const n = c('dust', 70 * hard); if (n) { engine.effects.emit('dust', at, [v[0] * 0.35, 0.6, v[2] * 0.35], n, 0.9, 0.95); if (Math.random() < 0.7) engine.effects.emit('straw', at, [v[0] * 0.5, 1.5, v[2] * 0.5], n, 1.8); } continue; }
-      const n = c('smoke', (k ? 14 : 24) * hard); if (n) { engine.effects.emit(ground && Math.random() < 0.5 ? 'smoke' : 'dust', at, [v[0] * 0.3, 0.25, v[2] * 0.3], n, 0.5, k ? 0.4 : 0.6); if (ground && n > 1) engine.effects.emit('grit', at, [v[0] * 0.6, 0.9, v[2] * 0.6], n >> 1, 0.9); }
+      const s = d.fall.scrape[k], hard = smooth(0.8, 11, s.slip) * smooth(10, k ? 90 : 420, s.press); if (hard < 0.02) continue; const at: V3 = [s.x, s.y + 0.03, s.z], v = k ? [0, 0, 0] : d.fall.vel, ground = s.on === 'ground', up = k ? 1 : fast, from: V3 = k ? at : [at[0] + bx, at[1], at[2] + bz];
+      if (ground && loose) { const n = c('dust', 70 * hard * up); if (n) { engine.effects.emit('dust', from, [v[0] * 0.15, 0.6, v[2] * 0.15], n, 0.9, 0.95); if (Math.random() < 0.7) engine.effects.emit('straw', at, [v[0] * 0.5, 1.5, v[2] * 0.5], n, 1.8); } continue; }
+      const n = c('smoke', (k ? 14 : 22 * up) * hard * dark); if (n) { engine.effects.emit(ground && Math.random() < 0.7 ? 'smoke' : 'dust', from, [v[0] * 0.12, 0.25, v[2] * 0.12], n, 0.5, k ? 0.4 : 0.6); if (ground && n > 1) engine.effects.emit('grit', at, [v[0] * 0.6, 0.9, v[2] * 0.6], n >> 1, 0.9); }
       const m = k || s.on === 'fence' ? c('spark', (k ? 120 : 30) * hard) : 0; if (m && s.on !== 'thing') engine.effects.emit('spark', at, [v[0] * 0.5, 0.9, v[2] * 0.5], m, 1.8, 0.9);
+    }
+  }
+  /** What of a body is so near to the ground that it takes the light of the sky from it: parts of him, and how thick they are there. */
+  const LOW = [[0, 0.16], [1, 0.17], [2, 0.12], [3, 0.06], [4, 0.05], [5, 0.06], [6, 0.05], [7, 0.1], [8, 0.07], [9, 0.06], [10, 0.1], [11, 0.07], [12, 0.06]] as const;
+  /** The light way of drawing knows no darkness where something touches the ground. In the shade whoever lies there would hover above the road. */
+  function press(d: Down): void {
+    const { body } = d.fall, { X } = body; for (const [k, r] of LOW) {
+      const x = X[k * 3], z = X[k * 3 + 2], y = body.floor(x, z), high = X[k * 3 + 1] - y; if (high > 0.75) continue; const ax = (body.floor(x + 0.12, z) - body.floor(x - 0.12, z)) / 0.24, az = (body.floor(x, z + 0.12) - body.floor(x, z - 0.12)) / 0.24, l = 1 / Math.hypot(ax, 1, az);
+      engine.effects.shade([x, y, z], [-ax * l, l, -az * l], r, Math.max(high * l, r));
     }
   }
   /** A single blow: `hard` in m/s. */
@@ -80,6 +90,8 @@ export function createStage(engine: Engine): Stage {
   const shocks = new Map<number, { t: number; hard: number }>(), DUCK = 0.016, AXLE = 1.35;
   /** How far a lamp that shines into the eye seems to spread: at most `most` metres, but no more than a few degrees. Close by it would lie over the whole picture, and whoever stands before it would look like a ghost. */
   const blinds = (p: V3, eye: V3, most: number) => Math.min(most, 0.045 * Math.hypot(p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]));
+  /** Where the lamps of each car are, metres from its middle, up and ahead (art/blender/vehicles_*.py), a finger's breadth outside of their glass. */
+  const LAMPS: Record<CarView['kind'], { head: V3; tail: V3 }> = { wagon: { head: [0.667, 0.723, 2.63], tail: [0.86, 0.752, -2.56] }, van: { head: [0.605, 0.8, 2.24], tail: [0.724, 0.905, -2.19] }, pickup: { head: [0.556, 0.681, 2.33], tail: [0.76, 0.767, -2.33] } };
   const hub = (car: string, w: string): V3 => lib.models.get(`${car}/${w}`)?.pivot ?? [0, 0.33, 0], WHEELS = [['wheel_fl', 1], ['wheel_fr', 1], ['wheel_rl', 0], ['wheel_rr', 0]] as const;
   function drive(c: CarView, eye: V3): void {
     const d = Math.hypot(c.x - eye[0], c.z - eye[2]); if (d > 1100) return; const id = `car${c.id}`, lod = d < 26 ? 0 : d < 90 ? 1 : 2;
@@ -87,11 +99,13 @@ export function createStage(engine: Engine): Stage {
     // it turns about its rear axle: whoever flies over the bonnet only gets more room, and the wheels stay on the road
     if (shock) { const a = DUCK * shock.hard * Math.max(0, Math.sin(9 * shock.t)) * Math.exp(-2.6 * shock.t) * 1.5; body = m4.mul(m4.make(), stand, m4.trs(m4.make(), [0, -a * AXLE, 0], quat.axis([1, 0, 0], a), 1)); }
     put(id, c.kind, body, linear(c.tint), undefined, lod);
-    if (shock && shock.t < 1.5) { const m = lib.models.get(c.kind), tail = (m?.min[2] ?? -2.3) + 0.03, on = smooth(0, 0.05, shock.t) * smooth(1.5, 1.2, shock.t); for (const x of [-0.67, 0.67]) G.orb(m4.point(body, [x, 0.78, tail]), engine.night ? 0.4 : 0.13, [1, 0.06, 0.03], (engine.night ? 5 : 0.9) * on); }
+    // a lamp shines one way: from the other side nothing of it is seen, not even through the windows
+    const { head, tail } = LAMPS[c.kind], way: V3 = [body[8], body[9], body[10]], seen = v3.dot(way, v3.norm(v3.sub(eye, [c.x, c.y + 0.8, c.z]))), front = smooth(-0.12, 0.4, seen), rear = smooth(-0.12, 0.4, -seen);
+    if (shock && shock.t < 1.5) { const on = smooth(0, 0.05, shock.t) * smooth(1.5, 1.2, shock.t) * rear; for (const s of [-1, 1]) G.orb(m4.point(body, [tail[0] * s, tail[1], tail[2]]), engine.night ? 0.4 : 0.13, [1, 0.06, 0.03], (engine.night ? 5 : 0.9) * on); }
     if (engine.night && d < 900) {
-      const m = lib.models.get(c.kind), nose = (m?.max[2] ?? 2.4) - 0.06, tail = (m?.min[2] ?? -2.3) + 0.05, dir = v3.norm(m4.clip(body, [0, -0.045, 1]).slice(0, 3).map((x, a) => x - body[12 + a]) as V3), to = v3.norm(v3.sub(eye, [c.x, c.y + 0.7, c.z])), glare = Math.max(0, v3.dot(dir, to)) ** 6;
-      for (const x of [-0.62, 0.62]) { const p = m4.point(body, [x, 0.68, nose]); G.orb(p, 0.20 + blinds(p, eye, 0.75) * glare, [1, 0.88, 0.68], 1.6 + 7 * glare); if (d < 220) G.cone(p, dir, 15, 2.3, [1, 0.88, 0.68], 0.05); G.orb(m4.point(body, [x * 1.08, 0.78, tail]), 0.22, [1, 0.05, 0.03], 2.2); }
-      if (d < 200) lights.add(m4.point(body, [0, 0.72, nose]), [1, 0.88, 0.68], 62, 95, dir, 27);
+      const dir = v3.norm(m4.clip(body, [0, -0.045, 1]).slice(0, 3).map((x, a) => x - body[12 + a]) as V3), to = v3.norm(v3.sub(eye, [c.x, c.y + 0.7, c.z])), glare = Math.max(0, v3.dot(dir, to)) ** 6;
+      for (const s of [-1, 1]) { const p = m4.point(body, [head[0] * s, head[1], head[2]]); G.orb(p, 0.20 + blinds(p, eye, 0.75) * glare, [1, 0.88, 0.68], (1.6 + 7 * glare) * front); if (d < 220) G.cone(p, dir, 15, 2.3, [1, 0.88, 0.68], 0.05); G.orb(m4.point(body, [tail[0] * s, tail[1], tail[2]]), 0.22, [1, 0.05, 0.03], 2.2 * rear); }
+      if (d < 200) lights.add(m4.point(body, [0, head[1], head[2]]), [1, 0.88, 0.68], 62, 95, dir, 27);
     }
     if (d < 260) for (const [w, front] of WHEELS) { const spin: Quat = quat.mul(quat.axis(Y, front ? c.steer : 0), quat.axis([1, 0, 0], c.wheel)); put(`${id}${w}`, `${c.kind}/${w}`, m4.mul(m4.make(), stand, m4.trs(m4.make(), hub(c.kind, w), spin, 1)), undefined, undefined, lod ? 1 : 0); }
   }
@@ -118,7 +132,11 @@ export function createStage(engine: Engine): Stage {
     const st = v.state as RiderNetState & Partial<RiderState>, d = Math.hypot(st.x - eye[0], st.y - eye[1], st.z - eye[2]), more = riders; if (d > 700) return;
     if (st.flags & RiderFlags.Lamp) {                          // it stays on while he falls: one that goes on and off lights half the picture like a strobe
       let l = more?.lamp(v.id) ?? null; if (!l) { const h = riders?.head(v.id); if (h) { const f: V3 = [Math.sin(st.yaw), 0, Math.cos(st.yaw)]; l = { p: v3.add(v3.mad(h, f, 0.14), [0, -0.10, 0]), d: v3.norm([f[0], st.vy / Math.max(3, Math.hypot(st.vx, st.vz)) - 0.10, f[2]]) }; } }
-      if (l) { const glare = Math.max(0, v3.dot(l.d, v3.norm(v3.sub(eye, l.p)))) ** 8; if (d < 160 || v.hero) lights.add(l.p, [1, 0.94, 0.84], v.hero ? 44 : 30, 78, l.d, 29, !!v.hero); G.orb(l.p, 0.06 + blinds(l.p, eye, 0.5) * glare, [1, 0.94, 0.84], 1.5 + 8 * glare); if (d < 90 && !v.hero) G.cone(l.p, l.d, 9, 1.7, [1, 0.94, 0.84], 0.035); }
+      if (l) {
+        // whoever lies on his face covers his lamp. What is left of it shines from a hand's breadth above the road: from the asphalt itself it would only light single grains of it
+        const b = v.body?.fall.body, floor = b ? b.floor(l.p[0], l.p[2]) : -1e9, free = smooth(0.02, 0.2, l.p[1] - floor), p: V3 = [l.p[0], Math.max(l.p[1], floor + 0.14), l.p[2]], glare = Math.max(0, v3.dot(l.d, v3.norm(v3.sub(eye, l.p)))) ** 8;
+        if (free > 0.02) { if (d < 160 || v.hero) lights.add(p, [1, 0.94, 0.84], (v.hero ? 44 : 30) * free, 78, l.d, 29, !!v.hero); G.orb(l.p, 0.06 + blinds(l.p, eye, 0.5) * glare, [1, 0.94, 0.84], (1.5 + 8 * glare) * free); if (d < 90 && !v.hero) G.cone(l.p, l.d, 9, 1.7, [1, 0.94, 0.84], 0.035 * free); }
+      }
     }
     if (st.flags & RiderFlags.Jet) for (const j of more?.jets(v.id) ?? []) {
       // seen from behind, along the flame, only the glow of the nozzle remains: all the light of the flame in one place would hide the rider
@@ -169,7 +187,8 @@ export function createStage(engine: Engine): Stage {
     },
     draw({ riders: list, cars, dt, time, eye, ahead, arena }) {
       tick++; scene.begin(); G.begin(); lights.begin(eye, ahead, time); riders?.draw(list, dt, time, eye, ground, cars); for (const [id, o] of shocks) if ((o.t += dt) > 3) shocks.delete(id); for (const c of cars) drive(c, eye); birds(time, eye); windy(time, eye); kicks(arena); tumble(dt, eye); show.draw(put, lights, eye, time, dt, arena ?? null); for (const v of list) { shine(v, eye); const own = riders?.drone(v.id); if (own) show.hum(lights, v.id, own, v.state, eye); } lights.end();
-      if (dt > 0) { for (const v of list) trail(v, dt, eye); engine.effects.update(dt, (x, z) => land.height(x, z)); }
+      const fx = engine.effects, own = list.find(v => v.hero && v.body)?.body?.fall.mid; fx.spare = own ? { eye, at: [own[0], own[1], own[2]] } : null; if (engine.quality.lite) for (const v of list) if (v.body && Math.hypot(v.state.x - eye[0], v.state.z - eye[2]) < 45) press(v.body);
+      if (dt > 0) for (const v of list) trail(v, dt, eye); fx.update(dt, (x, z) => land.height(x, z));
       if (tick % 600 === 0) for (const [k, p] of parts) if (p.tick < tick - 600) parts.delete(k);
     },
     cut() { parts.clear(); riders?.settle(); },

@@ -1,7 +1,7 @@
 /** The renderer: owns the targets and runs the passes of a frame in order. */
 import type { Track, CameraPose } from '../game/types.ts';
 import { type Solid, collectObstacles } from '../game/obstacles.ts';
-import { type Shapes, boxShapes, readShapes } from '../game/shapes.ts';
+import { type Shapes, boxShapes, readNature, readShapes } from '../game/shapes.ts';
 import { type Gpu, type ScreenPass, T, U, bind, buffer, dataTexture, generateMips, layout, screenPass, screenPassLater, shadersReady, target, write } from './gpu.ts';
 import { type Files, decodePng, openFiles, program } from './files.ts';
 import { computeSky, halves, SKY_H, SKY_W, type SkyData, skyInPieces } from './atmosphere.ts';
@@ -122,6 +122,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const sky = computeSky(SUN, { haze: EVENING.haze });
   const first = FIRST.map(m => optional(lib.add(m, how(m)), () => null));
   const bodies = optional(files.bytes('world/cars.png').then(decodePng).then(p => { const s = readShapes(p); if (!s) throw new Error('world/cars.png does not hold the shapes of the cars'); return s; }), boxShapes);
+  const nature = optional(files.bytes('world/nature.png').then(decodePng).then(readNature), () => null);
   const more = Promise.all(['dress', 'crowd'].map(async n => (files.has(`world/${n}.json`) ? files.json<LateFile>(`world/${n}.json`).catch(() => null) : null)));
   const [land, instances, control, light, sunvis, tA, tN, aA, aN, cr, bn, cl] = await Promise.all([
     loadLand(files, tr), loadInstances(files), png('world/control.png', 'rgba8unorm', 4), png('world/light.png', 'rgba8unorm', 4), png('world/sunvis.png', 'r8unorm', 1, true),
@@ -136,7 +137,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   // without these there is no ride at all: they get another chance, and then the page says that the coast did not load
   const got = await Promise.all(first), away = new Set(FIRST.filter((f, i) => !got[i] && modelPath(files, f))), wait_ = (ms: number) => new Promise(ok => setTimeout(ok, ms));
   for (const f of ['rider_a', 'rider_anim', 'board', 'wagon', 'van', 'pickup']) for (let ms = 1000; away.has(f); ms *= 2) { if (ms > 4000) { clearInterval(tick); throw new Error(`${f} did not arrive`); } await wait_(ms); if (await optional(lib.add(f, how(f)), () => null)) away.delete(f); }
-  clearInterval(tick); progress(0.93, 'Laying the road'); lib.flush(); const shapes = await bodies;
+  clearInterval(tick); progress(0.93, 'Laying the road'); lib.flush(); const shapes: Shapes = { ...await bodies, nature: await nature ?? undefined };
   /** The rest of the land, placed when its models are there, and what of everything a rider can run into: that is always drawn, however few small things a tablet shows. */
   const late = (await more).filter(f => f !== null), placed: InstanceFile[] = [instances, ...late], solids = collectObstacles(placed, tr), firm = new Set(solids.map(o => o.id!));
 

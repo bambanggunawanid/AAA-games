@@ -4,7 +4,7 @@ import { RiderFlags, type RiderNetState } from '../net/types.ts';
 import type { CameraPose, Ground, RiderState, Track } from './types.ts';
 import { MIDDLE } from './fall.ts';
 import { createLens, type Passing } from './manners.ts';
-import type { Hazards } from './obstacles.ts';
+import { gap, type Hazards } from './obstacles.ts';
 import { TrackFlag } from './types.ts';
 import { clamp, clamp01, ease, lerp, noise, smooth, wrap } from './math.ts';
 import { asRoad, newSample, SHOULDER, type Road } from './track.ts';
@@ -36,8 +36,12 @@ function floorAt(track: Road, ground: Ground, x: number, z: number, at: { s: num
   return bridge && over < 2 ? track.surfaceY(at.s, at.d) : over < SHOULDER ? Math.max(track.surfaceY(at.s, at.d), bridge ? -1e9 : ground.height(x, z)) : ground.height(x, z);
 }
 
-/** Turns away from the wanted angle, nearest first, tried when something solid stands in the picture of a fallen rider. */
+/** Turns away from the wanted angle, tried when something solid stands in the picture of a fallen rider. */
 const TURNS = [0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9, 1.25, -1.25, 1.6, -1.6, 2, -2, 2.5, -2.5, 3];
+/** So far from him and so high above him the camera is that goes round him, m. */
+const AWAY = 4.3, ABOVE = 1.35;
+/** How bad it is if a car will come between them, where 0.5 is a bush and 1 something firm. */
+const CAR = 0.3;
 /** Seconds a camera needs to get to another place around him before a car is there. */
 const TIME = 0.8;
 /** Metres that it may be ahead of or behind somebody whom a car has stopped. */
@@ -53,9 +57,13 @@ export function createChaseCamera(given: Track, ground: Ground, solid?: Hazards,
     down: 0, park: 0, orbit: 0, swing: 1, jolt: 0, crashed: false, turn: 0, turnTo: 0,
     vx: 0, vz: 0, fly: 0,                                      // how fast the point it hangs on goes, and how high above the road he flies
   };
-  const open = (yaw: number, dist: number) => {
-    for (let t = 1.4; solid && t < dist + 0.4; t += 0.3) if (solid.hit(q.x - Math.sin(yaw) * t, q.y, q.z - Math.cos(yaw) * t, t > dist - 0.6 ? 0.65 : 0.3)) return false;
-    return true;
+  /** How much stands between him and a lens that looks down at him from there, 0 = nothing. Leaves count half, what the lens itself would be in counts most. */
+  const cover = (yaw: number): number => {
+    let n = 0; if (solid) for (let t = 0.6; t < AWAY + 0.4; t += 0.3) {
+      const x = q.x - Math.sin(yaw) * t, z = q.z - Math.cos(yaw) * t, y = q.y + lerp(0.3, ABOVE, Math.min(1, t / AWAY)), here = t > AWAY - 0.6;
+      if (solid.hit(x, y, z, here ? 0.65 : 0.3)) n += here ? 4 : 1; else if (solid.near(x, z).some(o => o.light === 'bush' && y < o.y + o.h && gap(o, x, z) < -0.1 * o.r)) n += 0.5;
+    }
+    return n;
   };
 
   function update(dt: number, r: RiderState, o: ChaseOptions): CameraPose {
@@ -85,10 +93,13 @@ export function createChaseCamera(given: Track, ground: Ground, solid?: Hazards,
     const still = Math.max(q.down, q.park);
     q.orbit += dt * (0.2 * q.down * q.swing + 0.17 * q.park);
     if (lying) {
-      const a = q.yaw + q.orbit, view = (turn: number) => open(a + turn, 4.3) && open(a + turn + 0.25 * q.swing, 4.3);
+      const a = q.yaw + q.orbit, hides = (turn: number) => Math.max(cover(a + turn), cover(a + turn + 0.25 * q.swing));
       // a car that comes: over to where none is in the way, as long as there is time for it
-      const soon = (turn: number) => lens?.trouble(r.t, r.s, q.x - Math.sin(a + turn) * 4.3, q.y + 1.35, q.z - Math.cos(a + turn) * 4.3, q.x, q.y + 0.4, q.z) ?? Infinity, clear = (turn: number) => view(turn) && soon(turn) === Infinity;
-      if (!view(q.turnTo)) q.turnTo = TURNS.find(clear) ?? TURNS.find(view) ?? TURNS.find(t => open(a + t, 4.3)) ?? 0; else { const t = soon(q.turnTo); if (t > TIME && t < Infinity) q.turnTo = TURNS.find(clear) ?? q.turnTo; }
+      const soon = (turn: number) => lens?.trouble(r.t, r.s, q.x - Math.sin(a + turn) * AWAY, q.y + ABOVE, q.z - Math.cos(a + turn) * AWAY, q.x, q.y + 0.4, q.z) ?? Infinity, t = soon(q.turnTo);
+      const bad = hides(q.turnTo); if (bad || t > TIME && t < Infinity) {
+        // the nearest view from here that is clear and stays so, or else the one with the least in the way; but not from one bad view to another unless only half as much is in the way there
+        let least = 0.5 * (bad + (t < Infinity ? CAR : 0)); for (const turn of [...TURNS].sort((u, v) => Math.abs(u - q.turn) - Math.abs(v - q.turn))) { let c = hides(turn); if (c < least && soon(turn) < Infinity) c += CAR; if (c >= least) continue; least = c; q.turnTo = turn; if (!c) break; }
+      }
       q.turn += clamp((q.turnTo - q.turn) * k(0.3), -3.5 * dt, 3.5 * dt);
     } else q.turn -= q.turn * k(0.5);
 
@@ -113,7 +124,7 @@ export function createChaseCamera(given: Track, ground: Ground, solid?: Hazards,
     // whoever flies is seen from below, with the road he flies over: the lens rises only a little with him, and goes back
     q.fly += ((lying ? Math.max(0, (r.crash!.high ?? 0) - MIDDLE) : 0) - q.fly) * k(0.12);
 
-    const yaw = q.yaw + q.orbit * (still > 0.001 ? 1 : 0) + q.turn, dist = lerp(q.dist, 4.3 + 0.38 * q.fly, still), high = lerp(q.high, lerp(1.35, 1.15, q.park), still) - 0.62 * q.fly;
+    const yaw = q.yaw + q.orbit * (still > 0.001 ? 1 : 0) + q.turn, dist = lerp(q.dist, AWAY + 0.38 * q.fly, still), high = lerp(q.high, lerp(ABOVE, 1.15, q.park), still) - 0.62 * q.fly;
     const fx = Math.sin(yaw), fz = Math.cos(yaw), aside = 0.2 * (1 - still) - 0.55 * q.park;              // he rides a little right of the middle
     let ex = q.x - fx * dist + fz * aside, ez = q.z - fz * dist - fx * aside, ey = q.y - q.slope * dist * (1 - still) + high;
     if (lens) { const by = lens.aside(r.t, q.cut ? 9 : dt, r, ex, ey, ez); ex += by.x; ez += by.z; }

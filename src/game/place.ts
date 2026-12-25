@@ -42,8 +42,10 @@ const NEAR = 3.2, FUNNEL = 3;
 /** Half metres along the road within which the beginning or the end of a rail is looked for. */
 const REACH = 7;
 
+/** What a place asks about things: with the low stones, if whoever answers knows them. */
+export type Things = Pick<Hazards, 'near'> & Partial<Pick<Hazards, 'under'>>;
 /** `s`: where on the road to begin looking, for a road that comes past itself. */
-export function roadPlace(track: Road, ground: Ground, hazards: Pick<Hazards, 'near'>, traffic: Place['traffic'], s = 0): Place & { s: number } {
+export function roadPlace(track: Road, ground: Ground, hazards: Things, traffic: Place['traffic'], s = 0): Place & { s: number } {
   const road = newSample(), at = { s, d: 0 }, spot = { s, d: 0 }, pool: Fence[] = [0, 1].map(() => ({ x: 0, y: 0, z: 0, tx: 0, tz: 1, nx: 1, nz: 0, bend: 0, rise: 0, from: -99, to: 99, h: 0, wide: 0, stuff: 'steel' })), fences: Fence[] = [];
   const deck = track.data.bridge, onBridge = (s: number) => (track.flagsAt(s) & TrackFlag.Bridge) !== 0;
   /** Whether a rail or a parapet stands at s, on the left (0) or the right (1). */
@@ -55,7 +57,7 @@ export function roadPlace(track: Road, ground: Ground, hazards: Pick<Hazards, 'n
     const w = fenceAt(track, s, onBridge(s)); if (!onBridge(s)) return w; const near = Math.min(before[k] ? s - deck.s0 : 99, after[k] ? deck.s1 - s : 99); return near < FUNNEL ? lerp(fenceAt(track, deck.s1, false), w, smooth(0, FUNNEL, near)) : w;
   };
   const o = {
-    s, d: 0, tx: 0, tz: 1, left: 9, right: 9, surface: 'asphalt' as Surface, fences, traffic, near: (x: number, z: number) => hazards.near(x, z),
+    s, d: 0, tx: 0, tz: 1, left: 9, right: 9, surface: 'asphalt' as Surface, fences, traffic, near: (x: number, z: number) => (hazards.under ? hazards.under(x, z) : hazards.near(x, z)),
     height(x: number, z: number) { track.projectTo(x, z, at.s, spot); return heightAt(track, ground, x, z, spot.s, spot.d, (track.flagsAt(spot.s) & TrackFlag.Bridge) !== 0); },
     look(x: number, z: number) {
       track.projectTo(x, z, o.s, at); track.at(at.s, road); o.s = at.s; o.d = at.d;

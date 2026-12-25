@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { decodePng, parseGltf, type Files, type Gltf } from '../../src/engine/files.ts';
 import { quat, rng, type V3 } from '../../src/engine/math.ts';
-import { boxShapes, distanceTo, frameOf, probe, readShapes, type CarKind, type Shapes } from '../../src/game/shapes.ts';
+import { NATURE, boxShapes, distanceTo, frameOf, probe, readNature, readShapes, type CarKind, type Shape, type Shapes } from '../../src/game/shapes.ts';
 
 /** The baked shapes against the drawn cars: rays from outside find what can be seen, and there the distance has to be nothing. */
 const assets = join(import.meta.dirname, '../../public/assets'), kinds: CarKind[] = ['wagon', 'van', 'pickup'], there = existsSync(join(assets, 'world/cars.png')) && kinds.every(k => existsSync(join(assets, `models/${k}.glb`)));
@@ -13,6 +13,7 @@ const bytes = (p: string) => { const b = readFileSync(join(assets, p)); return b
 function triangles(g: Gltf, kind: string): Float32Array {
   const o: number[] = [];
   for (const n of g.nodes) if (n.mesh >= 0 && (n.name === `${kind}_LOD0` || n.name.startsWith('wheel_'))) for (const p of g.meshes[n.mesh].prims) {
+    if (/leaves/.test(g.materials[p.material]?.name ?? '')) continue;
     const P = p.attrs.POSITION.data; for (const i of p.indices) o.push(P[i * 3] + n.t[0], P[i * 3 + 1] + n.t[1], P[i * 3 + 2] + n.t[2]);
   }
   return Float32Array.from(o);
@@ -86,6 +87,28 @@ describe.skipIf(!there)('baked shapes of the cars', () => {
       expect(b).toBeCloseTo(a, 5); for (let k = 0; k < 3; k++) expect(out[k]).toBeCloseTo(n[k], 4);
     }
   });
+});
+
+describe.skipIf(!existsSync(join(assets, 'world/nature.png')))('baked shapes of rocks and trees', () => {
+  let nature: ReadonlyMap<string, Shape>; const mesh = new Map<string, Float32Array>(), rocky = (k: string) => /^(rock|outcrop)/.test(k);
+  beforeAll(async () => {
+    nature = readNature(await decodePng(bytes('world/nature.png')))!; const files = { bytes: async (p: string) => bytes(p) } as unknown as Files, open = new Map<string, Gltf>();
+    for (const k of NATURE) { const f = [`${k}.glb`, k === 'rock_mossy' ? 'nature.glb' : rocky(k) ? 'rocks.glb' : 'trees2.glb'].find(f => existsSync(join(assets, 'models', f)))!; if (!open.has(f)) open.set(f, await parseGltf(files, `models/${f}`)); mesh.set(k, triangles(open.get(f)!, k)); }
+  });
+  it.each([...NATURE])('%s: a body lies on what is drawn', k => {
+    const T = mesh.get(k)!, s = nature.get(k)!, r = rng(9), cell = s.step, wide = rocky(k) ? 0.55 : 0.8, high = Math.min(rocky(k) ? s.max[1] : 1.6, 1.9); let n = 0, out4 = 0, in4 = 0, sum = 0; expect(T.length).toBeGreaterThan(900);
+    for (let i = 0; i < 900; i++) {
+      // from every side and from above, at what lies at the height of somebody who tumbles
+      const a = r() * Math.PI * 2, m = i % 3, to: V3 = [(r() * 2 - 1) * wide * s.max[0], 0.05 + r() * high, (r() * 2 - 1) * wide * s.max[2]], d: V3 = m === 2 ? [0, -1, 0] : [Math.sin(a) * 0.96, -0.28, Math.cos(a) * 0.96], p = to.map((x, c) => x - d[c] * 5) as V3, t = first(T, p, d); if (!(t < 9)) continue;
+      const q = p.map((x, c) => x + d[c] * t) as V3; if (q[1] < 0.05 || q[1] > high || Math.abs(q[0]) > 1.7 || Math.abs(q[2]) > 1.7) continue; const e = probe(s, ...q, out); n++; sum += Math.abs(e); if (e > cell * 0.6) out4++; if (e < -cell * 0.6) in4++;
+    }
+    if (process.env.TELL) process.stderr.write(`  ${k}: ${n} places, ${(sum / n * 100).toFixed(1)} cm off on average, ${(out4 / n * 100).toFixed(1)} % sink in more than ${(cell * 60).toFixed(0)} cm, ${(in4 / n * 100).toFixed(1)} % hover more than that\n`);
+    expect(n).toBeGreaterThan(80); expect(sum / n).toBeLessThan(cell * 0.12); expect(out4 / n).toBeLessThan(0.02); expect(in4 / n).toBeLessThan(0.02);
+  });
+  it('is closed: whoever is within finds a way out, and nobody slips under a stone', () => {
+    for (const k of NATURE) { const s = nature.get(k)!; if (rocky(k)) for (const y of [-0.2, 0, 0.12]) expect(probe(s, 0, y, 0, out), `${k} at ${y}`).toBeLessThan(0); else expect(probe(s, 0, 0.4, 0, out), k).toBeLessThan(-0.05); }
+  });
+  it('a picture that holds something else is refused', () => { expect(readNature({ w: 85, h: 2, data: new Uint8Array(170) })).toBeNull(); });
 });
 
 describe('shapes without the file', () => {

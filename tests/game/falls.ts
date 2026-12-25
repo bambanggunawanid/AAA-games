@@ -10,7 +10,7 @@ import { DECKS, PARENT, newPose, type Deck, type Plan, type Pose, type Start } f
 import { createFall, type CarHit, type Fall } from '../../src/game/fall.ts';
 import { collectObstacles, createHazards, gap, type Hazards, type InstanceData, type Solid } from '../../src/game/obstacles.ts';
 import { roadPlace, type Fence, type Place } from '../../src/game/place.ts';
-import { distanceTo, frameOf, readShapes, type CarKind, type Shapes } from '../../src/game/shapes.ts';
+import { distanceTo, frameOf, readNature, readShapes, type CarKind, type Shapes } from '../../src/game/shapes.ts';
 import { smooth } from '../../src/game/math.ts';
 import { createTrack, fenceAt, heightAt, type Road } from '../../src/game/track.ts';
 import { TrackFlag, type CarView, type Ground, type TrackData } from '../../src/game/types.ts';
@@ -36,7 +36,7 @@ export async function people(names: readonly string[] = NAMES, skates = 0): Prom
       skin: g.meshes[node.mesh].prims.map(p => ({ at: p.attrs.POSITION.data as Float32Array, bone: p.attrs.JOINTS_0.data, share: toFloat(p.attrs.WEIGHTS_0) })) });
   } return out;
 }
-export const carShapes = async (): Promise<Shapes> => readShapes(await decodePng(bytes('world/cars.png')))!;
+export const carShapes = async (): Promise<Shapes> => ({ ...readShapes(await decodePng(bytes('world/cars.png')))!, nature: there('world/nature.png') ? readNature(await decodePng(bytes('world/nature.png')))! : undefined });
 
 export const SOLE = 0.113;                                     // the top of the deck
 /** Somebody in the clip `clip` on his board at (x, y, z), heading yaw, leaning, on a road that falls by `pitch`: his bones, the matrix of his model and that of the board. */
@@ -100,8 +100,20 @@ export interface Report {
   high: number; far: number; air: number; rest: number; spin: number;
   /** Worst gap in a joint; worst strain of a joint, rad; how deep any ball of him was in the car, the ground, a thing; the board the same: all in metres. */
   gap: number; strain: number; backward: number; car: number; ground: number; thing: number; board: number;
+  /** For how long an arm, a calf or a foot was more than 2.5 cm within his own trunk, neck or head, once what was drawn at the start is given back: at a stretch, and in all, s. */
+  limb: number; limbs: number;
   /** Energy that appeared from nowhere in one step, and in all, J. */
   jump: number; gained: number; nan: boolean; mid: number[][];
+}
+/** How far the worst arm or lower leg is within trunk, neck or head, by the balls at both ends of each. */
+export function pierced(plan: Plan): (B: Float64Array) => number {
+  const l = plan.limbs, body = l.filter(q => q[0] < 3), arms = l.filter(q => q[0] === 4 || q[0] === 6), legs = l.filter(q => q[0] === 8 || q[0] === 9 || q[0] === 11 || q[0] === 12), c01 = (x: number) => Math.max(0, Math.min(1, x));
+  const deep = (B: Float64Array, [, a, b]: readonly number[], [, c, d]: readonly number[]): number => {
+    const P = (i: number): V3 => [B[i * 4], B[i * 4 + 1], B[i * 4 + 2]], p = P(a), q = P(c), u = v3.sub(P(b), p), v = v3.sub(P(d), q), w = v3.sub(p, q), uu = v3.dot(u, u) + 1e-9, vv = v3.dot(v, v) + 1e-9, uv = v3.dot(u, v), uw = v3.dot(u, w), vw = v3.dot(v, w);
+    let s = c01((uv * vw - uw * vv) / (uu * vv - uv * uv + 1e-9)); const t = c01((uv * s + vw) / vv); s = c01((uv * t - uw) / uu); const r = (i: number, j: number, f: number) => B[i * 4 + 3] + (B[j * 4 + 3] - B[i * 4 + 3]) * f;
+    return r(a, b, s) + r(c, d, t) - v3.len(v3.sub(v3.mad(w, u, s), v3.mul(v, t)));
+  };
+  return B => { let most = 0; for (const t of body) { for (const e of arms) most = Math.max(most, deep(B, e, t)); if (t[0] < 2) for (const e of legs) most = Math.max(most, deep(B, e, t)); } return most; };
 }
 /** Both sides of every joint, marked at the start and followed by the poses alone. Back and neck are curves of several bones, their joints lie halfway between what both sides say. */
 export function gaps(plan: Plan): (p: Pose) => number {
@@ -135,8 +147,8 @@ export function run(c: Case, shapes: Shapes): Report {
   const fall = createFall(c.who.plan, c.deck === undefined ? DECKS.board : c.deck, c.place, shapes), s = c.who.link.start(c.at.world, c.at.root, c.at.board), from = c.ms ?? 0,
     start: Start = { ...s, ms: from, v: c.v, spin: c.spin, seed: c.seed ?? 0 };
   fall.start(start);
-  const { body } = fall, plan = c.who.plan, pose = newPose(), open = gaps(plan), wrong = backward(plan), n = plan.balls.length, M = new Float64Array(12), out = new Float64Array(3), sp = new Float64Array(3), car = {} as CarView,
-    r: Report = { hit: null, hits: 0, high: 0, far: 0, air: 0, rest: Infinity, spin: 0, gap: 0, strain: 0, backward: 0, car: 0, ground: 0, thing: 0, board: 0, jump: 0, gained: 0, nan: false, mid: [] };
+  const { body } = fall, plan = c.who.plan, pose = newPose(), open = gaps(plan), wrong = backward(plan), through = pierced(plan), n = plan.balls.length, M = new Float64Array(12), out = new Float64Array(3), sp = new Float64Array(3), car = {} as CarView,
+    r: Report = { hit: null, hits: 0, high: 0, far: 0, air: 0, rest: Infinity, spin: 0, gap: 0, strain: 0, backward: 0, car: 0, ground: 0, thing: 0, board: 0, limb: 0, limbs: 0, jump: 0, gained: 0, nan: false, mid: [] }; let within = 0;
   const sunk = (B: Float64Array, b: number): number => {
     const x = B[b * 4], y = B[b * 4 + 1], z = B[b * 4 + 2], h = c.ground(x, z), a = (c.ground(x + 0.1, z) - c.ground(x - 0.1, z)) / 0.2, e = (c.ground(x, z + 0.1) - c.ground(x, z - 0.1)) / 0.2;
     return Math.abs(a) + Math.abs(e) > 2 ? 0 : B[b * 4 + 3] - (y - h) / Math.sqrt(1 + a * a + e * e);
@@ -153,7 +165,7 @@ export function run(c: Case, shapes: Shapes): Report {
     if (first === Infinity && t > t0 + 0.15) r.spin = Math.max(r.spin, Math.hypot(...body.turning(sp)));
     r.gap = Math.max(r.gap, open(pose)); r.strain = Math.max(r.strain, body.strain()); r.backward = Math.max(r.backward, wrong(pose));
     const C = body.cars; for (let k = 0; k < C.n; k++) if (C.hit[k] > 0) pushed = t; if (fall.recoil) pushed = t; const now = body.energy(), more = now - was; was = now; if (t - pushed > 0.15 && more > 0) { r.jump = Math.max(r.jump, more); r.gained += more; }
-    const B = body.balls(), cars: { kind: CarKind; at: number }[] = [], T = c.place.traffic;
+    const B = body.balls(), cars: { kind: CarKind; at: number }[] = [], T = c.place.traffic; if (t > 0.45 && through(B) > 0.025) { within += 1 / 120; r.limbs += 1 / 120; r.limb = Math.max(r.limb, within); } else within = 0;
     if (T) for (let k = 0; k < T.count; k++) if (T.where(k, ms) >= 0 && T.pose(k, ms, car) && Math.hypot(car.x - fall.mid[0], car.z - fall.mid[2]) < 40) cars.push({ kind: car.kind, at: k });
     for (const k of cars) {
       T!.pose(k.at, ms, car); frameOf(car, M);
@@ -164,6 +176,7 @@ export function run(c: Case, shapes: Shapes): Report {
       if (b < n) r.ground = Math.max(r.ground, d); else r.board = Math.max(r.board, d);
       if (b < n) for (const o of c.things?.(x, z) ?? []) {
         if (o.light && !o.soft) continue; if (o.car) { r.thing = Math.max(r.thing, q - distanceTo(shapes[o.car.kind], o.car.frame, 0, x, y, z, out)); continue; }
+        if (shapes.nature && o.covered) continue; if (shapes.nature && o.form) { r.thing = Math.max(r.thing, q - distanceTo(shapes.nature.get(o.form.model)!, o.form.frame, 0, x, y, z, out, o.form.k)); continue; }
         const p = gap(o, x, z), u = y - o.y - o.h, l = p > 0 && u > 0 ? Math.hypot(p, u) : Math.max(p, u); r.thing = Math.max(r.thing, q - l);
       }
     }
@@ -193,7 +206,7 @@ export const groundOf = (w: World3, s: number) => {
 /** Falls without a car on the real road: s and d on the road, speed along it and to its right, m/s. */
 export function roadCase(w: World3, who: Person, s: number, d: number, v: number, side: number, up: number, clip: string, seed: number, extra: Partial<Case> = {}, traffic: Place['traffic'] = null): Case {
   const t = w.track.at(s), l = 1 / Math.hypot(t.tx, t.tz), x = t.x - t.tz * l * d, z = t.z + t.tx * l * d, yaw = Math.atan2(t.tx, t.tz), h = 0.3;
-  return lifted({ who, place: roadPlace(w.track, w.land, w.hazards, traffic, s), ground: groundOf(w, s), things: (a, b) => w.hazards.near(a, b),
+  return lifted({ who, place: roadPlace(w.track, w.land, w.hazards, traffic, s), ground: groundOf(w, s), things: (a, b) => w.hazards.under(a, b),
     at: riding(who, clip, 0.3, x, w.track.surfaceY(s, d), z, yaw, 0, Math.asin(-t.grade), -Math.atan((w.track.surfaceY(s, d + h) - w.track.surfaceY(s, d - h)) / (2 * h))),
     v: [t.tx * v - t.tz * l * side, t.ty * v + up, t.tz * v + t.tx * l * side] as V3, seed, ...extra });
 }

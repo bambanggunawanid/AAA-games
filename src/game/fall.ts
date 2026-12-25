@@ -142,6 +142,12 @@ export function createFall(plan: Plan, deck: Deck | null, place: Place, shapes: 
     goal[0] = best[0]; goal[1] = best[1]; goal[2] = best[2]; led = (over1 = way === 'over') ? SLID : LED; by = i; last = body.age; free = 0; if (hit) hit.way = way;
   }
 
+  /** A windscreen may throw him up again, but never out of sight: of the speed upward that this step has given him he keeps what takes him to the limit. `had` is what he had before it. Nothing else may be taken
+   *  from him here: where the ground falls away below him he is far above it at once, and would be shot down. */
+  function hold(had: number): boolean {
+    const up = vel[1] - slope[0] * vel[0] - slope[1] * vel[2], most = Math.sqrt(2 * G * Math.max(0.1, top - mid[1] + body.floor(mid[0], mid[2]))), off = Math.min(up - most, vel[1] - had + G * DT); if (off <= 0) return false; body.shove(0, -off, 0); return true;
+  }
+
   return {
     body, mid, vel, get touches() { return body.touches; }, get scrape() { return body.scrape; }, get met() { return body.met; }, get still() { return body.still; }, get age() { return body.age; },
     /** The car that has begun to hit him in this step or, once its throw is decided, has thrown him; null most of the time. */
@@ -154,7 +160,7 @@ export function createFall(plan: Plan, deck: Deck | null, place: Place, shapes: 
     set least(n: number) { body.least = n; },
     start(o: Start): void { body.start(o); struck = by = -1; since = 0; last = -9; led = 0; free = 0; hurt = 0; down = slow = tired = 0; hit = null; seed = Math.floor(o.seed ?? 0); top = LIMITS.high; recoil = 0; stopped = -9; told = false; owed = 0; },
     step(ms: number): void {
-      hit = null; thrown = false; if (struck < 0) for (let c = 0; c < 3; c++) before[c] = vel[c];
+      const had = vel[1]; hit = null; thrown = false; if (struck < 0) for (let c = 0; c < 3; c++) before[c] = vel[c];
       if (body.age > 0) { const x = mid[0], z = mid[2], h = body.floor(x, z); slope[0] = tilt(body.floor(x + 1, z) - h, h - body.floor(x - 1, z)); slope[1] = tilt(body.floor(x, z + 1) - h, h - body.floor(x, z - 1)); }
       // muscles: a moment of surprise, then he makes himself small and holds his arms before his head; they give in with the first blows and as he slows down
       const age = body.age, speed = Math.hypot(vel[0], vel[1], vel[2]), high = body.age > 0 ? mid[1] - body.floor(mid[0], mid[2]) : 1; slow = speed < 0.6 ? slow + DT : 0; const lies = high < 0.5 || slow > 0.25;
@@ -178,7 +184,7 @@ export function createFall(plan: Plan, deck: Deck | null, place: Place, shapes: 
         const all = over1 ? SLID : LED, late = all - led; led -= DT; goal[1] -= G * DT; body.turning(spin); const k = late < LED ? 0.35 : 0.08, on = late < LED ? 1 : 0.5; let up = goal[1] - vel[1]; if (over1 && up < 0 && late > 0.03) { up = 0; goal[1] = vel[1]; }
         body.shove((goal[0] - vel[0]) * on, up, (goal[2] - vel[2]) * on, (goal[3] - spin[0]) * k, (goal[4] - spin[1]) * k, (goal[5] - spin[2]) * k);
         let touched = false; for (let c = 0; c < C.n; c++) if (C.id[c] === by && C.hit[c] > 0) touched = true; free = touched ? 0 : free + 1; if (free > (over1 ? 5 : 2) && late > (over1 ? 0.15 : 0.03)) led = 0; struck = -1;
-        const most = Math.sqrt(2 * G * Math.max(0.1, top - mid[1] + body.floor(mid[0], mid[2]))), rises = vel[1] - slope[0] * vel[0] - slope[1] * vel[2]; if (rises > most) { body.shove(0, most - rises, 0); goal[1] = Math.min(goal[1], vel[1]); } return;
+        if (hold(had)) goal[1] = Math.min(goal[1], vel[1]); return;
       }
       for (let c = 0; c < C.n; c++) {
         const i = C.id[c]; if (C.hit[c] <= 0 && i !== struck) continue; if (i === by && age - last < AGAIN) continue;
@@ -191,8 +197,7 @@ export function createFall(plan: Plan, deck: Deck | null, place: Place, shapes: 
         const x = vel[0] - came[0], z = vel[2] - came[2], l = Math.hypot(x, z); if (l > 2) { thrown = true; const k = Math.min(BACK, RECOIL[0] / l), y = Math.max(0, Math.min(UP * l, RECOIL[1]) - vel[1]), r = 1.1 + 0.8 * hash(8, seed); body.shove(x * k, y, z * k, z / l * r, 0.8 * (hash(9, seed) - 0.5), -x / l * r); }
       }
       if (!recoil && age - stopped > 0.5 && struck < 0) for (const t of body.touches) if (t.part < 13 && t.hard > 3.5 && (t.on === 'thing' || t.on === 'fence') && Math.abs(t.ny) < 0.7) { recoil = FELT; stopped = age; for (let c = 0; c < 3; c++) came[c] = before[c]; break; }
-      // a windscreen may throw him up again, but never out of sight
-      { const up = vel[1] - slope[0] * vel[0] - slope[1] * vel[2], h = mid[1] - body.floor(mid[0], mid[2]), most = Math.sqrt(2 * G * Math.max(0.1, top - h)); if (up > most) body.shove(0, most - up, 0); }
+      hold(had);
       // and he is no spinning top
       body.turning(spin); const w = Math.hypot(spin[0], spin[1], spin[2]); if (w > LIMITS.spin * 1.15) { const k = (LIMITS.spin * 1.15 / w - 1) * 0.25; body.shove(0, 0, 0, spin[0] * k, spin[1] * k, spin[2] * k); }
     },
