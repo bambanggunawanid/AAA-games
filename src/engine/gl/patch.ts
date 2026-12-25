@@ -57,6 +57,9 @@ function cut(code: string, coarser: number): string {
 }
 export const patchGl = (code: string, coarser = 0): string => gather(share(still(heights(tables(cut(code, coarser))))));
 
+/** GLSL leaves open what smoothstep does between edges that fall, from 1 down to 0, and the shaders have dozens of those. Most phones do what one expects, but nobody has to: so it is written out, at the same cost. */
+const EASED = ['float', 'vec2', 'vec3', 'vec4'].map(t => `${t} eased(${t} a, ${t} b, ${t} x) { ${t} t = clamp((x - a) / (b - a), ${t}(0.0), ${t}(1.0)); return t * t * (3.0 - 2.0 * t); }\n`).join(''), PRECISION = 'precision highp int;\n';
+
 /** `upright`: straight onto the screen, whose first row is the lowest one; all other pictures are drawn upside down, so that they lie in memory as they do with WebGPU.
  *  `clip`: depth runs from 0 to 1 as it does there (EXT_clip_control), so far things keep their fine steps. */
 export function finishGl(s: Stage, vertex: boolean, upright: boolean, clip: boolean): string {
@@ -65,6 +68,7 @@ export function finishGl(s: Stage, vertex: boolean, upright: boolean, clip: bool
     const line = 'gl_Position.yz = vec2(-gl_Position.y, gl_Position.z * 2.0 - gl_Position.w);'; if (!c.includes(line)) throw new Error('the translator writes another last line, see gl/patch.ts');
     c = c.replaceAll(line, `${upright ? '' : 'gl_Position.y = -gl_Position.y; '}${clip ? '' : 'gl_Position.z = gl_Position.z * 2.0 - gl_Position.w;'}`);
   }
+  if (/\bsmoothstep\(/.test(c)) { if (!c.includes(PRECISION)) throw new Error('the translator writes another head, see gl/patch.ts'); c = c.replace(/\bsmoothstep\(/g, 'eased(').replace(PRECISION, PRECISION + EASED); }
   // the shadow map has one level only, and most chips are slower when they are told the slopes
   return c.replace(/textureGrad\((.*), vec2\(0\.0\), vec2\(0\.0\)\);/g, 'texture($1);');
 }
