@@ -114,7 +114,7 @@ describe.skipIf(!drawable)('a fall in the picture', () => {
 
 describe.skipIf(!drawable)('the camera sees a fall', () => {
   it('from outside of every car, with all of him in the picture, and turns after him without a jerk', () => {
-    const CALM = { fovScale: 1, shake: 0, reduced: true }, AROUND = [[0, 0, 0], [0.15, 0, 0], [-0.15, 0, 0], [0, 0.15, 0], [0, -0.15, 0], [0, 0, 0.15], [0, 0, -0.15]]; let falls = 0, views = 0, near = 0, hidden = 0, cut = 0, swing = 0, dash = 0, where = '', inside = '';
+    const CALM = { fovScale: 1, shake: 0, reduced: true }, AROUND = [[0, 0, 0], [0.15, 0, 0], [-0.15, 0, 0], [0, 0.15, 0], [0, -0.15, 0], [0, 0, 0.15], [0, 0, -0.15]]; let falls = 0, views = 0, near = 0, hidden = 0, cut = 0, early = 0, swing = 0, dash = 0, where = '', inside = '';
     for (const [who, seed] of [[0, 1], [2, 2], [3, 3], [7, 5], [1, 7], [4, 8]]) {
       const s = open({ who, seed }), drive = createRowdy(track, seed, true), cam = createChaseCamera(track, ground, things, s.traffic); let was: { yaw: number; pitch: number; x: number; y: number; z: number } | null = null, age = 0, balls: Float64Array | undefined;
       for (let ms = FRAME; ms < 170_000 && s.finished === null; ms += FRAME) {
@@ -122,12 +122,12 @@ describe.skipIf(!drawable)('the camera sees a fall', () => {
         const l = Math.hypot(p.tx - p.x, p.ty - p.y, p.tz - p.z), f = [(p.tx - p.x) / l, (p.ty - p.y) / l, (p.tz - p.z) / l], h = Math.hypot(f[0], f[2]), side = [-f[2] / h, 0, f[0] / h], up = [side[1] * f[2] - side[2] * f[1], side[2] * f[0] - side[0] * f[2], side[0] * f[1] - side[1] * f[0]], tall = Math.tan(p.fov / 2);
         balls = d.fall.body.balls(balls); let out = false; const n = d.fall.body.plan.balls.length;
         for (let b = 0; b < n; b++) { const x = balls[b * 4] - p.x, y = balls[b * 4 + 1] - p.y, z = balls[b * 4 + 2] - p.z, a = x * f[0] + y * f[1] + z * f[2], u = (x * up[0] + y * up[1] + z * up[2]) / a / tall, v = (x * side[0] + z * side[2]) / a / tall / (16 / 9); if (a < 0.4 || Math.abs(u) > 1 || Math.abs(v) > 1) out = true; }
-        if (out && age > 6) { cut++; where ||= `who ${who} at ${(ms / 1000).toFixed(2)} s, ${(age / 60).toFixed(2)} s after ${r.crash.cause}`; }
+        if (out) { cut++; if (age <= 6) early++; where ||= `who ${who} at ${(ms / 1000).toFixed(2)} s, ${(age / 60).toFixed(2)} s after ${r.crash.cause}`; }
         const cars = s.cars.filter(c => Math.hypot(c.x - p.x, c.z - p.z) < 9); if (cars.length) { near++; if (cars.some(c => AROUND.some(([x, y, z]) => deepIn(c, p.x + x, p.y + y, p.z + z) > 0))) inside ||= `who ${who} at ${(ms / 1000).toFixed(2)} s`; const [x, y, z] = d.fall.mid; for (let k = 1; k < 15; k++) if (cars.some(c => deepIn(c, p.x + (x - p.x) * k / 16, p.y + (y - p.y) * k / 16, p.z + (z - p.z) * k / 16) > 0)) { hidden++; break; } }
         const yaw = Math.atan2(f[0], f[2]), pitch = Math.asin(f[1]); if (was && age > 2) { swing = Math.max(swing, Math.abs(Math.atan2(Math.sin(yaw - was.yaw), Math.cos(yaw - was.yaw))) * h, Math.abs(pitch - was.pitch)); dash = Math.max(dash, Math.hypot(p.x - was.x, p.y - was.y, p.z - was.z)); } was = { yaw, pitch, x: p.x, y: p.y, z: p.z };
       }
     }
-    console.log(`  ${falls} falls, ${views} pictures, ${near} with a car near the lens; inside a car: ${inside || 'never'}; a car between lens and rider in ${hidden}; something of him outside of the picture in ${cut} (first ${where || 'never'}); turns at most ${(swing * 57.3).toFixed(1)} degrees and goes at most ${dash.toFixed(2)} m from one picture to the next`);
+    console.log(`  ${falls} falls, ${views} pictures, ${near} with a car near the lens; inside a car: ${inside || 'never'}; a car between lens and rider in ${hidden}; something of him outside of the picture in ${cut}, ${early} of them in the first tenth of a second (first ${where || 'never'}); turns at most ${(swing * 57.3).toFixed(1)} degrees and goes at most ${dash.toFixed(2)} m from one picture to the next`);
     expect(falls).toBeGreaterThan(30); expect(near).toBeGreaterThan(300); expect(inside).toBe(''); expect(hidden / near).toBeLessThan(0.08); expect(cut / views).toBeLessThan(0.04); expect(swing * 57.3).toBeLessThan(7); expect(dash).toBeLessThan(0.75);
   });
 });

@@ -253,15 +253,18 @@ describe.skipIf(!drawable)('the camera', () => {
   const cut = (p: Place, cars: readonly CarView[]) => cars.some(c => Math.hypot(c.x - p.x, c.z - p.z) < 5 && AROUND.some(([x, y, z]) => deepIn(c, p.x + x, p.y + y, p.z + z) > 0));
   const hides = (p: Place, r: Place, cars: readonly CarView[]) => cars.some(c => Math.hypot(c.x - p.x, c.z - p.z) < 9 && SIGHT.some(f => deepIn(c, p.x + (r.x - p.x) * f, p.y + (r.y + 0.5 - p.y) * f, p.z + (r.z - p.z) * f) > 0));
   it('stays out of every car behind a rider who hugs them, and gives way without a jerk', () => {
-    let near = 0, jerk = 0; for (const [who, seed] of [[0, 1], [1, 2], [6, 3]]) {
-      const s = open({ who, seed }), drive = createRowdy(track, seed), cam = createChaseCamera(track, ground, things, s.traffic), blind = createChaseCamera(track, ground, things); let x = 0, z = 0;
+    let near = 0, jerk = 0, off = 0, turn = 0; const wrapped = (a: number) => Math.atan2(Math.sin(a), Math.cos(a)); for (const [who, seed] of [[0, 1], [1, 2], [6, 3]]) {
+      const s = open({ who, seed }), drive = createRowdy(track, seed), cam = createChaseCamera(track, ground, things, s.traffic), blind = createChaseCamera(track, ground, things); let x = 0, z = 0, by = 0;
       for (let ms = FRAME; ms < 200_000 && s.finished === null; ms += FRAME) {
         s.update(ms, drive(s, ms), []); const r = s.rider, p = cam.update(1 / 60, r, CALM), q = blind.update(1 / 60, r, CALM); expect(cut(p, s.cars), `${ms}`).toBe(false); if (s.cars.some(c => beside(c, p, 2.2))) near++;
         // only what cars make it do: compared with a camera that knows of none
         if (!cam.cut && !r.crash) jerk = Math.max(jerk, Math.hypot(p.x - q.x - x, p.z - q.z - z)); x = p.x - q.x; z = p.z - q.z;
+        // however far aside it goes, he stays well within the picture, and the view does not whip round after him
+        const way = Math.atan2(p.tx - p.x, p.tz - p.z), more = wrapped(way - Math.atan2(q.tx - q.x, q.tz - q.z)); if (!r.crash) off = Math.max(off, Math.abs(wrapped(Math.atan2(r.x - p.x, r.z - p.z) - way))); if (!cam.cut && !r.crash) turn = Math.max(turn, Math.abs(more - by)); by = more;
       }
     }
-    console.log(`  the lens had a car beside it in ${near} pictures, moved at most ${(jerk * 100).toFixed(0)} cm in one because of it`); expect(near).toBeGreaterThan(100); expect(jerk).toBeLessThan(0.35);
+    console.log(`  the lens had a car beside it in ${near} pictures, moved at most ${(jerk * 100).toFixed(0)} cm in one because of it and turned at most ${(turn * 57.3).toFixed(1)} degrees; he was at most ${(off * 57.3).toFixed(0)} degrees from its middle`);
+    expect(near).toBeGreaterThan(100); expect(jerk).toBeLessThan(0.35); expect(turn * 57.3).toBeLessThan(5); expect(off * 57.3).toBeLessThan(30);
   });
   it('circles somebody who lies on or beside the road: no car drives through it or between them, and it never leaps', () => {
     const s = open({}), c = newCar(), cars: CarView[] = [], when = (i: number, at: number, gap: number) => { for (let t = 20_000; t < 400_000; t += 200) { const q = s.traffic.where(i, t); if (q > at && q < at + gap) return t; } return -1; };

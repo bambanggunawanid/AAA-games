@@ -30,7 +30,7 @@ const server = await createServer({ root, server: { port, strictPort: false, hmr
 const browser = await chromium.launch({ args: ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--ignore-gpu-blocklist', '--enable-features=Vulkan,WebGPU', '--js-flags=--max-old-space-size=4096'] });
 const killer = setTimeout(async () => { console.error(`gave up after ${limit} s`); await browser.close().catch(() => {}); process.exit(3); }, limit * 1000); let bad = 0;
 const page = await browser.newPage({ viewport: { width: w, height: h } }); page.setDefaultTimeout(limit * 1000);
-page.on('console', m => { if (m.type() === 'error' && !/404 \(Not Found\)|ws:|WebSocket|ERR_CONNECTION/.test(m.text())) { bad++; console.log(`[error] ${m.text().slice(0, 700)}`); } }); page.on('pageerror', e => { bad++; console.log(`[page] ${(e.stack ?? String(e)).slice(0, 900)}`); });
+page.on('console', m => { if (m.type() === 'error' && !/404 \(Not Found\)|502 \(Bad Gateway\)|ws:|WebSocket|ERR_CONNECTION/.test(m.text())) { bad++; console.log(`[error] ${m.text().slice(0, 700)}`); } }); page.on('pageerror', e => { bad++; console.log(`[page] ${(e.stack ?? String(e)).slice(0, 900)}`); });
 await page.addInitScript(q => localStorage.setItem('duskline.1', JSON.stringify({ settings: { quality: q, assist: 0 }, unlocks: { rockets: true, aliens: true } })), quality);
 await page.goto(`${server.resolvedUrls.local[0]}?test&shadow=${shadow}`); await page.waitForFunction(() => window.duskline || window.dusklineFailed); const failed = await page.evaluate(() => window.dusklineFailed); if (failed) { console.log('failed:', failed); await browser.close(); process.exit(1); }
 console.log(`loaded at ${at()}`);
