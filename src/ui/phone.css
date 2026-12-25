@@ -64,6 +64,12 @@
   .dk.thumbs .flash { inset-inline: calc(var(--x) + 15.4rem) calc(var(--xr) + 8.8rem); strong { font-size: 2.3rem; } span { font-size: 1.3rem; } &.long strong { font-size: 1.75rem; } }
 }
 
+/* a phone set to the largest display size has only some 300 lines left */
+@media (pointer: coarse) and (max-height: 340px) {
+  .dk :is(.title, .paused) .help { display: none !important; }
+  .dk .paused .small { position: absolute; right: var(--right); bottom: var(--foot); }
+}
+
 /* ---------- a phone held upright in a browser ---------- */
 
 .dk .turn {

@@ -118,8 +118,8 @@ public final class MainActivity extends Activity {
     WebView old = web; web = null; riding = false; frame.removeView(old); old.destroy();
   }
 
-  /** The emblem in front of the page makes room. */
-  void shown() { View e = emblem; emblem = null; if (e != null) e.animate().alpha(0).setDuration(260).withEndAction(() -> frame.removeView(e)); }
+  /** The emblem in front of the page makes room. From then on the page covers everything, and the splash behind it need not be painted in every frame any more. */
+  void shown() { View e = emblem; emblem = null; if (e != null) e.animate().alpha(0).setDuration(260).withEndAction(() -> { frame.removeView(e); getWindow().setBackgroundDrawable(null); }); }
 
   /** Calls a function of the page, if it is there. `what` is written by this app alone. */
   void tell(String name, String what) { if (web != null) web.evaluateJavascript("window." + name + "&&" + name + "(" + what + ")", null); }
