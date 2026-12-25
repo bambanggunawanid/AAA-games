@@ -99,7 +99,6 @@ export function settings(act: UiActions, back: () => void): View {
   };
   const about = h('p', { class: 'about' }), tell = text(about), how = h('p', { class: 'about' }), tellHow = text(how), showHow = shown(how);
   const crisp = shown(rows.sharpness.el), full = choice<boolean>('Full screen', [[false, 'Off'], [true, 'On']], () => act.fullscreen());
-  full.show(!!document.fullscreenEnabled);
   const el = view('settings', h('h1', null, 'Settings'),
     h('div', { class: 'scroll' }, rows.quality.el, about, rows.upscaling.el, how, rows.sharpness.el, rows.smooth.el, full.el, rows.motionBlur.el, rows.fov.el, rows.shake.el, rows.buzz.el, rows.showStats.el,
       h('hr'), rows.units.el, rows.assist.el, h('hr'), rows.master.el, rows.effects.el, rows.music.el),
@@ -110,7 +109,7 @@ export function settings(act: UiActions, back: () => void): View {
       rows.quality.update(s.quality); const heavy = !lite && s.quality !== 'low'; rows.upscaling.show(heavy); showHow(heavy); crisp(heavy); tell(PICTURES[s.quality]); tellHow(SCALES[s.upscaling]);          // the light way of drawing has neither
        rows.upscaling.update(s.upscaling); rows.sharpness.update(s.sharpness); rows.smooth.update(s.smooth); rows.motionBlur.update(s.motionBlur); rows.fov.update(s.fov); rows.shake.update(s.shake); rows.buzz.update(s.buzz); rows.buzz.show(app); rows.showStats.update(s.showStats);
       rows.units.update(s.units); rows.assist.update(s.assist); rows.master.update(s.master); rows.effects.update(s.effects); rows.music.update(s.music);
-      full.update(!!document.fullscreenElement);
+      full.update(!!document.fullscreenElement); full.show(!app && !!document.fullscreenEnabled);          // the app always fills the screen
     },
   };
 }
@@ -119,16 +118,16 @@ export function paused(act: UiActions, openSettings: () => void): View {
   const again = item('Start over', () => act.restart()), note = h('p', { class: 'say' }, 'The race goes on while you are here.'), online = shown(note);
   const heading = h('h1'), say = text(heading);
   const alone = help('table keys', [...RIDE_KEYS, ...FIGHT_KEYS, ...MORE_KEYS]), together = help('table keys', [...RIDE_KEYS, ...FIGHT_KEYS, ...ONLINE_KEYS]), keysAlone = shown(alone), keysTogether = shown(together);
-  const quiet = (label: string, go: () => void) => h('button', { type: 'button', class: 'quiet', click: go }, label);
+  const quiet = (label: string, go: () => void) => h('button', { type: 'button', class: 'quiet', click: go }, label), full = quiet('Full screen', () => act.fullscreen()), fullShown = shown(full);
   const el = view('paused', heading, note,
     h('nav', { class: 'menu' }, item('Ride on', () => act.resume()).el, again.el, item('Settings', openSettings).el, item('Leave the ride', () => act.quit()).el,
-      row('entry small', quiet('Sound on or off', () => act.mute()), document.fullscreenEnabled && quiet('Full screen', () => act.fullscreen()), quiet('Film a clip', () => { act.clip(); act.resume(); }))),
+      row('entry small', quiet('Sound on or off', () => act.mute()), full, quiet('Film a clip', () => { act.clip(); act.resume(); }))),
     alone, together, help('table pad', PAD_KEYS), h('p', { class: 'help fingers' }, PAUSE_TOUCH_HELP));
   return {
     el, back: () => act.resume(),
     update(m) {
       const room = !!m.lobby;
-      online(room); keysAlone(!room); keysTogether(room);
+      online(room); keysAlone(!room); keysTogether(room); fullShown(!m.app && !!document.fullscreenEnabled);
       say(room ? 'Off the board' : 'Paused'); again.label(room ? 'Reset position' : 'Start over');        // online a restart only sets the rider back on the road
     },
   };

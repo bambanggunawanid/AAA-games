@@ -67,10 +67,14 @@
 /* a little wider, everything of a result fits into one line if the heading takes two */
 @media (max-height: 480px) and (min-width: 881px) and (max-width: 1000px) { .dk .results.fought h1 { max-width: 17rem; text-wrap: balance; } }
 
+/* on low screens the line for a code says itself what belongs there */
+@media (pointer: coarse) and (max-height: 370px) { .dk .friends .code:not(.address, :has(input:focus)) .label { position: absolute; width: 1px; height: 1px; min-height: 0; overflow: hidden; clip-path: inset(50%); } }
+
 /* a phone set to the largest display size has only some 300 lines left */
 @media (pointer: coarse) and (max-height: 340px) {
   .dk :is(.title, .paused) .help { display: none !important; }
   .dk .paused .small { position: absolute; right: var(--right); bottom: var(--foot); }
+  .dk .friends .menu { min-height: 0; max-height: 100%; overflow: hidden auto; scrollbar-width: none; pointer-events: auto; > * { flex: none; } }
 }
 
 /* ---------- a phone held upright in a browser ---------- */
