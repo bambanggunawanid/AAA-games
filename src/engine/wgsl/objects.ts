@@ -123,7 +123,7 @@ fn fadeOut(f: f32, frag: vec4f) -> bool { let n = ign(frag.xy, frame.lens.z); re
     let w = pow(abs(n), vec3f(4.0)); let k = 2.6; let near = 1.0 - smoothstep(10.0, 45.0, distance(i.wp, frame.cam.xyz));
     let g = (vnoise(i.lp.zy * 38.0) * w.x + vnoise(i.lp.xz * 38.0) * w.y + vnoise(i.lp.xy * 38.0) * w.z) / (w.x + w.y + w.z);
     let g2 = (vnoise(i.lp.zy * 9.0) * w.x + vnoise(i.lp.xz * 9.0) * w.y + vnoise(i.lp.xy * 9.0) * w.z) / (w.x + w.y + w.z);
-    col *= 1.0 + near * ((g - 0.5) * 0.30 + (g2 - 0.5) * 0.22); let r1 = cross(lpy, n); let r2 = cross(n, lpx); let det = dot(lpx, r1); let h = g * 0.010 * near;
+    col *= 1.0 + near * ((g - 0.5) * 0.30 + (g2 - 0.5) * 0.22); let r1 = cross(lpy, n); let r2 = cross(n, lpx); let det = dot(lpx, r1); let h = g * 0.010 * near * (1.0 - smoothstep(0.06, 0.2, 38.0 * max(length(lpx), length(lpy))));       // a grain finer than two pixels would only turn them black and white by chance
     n = normalize(n * abs(det) - sign(det) * (dpdx(h) * r1 + dpdy(h) * r2) * k);
   }
   let trans = select(0.0, orm.b, foliage); let metal = select(orm.b * mat.metal, 0.0, foliage);
