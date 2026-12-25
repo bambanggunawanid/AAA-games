@@ -2,17 +2,18 @@
  *    node tools/play.mjs title rider ride:12 ride:40 finish --out shots --w 960 --h 540
  *  Scenes run in order in one page: title[:s], rider, settings, friends, count, ride:<race seconds>, crash, pause, finish, results.
  *  --q low|medium|high picture, --night 1, --mode 1 against the aliens, --who 3 --gear 1 the rider, --unlock 1 everything won already.
- *  --gl 1 draws with WebGL 2 instead of WebGPU, --gl plain without the extensions that few phones have.
+ *  --gl 1 draws with WebGL 2 instead of WebGPU, --gl plain without the extensions that few phones have. --strict 1 asks after every call to WebGL whether there is a complaint, by the rules of Android's web view.
  *  --blank 1 leaves the 3D picture out and checks only the course of the game and the interface.
  *  The simulation is stepped without drawing in between, so a whole race takes seconds; only the pictures cost time. */
 import { createReadStream, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { createServer } from 'vite';
+import { strict } from './strict.mjs';
 
 const require = createRequire(import.meta.url), { chromium } = require('playwright');
 const args = process.argv.slice(2), opt = (n, d) => { let v = d; for (let i; (i = args.lastIndexOf(`--${n}`)) >= 0;) v = args.splice(i, 2)[1]; return v; };
-const out = opt('out', 'shots'), w = +opt('w', 960), h = +opt('h', 540), port = +opt('port', 5300 + Math.floor(Math.random() * 400)), overlay = opt('overlay', ''), shadow = opt('shadow', '1024'), frames = +opt('frames', 3), prefix = opt('prefix', ''), limit = +opt('limit', 600), extra = opt('query', ''), room = opt('room', ''), blank = opt('blank', '') !== '', gl = opt('gl', '');
+const out = opt('out', 'shots'), w = +opt('w', 960), h = +opt('h', 540), port = +opt('port', 5300 + Math.floor(Math.random() * 400)), overlay = opt('overlay', ''), shadow = opt('shadow', '1024'), frames = +opt('frames', 3), prefix = opt('prefix', ''), limit = +opt('limit', 600), extra = opt('query', ''), room = opt('room', ''), blank = opt('blank', '') !== '', gl = opt('gl', ''), asking = opt('strict', '') !== '';
 const night = opt('night', '') === '1', mode = +opt('mode', 0), who = opt('who', ''), gear = opt('gear', ''), q = opt('q', ''), unlock = opt('unlock', '') === '1';
 mkdirSync(out, { recursive: true }); const t0 = Date.now(), at = () => `${((Date.now() - t0) / 1000).toFixed(0)} s`;
 const root = resolve(import.meta.dirname, '..'), plugins = [{ name: 'stand-ins', enforce: 'pre',
@@ -30,6 +31,7 @@ const browser = await chromium.launch({ args: [...(gl ? ['--use-angle=swiftshade
 const killer = setTimeout(async () => { console.error(`gave up after ${limit} s`); await browser.close().catch(() => {}); process.exit(3); }, limit * 1000); let bad = 0;
 const page = await browser.newPage({ viewport: { width: w, height: h } });
 page.on('console', m => { if (/404 \(Not Found\)|stand-in|left out: models/.test(m.text())) return; if (m.type() === 'error' || m.type() === 'warning') { if (m.type() === 'error') bad++; console.log(`[${m.type()}] ${m.text().slice(0, 900)}`); } }); page.on('pageerror', e => { bad++; console.log(`[page] ${(e.stack ?? String(e)).slice(0, 900)}`); });
+if (asking) await page.addInitScript(strict);
 if (q || who || gear || unlock) await page.addInitScript(o => { if (!sessionStorage.getItem('set')) { sessionStorage.setItem('set', '1'); localStorage.setItem('duskline.1', JSON.stringify(o)); } }, { ...(q ? { settings: { quality: q } } : {}), look: { who: +(who || 0), ...(gear ? { gear: +gear } : {}) }, unlocks: { rockets: unlock, aliens: unlock || +who > 5 } });
 await page.goto(`${base}?test&shadow=${shadow}${gl ? `&gl=${gl}` : ''}${extra ? `&${extra}` : ''}${room ? `&room=${room}` : ''}`); await page.waitForFunction(() => window.duskline || window.dusklineFailed, null, { timeout: limit * 1000 });
 const failed = await page.evaluate(() => window.dusklineFailed); if (failed) { console.log('failed:', failed); await browser.close(); process.exit(1); }
