@@ -60,10 +60,13 @@ export function planOf(src: Gltf, rig: Rig, skates = 0): Plan {
 }
 
 export interface Link {
-  /** Reads the drawn bones: where every part and every ball of the plan is in the world. Keep the result, or copy it: the next call writes over it. */
-  start(w: World, root: Mat4): { at: Pose; balls: Float64Array };
+  /** Reads the drawn bones: where every part and every ball of the plan is in the world, and the board by the matrix it is drawn with (without scale; its origin lies on the road between the wheels).
+   *  Keep the result, or copy it: the next call writes over it. */
+  start(w: World, root: Mat4, board?: Mat4): { at: Pose; balls: Float64Array };
   /** Bones from the parts, relative to `origin`. */
   bones(at: Pose, origin: P3, w: World): void;
+  /** The matrix to draw the board with, relative to `origin`. */
+  board(at: Pose, origin: P3, out: Mat4): Mat4;
 }
 export function createLink(rig: Rig, plan: Plan): Link {
   const main = MAIN.map(n => rig.at.get(n) ?? 0), at = newPose(), balls = new Float64Array(plan.balls.length * 3), rest: World = { p: rig.restP, q: rig.restQ };
@@ -72,12 +75,14 @@ export function createLink(rig: Rig, plan: Plan): Link {
   const P = new Float64Array(rig.n * 6), R = new Float64Array(rig.n * 8), ride = plan.balls.map(b => rig.at.get(b.on) ?? main[b.part]), place = plan.balls.map((b, i) => quat.rot(quat.inv(rotOf(rest, ride[i])), v3.sub(b.at as V3, posOf(rest, ride[i]))));
   const partP = (p: Pose, i: number): V3 => [p.p[i * 3], p.p[i * 3 + 1], p.p[i * 3 + 2]], partQ = (p: Pose, i: number): Quat => [p.q[i * 4], p.q[i * 4 + 1], p.q[i * 4 + 2], p.q[i * 4 + 3]];
   return {
-    start(w, root) {
+    start(w, root, board) {
+      if (board) { at.p.set([board[12], board[13], board[14]], PARTS * 3); at.q.set(quat.fromMat(board), PARTS * 4); }
       const rq = quat.fromMat(root), bp = rig.names.map((_, j) => m4.point(root, posOf(w, j))), bq = rig.names.map((_, j) => quat.norm(quat.mul(rq, rotOf(w, j))));
       for (let i = 0; i < PARTS; i++) { const j = main[i], q = quat.norm(quat.mul(bq[j], quat.inv(rotOf(rest, j)))); at.q.set(q, i * 4); at.p.set(v3.add(bp[j], quat.rot(q, v3.sub(plan.joint[i] as V3, posOf(rest, j)))), i * 3); }
       for (let j = 0; j < rig.n; j++) for (const [k, p] of [of[j][0], of[j][1]].entries()) { const q = quat.inv(partQ(at, p)); P.set(quat.rot(q, v3.sub(bp[j], partP(at, p))), j * 6 + k * 3); R.set(quat.mul(q, bq[j]), j * 8 + k * 4); }
       plan.balls.forEach((_, i) => balls.set(v3.add(bp[ride[i]], quat.rot(bq[ride[i]], place[i])), i * 3)); return { at, balls };
     },
+    board: (o, origin, out) => m4.trs(out, v3.sub(partP(o, PARTS), origin as V3), partQ(o, PARTS), 1),
     bones(o, origin, w) {
       for (let j = 0; j < rig.n; j++) {
         const [a, b, f] = of[j], get = (p: number, k: number): [V3, Quat] => { const q = partQ(o, p), i = j * 6 + k * 3, l = j * 8 + k * 4; return [v3.add(v3.sub(partP(o, p), origin as V3), quat.rot(q, [P[i], P[i + 1], P[i + 2]])), quat.mul(q, [R[l], R[l + 1], R[l + 2], R[l + 3]])]; }, [p, q] = get(a, 0);

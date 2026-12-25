@@ -17,7 +17,7 @@ export const PARTS = 13, PARENT: readonly number[] = [-1, 0, 1, 1, 3, 1, 5, 0, 7
 
 /** A round spot of the skin that touches things. `on`: the bone it rides on, for whoever has bones. */
 export interface Ball { part: number; at: P3; r: number; on: string }
-/** One character in the rest pose of its rig: metres, facing +Z, his left at +X. Plain data; src/engine/fall.ts measures it, PLAN stands in until then. */
+/** One character in the rest pose of its rig: metres, facing +Z, his left at +X. Plain data; src/engine/parts.ts measures it, PLAN stands in until then. */
 export interface Plan {
   /** Where each part hangs on its parent (for the pelvis the root of its bone) and where it ends: hands at the knuckles, feet at the toes, the head at the crown. */
   joint: readonly P3[]; end: readonly P3[];
@@ -88,6 +88,12 @@ export const deckOf = (gear: number, who: number): Deck | null => (gear === 1 ? 
 /** Where every part is: the world place of its joint (for the board: of its origin) and its turn from the rest pose. Thirteen parts, then the board. */
 export interface Pose { p: Float64Array; q: Float64Array }
 export const newPose = (): Pose => { const q = new Float64Array((PARTS + 1) * 4); for (let i = 3; i < q.length; i += 4) q[i] = 1; return { p: new Float64Array((PARTS + 1) * 3), q }; };
+/** The rest pose of a plan put somewhere with its board below: for tests, for a server without pictures, for riders whom nobody draws. `turn` is the quaternion of the whole figure, `high` how far the
+ *  soles are above (x, y, z). */
+export function standing(plan: Plan, x: number, y: number, z: number, turn: readonly number[] = [0, 0, 0, 1], high = 0.113, o: Pose = newPose()): Pose {
+  const u: P3 = [turn[0], turn[1], turn[2]], turned = (p: P3): P3 => { const t = mul(cross(u, p), 2); return add(add(p, mul(t, turn[3])), cross(u, t)); };
+  for (let i = 0; i <= PARTS; i++) { o.p.set(add([x, y, z], i < PARTS ? turned(add(plan.joint[i], [0, high, 0])) : [0, 0, 0]), i * 3); o.q.set(turn, i * 4); } return o;
+}
 export interface Start {
   at: Pose; ms: number;
   /** Speed of the whole body, and its spin about its middle in rad/s. */
@@ -109,10 +115,12 @@ const RAD = Math.PI / 180, B = PARTS, N = PARTS + 1, ONS: readonly On[] = ['grou
 /** Share of the weight, and where along the part its middle is. */
 const SHARE = [0.155, 0.3, 0.075, 0.027, 0.022, 0.027, 0.022, 0.13, 0.043, 0.0145, 0.13, 0.043, 0.0145], MIDDLE = [0, 0, 0, 0.44, 0.62, 0.44, 0.62, 0.42, 0.43, 0.5, 0.42, 0.43, 0.5];
 const SOCKETS = [1, 2, 3, 5, 7, 9, 10, 12], HINGES = [4, 6, 8, 11], FLEX = [2 * RAD, 146 * RAD];
-/** Strength of the muscles in N m per rad, by part: waist, neck, shoulders, elbows, hips, knees, ankles. */
-const PULL = [0, 170, 30, 55, 20, 55, 20, 100, 36, 10, 100, 36, 10];
+/** Strength of the muscles in N m per rad, by part: waist, neck, shoulders, elbows, hips, knees, ankles. All swing at about 10 rad/s with what hangs on them: quick enough to curl up in the air, too slow to flap. */
+const PULL = [0, 150, 18, 28, 9, 28, 9, 90, 32, 2.5, 90, 32, 2.5];
 /** Metres between the points at which the ground is asked for, and how many are kept. */
-const MESH = 0.4, KEEP = 64;
+const MESH = 0.25, KEEP = 64;
+/** Things stand in the ground, on a slope this far below their own zero. */
+const ROOTS = 4;
 const MOST = 160, CARS = 3;                                    // contacts in a substep, cars at a time
 /** How hard contacts hold against how heavy he is, and limits against how hard he is to turn; the most that a hinge is straightened in one substep, rad;
  *  the speed along a surface below which a spot may stick to it, m/s. */
@@ -149,7 +157,7 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
   };
   {
     const chest = bone(1); cone(1, tip(chest, 2 * RAD), [0, 0, 1], 45, 30, 35, tip(chest, 14 * RAD)); cone(2, tip([0, 1, 0], 4 * RAD), [0, 0, 1], 55, 40, 75, tip(bone(2), 14 * RAD));
-    for (const s of [1, -1]) { const a = s > 0 ? 3 : 5, t = s > 0 ? 7 : 10; cone(a, [0.6 * s, 0, 0.8], [0, 1, 0], 100, 85, 95, [0.42 * s, -0.3, 0.86]); cone(t, [0.17 * s, -0.607, 0.776], [0, 0.78, 0.62], 68, 38, 45, [0.2 * s, -0.55, 0.81]); cone(t + 2, tip(bone(t + 2), 25 * RAD), [0, 0.6, 0.8], 36, 18, 15, tip(bone(t + 2), 14 * RAD)); }
+    for (const s of [1, -1]) { const a = s > 0 ? 3 : 5, t = s > 0 ? 7 : 10; cone(a, [0.6 * s, 0, 0.8], [0, 1, 0], 100, 85, 95, [0.42 * s, -0.3, 0.86]); cone(t, [0.17 * s, -0.607, 0.776], [0, 0.78, 0.62], 76, 40, 45, [0.2 * s, -0.55, 0.81]); cone(t + 2, tip(bone(t + 2), 25 * RAD), [0, 0.6, 0.8], 38, 28, 22, tip(bone(t + 2), 14 * RAD)); }
     for (const i of HINGES) { const u = bone(PARENT[i]), [, e, w] = plan.limbs[i === 4 ? 6 : 12], f = i === 4 || i === 6 ? unit(sub(plan.balls[w].at, plan.balls[e].at)) : bone(i); HA.set([...unit(cross(u, f)), 0, 0, 0, ...u, ...f], i * 12); BENT[i] = i === 4 || i === 6 ? 100 * RAD : 72 * RAD; }
   }
   const HINGE0 = HA.slice(), limbs = plan.limbs, NL = limbs.length, PAIRS: [number, number][] = [];
@@ -191,7 +199,8 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
   function socket(j: number): void {
     const p = PARENT[j], k = j * 13; swing(j); const dx = T[12], dy = T[13], dz = T[14], over = T[8] - T[9] - OVER[j * 2] * give, t = T[10], most = TWIST[j] + OVER[j * 2 + 1] * give;
     if (over > 0) { const cx = CONE[k + 4], cy = CONE[k + 5], cz = CONE[k + 6], ax = cy * dz - cz * dy, ay = cz * dx - cx * dz, az = cx * dy - cy * dx, n = 1 / (Math.sqrt(ax * ax + ay * ay + az * az) || 1e-9); rot(p, ax * n, ay * n, az * n, 4); hold(j, T[4], T[5], T[6], -over); }
-    if (t > most || t < -most) { rot(p, dx, dy, dz, 4); hold(j, T[4], T[5], T[6], t > 0 ? most - t : -most - t); }
+    // the twist follows turns about the line halfway between the bone and the middle of the cone, not about the bone itself
+    if (t > most || t < -most) { const mx = CONE[k + 4] + dx, my = CONE[k + 5] + dy, mz = CONE[k + 6] + dz, l = Math.max(0.2, Math.sqrt(mx * mx + my * my + mz * mz)); rot(p, mx / l, my / l, mz / l, 4); hold(j, T[4], T[5], T[6], (t > 0 ? most - t : -most - t) * l / 2); }
   }
   /** Angle of a hinge into T[12], its axis into T[9..11]. */
   function flexion(j: number): void { const p = PARENT[j], k = j * 12; rot(p, HA[k], HA[k + 1], HA[k + 2], 9); rot(p, HA[k + 6], HA[k + 7], HA[k + 8], 0); rot(j, HA[k + 9], HA[k + 10], HA[k + 11], 3); T[12] = Math.atan2((T[1] * T[5] - T[2] * T[4]) * T[9] + (T[2] * T[3] - T[0] * T[5]) * T[10] + (T[0] * T[4] - T[1] * T[3]) * T[11], T[0] * T[3] + T[1] * T[4] + T[2] * T[5]); }
@@ -242,7 +251,10 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
         }
       }
       for (let t = 0; t < things.length; t++) {
-        const o = things[t]; if (X[i + 1] - o.y - o.h > reach || X[i + 1] + reach < o.y || gap(o, X[i], X[i + 2]) > reach) continue; const box = o.box;
+        const o = things[t]; if (X[i + 1] - o.y - o.h > reach || X[i + 1] + reach < o.y - ROOTS || gap(o, X[i], X[i + 2]) > reach) continue; const box = o.box;
+        if (o.car) {
+          const c = o.car, g = shapes[c.kind]; for (let k = from; k < to; k++) { rot(b, BL[k * 3], BL[k * 3 + 1], BL[k * 3 + 2], 0); const rx = T[0], ry = T[1], rz = T[2], r = BR[k] + CLOTH, d = distanceTo(g, c.frame, 0, X[i] + rx, X[i + 1] + ry, X[i + 2] + rz, OUT); if (d < r) meet(b, rx - OUT[0] * r, ry - OUT[1] * r, rz - OUT[2] * r, OUT[0], OUT[1], OUT[2], r - d, 0, 0, 0, 0.3, bounce, THING, t, 0); } continue;
+        }
         for (let k = from; k < to; k++) {
           rot(b, BL[k * 3], BL[k * 3 + 1], BL[k * 3 + 2], 0); const rx = T[0], ry = T[1], rz = T[2], r = BR[k], x = X[i] + rx - o.x, z = X[i + 2] + rz - o.z, up = X[i + 1] + ry - o.y - o.h; if (up >= r) continue; let d: number, nx: number, nz: number, ny = 0;
           if (box) { const u = x * box.ux + z * box.uz, v = z * box.ux - x * box.uz, su = u < 0 ? -1 : 1, sv = v < 0 ? -1 : 1, eu = su * u - box.hx, ev = sv * v - box.hz; let nu = 0, nv = 0; if (eu > 0 && ev > 0) { d = Math.sqrt(eu * eu + ev * ev); nu = su * eu / d; nv = sv * ev / d; } else if (eu > ev) { d = eu; nu = su; } else { d = ev; nv = sv; } nx = nu * box.ux - nv * box.uz; nz = nu * box.uz + nv * box.ux; }
@@ -397,7 +409,8 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
         rot(B, 0, 0, 1, 0); let fx = T[0], fy = T[1], fz = T[2]; const a = fx * nx + fy * ny + fz * nz; fx -= nx * a; fy -= ny * a; fz -= nz * a; const q = Math.sqrt(fx * fx + fy * fy + fz * fz); if (q > 0.5) {
           fx /= q; fy /= q; fz /= q; const gx = ny * fz - nz * fy, gy = nz * fx - nx * fz, gz = nx * fy - ny * fx, va = tx * fx + ty * fy + tz * fz, vc = tx * gx + ty * gy + tz * gz, ja = clamp(-va / gives(b, fx, fy, fz, rx, ry, rz), -0.03 * press, 0.03 * press), jc = clamp(-vc / gives(b, gx, gy, gz, rx, ry, rz), -0.8 * press, 0.8 * press); kick(b, fx * ja + gx * jc, fy * ja + gy * jc, fz * ja + gz * jc, rx, ry, rz); continue; }
       }
-      const ux = tx / slip, uy = ty / slip, uz = tz / slip, g = Math.min(rub * press, slip / gives(b, ux, uy, uz, rx, ry, rz)); kick(b, -ux * g, -uy * g, -uz * g, rx, ry, rz);
+      // it drags a limb along, but skin and shoes hardly turn a bone about itself: that would wind up a foot within a blink
+      const ux = tx / slip, uy = ty / slip, uz = tz / slip, whole = IA[b]; if (b < B) IA[b] = whole * 0.12; const g = Math.min(rub * press, slip / gives(b, ux, uy, uz, rx, ry, rz)); kick(b, -ux * g, -uy * g, -uz * g, rx, ry, rz); IA[b] = whole;
     }
   }
 
@@ -446,9 +459,9 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
 
   /** Movement and height of the body, J. */
   function energy(): number { let e = 0; for (let b = 0; b < PARTS; b++) { const i = b * 3, m = mass[b], x = W[i], y = W[i + 1], z = W[i + 2], a = x * U[i] + y * U[i + 1] + z * U[i + 2], t = 1 / IT[b]; e += m * (V[i] * V[i] + V[i + 1] * V[i + 1] + V[i + 2] * V[i + 2]) / 2 + m * G * X[i + 1] + (t * (x * x + y * y + z * z - a * a) + a * a / IA[b]) / 2; } return e; }
-  /** Nothing but a car and his own muscles can give him energy. Where he is wedged in and the corrections would, it is taken out again. */
+  /** Only a car and his own muscles can give him energy. Where he is wedged in and the corrections would, it is taken out again. */
   function temper(before: number): void {
-    const more = energy() - before - 0.5 - 4 * vigour; if (more <= 0) return; let e = 0; for (let i = 0; i < PARTS * 3; i++) e += mass[i / 3 | 0] * X[i] * (i % 3 === 1 ? G : 0); const moving = energy() - e, k = Math.sqrt(Math.max(0, 1 - more / Math.max(moving, 1e-6))); for (let i = 0; i < PARTS * 3; i++) { V[i] *= k; W[i] *= k; }
+    const more = energy() - before - 0.5; if (more <= 0) return; let e = 0; for (let i = 0; i < PARTS * 3; i++) e += mass[i / 3 | 0] * X[i] * (i % 3 === 1 ? G : 0); const moving = energy() - e, k = Math.sqrt(Math.max(0, 1 - more / Math.max(moving, 1e-6))); for (let i = 0; i < PARTS * 3; i++) { V[i] *= k; W[i] *= k; }
   }
 
   /** Cars that may come near him or the board within the next tenth of a second. */
@@ -533,6 +546,13 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
       }
       const p = d * f - e * e, q = c * e - b * f, r = b * e - c * d, k = 1 / (a * p + b * q + c * r); o[0] = (p * lx + q * ly + r * lz) * k; o[1] = (q * lx + (a * f - c * c) * ly + (b * c - a * e) * lz) * k; o[2] = (r * lx + (b * c - a * e) * ly + (a * d - b * b) * lz) * k; return o;
     },
+    /** By how much the joint that is worst off is beyond what it can do, rad. For tests. */
+    strain(): number {
+      let most = 0; for (const j of SOCKETS) { swing(j); most = Math.max(most, T[8] - T[9] - OVER[j * 2] * give, Math.abs(T[10]) - TWIST[j] - OVER[j * 2 + 1] * give); }
+      for (const j of HINGES) { flexion(j); const k = j * 12, f = T[12] < -2 ? T[12] + 2 * Math.PI : T[12]; rot(j, HA[k + 3], HA[k + 4], HA[k + 5], 0); most = Math.max(most, f - FLEX[1] - OVER[j * 2 + 1] * give, FLEX[0] - f - OVER[j * 2] * give, Math.acos(clamp(T[0] * T[9] + T[1] * T[10] + T[2] * T[11], -1, 1))); } return most;
+    },
+    /** Movement and height of the body, J: falls all the time, but for cars and a little for his own muscles. */
+    energy,
     /** Height of the ground under (x, z), from what is remembered. */
     floor(x: number, z: number): number { ground(x, z); return T[20]; },
     /** Moves everything without changing any speed. */

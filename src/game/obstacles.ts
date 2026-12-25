@@ -1,4 +1,5 @@
 import type { Obstacle, Track } from './types.ts';
+import type { CarKind } from './shapes.ts';
 
 /** public/assets/world/instances.json, dress.json, crowd.json: centimetres, quaternion times 32767, scale times 1000. */
 export interface InstanceData {
@@ -17,6 +18,7 @@ export type Solid = Obstacle & {
   box?: { hx: number; hz: number; ux: number; uz: number };       // half sizes, and the box's own X axis in the world; its Z axis is (-uz, ux)
   light?: Light;                               // is knocked; cones, posts and bushes let him through, bales and signs also hold him
   id?: number;                                 // index of the placed model, counted through all lists in the order they were given
+  car?: { kind: CarKind; frame: Float64Array };                   // a parked car: what falls on it finds its real shape (shapes.ts), not the box
 };
 
 type Part = readonly [number, number, number?, number?];        // centre (x, z) in the model; with half sizes (x, z) it is a box, without a circle of radius r
@@ -119,6 +121,7 @@ function collect(list: InstanceData, types: readonly string[], track: Track, fir
       if (over - Math.hypot(hx, hz) > REACH) continue;
       for (let n = 0; n < 12 && [[1, 1], [1, -1], [-1, 1], [-1, -1], [1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => beyond(wx + a * hx * ux - b * hz * uz, wz + a * hx * uz + b * hz * ux, at.s) < CLEAR); n++) { hx *= 0.85; hz *= 0.85; }
       o.box = { hx, hz, ux, uz }; o.r = Math.hypot(hx, hz);
+      if (shape.what === 'a parked car' && k === 1) o.car = { kind: types[t] as CarKind, frame: Float64Array.of(xx, xy, xz, 2 * (qx * qy - qw * qz), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz + qw * qx), zx, zy, zz, x, y, z) };
       if (Math.max(px, pz) > 2.5) { o.y -= FOOT; o.h += FOOT; }                 // a house on a slope has foundations, nobody rides under it
       if (over > CLEAR && hx > 0.02) out.push(o);
     }
