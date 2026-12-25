@@ -34,7 +34,7 @@ export function unsupported(): View {
     el,
     update({ unsupported: u }) {
       setTitle(u.title || 'This browser cannot draw the ride');
-      setBody(u.text || 'Duskline needs WebGPU. Open it in a current Chrome, Edge or Safari, on a computer or phone from the last few years.');
+      setBody(u.text || 'Duskline needs WebGPU or WebGL 2. Open it in a current Chrome, Edge, Firefox or Safari, on a computer or phone from the last few years.');
     },
   };
 }
@@ -105,8 +105,8 @@ export function settings(act: UiActions, back: () => void): View {
     item('Back', back, { back: true }).el);
   return {
     el, back,
-    update({ settings: s, lite }) {
-      rows.quality.update(s.quality); const heavy = !lite && s.quality !== 'low'; rows.upscaling.show(heavy); showHow(heavy); crisp(heavy); tell(PICTURES[s.quality]); tellHow(SCALES[s.upscaling]);          // the light way of drawing has neither
+    update({ settings: s, lite, plain }) {
+      rows.quality.update(s.quality); rows.quality.show(!plain); const heavy = !lite && s.quality !== 'low'; rows.upscaling.show(heavy); showHow(heavy); crisp(heavy); tell(plain ? 'This browser draws with WebGL, which has one picture: the light one.' : PICTURES[s.quality]); tellHow(SCALES[s.upscaling]);          // the light way of drawing has neither
        rows.upscaling.update(s.upscaling); rows.sharpness.update(s.sharpness); rows.smooth.update(s.smooth); rows.motionBlur.update(s.motionBlur); rows.fov.update(s.fov); rows.shake.update(s.shake); rows.showStats.update(s.showStats);
       rows.units.update(s.units); rows.assist.update(s.assist); rows.master.update(s.master); rows.effects.update(s.effects); rows.music.update(s.music);
       full.update(!!document.fullscreenElement);

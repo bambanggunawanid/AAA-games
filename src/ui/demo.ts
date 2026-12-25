@@ -68,7 +68,7 @@ const m: UiModel = {
     unlocked: has('gained') ? ['Rocket crates in every race', 'Zix and Brugg as riders'] : [] },
   fastest: has('nofast') ? [] : rows.slice(0, 6).map((r, i) => ({ id: r.id, name: r.name, ms: 158200 + i * 2210, color: r.color, self: i === 5 })),
   crash: has('crash') ? { title: 'Too fast for the bend', hint: 'Hold space sooner' } : null,
-  paused: has('paused'), mode: fighting ? 1 : 0, time: night, unlocks: { rockets: has('open'), aliens: has('open') }, rooms: { list: has('norooms') ? [] : ROOMS, busy: false }, touch: has('touch'), lite: has('lite'), stats: '60 fps, 8.2 ms, 1920 x 1080',
+  paused: has('paused'), mode: fighting ? 1 : 0, time: night, unlocks: { rockets: has('open'), aliens: has('open') }, rooms: { list: has('norooms') ? [] : ROOMS, busy: false }, touch: has('touch'), lite: has('lite'), plain: has('plain'), stats: '60 fps, 8.2 ms, 1920 x 1080',
 };
 if (has('paused') && solo) m.lobby = null;
 

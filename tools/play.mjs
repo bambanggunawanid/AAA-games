@@ -2,6 +2,7 @@
  *    node tools/play.mjs title rider ride:12 ride:40 finish --out shots --w 960 --h 540
  *  Scenes run in order in one page: title[:s], rider, settings, friends, count, ride:<race seconds>, crash, pause, finish, results.
  *  --q low|medium|high picture, --night 1, --mode 1 against the aliens, --who 3 --gear 1 the rider, --unlock 1 everything won already.
+ *  --gl 1 draws with WebGL 2 instead of WebGPU, --gl plain without the extensions that few phones have.
  *  --blank 1 leaves the 3D picture out and checks only the course of the game and the interface.
  *  The simulation is stepped without drawing in between, so a whole race takes seconds; only the pictures cost time. */
 import { createReadStream, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
@@ -11,7 +12,7 @@ import { createServer } from 'vite';
 
 const require = createRequire(import.meta.url), { chromium } = require('playwright');
 const args = process.argv.slice(2), opt = (n, d) => { let v = d; for (let i; (i = args.lastIndexOf(`--${n}`)) >= 0;) v = args.splice(i, 2)[1]; return v; };
-const out = opt('out', 'shots'), w = +opt('w', 960), h = +opt('h', 540), port = +opt('port', 5300 + Math.floor(Math.random() * 400)), overlay = opt('overlay', ''), shadow = opt('shadow', '1024'), frames = +opt('frames', 3), prefix = opt('prefix', ''), limit = +opt('limit', 600), extra = opt('query', ''), room = opt('room', ''), blank = opt('blank', '') !== '';
+const out = opt('out', 'shots'), w = +opt('w', 960), h = +opt('h', 540), port = +opt('port', 5300 + Math.floor(Math.random() * 400)), overlay = opt('overlay', ''), shadow = opt('shadow', '1024'), frames = +opt('frames', 3), prefix = opt('prefix', ''), limit = +opt('limit', 600), extra = opt('query', ''), room = opt('room', ''), blank = opt('blank', '') !== '', gl = opt('gl', '');
 const night = opt('night', '') === '1', mode = +opt('mode', 0), who = opt('who', ''), gear = opt('gear', ''), q = opt('q', ''), unlock = opt('unlock', '') === '1';
 mkdirSync(out, { recursive: true }); const t0 = Date.now(), at = () => `${((Date.now() - t0) / 1000).toFixed(0)} s`;
 const root = resolve(import.meta.dirname, '..'), plugins = [{ name: 'stand-ins', enforce: 'pre',
@@ -25,12 +26,12 @@ const root = resolve(import.meta.dirname, '..'), plugins = [{ name: 'stand-ins',
   load(id) { return id === '\0silence' ? 'export const createAudio = () => ({ unlock: async () => {}, update() {}, cue() {}, music() {}, volumes() {}, muted: false, mute() {}, dispose() {} });' : null; },
 }];
 const server = await createServer({ root, server: { port, strictPort: false, hmr: false, watch: null }, logLevel: 'error', plugins }); await server.listen(); const base = server.resolvedUrls.local[0];
-const browser = await chromium.launch({ args: ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--ignore-gpu-blocklist', '--enable-features=Vulkan,WebGPU', '--js-flags=--max-old-space-size=4096', '--autoplay-policy=no-user-gesture-required'] });
+const browser = await chromium.launch({ args: [...(gl ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--enable-features=Vulkan,WebGPU']), '--ignore-gpu-blocklist', '--js-flags=--max-old-space-size=4096', '--autoplay-policy=no-user-gesture-required'] });
 const killer = setTimeout(async () => { console.error(`gave up after ${limit} s`); await browser.close().catch(() => {}); process.exit(3); }, limit * 1000); let bad = 0;
 const page = await browser.newPage({ viewport: { width: w, height: h } });
 page.on('console', m => { if (/404 \(Not Found\)|stand-in|left out: models/.test(m.text())) return; if (m.type() === 'error' || m.type() === 'warning') { if (m.type() === 'error') bad++; console.log(`[${m.type()}] ${m.text().slice(0, 900)}`); } }); page.on('pageerror', e => { bad++; console.log(`[page] ${(e.stack ?? String(e)).slice(0, 900)}`); });
 if (q || who || gear || unlock) await page.addInitScript(o => { if (!sessionStorage.getItem('set')) { sessionStorage.setItem('set', '1'); localStorage.setItem('duskline.1', JSON.stringify(o)); } }, { ...(q ? { settings: { quality: q } } : {}), look: { who: +(who || 0), ...(gear ? { gear: +gear } : {}) }, unlocks: { rockets: unlock, aliens: unlock || +who > 5 } });
-await page.goto(`${base}?test&shadow=${shadow}${extra ? `&${extra}` : ''}${room ? `&room=${room}` : ''}`); await page.waitForFunction(() => window.duskline || window.dusklineFailed, null, { timeout: limit * 1000 });
+await page.goto(`${base}?test&shadow=${shadow}${gl ? `&gl=${gl}` : ''}${extra ? `&${extra}` : ''}${room ? `&room=${room}` : ''}`); await page.waitForFunction(() => window.duskline || window.dusklineFailed, null, { timeout: limit * 1000 });
 const failed = await page.evaluate(() => window.dusklineFailed); if (failed) { console.log('failed:', failed); await browser.close(); process.exit(1); }
 await page.keyboard.press('Shift');                               // the first key switches the sound on, as it does for a player
 console.log(`loaded at ${at()}`);
