@@ -163,7 +163,7 @@ and a car stays solid all the time. Nothing of it is a clip.
 | file | what |
 |---|---|
 | `src/game/body.ts` | the solver: masses, joints and their limits, contacts, the board. `PART` names the parts: pelvis, chest, head, upper and fore arm left and right, thigh, calf and foot left and right; 13 = the board |
-| `src/game/fall.ts` | what he does himself, the throw by a car (`LIMITS`: at most 4.6 m high, 25 m far, 8.5 rad/s), the recoil from firm things, coming to rest |
+| `src/game/fall.ts` | what he does himself, the throw by a car (`LIMITS`: it never aims higher than 4.6 m or farther than 25 m, nor turns him faster than 8.5 rad/s), the recoil from firm things, coming to rest |
 | `src/game/place.ts`, `src/game/shapes.ts` | what is there: ground, rails and parapets, `Solid`s, cars |
 | `src/game/fallen.ts` | who is down (own rider, players, aliens that are out), how each kind of fall begins, which events tell of it |
 | `src/engine/parts.ts` | a character as a `Plan` (joints, balls, weight), and the bridge between bones and parts |
@@ -173,8 +173,8 @@ and a car stays solid all the time. Nothing of it is a clip.
   A bone keeps its place on its part as it was when the fall began, so helmets, lamps, launchers and wheel shoes need nothing of their own. Something new that he wears and that sticks out needs balls in `Kit.plan` (`src/engine/riders.ts`).
 * **From the picture to the body and back.** `Riders.figure(id)` gives the pose as it was drawn last, `SessionOptions.figure` hands it to the simulation. `Session.fallen(id)` gives the body for this picture, `RiderView.body` draws it.
 * **State.** While `RiderFlags.Crashed` is set, `x, y, z` of a `RiderNetState` lie 0.9 m below the middle of his body, or on the ground when he is lower than that, and `vx, vy, vz` is the speed of that middle; the posture is zero.
-  Every client lets others fall by itself from that and leads the body to where its owner says it is. The protocol has no field for it, and a client that knows nothing of bodies still draws a clip at the right place.
-* **Cars** never brake or swerve for anybody, because their way follows from seed and clock alone. One that has hit somebody only ducks its nose and lights its brakes for the eye (`src/app/stage.ts`).
+  Every client lets others fall by itself from that and leads the body to where its owner says it is; a jump in the speed that is told is a blow, and hits him there at once. The protocol has no field for it, and a client that knows nothing of bodies still draws a clip at the right place.
+* **Cars** never brake or swerve for anybody, because their way follows from seed and clock alone. One that has hit somebody only ducks its nose and lights its brakes for the eye (`src/app/stage.ts`), and blows its horn a moment later.
 * **Events.** `thud`: a body or a board hits something with `hard` m/s; `rasp`: it slides along something, told five times a second; `thrown`: a car has hit somebody. `id` is 'me', a player or 'bot<i>'.
   Their sound is put together in `src/app/rattle.ts`, their dust and sparks in `src/app/stage.ts`.
 * **Afterwards.** Back on the road after lying still for 0.3 s, at the earliest after 1.2 s, at the latest after 4.2 s (`tuning.ts`). A new press of the key puts him back as soon as the 1.2 s are over.
