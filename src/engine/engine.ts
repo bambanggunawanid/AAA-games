@@ -96,7 +96,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const files = await openFiles(base), bank = textureBank(g), lib = createLibrary(g, files, bank), dev = g.device; let q = quality;
   const lite = q.lite; if (lite) g.patch = patch;
   progress(0, 'Looking at the map'); const tr = typeof track === 'function' ? await track(files) : track;
-  const tick = setInterval(() => progress(files.progress() * 0.92, 'Fetching the coast'), 100);
+  const tick = setInterval(() => progress(files.progress() * 0.92, 'Fetching the coast'), 100); if (!q.whole) lib.spare = 0.15;
   /** `most`: longest side in pixels on the light way, which has little memory and cannot always compress; half of it where even that is too much. */
   const picture = async (path: string, most = 1024) => {
     const plain = { colorSpaceConversion: 'none', premultiplyAlpha: 'none' } as const, im = await createImageBitmap(new Blob([await files.bytes(path)]), plain), k = lite ? most * (q.whole ? 1 : 0.5) / Math.max(im.width, im.height) : 1; if (k >= 1) return im;
@@ -128,7 +128,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   // without these there is no ride at all: they get another chance, and then the page says that the coast did not load
   const got = await Promise.all(first), away = new Set(FIRST.filter((f, i) => !got[i] && modelPath(files, f))), wait_ = (ms: number) => new Promise(ok => setTimeout(ok, ms));
   for (const f of ['rider_a', 'rider_anim', 'board', 'wagon', 'van', 'pickup']) for (let ms = 1000; away.has(f); ms *= 2) { if (ms > 4000) { clearInterval(tick); throw new Error(`${f} did not arrive`); } await wait_(ms); if (await optional(lib.add(f, how(f)), () => null)) away.delete(f); }
-  clearInterval(tick); progress(0.93, 'Laying the road'); if (!q.whole) lib.spare = 0.15; lib.flush();
+  clearInterval(tick); progress(0.93, 'Laying the road'); lib.flush();
   /** The rest of the land, placed when its models are there, and what of everything a rider can run into: that is always drawn, however few small things a tablet shows. */
   const late = (await more).filter(f => f !== null), placed: InstanceFile[] = [instances, ...late], solids = collectObstacles(placed, tr), firm = new Set(solids.map(o => o.id!));
 

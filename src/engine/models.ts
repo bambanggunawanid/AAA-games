@@ -46,9 +46,9 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
   /** One big buffer each for corners, joints and triangles. It keeps some room, so that models which come later are only appended. */
   interface Heap { buf: GPUBuffer | null; used: number; add: Uint8Array[]; room: number; label: string; usage: number }
   const heap = (label: string, usage: number, room: number): Heap => ({ buf: null, used: 0, add: [], room, label, usage: usage | U.copyDst | U.copySrc }), V = heap('vertices', U.vertex, 24 << 20), K = heap('skin weights', U.vertex, 6 << 20), I = heap('indices', U.index, 10 << 20);
-  let nv = 0, ni = 0, dirty = false, version = 0, gentle = false, line: Promise<void> = Promise.resolve(), since = 0, spare = 1;
+  let nv = 0, ni = 0, dirty = false, version = 0, gentle = false, line: Promise<void> = Promise.resolve(), since = 0;
   const pause = (ms: number) => new Promise<void>(ok => setTimeout(ok, ms)), turn = () => (gentle ? (line = line.then(() => pause(20))) : line);          // one upload every other picture
-  const breathe = async () => { if (gentle && performance.now() - since > 4) { await pause(10); since = performance.now(); } };
+  const breathe = async () => { if (gentle && performance.now() - since > 4) { await pause(10); since = performance.now(); } }; let spare = 1;
   function settle(h: Heap): void {
     const more = h.add.reduce((n, x) => n + x.length, 0); if (!more) return;
     if (!h.buf || h.used + more > h.buf.size) {
