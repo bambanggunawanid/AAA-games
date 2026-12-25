@@ -18,7 +18,9 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "shot": "node tools/shot.mjs",
-    "artifact": "npm run build && node tools/build-artifact.mjs"
+    "artifact": "npm run build && node tools/build-artifact.mjs",
+    "android:game": "tsc --noEmit && node tools/build-phone.mjs",
+    "android": "npm run android:game && android/build.sh"
   },
   "dependencies": {
     "ws": "^8.23.4"

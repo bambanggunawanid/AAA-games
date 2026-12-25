@@ -1,6 +1,7 @@
 node_modules/
 dist/
 dist-artifact/
+dist-android/
 .cache/
 *.blend1
 __pycache__/
@@ -11,3 +12,10 @@ __pycache__/
 dist-artifact.json
 /public/assets/manifest.json
 .claude/worktrees/
+# Android: only the key that everybody may know is in here
+*.keystore
+*.jks
+!/android/debug.keystore
+/android/.gradle/
+/android/**/build/
+/android/local.properties
