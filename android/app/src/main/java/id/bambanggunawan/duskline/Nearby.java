@@ -69,7 +69,6 @@ class Nearby implements Bridge.Phone, Extra {
     NetworkRequest cable = new NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET).build();
     try { if (net != null) net.registerNetworkCallback(cable, watch); } catch (RuntimeException e) { /* the page asks every now and then as well */ }
   }
-  Nearby(Activity activity, WebView web) { this(activity); attach(web); }
   /** Not before somebody wants to ride with friends: old Androids take a moment for it. */
   private NsdManager nsd() { return nsd != null ? nsd : (nsd = activity.getApplicationContext().getSystemService(NsdManager.class)); }
   @SuppressWarnings("deprecation") private static int quick() { return Build.VERSION.SDK_INT >= 29 ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY : WifiManager.WIFI_MODE_FULL_HIGH_PERF; }

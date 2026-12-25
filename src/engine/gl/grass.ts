@@ -4,7 +4,7 @@ import type { FrameContext, Layer, Shared } from '../engine.ts';
 import { type Material, type Model, VERTEX_LAYOUT } from '../models.ts';
 import { noisePixels } from '../surface.ts';
 import { DEPTH } from '../wgsl/gbuffer.ts';
-import { KINDS, type Look, PARTS, PLANT, PLANTS, SIDE, createMeadow } from './meadow.ts';
+import { type Look, PARTS, PLANT, PLANTS, SIDE, createMeadow } from './meadow.ts';
 
 /** What a tuft gets from the table instead of from its own piece of a vertex buffer. */
 const GROWN = /* wgsl */`struct VG { @location(0) p: vec3f, @location(1) n: vec2f, @location(2) t: vec4f, @location(3) uv: vec2f, @location(4) c: vec4f, @location(5) id: u32 }
