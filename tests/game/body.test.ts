@@ -206,6 +206,10 @@ describe('the body alone', () => {
     }, alone = go(0), led = go(1);
     expect(led.off).toBeLessThan(0.8); expect(led.off).toBeLessThan(alone.off); expect(led.most).toBeLessThan(4);
   });
+  it('a blow that he has taken over there, but not here, sends him the same way at once', () => {
+    const F = createFall(PLAN, DECKS.board, flat(), shapes); F.start({ at: drop(0), ms: 0, v: [0, 0, 9], seed: 4 }); let x = 0, y = 0, z = 0.04; for (let i = 1; i <= 24; i++) { z += 9 / 120; F.lead(0, 0, z, 0, 0, 9); F.step(i * 1000 / 120); } expect(F.vel[2]).toBeGreaterThan(6);
+    const v = [4, 5, -13]; for (let i = 25; i <= 29; i++) { x += v[0] / 120; y += v[1] / 120; z += v[2] / 120; F.lead(x, y, z, v[0], v[1], v[2]); F.step(i * 1000 / 120); } expect(Math.hypot(F.vel[0] - v[0], F.vel[1] - v[1], F.vel[2] - v[2])).toBeLessThan(4);
+  });
   it('a body far away may run with half the substeps', () => {
     const F = createFall(PLAN, DECKS.board, flat({ grade: 0.06 }), shapes); F.least = 2; F.start({ at: drop(0), ms: 0, v: [1, 1, 14], spin: [2, 0, 1] }); let i = 1, deep = 0;
     for (; i < 600 && F.still < 0.4; i++) { F.step(i * 1000 / 120); const B = F.body.balls(); for (let n = 0; n < PLAN.balls.length; n++) deep = Math.max(deep, B[n * 4 + 3] - (B[n * 4 + 1] + 0.06 * B[n * 4 + 2]) * 0.998); }

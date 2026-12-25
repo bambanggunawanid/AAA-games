@@ -8,13 +8,14 @@
  *    fall.pose(f, pose);                                                           // thirteen parts and the board, f = 0..1 between the last two steps: draw this with link.bones() and link.board()
  *    fall.mid, fall.vel, fall.high, fall.still                                     // where his middle is, how fast, how high above the ground, for how long he has been lying still
  *    fall.touches, fall.scrape, fall.met, fall.hit                                 // what happened in this step, for sound, dust, sparks, flying cones, and for the car that hit him
- *    fall.lead(x, y, z, vx, vy, vz)                                                // before a step: toward where his own client says he is
+ *    fall.lead(x, foot, z, vx, vy, vz)                                             // before a step, for riders of other clients: toward where his own client says he is
  *
  *  Same start, same steps, same cars: same fall, on every machine. A second start() begins a new one. Somebody far away gets least = 2.
  *
  *  A hit by a car: for two steps the solver alone decides. What it says is honest, and mostly that he now drives up the road ahead of the car, which would then roll over him. So his flight as a
  *  whole gets another speed and another spin, once, by the smallest change that brings him clear of this car, whose way is known: over it if he meets it where it is low, else to the side with more
- *  room, never across a rail. For less than a tenth of a second he is led to that speed, while the car still touches him; then he is free again. Arms, legs and all later touches are plain physics. */
+ *  room, never across a rail. He is led to that speed for as long as the car touches him or he slides over its glass and roof, a third of a second at most; then he is free again. Arms, legs and
+ *  all later touches are plain physics. A rail, a tree or a rock that he meets at speed throws him back a little (RECOIL). */
 import type { CarView } from './types.ts';
 import { clamp, hash, lerp, smooth } from './math.ts';
 import { createBody, type Body, type Deck, type P3, type Plan, type Pose, type Start } from './body.ts';
@@ -50,7 +51,7 @@ export function createFall(plan: Plan, deck: Deck | null, place: Place, shapes: 
   /** The same for something firm: steps until it is clear, when the last one was, his speed before it. */
   let recoil = 0, stopped = -9, thrown = false; const came: [number, number, number] = [0, 0, 0];
   /** Place and speed that somebody else has told, see lead(). */
-  let told = false; const truth = new Float64Array(6);
+  let told = false, owed = 0; const truth = new Float64Array(6);
   const before: [number, number, number] = [0, 0, 0], slope: [number, number] = [0, 0], goal = new Float64Array(6);
 
   /** Way of the car from now on, at the times that are looked at. */
@@ -151,7 +152,7 @@ export function createFall(plan: Plan, deck: Deck | null, place: Place, shapes: 
     get high() { return mid[1] - body.floor(mid[0], mid[2]); },
     /** Substeps while nothing special happens: 4, or 2 for somebody far away. */
     set least(n: number) { body.least = n; },
-    start(o: Start): void { body.start(o); struck = by = -1; since = 0; last = -9; led = 0; free = 0; hurt = 0; down = slow = tired = 0; hit = null; seed = Math.floor(o.seed ?? 0); top = LIMITS.high; recoil = 0; stopped = -9; told = false; },
+    start(o: Start): void { body.start(o); struck = by = -1; since = 0; last = -9; led = 0; free = 0; hurt = 0; down = slow = tired = 0; hit = null; seed = Math.floor(o.seed ?? 0); top = LIMITS.high; recoil = 0; stopped = -9; told = false; owed = 0; },
     step(ms: number): void {
       hit = null; thrown = false; if (struck < 0) for (let c = 0; c < 3; c++) before[c] = vel[c];
       if (body.age > 0) { const x = mid[0], z = mid[2], h = body.floor(x, z); slope[0] = tilt(body.floor(x + 1, z) - h, h - body.floor(x - 1, z)); slope[1] = tilt(body.floor(x, z + 1) - h, h - body.floor(x, z - 1)); }
@@ -196,13 +197,13 @@ export function createFall(plan: Plan, deck: Deck | null, place: Place, shapes: 
       body.turning(spin); const w = Math.hypot(spin[0], spin[1], spin[2]); if (w > LIMITS.spin * 1.15) { const k = (LIMITS.spin * 1.15 / w - 1) * 0.25; body.shove(0, 0, 0, spin[0] * k, spin[1] * k, spin[2] * k); }
     },
     pose: (f: number, o: Pose): Pose => body.pose(f, o),
-    /** Leads him to where somebody else says he is, for riders of other clients: to be called every step with the place of his state (MIDDLE below his own) and its speed. A blow that he took over there
-     *  and not here hits him at once; the rest goes firmly in the first moments, while what was drawn of him had to be a guess, then gently, and harder again if he is far off. A car that hits him here
+    /** Leads him to where somebody else says he is, for riders of other clients: to be called every step with the place of his state (MIDDLE below his own) and its speed. A blow that he took over there,
+     *  a jump in what is told, hits him here at once; the rest goes firmly in the first moments, while what was drawn of him had to be a guess, then gently, and harder again if he is far off. A car that hits him here
      *  as well throws him the way it has thrown him there. */
     lead(x: number, foot: number, z: number, vx: number, vy: number, vz: number): void {
-      const under = body.floor(x, z), flies = foot - under > 0.03, y = flies ? foot + MIDDLE : under + 0.4, age = body.age; told = true; truth.set([x, y, z, vx, vy, vz]); if (body.still > 0.2) return;
+      const under = body.floor(x, z), flies = foot - under > 0.03, y = flies ? foot + MIDDLE : under + 0.4, age = body.age; if (told && age < 0.7 && Math.hypot(vx - truth[3], vy - truth[4], vz - truth[5]) > 5) owed = 5; told = true; truth.set([x, y, z, vx, vy, vz]); if (body.still > 0.2) return;
       const high = age > 0 ? mid[1] - body.floor(mid[0], mid[2]) : 1, air = flies && age < 0.8 ? 1 : smooth(0.4, 0.8, high), ex = x - mid[0], ey = y - mid[1], ez = z - mid[2], ux = vx - vel[0], uy = (vy - vel[1]) * air, uz = vz - vel[2];
-      if (age < 0.7 && ux * ux + uy * uy + uz * uz > 64) { const s = 2.4 / Math.hypot(ux, uz, 1); body.shove(ux * 0.6, uy * 0.6, uz * 0.6, uz * s, 0, -ux * s); return; }            // and it turns him over the way it sends him
+      if (owed && owed-- && ux * ux + uy * uy + uz * uz > 25) { const s = 2.4 / Math.hypot(ux, uz, 1); body.shove(ux * 0.6, uy * 0.6, uz * 0.6, uz * s, 0, -ux * s); return; }            // and it turns him over the way it sends him
       const most = lerp(GUIDE[0], GUIDE[1], smooth(0.3, 0.9, age)) + 8 * clamp(Math.sqrt(ex * ex + ez * ez) - 1, 0, 3), ax = ex * 30 + ux * 9, ay = ey * 30 * air + uy * 9, az = ez * 30 + uz * 9, l = Math.sqrt(ax * ax + ay * ay + az * az), k = l > most ? most / l * DT : DT;
       if (l > 0.5) body.shove(ax * k, ay * k, az * k);
     },

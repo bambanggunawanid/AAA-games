@@ -11,6 +11,7 @@ import { createFall, type CarHit, type Fall } from '../../src/game/fall.ts';
 import { collectObstacles, createHazards, gap, type Hazards, type InstanceData, type Solid } from '../../src/game/obstacles.ts';
 import { roadPlace, type Fence, type Place } from '../../src/game/place.ts';
 import { distanceTo, frameOf, readShapes, type CarKind, type Shapes } from '../../src/game/shapes.ts';
+import { smooth } from '../../src/game/math.ts';
 import { createTrack, fenceAt, heightAt, type Road } from '../../src/game/track.ts';
 import { TrackFlag, type CarView, type Ground, type TrackData } from '../../src/game/types.ts';
 import { createTraffic } from '../../src/game/traffic.ts';
@@ -136,7 +137,12 @@ export function run(c: Case, shapes: Shapes): Report {
   fall.start(start);
   const { body } = fall, plan = c.who.plan, pose = newPose(), open = gaps(plan), wrong = backward(plan), n = plan.balls.length, M = new Float64Array(12), out = new Float64Array(3), sp = new Float64Array(3), car = {} as CarView,
     r: Report = { hit: null, hits: 0, high: 0, far: 0, air: 0, rest: Infinity, spin: 0, gap: 0, strain: 0, backward: 0, car: 0, ground: 0, thing: 0, board: 0, jump: 0, gained: 0, nan: false, mid: [] };
-  open(fall.pose(1, pose)); let t0 = 0, x0 = body.mid[0], z0 = body.mid[2], pushed = -9, was = body.energy(), first = Infinity;
+  const sunk = (B: Float64Array, b: number): number => {
+    const x = B[b * 4], y = B[b * 4 + 1], z = B[b * 4 + 2], h = c.ground(x, z), a = (c.ground(x + 0.1, z) - c.ground(x - 0.1, z)) / 0.2, e = (c.ground(x, z + 0.1) - c.ground(x, z - 0.1)) / 0.2;
+    return Math.abs(a) + Math.abs(e) > 2 ? 0 : B[b * 4 + 3] - (y - h) / Math.sqrt(1 + a * a + e * e);
+  };
+  // what was in the ground in the picture before the fall is given back within 0.4 s, and no fault of it
+  open(fall.pose(1, pose)); const first0 = body.balls(), had = Array.from({ length: first0.length / 4 }, (_, b) => Math.max(0, sunk(first0, b))); let t0 = 0, x0 = body.mid[0], z0 = body.mid[2], pushed = -9, was = body.energy(), first = Infinity;
   for (let i = 1; i <= (c.seconds ?? 5) * 120; i++) {
     const t = i / 120, ms = from + i * 1000 / 120; fall.step(ms); fall.pose(1, pose); c.every?.(fall, ms, i); r.mid.push([...fall.mid]); if (!Number.isFinite(fall.mid[0] + fall.mid[1] + fall.mid[2] + pose.q[0])) { r.nan = true; break; }
     if (fall.hit) {
@@ -154,8 +160,7 @@ export function run(c: Case, shapes: Shapes): Report {
       for (let b = 0; b < B.length / 4; b++) { const d = B[b * 4 + 3] - distanceTo(shapes[k.kind], M, 0, B[b * 4], B[b * 4 + 1], B[b * 4 + 2], out); if (b < n) r.car = Math.max(r.car, d); else r.board = Math.max(r.board, d); }
     }
     for (let b = 0; b < B.length / 4; b++) {
-      const x = B[b * 4], y = B[b * 4 + 1], z = B[b * 4 + 2], q = B[b * 4 + 3], h = c.ground(x, z), a = (c.ground(x + 0.1, z) - c.ground(x - 0.1, z)) / 0.2, e = (c.ground(x, z + 0.1) - c.ground(x, z - 0.1)) / 0.2,
-        d = Math.abs(a) + Math.abs(e) > 2 ? 0 : q - (y - h) / Math.sqrt(1 + a * a + e * e);
+      const x = B[b * 4], y = B[b * 4 + 1], z = B[b * 4 + 2], q = B[b * 4 + 3], d = sunk(B, b) - had[b] * (1 - smooth(0, 0.4, t));
       if (b < n) r.ground = Math.max(r.ground, d); else r.board = Math.max(r.board, d);
       if (b < n) for (const o of c.things?.(x, z) ?? []) {
         if (o.light && !o.soft) continue; if (o.car) { r.thing = Math.max(r.thing, q - distanceTo(shapes[o.car.kind], o.car.frame, 0, x, y, z, out)); continue; }

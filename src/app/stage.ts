@@ -53,13 +53,14 @@ export function createStage(engine: Engine): Stage {
     const g = riders?.glove(id); if (g && speed > 3) for (let c = n('glove', 26 * smooth(3, 14, speed)); c > 0; c--) engine.effects.emit(Math.random() < 0.3 ? 'smoke' : 'grit', g, [st.vx * 0.55, 0.5, st.vz * 0.55], 1, 0.8, 0.4);
   }
 
-  /** What flies up where a body, or the board that has left it, drags over something: dust and grit from cloth and wood, sparks from the metal below the board. */
+  /** What flies up where a body, or the board that has left it, drags over something: dust and grit from cloth and wood, sparks from the metal below the board. Little on asphalt: in low sun it
+   *  soon hides the one it comes from. */
   function drag(d: Down, o: { smoke: number; dust: number; spark: number }, dt: number, near: number): void {
     const { surface } = d.fall.body.place, loose = surface === 'gravel' || surface === 'grass', c = (k: 'smoke' | 'dust' | 'spark', rate: number) => { o[k] += rate * near * dt; const n = Math.floor(o[k]); o[k] -= n; return Math.min(n, 8); };
     for (let k = 0; k < 2; k++) {
       const s = d.fall.scrape[k], hard = smooth(0.8, 11, s.slip) * smooth(10, k ? 90 : 420, s.press); if (hard < 0.02) continue; const at: V3 = [s.x, s.y + 0.03, s.z], v = k ? [0, 0, 0] : d.fall.vel, ground = s.on === 'ground';
       if (ground && loose) { const n = c('dust', 70 * hard); if (n) { engine.effects.emit('dust', at, [v[0] * 0.35, 0.6, v[2] * 0.35], n, 0.9, 0.95); if (Math.random() < 0.7) engine.effects.emit('straw', at, [v[0] * 0.5, 1.5, v[2] * 0.5], n, 1.8); } continue; }
-      const n = c('smoke', (k ? 26 : 62) * hard); if (n) { engine.effects.emit(ground ? 'smoke' : 'dust', at, [v[0] * 0.35, 0.3, v[2] * 0.35], n, 0.5, k ? 0.5 : 0.85); if (ground && n > 1) engine.effects.emit('grit', at, [v[0] * 0.6, 0.9, v[2] * 0.6], n >> 1, 0.9); }
+      const n = c('smoke', (k ? 14 : 24) * hard); if (n) { engine.effects.emit(ground && Math.random() < 0.5 ? 'smoke' : 'dust', at, [v[0] * 0.3, 0.25, v[2] * 0.3], n, 0.5, k ? 0.4 : 0.6); if (ground && n > 1) engine.effects.emit('grit', at, [v[0] * 0.6, 0.9, v[2] * 0.6], n >> 1, 0.9); }
       const m = k || s.on === 'fence' ? c('spark', (k ? 120 : 30) * hard) : 0; if (m && s.on !== 'thing') engine.effects.emit('spark', at, [v[0] * 0.5, 0.9, v[2] * 0.5], m, 1.8, 0.9);
     }
   }
@@ -67,7 +68,7 @@ export function createStage(engine: Engine): Stage {
   function thud(e: Extract<GameEvent, { type: 'thud' }>): void {
     const fx = engine.effects, p: V3 = [e.x, e.y + 0.04, e.z], k = smooth(1, 9, e.hard), n = (most: number) => Math.round(most * (0.25 + 0.75 * k));
     if (e.on === 'soft') { fx.emit('dust', p, [0, 0.7 + k, 0], n(e.board ? 5 : 12), 1 + 1.4 * k, 0.8 + 0.7 * k); fx.emit('straw', p, [0, 1.4 + 1.5 * k, 0], n(e.board ? 8 : 18), 2.2); }
-    else if (e.on === 'ground') { if (!e.board) fx.emit('smoke', p, [0, 0.4, 0], n(12), 1 + 1.5 * k, 0.7 + 0.8 * k); fx.emit('grit', p, [0, 0.8 + k, 0], n(e.board ? 4 : 7), 0.9 + 0.7 * k); if (e.board) fx.emit('spark', p, [0, 0.8, 0], n(9), 2.2, 0.9); }
+    else if (e.on === 'ground') { if (!e.board) { fx.emit('smoke', p, [0, 0.3, 0], n(3), 1 + 1.5 * k, 0.5 + 0.4 * k); fx.emit('dust', p, [0, 0.3, 0], n(4), 1.2 + 1.8 * k, 0.4 + 0.35 * k); } fx.emit('grit', p, [0, 0.8 + k, 0], n(e.board ? 4 : 7), 0.9 + 0.7 * k); if (e.board) fx.emit('spark', p, [0, 0.8, 0], n(9), 2.2, 0.9); }
     else if (e.on === 'wood') fx.emit('straw', p, [0, 1.2, 0], n(16), 2.4, 1.3);
     else if (e.on === 'steel') { fx.emit('spark', p, [0, 1.2, 0], n(e.board ? 18 : 8), 3, 1); G.orb(p, 0.3, [1, 0.7, 0.35], (e.board ? 2.4 : 0.9) * k); }
     else if (e.on === 'car') { fx.emit('grit', p, [0, 1.4, 0], n(10), 1.6 + 1.6 * k); fx.emit('smoke', p, [0, 0.6, 0], n(5), 1.4, 0.6); if (e.board) fx.emit('spark', p, [0, 1.2, 0], n(8), 2.6); }
