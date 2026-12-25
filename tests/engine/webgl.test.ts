@@ -2,12 +2,12 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { fromByte, repack, toHalf } from '../../src/engine/gl/device.ts';
+import { createGl, fromByte, repack, toHalf } from '../../src/engine/gl/device.ts';
 import { openTranslator } from '../../src/engine/gl/naga.ts';
 import { openFiles, parseGltf } from '../../src/engine/files.ts';
 import { opacity, packCode } from '../../src/engine/gl/pack.ts';
-import { patchGl } from '../../src/engine/gl/patch.ts';
-import { FULLSCREEN, Unsupported, createGpu } from '../../src/engine/gpu.ts';
+import { TABLE_WIDTH, patchGl } from '../../src/engine/gl/patch.ts';
+import { FULLSCREEN, U, Unsupported, createGpu } from '../../src/engine/gpu.ts';
 import { farCards } from '../../src/engine/models.ts';
 import { patch } from '../../src/engine/surface.ts';
 import { BC, MOBILE } from '../../src/engine/textures.ts';
@@ -20,6 +20,16 @@ describe('numbers on their way back', () => {
     const px = new Float32Array([1, 0.5, 2, 1, 0, 0.25, 4, 1]), a = new ArrayBuffer(256), b = new ArrayBuffer(256); repack(px, 2, 1, 256, 'rg11b10ufloat', a); repack(px, 2, 1, 256, 'rgba16float', b);
     const f = (bits: number, m: number) => { const e = bits >> m, x = (bits & ((1 << m) - 1)) / (1 << m); return e ? 2 ** (e - 15) * (1 + x) : x * 2 ** -14; }, u = new Uint32Array(a), h = new Uint16Array(b);
     expect([0, 1].flatMap(i => [f(u[i] & 2047, 6), f((u[i] >> 11) & 2047, 6), f(u[i] >>> 22, 5)])).toEqual([1, 0.5, 2, 0, 0.25, 4]); expect([...h.subarray(0, 8)].map(x => f(x, 10))).toEqual([...px]);
+  });
+});
+
+describe('tables', () => {
+  it('get every number into its place, wherever a piece begins and ends', () => {
+    const f = fakeGl(), g = createGl({ getContext: () => f.gl, addEventListener() { /* never lost */ } } as unknown as HTMLCanvasElement, m => { throw new Error(m); })!, n = 4 * TABLE_WIDTH, b = g.device.createBuffer({ size: n * 16, usage: U.storage | U.copyDst }), have = new Float32Array(n * 4), want = new Float32Array(n * 4); f.loud = true;
+    for (const [at, items, skip] of [[0, n, 0], [5, 3, 0], [TABLE_WIDTH - 4, 9, 2], [TABLE_WIDTH, 2 * TABLE_WIDTH, 0], [1000, 2100, 7], [n - 1, 1, 1]]) {
+      const px = Float32Array.from({ length: (items + skip) * 4 }, (_, i) => at * 10 + i + 1); f.log.length = 0; g.queue.writeBuffer(b, at * 16, px, skip * 4, items * 4); want.set(px.subarray(skip * 4), at * 4);
+      for (const [k, a] of f.log) if (k === 'texSubImage2D') { const [, , x, y, w, h, , , data, from] = a as [number, number, number, number, number, number, number, number, Float32Array, number]; expect(x + w).toBeLessThanOrEqual(TABLE_WIDTH); for (let r = 0; r < h; r++) have.set(data.subarray(from + r * w * 4, from + (r + 1) * w * 4), ((y + r) * TABLE_WIDTH + x) * 4); } expect(have).toEqual(want);
+    }
   });
 });
 
