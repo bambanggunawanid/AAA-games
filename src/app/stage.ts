@@ -78,6 +78,8 @@ export function createStage(engine: Engine): Stage {
   /* ---- cars ---- */
   /** Those that have hit somebody: how long ago, s, and how hard, 0..1. The nose ducks and the brakes light up; the car drives on, because its way is the same for everybody. */
   const shocks = new Map<number, { t: number; hard: number }>(), DUCK = 0.016, AXLE = 1.35;
+  /** How far a lamp that shines into the eye seems to spread: at most `most` metres, but no more than a few degrees. Close by it would lie over the whole picture, and whoever stands before it would look like a ghost. */
+  const blinds = (p: V3, eye: V3, most: number) => Math.min(most, 0.045 * Math.hypot(p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]));
   const hub = (car: string, w: string): V3 => lib.models.get(`${car}/${w}`)?.pivot ?? [0, 0.33, 0], WHEELS = [['wheel_fl', 1], ['wheel_fr', 1], ['wheel_rl', 0], ['wheel_rr', 0]] as const;
   function drive(c: CarView, eye: V3): void {
     const d = Math.hypot(c.x - eye[0], c.z - eye[2]); if (d > 1100) return; const id = `car${c.id}`, lod = d < 26 ? 0 : d < 90 ? 1 : 2;
@@ -88,7 +90,7 @@ export function createStage(engine: Engine): Stage {
     if (shock && shock.t < 1.5) { const m = lib.models.get(c.kind), tail = (m?.min[2] ?? -2.3) + 0.03, on = smooth(0, 0.05, shock.t) * smooth(1.5, 1.2, shock.t); for (const x of [-0.67, 0.67]) G.orb(m4.point(body, [x, 0.78, tail]), engine.night ? 0.4 : 0.13, [1, 0.06, 0.03], (engine.night ? 5 : 0.9) * on); }
     if (engine.night && d < 900) {
       const m = lib.models.get(c.kind), nose = (m?.max[2] ?? 2.4) - 0.06, tail = (m?.min[2] ?? -2.3) + 0.05, dir = v3.norm(m4.clip(body, [0, -0.045, 1]).slice(0, 3).map((x, a) => x - body[12 + a]) as V3), to = v3.norm(v3.sub(eye, [c.x, c.y + 0.7, c.z])), glare = Math.max(0, v3.dot(dir, to)) ** 6;
-      for (const x of [-0.62, 0.62]) { const p = m4.point(body, [x, 0.68, nose]); G.orb(p, 0.20 + 0.75 * glare, [1, 0.88, 0.68], 1.6 + 7 * glare); if (d < 220) G.cone(p, dir, 15, 2.3, [1, 0.88, 0.68], 0.05); G.orb(m4.point(body, [x * 1.08, 0.78, tail]), 0.22, [1, 0.05, 0.03], 2.2); }
+      for (const x of [-0.62, 0.62]) { const p = m4.point(body, [x, 0.68, nose]); G.orb(p, 0.20 + blinds(p, eye, 0.75) * glare, [1, 0.88, 0.68], 1.6 + 7 * glare); if (d < 220) G.cone(p, dir, 15, 2.3, [1, 0.88, 0.68], 0.05); G.orb(m4.point(body, [x * 1.08, 0.78, tail]), 0.22, [1, 0.05, 0.03], 2.2); }
       if (d < 200) lights.add(m4.point(body, [0, 0.72, nose]), [1, 0.88, 0.68], 62, 95, dir, 27);
     }
     if (d < 260) for (const [w, front] of WHEELS) { const spin: Quat = quat.mul(quat.axis(Y, front ? c.steer : 0), quat.axis([1, 0, 0], c.wheel)); put(`${id}${w}`, `${c.kind}/${w}`, m4.mul(m4.make(), stand, m4.trs(m4.make(), hub(c.kind, w), spin, 1)), undefined, undefined, lod ? 1 : 0); }
@@ -116,7 +118,7 @@ export function createStage(engine: Engine): Stage {
     const st = v.state as RiderNetState & Partial<RiderState>, d = Math.hypot(st.x - eye[0], st.y - eye[1], st.z - eye[2]), more = riders; if (d > 700) return;
     if (st.flags & RiderFlags.Lamp && !(st.flags & RiderFlags.Crashed && Math.random() < 0.3)) {
       let l = more?.lamp(v.id) ?? null; if (!l) { const h = riders?.head(v.id); if (h) { const f: V3 = [Math.sin(st.yaw), 0, Math.cos(st.yaw)]; l = { p: v3.add(v3.mad(h, f, 0.14), [0, -0.10, 0]), d: v3.norm([f[0], st.vy / Math.max(3, Math.hypot(st.vx, st.vz)) - 0.10, f[2]]) }; } }
-      if (l) { const glare = Math.max(0, v3.dot(l.d, v3.norm(v3.sub(eye, l.p)))) ** 8; if (d < 160 || v.hero) lights.add(l.p, [1, 0.94, 0.84], v.hero ? 44 : 30, 78, l.d, 29, !!v.hero); G.orb(l.p, 0.06 + 0.5 * glare, [1, 0.94, 0.84], 1.5 + 8 * glare); if (d < 90 && !v.hero) G.cone(l.p, l.d, 9, 1.7, [1, 0.94, 0.84], 0.035); }
+      if (l) { const glare = Math.max(0, v3.dot(l.d, v3.norm(v3.sub(eye, l.p)))) ** 8; if (d < 160 || v.hero) lights.add(l.p, [1, 0.94, 0.84], v.hero ? 44 : 30, 78, l.d, 29, !!v.hero); G.orb(l.p, 0.06 + blinds(l.p, eye, 0.5) * glare, [1, 0.94, 0.84], 1.5 + 8 * glare); if (d < 90 && !v.hero) G.cone(l.p, l.d, 9, 1.7, [1, 0.94, 0.84], 0.035); }
     }
     if (st.flags & RiderFlags.Jet) for (const j of more?.jets(v.id) ?? []) {
       // seen from behind, along the flame, only the glow of the nozzle remains: all the light of the flame in one place would hide the rider

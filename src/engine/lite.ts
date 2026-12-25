@@ -25,12 +25,20 @@ fn tap(uv: vec2f) -> vec3f { let c = textureSampleLevel(src, sLinear, uv, 0.0).r
   let d = 1.0 / vec2f(textureDimensions(src)); let e = d * ${first ? '1.0' : '1.4'}; return vec4f((tap(i.uv + vec2f(-e.x, -e.y)) + tap(i.uv + vec2f(e.x, -e.y)) + tap(i.uv + vec2f(-e.x, e.y)) + tap(i.uv + e)) * 0.25, 1.0);
 }`;
 
+/** Reads a tiny picture as smooth hills (cubic B-splines, four taps). Read in a straight way its few points are squares, and a lamp close by had a square halo as wide as a tenth of the screen. */
+const SOFT = (t: string) => /* wgsl */`fn soft_${t}(uv: vec2f) -> vec3f {
+  let s = vec2f(textureDimensions(${t})); let p = uv * s - 0.5; let f = fract(p); let i = p - f; let f2 = f * f; let f3 = f2 * f;
+  let b = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0; let d = f3 / 6.0; let k = (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3) / 6.0 + d; let u = (i - 0.5 + b / (1.0 - k)) / s; let v = (i + 1.5 + d / k) / s;
+  return mix(mix(textureSampleLevel(${t}, sLinear, u, 0.0).rgb, textureSampleLevel(${t}, sLinear, vec2f(v.x, u.y), 0.0).rgb, k.x), mix(textureSampleLevel(${t}, sLinear, vec2f(u.x, v.y), 0.0).rgb, textureSampleLevel(${t}, sLinear, v, 0.0).rgb, k.x), k.y);
+}
+`;
+
 /** The last pass of the full way with another beginning: colour comes encoded, glow in three pieces, and at speed the edges of the picture rush past. */
 function finalCode(): string {
   let c = FINAL.replace('@group(1) @binding(1) var bloomTex: texture_2d<f32>;\n@group(1) @binding(2) var gDepth: texture_depth_2d;\n@group(1) @binding(3) var<uniform> o: vec4f;',
     '@group(1) @binding(1) var glowA: texture_2d<f32>;\n@group(1) @binding(2) var glowB: texture_2d<f32>;\n@group(1) @binding(3) var glowC: texture_2d<f32>;\n@group(1) @binding(4) var<uniform> o: vec4f;');
   // there is no depth to ask here: where the picture is as bright as the sun's disc, the sun is in view
-  c = c.replace('struct V {', `${DECODE}\nfn seen(g: f32) -> f32 { let e = frame.sunE.g * ${EVENING.disc.toFixed(1)} * frame.lens.w; let full = select(sqrt(e / (1.0 + e)), 1.0, frame.night.x > 0.5); return smoothstep(full * 0.93, full * 0.98, g); }\nstruct V {`).replace('select(0.0, 1.0 / 24.0, textureLoad(gDepth, vec2i(q * frame.res.xy), 0) == 0.0)', 'seen(textureLoad(src, vec2i(q * frame.res.xy), 0).g) / 24.0');
+  c = c.replace('struct V {', `${DECODE}\n${SOFT('glowB')}${SOFT('glowC')}fn seen(g: f32) -> f32 { let e = frame.sunE.g * ${EVENING.disc.toFixed(1)} * frame.lens.w; let full = select(sqrt(e / (1.0 + e)), 1.0, frame.night.x > 0.5); return smoothstep(full * 0.93, full * 0.98, g); }\nstruct V {`).replace('select(0.0, 1.0 / 24.0, textureLoad(gDepth, vec2i(q * frame.res.xy), 0) == 0.0)', 'seen(textureLoad(src, vec2i(q * frame.res.xy), 0).g) / 24.0');
   // the light way keeps smooth noise where the full one has blue noise, so the grain comes from a few shuffled bits
   const g = /textureLoad\(blueNoise, [^;]*?\)\.rg - 0\.5;/; if (!g.test(c)) throw new Error('the grain has changed, see lite.ts');
   c = c.replace(g, 'grain(vec2u(i.pos.xy), u32(frame.lens.z)) - 0.5;').replace('struct V {', `fn grain(p: vec2u, t: u32) -> vec2f { var h = p.x * 1664525u + p.y * 22695477u + t * 1013904223u; h = (h ^ (h >> 16u)) * 0x45d9f3bu; h = (h ^ (h >> 16u)) * 0x45d9f3bu; h = h ^ (h >> 16u); return vec2f(f32(h & 0xffffu), f32(h >> 16u)) / 65535.0; }\nstruct V {`);
@@ -38,8 +46,7 @@ function finalCode(): string {
   if (a < 0 || b < 0) throw new Error('the last pass has changed, see lite.ts');
   return `${c.slice(0, a)}  var c = dec(textureSampleLevel(src, sLinear, uv, 0.0).rgb); let rush = smoothstep(0.10, 0.60, length(q * vec2f(1.0, 1.35))) * o.z;
   if (rush > 0.002) { let j = ign(i.pos.xy, 0.0); for (var k = 1; k < 6; k++) { c += dec(textureSampleLevel(src, sLinear, uv - q * rush * (f32(k) - j) * 0.016, 0.0).rgb); } c /= 6.0; }
-  let far = 0.7 / vec2f(textureDimensions(glowC)); var wide = textureSampleLevel(glowC, sLinear, uv + far, 0.0).rgb + textureSampleLevel(glowC, sLinear, uv - far, 0.0).rgb + textureSampleLevel(glowC, sLinear, uv + vec2f(far.x, -far.y), 0.0).rgb + textureSampleLevel(glowC, sLinear, uv + vec2f(-far.x, far.y), 0.0).rgb;
-  let bl = textureSampleLevel(glowA, sLinear, uv, 0.0).rgb * 1.1 + textureSampleLevel(glowB, sLinear, uv, 0.0).rgb * 1.6 + wide * 0.35; c = mix(c, bl * vec3f(1.04, 0.99, 0.95), 0.042) + bl * vec3f(0.009, 0.005, 0.0025) + flare(uv, i.sun);${c.slice(e)}`;
+  let bl = textureSampleLevel(glowA, sLinear, uv, 0.0).rgb * 1.1 + soft_glowB(uv) * 1.6 + soft_glowC(uv) * 1.4; c = mix(c, bl * vec3f(1.04, 0.99, 0.95), 0.042) + bl * vec3f(0.009, 0.005, 0.0025) + flare(uv, i.sun);${c.slice(e)}`;
 }
 
 export interface Lite {
