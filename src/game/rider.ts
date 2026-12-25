@@ -8,16 +8,13 @@ import { TrackFlag } from './types.ts';
 import { clamp, clamp01, hash, lerp, noise, smooth, TAU, wrap } from './math.ts';
 import { gap, type Hazards, type Solid, type Stuff } from './obstacles.ts';
 import { ARM, ARM_OUT, BODY, HIGH, Limb, createOutline, type Touch } from './outline.ts';
-import { BLEND, SHOULDER, SHOULDER_FALL, newSample, type Road } from './track.ts';
+import { BLEND, RAIL, SHOULDER, SHOULDER_FALL, fenceAt as fenceOf, heightAt as heightOf, newSample, type Road } from './track.ts';
 import { DT, G, JET, T as USUAL, type Tune } from './tuning.ts';
 
 const RAD = Math.PI / 180, KICK = USUAL.kickAngle * RAD;
 const enum Slide { None, Kick, Hold, Release }
 const PUSH_ON = 0.22, PUSH_OFF = 0.58;                        // the part of a stride in which the foot drives
 const PASS = 12;                                              // a jump along the road this long within one step means another pass of it
-/** Metres from the asphalt edge to the face of the guard rails, there and where they close up to the bridge, and to the end posts and kerb of the bridge. The world is built to
- *  RAIL + 4 cm; in the tightest bends the straight segments come that much closer. */
-const RAIL = 1.06, RAIL_AT_BRIDGE = 0.46, PARAPET = 0.86;
 const PUSH_BACK = 0.08;                                       // metres a contact may move him within one step; more only when he crashes
 const SCRAPE_EVERY = 1 / 12, AGAIN = 0.3;                     // seconds between sparks, and until a touch counts as a new one
 const GLOVE_OUT = 0.78;
@@ -71,18 +68,7 @@ export function createRider(track: Road, ground: Ground, hazards: Hazards, assis
   const goodS = new Float64Array(64), goodD = new Float64Array(64);
   const coast: Controls = { steer: 0, tuck: false, brake: true, slide: false };
 
-  const deck = track.data.bridge, spans = deck.s1 > deck.s0;
-  /** Metres beyond the asphalt at which rail or parapet stands at s. */
-  const fenceAt = (s: number, bridge: boolean) => (bridge ? PARAPET : spans ? lerp(RAIL_AT_BRIDGE, RAIL, smooth(0, 9, Math.max(deck.s0 - s, s - deck.s1))) : RAIL);
-
-  /** Height of whatever is under (x, z). Beyond the shoulder the land already meets the road; the short ease hides what little is left. */
-  function heightAt(x: number, z: number, s: number, d: number, bridge: boolean): number {
-    const over = Math.abs(d) - track.halfWidth(s, d);
-    if (over <= (bridge ? PARAPET + 0.5 : SHOULDER)) return track.surfaceY(s, d);
-    if (bridge) return ground.height(x, z);
-    const land = ground.height(x, z), ease = smooth(SHOULDER, SHOULDER + 1, over);
-    return ease === 1 ? land : lerp(track.surfaceY(s, d), land, ease);
-  }
+  const fenceAt = (s: number, bridge: boolean) => fenceOf(track, s, bridge), heightAt = (x: number, z: number, s: number, d: number, bridge: boolean) => heightOf(track, ground, x, z, s, d, bridge);
 
   function slideDirection(steer: number): number {
     if (Math.abs(steer) > 0.2) return Math.sign(steer);

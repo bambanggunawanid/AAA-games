@@ -1,9 +1,12 @@
-import type { Track, TrackData, TrackSample } from './types.ts';
+import type { Ground, Track, TrackData, TrackSample } from './types.ts';
 import { TrackFlag } from './types.ts';
-import { clamp } from './math.ts';
+import { clamp, lerp, smooth } from './math.ts';
 
 /** Road corridor beside the asphalt, docs/CONTRACTS.md section 2. Distances from the asphalt edge. */
 export const SHOULDER = 2.2, BLEND = 6, SHOULDER_FALL = 0.05;
+/** Metres from the asphalt edge to the face of the guard rails, there and where they close up to the bridge, and to the end posts and kerb of the bridge. The world is built to
+ *  RAIL + 4 cm; in the tightest bends the straight segments come that much closer. */
+export const RAIL = 1.06, RAIL_AT_BRIDGE = 0.46, PARAPET = 0.86;
 
 export interface RoadPos { s: number; d: number }
 /** What createTrack really returns: the contract plus variants that do not allocate, for the inner loops. */
@@ -16,6 +19,18 @@ export interface Road extends Track {
   /** Curvature of the long profile, 1/m: negative over a crest, positive in a dip. */
   crestAt(s: number): number;
   flagsAt(s: number): number;
+}
+
+/** Metres beyond the asphalt at which rail or parapet stands at s. */
+export function fenceAt(track: Track, s: number, bridge: boolean): number {
+  const { s0, s1 } = track.data.bridge; return bridge ? PARAPET : s1 > s0 ? lerp(RAIL_AT_BRIDGE, RAIL, smooth(0, 9, Math.max(s0 - s, s - s1))) : RAIL;
+}
+/** Height of whatever is under (x, z), which is (s, d) on the road. Beyond the shoulder the land already meets the road; the short ease hides what little is left. */
+export function heightAt(track: Road, ground: Ground, x: number, z: number, s: number, d: number, bridge: boolean): number {
+  const over = Math.abs(d) - track.halfWidth(s, d);
+  if (over <= (bridge ? PARAPET + 0.5 : SHOULDER)) return track.surfaceY(s, d);
+  const land = ground.height(x, z), ease = bridge ? 1 : smooth(SHOULDER, SHOULDER + 1, over);
+  return ease === 1 ? land : lerp(track.surfaceY(s, d), land, ease);
 }
 
 /** Callers may hand over anything that fulfils the contract; inside src/game we want the variants that do not allocate. */
