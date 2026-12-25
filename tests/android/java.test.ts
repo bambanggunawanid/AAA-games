@@ -48,5 +48,6 @@ describe('the two ways to build the app', () => {
     expect(/noCompress\.addAll\(\[([^\]]+)\]\)/.exec(gradle)![1].match(/\w+/g)).toEqual([...script.matchAll(/ -0 (\w+)/g)].map(m => m[1]));
     const since = /1767225600/; expect(gradle).toMatch(since); expect(script).toMatch(since); expect(new Date(1767225600 * 1000).toISOString()).toBe('2026-01-01T00:00:00.000Z');
   });
+  it('ask Android for what a ride needs: the whole screen lying on its side, never half of it', () => { expect(manifest).toMatch(/android:screenOrientation="sensorLandscape"/); expect(manifest).toMatch(/android:resizeableActivity="false"/); expect(manifest).toMatch(/android:appCategory="game"/); });
   it('take the package from there, not from the manifest', () => { expect(manifest).toMatch(/^<manifest xmlns:android/m); expect(manifest).not.toContain('package="'); });
 });

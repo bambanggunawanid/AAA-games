@@ -82,6 +82,9 @@
   .dk .results { grid-template-columns: minmax(0, 1fr) 18.6rem; column-gap: 1rem; }
 }
 
+/* half of a phone's screen, beside another page: the thumbs need all of it, so only the road, the clock and the speed stay (the app is never shown that small) */
+@media (max-height: 480px) and (max-width: 560px) { .dk.thumbs :is(.score, .hint) { display: none; } .dk.thumbs:has(.crash.on) .speed { display: none; } }
+
 /* a little wider, everything of a result fits into one line if the heading takes two */
 @media (max-height: 480px) and (min-width: 881px) and (max-width: 1000px) { .dk .results.fought h1 { max-width: 17rem; text-wrap: balance; } }
 
