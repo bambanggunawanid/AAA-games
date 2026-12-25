@@ -205,9 +205,9 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
   function openPipe(p: Pipe): boolean {
     if (p.open) return p.works; p.open = true;
     if (!gl.getProgramParameter(p.program, gl.LINK_STATUS)) { if (gone || gl.isContextLost()) return false; const say = `${p.label}: ${[gl.getShaderInfoLog(p.vs), gl.getShaderInfoLog(p.fs), gl.getProgramInfoLog(p.program)].filter(Boolean).join('\n').slice(0, 1500) || 'did not link'}`; bad.push(say); onError(`WebGL: ${say}`, false); return false; }
-    const was = program; if (program !== p.program) gl.useProgram(program = p.program);
+    const was = program, one: number[] = []; if (program !== p.program) gl.useProgram(program = p.program);
     p.stages.forEach(s => { if (!s) return;
-      for (const b of s.blocks) { const i = gl.getUniformBlockIndex(p.program, b.name); if (i === gl.INVALID_INDEX) continue; gl.uniformBlockBinding(p.program, i, b.group); if (!p.uses[b.group].some(x => x.at === b.binding)) p.uses[b.group].push({ at: b.binding, to: b.group }); }
+      for (const b of s.blocks) { if ((one[b.group] ??= b.binding) !== b.binding) throw new Error(`${p.label}: a group can hold only one uniform buffer in WebGL mode`); const i = gl.getUniformBlockIndex(p.program, b.name); if (i === gl.INVALID_INDEX) continue; gl.uniformBlockBinding(p.program, i, b.group); if (!p.uses[b.group].some(x => x.at === b.binding)) p.uses[b.group].push({ at: b.binding, to: b.group }); }
       for (const m of s.images) { const u = UNITS[m.group] + m.binding, at = gl.getUniformLocation(p.program, m.name); if (!at) continue; gl.uniform1i(at, u); const had = p.images.find(x => x.unit === u); if (!had) { p.images.push({ unit: u, group: m.sg, sb: m.sb }); p.uses[m.group].push({ at: m.binding, to: u }); } else if (had.group < 0) { had.group = m.sg; had.sb = m.sb; } }
       if (s.first) p.first = gl.getUniformLocation(p.program, 'naga_vs_first_instance');
     });
