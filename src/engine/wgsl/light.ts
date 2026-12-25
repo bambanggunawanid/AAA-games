@@ -67,10 +67,12 @@ fn shade(q: Lit) -> vec3f {
 }
 `;
 
+/** Where the full way puts in whether a lamp is seen from here. */
+const SEES = 'let seen = 1.0;';
 /** Lamps, headlights, fires and explosions: the nearest ones, without shadows of their own. */
 export const LAMPS = /* wgsl */`
 fn lampLight(p: vec3f, n: vec3f, v: vec3f, albedo: vec3f, rough: f32, metal: f32, trans: f32) -> vec3f {
-  var o = vec3f(0.0); let count = i32(frame.night.y);
+  var o = vec3f(0.0); var near = vec3f(0.0); var sum = 0.0; let count = i32(frame.night.y);
   for (var i = 0; i < count; i++) {
     let a = frame.lamps[i * 3]; let to = a.xyz - p; let d2 = dot(to, to); let r2 = a.w * a.w; if (d2 >= r2) { continue; }
     let c = frame.lamps[i * 3 + 1]; let b = frame.lamps[i * 3 + 2]; let l = to / sqrt(d2 + 1e-6); let turned = dot(-l, b.xyz);
@@ -78,11 +80,14 @@ fn lampLight(p: vec3f, n: vec3f, v: vec3f, albedo: vec3f, rough: f32, metal: f32
     let k0 = sq(1.0 - sq(d2 / r2)) / (d2 + 1.0) * (sq(smoothstep(c.w, b.w, turned)) + select(0.0, 0.022 * smoothstep(-0.35, 0.8, turned) * min(1.0, d2 * 0.3), c.w > -1.0)); if (k0 < 2e-5) { continue; }
     let nl = dot(n, l); let through = trans * 0.45 * sat(0.5 - nl); let h = normalize(l + v); let r = max(rough, 0.12); let e = r * r; let nh = sat(dot(n, h)); let g = nh * nh * (e * e - 1.0) + 1.0;
     // whoever stands right before a head lamp or carries a burning jet would burn out next to the dark road; eyes get used to that, so there is a soft ceiling, at what the picture shows: it opens up twice as far on a dark road.
-    // Not for lamps on posts that shine down on the road, but well for whatever moves (its reach comes with a minus): a drone, or the lamp on the head of somebody who falls
-    let e0 = max(c.r, max(c.g, c.b)) * k0 * (sat((nl + 0.12) / 1.12) + through) * frame.lens.w; let over = max(e0 - 2.5, 0.0); let k = k0 * select(1.0, (min(e0, 2.5) + over / (1.0 + 0.4 * over)) / max(e0, 1e-3), c.w <= -1.0 || b.y > -0.5 || a.w < 0.0);
-    o += c.rgb * k * (albedo * (1.0 - metal) * (sat((nl + 0.12) / 1.12) + through) + mix(vec3f(0.04), albedo, metal) * sat(nl) * e * e / (g * g * (0.3 + 0.7 * r) * 1.3 + 1e-4)) / PI;
+    // Not for lamps on posts that shine down on the road, but well for whatever moves (its reach comes with a minus): a drone, or the lamp on the head of somebody who falls.
+    // It holds for the light as it arrives, angle and all, so that the road far ahead, which it only brushes, stays as bright as it is; and once more for all of them together, because rivals come in threes
+    let wrapped = sat((nl + 0.12) / 1.12) + through; let soft = c.w <= -1.0 || b.y > -0.5 || a.w < 0.0; let e0 = max(c.r, max(c.g, c.b)) * k0 * wrapped * frame.lens.w; let over = max(e0 - 2.5, 0.0); let e1 = min(e0, 2.5) + over / (1.0 + 0.4 * over); let k = k0 * select(1.0, e1 / max(e0, 1e-3), soft);
+    ${SEES}
+    let add = seen * c.rgb * k * (albedo * (1.0 - metal) * wrapped + mix(vec3f(0.04), albedo, metal) * sat(nl) * e * e / (g * g * (0.3 + 0.7 * r) * 1.3 + 1e-4)) / PI;
+    if (soft) { near += add; sum += seen * e1; } else { o += add; }
   }
-  return o;
+  return o + near * min(1.0, 4.5 / max(sum, 1e-3));
 }
 `;
 
@@ -200,7 +205,7 @@ ${POSITION}${SKY}${SHADOW}${BRDF}${HEIGHT.replace(/fn hFar[\s\S]*?\n\}\n/, '')}$
 fn panoUv(d: vec3f) -> vec2f { return vec2f(atan2(d.x, -d.z) / (2.0 * PI) + 0.5, acos(clamp(d.y, -1.0, 1.0)) / PI); }
 var<private> found: vec4f;                                          // what the search in the picture found for this pixel
 fn reflected(d: vec3f, rough: f32) -> vec3f { let sky = textureSampleLevel(skyPano, sAniso, panoUv(d), sqrt(rough) * 6.5).rgb; if (MIRROR > 0) { return mix(sky, found.rgb, found.a); } return sky; }
-${HILL_SUN(8, 'textureLoad(heightTex, vec2i(clamp((q / NEAR + 0.5) * NEAR_N, vec2f(0.0), vec2f(NEAR_N - 1.0))), 0).r', 'NEAR', '0.0')}${SHADE}${LAMPS.replace('metal: f32, trans: f32) -> vec3f {', 'metal: f32, trans: f32, noise: vec2f) -> vec3f {').replace('o += c.rgb * k *', 'var seen = 1.0; if (i < LAMP_SHADOWS && nl > -0.12 - through) { seen = lampSeen(i, p, n, l, noise); }\n    o += seen * c.rgb * k *')}${SPOTS}
+${HILL_SUN(8, 'textureLoad(heightTex, vec2i(clamp((q / NEAR + 0.5) * NEAR_N, vec2f(0.0), vec2f(NEAR_N - 1.0))), 0).r', 'NEAR', '0.0')}${SHADE}${LAMPS.replace('metal: f32, trans: f32) -> vec3f {', 'metal: f32, trans: f32, noise: vec2f) -> vec3f {').replace(SEES, 'var seen = 1.0; if (i < LAMP_SHADOWS && nl > -0.12 - through) { seen = lampSeen(i, p, n, l, noise); }')}${SPOTS}
 ${HEAVEN}
 const DISC = array<vec2f, 12>(vec2f(0.0, 0.2041), vec2f(-0.3536, 0.0), vec2f(0.0, -0.4564), vec2f(0.5401, 0.0), vec2f(0.4330, 0.4330), vec2f(-0.4787, 0.4787), vec2f(-0.5204, -0.5204), vec2f(0.5590, -0.5590),
   vec2f(0.3221, 0.7776), vec2f(-0.8162, 0.3381), vec2f(-0.3536, -0.8536), vec2f(0.8847, -0.3665));
