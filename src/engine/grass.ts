@@ -98,7 +98,7 @@ fn blade(i: VI, t: f32) -> vec3f {
 @fragment fn fs_s(i: SO) { if (textureSample(tBase, sAniso, i.uv).a < 0.38) { discard; } }`;
 
 export function createGrass(s: Shared): Layer {
-  const { g, lib } = s, D = g.device, kinds = SPECIES.map(n => lib.models.get(n) ?? lib.models.get('grass_tall_a')); if (!kinds[0]) return {};
+  const { g, lib } = s, D = g.device, kinds = SPECIES.map(n => lib.models.get(n) ?? lib.models.get('grass_tall_a')); if (!kinds[0] || g.gl) return {};
   // the light way plants a smaller field, and only every other frame
   // a denser field needs wider lattices, or it would thin out sooner; multiples of 8
   const lite = s.surface.lite, side = (grass: number) => (lite ? 96 : grass > 1.6 ? 224 : 160), RINGS = lite ? 4 : 5;

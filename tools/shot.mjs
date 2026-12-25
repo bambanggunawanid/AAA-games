@@ -1,6 +1,7 @@
 /**
- * Stills from the renderer, headless.   node tools/shot.mjs [views.json | '{"name":{...view}}'] [--out dir] [--w 960] [--h 540] [--q high] [--overlay dir]
+ * Stills from the renderer, headless.   node tools/shot.mjs [views.json | '{"name":{...view}}'] [--out dir] [--w 960] [--h 540] [--q high] [--gl 1] [--overlay dir]
  * A view is {"s":200} (chase position at 200 m along the road) or {"at":[x,y,z],"to":[x,y,z],"above":true}; see tools/view.ts.
+ * --gl 1 draws with WebGL 2 instead of WebGPU, --gl plain without the extensions that few phones have; both need --q low.
  * --overlay serves files from another folder in place of missing ones under public/assets.
  */
 import { createServer } from 'vite';
@@ -9,7 +10,7 @@ import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeF
 import { join, resolve } from 'node:path';
 
 const args = process.argv.slice(2), opt = (n, d) => { let v = d; for (let i; (i = args.lastIndexOf(`--${n}`)) >= 0;) v = args.splice(i, 2)[1]; return v; };
-const out = opt('out', 'shots'), w = +opt('w', 960), h = +opt('h', 540), quality = opt('q', 'high'), overlay = opt('overlay', ''), scale = opt('scale', '1'), shadow = opt('shadow', ''), port = +opt('port', 5190), prefix = opt('prefix', ''), grass = opt('grass', ''), off = opt('off', ''), pack = opt('pack', ''), tally = opt('tally', '') !== '', limit = +opt('limit', 240);
+const out = opt('out', 'shots'), w = +opt('w', 960), h = +opt('h', 540), quality = opt('q', 'high'), overlay = opt('overlay', ''), scale = opt('scale', '1'), shadow = opt('shadow', ''), port = +opt('port', 5190), prefix = opt('prefix', ''), grass = opt('grass', ''), off = opt('off', ''), pack = opt('pack', ''), tally = opt('tally', '') !== '', gl = opt('gl', ''), limit = +opt('limit', 240);
 const spec = args[0] ?? '{"start":{"s":60}}', views = JSON.parse(spec.trim().startsWith('{') ? spec : readFileSync(spec, 'utf8'));
 mkdirSync(out, { recursive: true });
 const root = resolve(import.meta.dirname, '..');
@@ -20,10 +21,10 @@ const extra = { name: 'overlay', configureServer(s) { s.middlewares.use((req, re
   res.setHeader('content-length', statSync(f).size); createReadStream(f).pipe(res);
 }); } };
 const server = await createServer({ root, server: { port, strictPort: false, hmr: false, watch: null }, plugins: [extra], logLevel: 'silent' }); await server.listen();
-const url = `${server.resolvedUrls.local[0]}tools/view.html?w=${w}&h=${h}&q=${quality}&scale=${scale}${shadow ? `&shadow=${shadow}` : ''}${grass ? `&grass=${grass}` : ''}${off ? `&off=${off}` : ''}${pack ? `&pack=${pack}` : ''}`;
+const url = `${server.resolvedUrls.local[0]}tools/view.html?w=${w}&h=${h}&q=${quality}&scale=${scale}${shadow ? `&shadow=${shadow}` : ''}${grass ? `&grass=${grass}` : ''}${off ? `&off=${off}` : ''}${pack ? `&pack=${pack}` : ''}${gl ? `&gl=${gl}` : ''}`;
 const { chromium } = createRequire(import.meta.url)('playwright');
 const debug = args.includes('--debug') && args.splice(args.indexOf('--debug'), 1).length > 0;
-const browser = await chromium.launch({ ...(debug ? { env: { ...process.env, DEBUG: 'pw:browser' } } : {}), args: [...(debug ? ['--enable-logging=stderr'] : []), '--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--ignore-gpu-blocklist', '--enable-features=Vulkan,WebGPU', '--js-flags=--max-old-space-size=4096'] });
+const browser = await chromium.launch({ ...(debug ? { env: { ...process.env, DEBUG: 'pw:browser' } } : {}), args: [...(debug ? ['--enable-logging=stderr'] : []), ...(gl ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--enable-features=Vulkan,WebGPU']), '--ignore-gpu-blocklist', '--js-flags=--max-old-space-size=4096'] });
 let failed = 0; const t0 = Date.now(), at = () => `${((Date.now() - t0) / 1000).toFixed(1)} s`;
 try {
   const page = await browser.newPage({ viewport: { width: 400, height: 300 } }); page.setDefaultTimeout(limit * 1000);

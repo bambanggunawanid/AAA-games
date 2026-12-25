@@ -156,8 +156,10 @@ export function textureBank(g: Gpu): TextureBank {
     },
     array(imgs, srgb, label) {
       const w = imgs[0].width, h = imgs[0].height, t = g.device.createTexture({ label, size: [w, h, imgs.length], format: srgb ? 'rgba8unorm-srgb' : 'rgba8unorm', usage: T.sampled | T.copyDst | T.target, mipLevelCount: mipCount(w, h) });
-      imgs.forEach((im, i) => g.queue.copyExternalImageToTexture({ source: im }, { texture: t, origin: [0, 0, i], premultipliedAlpha: false }, [w, h]));
-      generateMips(g, t, 'colour'); used += w * h * 4 * 1.33 * imgs.length; return t;
+      // WebGL cannot look at one layer alone: every picture gets its levels by itself and is copied into its layer
+      if (g.gl) imgs.forEach((im, i) => { const one = plain(im, t.format as 'rgba8unorm', label), e = g.device.createCommandEncoder(); for (let m = 0; m < t.mipLevelCount; m++) e.copyTextureToTexture({ texture: one, mipLevel: m }, { texture: t, mipLevel: m, origin: [0, 0, i] }, [Math.max(1, w >> m), Math.max(1, h >> m)]); g.queue.submit([e.finish()]); one.destroy(); used -= w * h * 4 * 1.33; });
+      else { imgs.forEach((im, i) => g.queue.copyExternalImageToTexture({ source: im }, { texture: t, origin: [0, 0, i], premultipliedAlpha: false }, [w, h])); generateMips(g, t, 'colour'); }
+      used += w * h * 4 * 1.33 * imgs.length; return t;
     },
     upload(img, kind, label, maxSize = 4096) {
       const srgb = kind === 'color' || kind === 'color-cut', fmt = srgb ? 'rgba8unorm-srgb' : 'rgba8unorm', [w, h, skip] = scaleDown(img, maxSize);

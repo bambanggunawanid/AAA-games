@@ -93,8 +93,9 @@ export const LATER: readonly string[] = ['crowd', 'street', 'places', 'trees2', 
 export const ANYTIME: readonly string[] = ['gear', 'hover', 'alien_a', 'alien_b', 'ufo', 'rider_c', 'rider_d', 'rider_e', 'rider_f'];
 
 export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: string, track: Track | ((f: Files) => Promise<Track>), quality: Quality, progress: (p: number, label: string) => void, offscreen = false, start = 1): Promise<Engine> {
-  const files = await openFiles(base), bank = textureBank(g), lib = createLibrary(g, files, bank), dev = g.device; let q = quality;
-  const lite = q.lite; if (lite) g.patch = patch;
+  const files = await openFiles(base); if (g.gl) await g.gl.open(await files.bytes('gl/naga.wasm'));                                     // without WebGPU the shaders are translated first
+  const bank = textureBank(g), lib = createLibrary(g, files, bank), dev = g.device; let q = quality;
+  const lite = q.lite, { gl } = g; if (lite) g.patch = gl ? c => gl.patch(patch(c)) : patch;
   progress(0, 'Looking at the map'); const tr = typeof track === 'function' ? await track(files) : track;
   const tick = setInterval(() => progress(files.progress() * 0.92, 'Fetching the coast'), 100);
   /** `most`: longest side in pixels on the light way, which has little memory and cannot always compress. */
@@ -209,10 +210,10 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const blurU = buffer(g, 'blur options', 16, U.uniform), finalU = buffer(g, 'final options', 16, U.uniform);
   const layers: Layer[] = [];
   const shared: Shared = { g, surface, files, frameLayout, viewLayout: scene.viewLayout, terrain, land, lib, scene, sky, quality: q, track: tr, tex: { skyLut, clouds: cl, pano, sunvis, light, control, shadow, shadowSampler: sShadow, tilesA: tA, tilesN: tN }, targets: { depth: null as any, vol: null as any, hdrFormat: hdr, behind: null as any, hist: [] }, need };
-  progress(0.96, 'Filling the sea'); const effects = createEffects(shared, lite ? 220 : 700), glows = createGlows(shared); layers.push(createOcean(shared), createGrass(shared), createWires(shared), createGlass(shared), createAir(shared), effects, glows); await shadersReady();
+  progress(0.96, 'Filling the sea'); const effects = createEffects(shared, lite ? 220 : 700), glows = createGlows(shared); layers.push(createOcean(shared), createGrass(shared), createWires(shared), createGlass(shared), createAir(shared), effects, glows); await shadersReady(); await gl?.settled();
 
   /* ---- targets ---- */
-  const ctx = offscreen ? null : canvas.getContext('webgpu')!; ctx?.configure({ device: dev, format: g.format, alphaMode: 'opaque' }); let screenTex: GPUTexture | null = null;
+  const ctx = offscreen ? null : gl?.context ?? canvas.getContext('webgpu')!; ctx?.configure({ device: dev, format: g.format, alphaMode: 'opaque' }); let screenTex: GPUTexture | null = null;
   interface Targets { g: GPUTexture[]; depth: GPUTexture; behind: GPUTexture; ao: GPUTexture[]; vol: GPUTexture; hdr: GPUTexture; /** The picture before particles and lights in the air were drawn over it. */ plain: GPUTexture; hist: GPUTexture[]; tiles: GPUTexture[]; post: GPUTexture; bloom: GPUTexture[]; groups: Record<string, GPUBindGroup[]> }
   /** Step of the light way (see STEPS), and the highest one that has not failed yet. */
   let step1 = clamp(start, 0, STEPS.length - 1), most = STEPS.length - 1; if (lite) q = { ...q, ...STEPS[step1] };

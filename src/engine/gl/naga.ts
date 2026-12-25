@@ -14,7 +14,8 @@ interface Exports { memory: WebAssembly.Memory; room(n: number): number; read(n:
 
 export async function openTranslator(file: BufferSource): Promise<Translator> {
   const { instance } = await WebAssembly.instantiate(file as ArrayBuffer, {}) as WebAssembly.WebAssemblyInstantiatedSource, x = instance.exports as unknown as Exports, into = new TextEncoder(), out = new TextDecoder();
-  const put = (s: string) => { const b = into.encode(s); new Uint8Array(x.memory.buffer, x.room(b.length), b.length).set(b); return b.length; }, answer = () => out.decode(new Uint8Array(x.memory.buffer, x.text(), x.size()));
+  // asked for first: the memory may move when it grows
+  const put = (s: string) => { const b = into.encode(s), at = x.room(b.length); new Uint8Array(x.memory.buffer, at, b.length).set(b); return b.length; }, answer = () => out.decode(new Uint8Array(x.memory.buffer, x.text(), x.size()));
   return {
     read(code) { const s = x.read(put(code)); if (!s) throw new Error(answer()); return s; }, forget(s) { x.forget(s); },
     stage(s, vertex, entry, constants = {}) {

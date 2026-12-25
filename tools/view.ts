@@ -14,7 +14,7 @@ const errors: string[] = []; const say = (t: string) => { log.textContent = t; }
 export interface View { /** Numbers of quality.ts that this picture and the ones after it change, for comparing. */ set?: Partial<import('../src/engine/quality.ts').Quality>; night?: number; enrich?: number; arena?: any; s?: number; d?: number; back?: number; up?: number; ahead?: number; aim?: number; side?: number; at?: [number, number, number]; to?: [number, number, number]; above?: boolean; fov?: number; roll?: number; focus?: number; aperture?: number; speed?: number; frames?: number; time?: number; exposure?: number; riders?: Record<string, any>[]; cars?: { kind: CarView['kind']; s: number; d?: number; tint?: number }[]; fx?: { kind: any; s: number; d: number; n: number; spread?: number; size?: number; vel?: [number, number, number] }[] }
 
 async function start() {
-  const g = await createGpu(m => { errors.push(m); console.error(m); }, (q.get('pack') as 'mobile' | 'none') ?? undefined), quality = qualityFor((q.get('q') as any) ?? 'high', '', false); quality.name = 'fixed'; if (q.has('scale')) quality.scale = Number(q.get('scale'));
+  const g = await createGpu(m => { errors.push(m); console.error(m); }, (q.get('pack') as 'mobile' | 'none') ?? undefined, { canvas, force: q.has('gl'), plain: q.get('gl') === 'plain' }), quality = qualityFor((q.get('q') as any) ?? 'high', '', false); quality.name = 'fixed'; if (q.has('scale')) quality.scale = Number(q.get('scale'));
   if (q.has('shadow')) quality.shadow = Number(q.get('shadow'));
   for (const k of (q.get('off') ?? '').split(',')) if (k) (quality as any)[k] = false;                     // soft, contact
   if (q.has('grass')) quality.grassFar = Number(q.get('grass')); let track!: Track;

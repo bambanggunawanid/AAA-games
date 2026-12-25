@@ -103,7 +103,8 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
             for (let a = 0; a < 4; a++) { sk[i * 8 + a] = J[i * 4 + a]; const w = Math.round(W[i * 4 + a] / (sum || 1) * 255); sk[i * 8 + 4 + a] = w; left -= w; if (W[i * 4 + a] > W[i * 4 + big]) big = a; }
             sk[i * 8 + 4 + big] += left;
           }
-          prims.push({ first: ni, count: p.indices.length, base: from, mat }); const off = nv - from, index = off ? Uint32Array.from(p.indices, i => i + off) : p.indices;
+          // WebGL cannot begin to count at another vertex, so there every number counts from the first one of the buffer
+          const zero = g.gl ? 0 : from; prims.push({ first: ni, count: p.indices.length, base: zero, mat }); const off = nv - zero, index = off ? Uint32Array.from(p.indices, i => i + off) : p.indices;
           V.add.push(new Uint8Array(buf)); K.add.push(sk); I.add.push(new Uint8Array(index.buffer, index.byteOffset, index.byteLength)); nv += count; ni += p.indices.length; tris += p.indices.length / 3; await breathe();
         }
         const casts = casters(prims); prims.sort((a, b) => a.mat.order - b.mat.order);
