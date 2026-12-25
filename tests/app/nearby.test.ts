@@ -26,11 +26,11 @@ describe('an address that somebody types', () => {
       ['https://ride.example.com/?room=amber-gull-42', 'ride.example.com', 'amber-gull-42'], ['192.168.1.23', '192.168.1.23:8787', ''], ['http://192.168.1.23:8787/?room=amber-gull-42', '192.168.1.23:8787', 'amber-gull-42'],
       ['172.20.10.1:8788', '172.20.10.1:8788', ''], ['93.184.216.34', '93.184.216.34', ''], ['m\u00fcller.example', 'xn--mller-kva.example', ''],
     ] as const) expect([raw, cleanAddress(raw)]).toEqual([raw, { at, room }]);
-    for (const raw of ['', ' ', 'localhost', 'hello', 'two words.com', 'ride.example.com/<script>', 'https://me:secret@ride.example.com', 'javascript:alert(1)', 'http://', '...', 'a.b-', 'x'.repeat(500), 7, null, undefined, {}])
+    for (const raw of ['', ' ', 'localhost', 'hello', '[fe80::1]:8787', 'two words.com', 'ride.example.com/<script>', 'https://me:secret@ride.example.com', 'javascript:alert(1)', 'http://', '...', 'a.b-', 'x'.repeat(500), 7, null, undefined, {}])
       expect([raw, cleanAddress(raw)]).toEqual([raw, null]);
   });
   it('is known to lie in the own network or outside', () => {
-    for (const at of ['192.168.1.23:8787', '10.0.0.1', '172.16.0.1:80', '172.31.255.1', '169.254.3.4']) expect([at, isNear(at)]).toEqual([at, true]);
+    for (const at of ['192.168.1.23:8787', '10.0.0.1', '172.16.0.1:80', '172.31.255.1', '169.254.3.4', '[fe80::1234%wlan0]:8787', '[fd00::1]:8787']) expect([at, isNear(at)]).toEqual([at, true]);
     for (const at of ['192.169.1.1', '172.32.0.1', '8.8.8.8', '10.example.com', 'ride.example.com', '127.0.0.1:8787', '192.168.1', '']) expect([at, isNear(at)]).toEqual([at, false]);
   });
   it('is remembered', async () => {
@@ -113,6 +113,16 @@ describe('rooms nearby', () => {
     p.near.leave(); await board.open(); expect(board.top).toEqual([]); p.near.server('ride.example.com'); await board.open(); expect(board.top.map((r) => r.name)).toEqual(['far']); await board.submit('Mira', 1, 190000);
     expect(fetched.map(([u, o]) => [u, o?.method, o?.headers])).toEqual([[`https://ride.example.com/times?me=${kept['duskline.id']}`, undefined, undefined], ['https://ride.example.com/times', 'POST', undefined]]);
       expect(kept['duskline.id']).not.toBe(kept['duskline.id.near']);
+  });
+  it('are reached through the app wherever it has found them, never by the browser itself', async () => {
+    vi.stubGlobal('WebSocket', class { constructor(url: string) { throw new Error(`the browser was asked for ${url}`); } }); vi.stubGlobal('fetch', async (u: string) => { throw new Error(`the browser was asked for ${u}`); });
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} });
+    for (const at of ['192.168.1.30:8787', '10.9.8.7:8788', '[fe80::1234%wlan0]:8787', '[fd12::7]:8787']) {
+      const p = cardboard(), lines: string[] = []; (p.native as { WebSocket: unknown }).WebSocket = class { onclose?: (e: object) => void; constructor(url: string) { lines.push(url); setTimeout(() => this.onclose?.({ code: 1006 })); } close() {} };
+      p.says[`http://${at}/rooms`] = { rooms: [room('amber-gull-42')] }; p.tell({ found: [{ name: 'Teo', at }] }); await p.pass(3000); expect(p.near.model.rooms.map((r) => r.at)).toEqual([at]);
+      await p.near.to(at, 'Mira'); await expect(p.near.transport.open('amber-gull-42')).rejects.toThrow('That phone does not answer any more.'); expect(lines).toEqual([`ws://${at}/ws`]);
+      await p.near.times(); expect(p.asked.at(-1)).toContain(`http://${at}/times?me=`);
+    }
   });
   it('hand a link to whoever can share it', () => { const p = cardboard(), said: string[] = []; vi.stubGlobal('DusklineApp', { share: (t: string) => said.push(t) }); p.near.share('come'); expect(said).toEqual(['come']); });
 });

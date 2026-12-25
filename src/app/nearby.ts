@@ -33,8 +33,8 @@ export interface Nearby {
 }
 
 const NEAR = /^(?:10|192\.168|172\.(?:1[6-9]|2\d|3[01])|169\.254)(?:\.\d{1,3}){2,3}(?::\d+)?$/;
-/** Whether this address only means something in one's own network, where nobody has a certificate. */
-export const isNear = (at: string): boolean => NEAR.test(at) && at.split(':')[0].split('.').length === 4;
+/** Whether this address only means something in one's own network, where nobody has a certificate. One in brackets (IPv6) cannot be typed, it comes from the app, which goes nowhere else anyway. */
+export const isNear = (at: string): boolean => at[0] === '[' || (NEAR.test(at) && at.split(':')[0].split('.').length === 4);
 
 /** Whatever a person types or pastes as the address of a server: a name, a number, a whole link. `room` is the code in the link, if there is one. null: that is no address. */
 export function cleanAddress(raw: unknown): { at: string; room: string } | null {
