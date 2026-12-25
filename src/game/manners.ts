@@ -133,12 +133,13 @@ export function before(side: number): number {
   }
   return most;
 }
-/** How wide a car is on one side at every tenth of a metre up and every fifth along, and so much less for every metre before its nose and behind its tail: arms fold before the car is there. */
-const ROWS = 23, COLS = 29, NARROWS = 0.14, widths = new Map<CarView['kind'], [Float32Array, Float32Array]>();
+/** How wide a car is on one side at every tenth of a metre up and every fifth along, with room for a thumb, and so much less for every metre before its nose and behind its tail:
+ *  arms fold before the car is there. */
+const ROWS = 23, COLS = 29, NARROWS = 0.14, FINGERS = 0.08, widths = new Map<CarView['kind'], [Float32Array, Float32Array]>();
 function widthsOf(k: CarView['kind']): [Float32Array, Float32Array] {
   let w = widths.get(k); if (w) return w; const was = kind; kind = k;
   w = [-1, 1].map(side => {
-    const o = Float32Array.from({ length: ROWS * COLS }, (_, i) => flank(side, ((i / COLS) | 0) / 10, (i % COLS - 14) / 5, 0.04, 0));
+    const o = Float32Array.from({ length: ROWS * COLS }, (_, i) => flank(side, ((i / COLS) | 0) / 10, (i % COLS - 14) / 5, FINGERS, 0));
     for (let i = 1; i < o.length; i++) if (i % COLS) o[i] = Math.max(o[i], o[i - 1] - NARROWS / 5); for (let i = o.length - 2; i >= 0; i--) if (i % COLS < COLS - 1) o[i] = Math.max(o[i], o[i + 1] - NARROWS / 5); return o;
   }) as [Float32Array, Float32Array]; kind = was; widths.set(k, w); return w;
 }
