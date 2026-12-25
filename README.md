@@ -87,9 +87,9 @@ Rivals, aliens, cars and crates follow from the race's seed and clock, so everyb
 | `src/game` | track, rider physics at 120 steps a second, contact with everything that stands beside the road, gear, skills and fights, rivals, traffic, camera, input; no DOM and no GPU, so it runs in tests |
 | `src/net`, `server` | rooms, clock agreement, smoothing of other riders, and the small WebSocket server |
 | `src/audio`, `src/ui`, `src/app` | synthesised sound and music, the interface, and the game around it all |
-| `android` | the app for phones and tablets: a window around the game, plain Java |
 | `art` | Blender and Python scripts for every model, texture, the land, the sky and the sound, with the `.blend` sources |
 | `docs` | the contracts between the parts, and the art direction |
+| `android` | the app for phones and tablets: a window around the game, plain Java |
 
 ```bash
 npm run dev          # development server

@@ -1,7 +1,7 @@
 /** Every screen of the interface over a still picture, with made-up data. Serve the repo with vite and open /src/ui/demo.html
  *  ?screen=ride&pic=sea|oaks|hills  &touch  &still (nothing moves)  &riders=12  &guest  &solo  &crash  &paused  &note
- *  &night &open (aliens and rockets unlocked) &who=2 &gear=1 &norooms &alien (against the aliens, also lobby and results) &lost
  *  &app (inside the Android app) &cut=40 or &cut=0,0,40,0 (what a camera takes from the edges: left, top, right, bottom)
+ *  &night &open (aliens and rockets unlocked) &who=2 &gear=1 &norooms &alien (against the aliens, also lobby and results) &lost
  *  &fight[=energy] &run=.6 (skill runs) &ammo=4 &drone=.5 &fuel=.4 &hurt=.8 &lock=.6 &foes=7 &warn
  *  Keys during the ride: 1 message, 2 crash, 3 news, C recording, Esc pause. */
 import { characterOf, gearFor, SKILLS, usualLook } from '../game/roster.ts';
@@ -44,7 +44,7 @@ function lookAhead(s: number, speed: number): void {
 }
 
 const m: UiModel = {
-  screen: (q.get('screen') ?? 'title') as Screen,
+  screen: (q.get('screen') ?? 'title') as Screen, app: has('app'),
   loading: { progress: Number(q.get('p') ?? 0), label: 'Laying the road' }, unsupported: { title: '', text: '' },
   canPlayOnline: !has('note'), onlineNote: has('note') ? 'Playing together needs the Duskline server. This copy runs without one, so you can ride alone against rivals.' : '',
   name: 'Robin', look: { ...usualLook(who), gear: gearFor(who, num('gear', usualLook(who).gear)) },
@@ -69,7 +69,7 @@ const m: UiModel = {
     unlocked: has('gained') ? ['Rocket crates in every race', 'Zix and Brugg as riders'] : [] },
   fastest: has('nofast') ? [] : rows.slice(0, 6).map((r, i) => ({ id: r.id, name: r.name, ms: 158200 + i * 2210, color: r.color, self: i === 5 })),
   crash: has('crash') ? { title: 'Too fast for the bend', hint: 'Hold space sooner' } : null,
-  paused: has('paused'), mode: fighting ? 1 : 0, time: night, unlocks: { rockets: has('open'), aliens: has('open') }, rooms: { list: has('norooms') ? [] : ROOMS, busy: false }, touch: has('touch'), lite: has('lite'), app: has('app'), stats: '60 fps, 8.2 ms, 1920 x 1080',
+  paused: has('paused'), mode: fighting ? 1 : 0, time: night, unlocks: { rockets: has('open'), aliens: has('open') }, rooms: { list: has('norooms') ? [] : ROOMS, busy: false }, touch: has('touch'), lite: has('lite'), stats: '60 fps, 8.2 ms, 1920 x 1080',
 };
 if (has('paused') && solo) m.lobby = null;
 if (has('app')) m.unsupported.press = ['Update the web view', () => note('store')];

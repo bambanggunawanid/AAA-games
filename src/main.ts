@@ -1,8 +1,8 @@
 /** Opens the page: interface first, then the graphics card, then the world, then the game loop. */
 import './app/app.css';
+import { host } from './app/host.ts';
 import { createAudio } from './audio/index.ts';
 import { createGame, type Game } from './app/game.ts';
-import { host } from './app/host.ts';
 import { createStage } from './app/stage.ts';
 import { openStore } from './app/store.ts';
 import { createEngine, type Engine } from './engine/engine.ts';
@@ -22,22 +22,22 @@ if (query.has('light')) { Object.assign(saved, { light: true, step: 0 }); saved.
 const mobile = /android|iphone|ipad|mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && matchMedia('(pointer: coarse)').matches);
 const none = new Float32Array(0);
 const model: UiModel = {
-  screen: 'loading', loading: { progress: 0, label: '' }, unsupported: { title: '', text: '' }, canPlayOnline: true, onlineNote: '', name: saved.name, look: saved.look, settings: { ...saved.settings }, best: { ...saved.best },
+  screen: 'loading', app: host.app, loading: { progress: 0, label: '' }, unsupported: { title: '', text: '' }, canPlayOnline: true, onlineNote: '', name: saved.name, look: saved.look, settings: { ...saved.settings }, best: { ...saved.best },
   hud: { visible: false, speed: 0, clockMs: 0, score: 0, place: 0, of: 0, road: none, roadHeat: none, progress: 0, others: [], section: '', slide: 0, tuck: 0, draft: 0, hint: '', recording: false, tags: [], fight: null, lamp: null },
-  lobby: null, results: null, fastest: [], crash: null, paused: false, mode: 0, time: 0, unlocks: saved.unlocks, rooms: { list: [], busy: false }, touch: mobile, lite: false, app: host.app, stats: '',
+  lobby: null, results: null, fastest: [], crash: null, paused: false, mode: 0, time: 0, unlocks: saved.unlocks, rooms: { list: [], busy: false }, touch: mobile, lite: false, stats: '',
 };
 let game: Game | null = null, engine: Engine | null = null, failed = false;
 const actions = new Proxy({} as UiActions, { get: (_, key: keyof UiActions) => (...a: unknown[]) => (game?.actions[key] as ((...x: unknown[]) => void) | undefined)?.(...a) });
 const ui = createUi(document.getElementById('ui')!, actions), audio = createAudio(`${BASE}audio/`), input = createInput(window, undefined, mobile ? 'touch' : 'keys', (strong, weak, ms) => { if (saved.settings.buzz) host.buzz(strong, weak, ms); }); input.active = false;
 
-const again: [string, () => void] = ['Start again', () => location.reload()];                       // a game on the home screen has no button of a browser for that
+const restart: [string, () => void] = ['Start again', () => location.reload()];                       // a game on the home screen has no button of a browser for that
 const stop = (title: string, text: string, press?: [string, () => void]) => { failed = true; model.unsupported = { title, text, press }; model.screen = 'unsupported'; canvas.classList.remove('on'); game = null; };
 const invited = cleanRoomCode(query.get('room') ?? location.hash.slice(1));
+if (mobile) addEventListener('contextmenu', e => { if (!/^(INPUT|TEXTAREA)$/.test((e.target as HTMLElement)?.tagName ?? '')) e.preventDefault(); });          // a thumb that rests is no wish for a menu
 // a mouse counts from the moment it presses, a finger only when it lets go
 for (const e of ['pointerdown', 'pointerup', 'keydown'] as const) addEventListener(e, () => void audio.unlock(), { capture: true, passive: true });
 let back = -1e9; document.addEventListener('visibilitychange', () => { if (document.hidden) game?.hidden(); else back = performance.now(); });
 addEventListener('keydown', e => { if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|TEXTAREA)$/.test((e.target as HTMLElement)?.tagName ?? '')) game?.actions.fullscreen(); const n = '1234'.indexOf(e.key); if (n >= 0 && e.key && !/^INPUT$/.test((e.target as HTMLElement)?.tagName ?? '')) game?.actions.emote(n); });
-if (mobile) addEventListener('contextmenu', e => { if (!/^(INPUT|TEXTAREA)$/.test((e.target as HTMLElement)?.tagName ?? '')) e.preventDefault(); });          // a thumb that rests is no wish for a menu
 let still = 0; addEventListener('pointermove', () => { still = 0; document.body.classList.remove('riding'); });
 
 function size(): void { const k = Math.min(devicePixelRatio || 1, 2); engine?.resize(Math.round(innerWidth * k), Math.round(innerHeight * k)); }
@@ -54,10 +54,10 @@ async function load(): Promise<void> {
   const g = await createGpu((m, full) => {
     console.error('GPU:', m); if (!full || failed) return;
     // too little memory: remember the lightest picture, so that a reload has a better chance
-    const light = saved.settings.quality === 'low'; saved.settings.quality = 'low'; store.save(); stop('Not enough graphics memory', light ? 'This device cannot hold the whole coast. Close other tabs and apps before you try again.' : 'The next start uses the lightest picture.', again);
+    const light = saved.settings.quality === 'low'; saved.settings.quality = 'low'; store.save(); stop('Not enough graphics memory', light ? 'This device cannot hold the whole coast. Close other tabs and apps before you try again.' : 'The next start uses the lightest picture.', restart);
   }); void g.lost.then(i => {
     // phones take the graphics chip away from games that nobody looks at: then it all starts anew as soon as somebody does
-    if (i.reason === 'destroyed') return; if (mobile && document.hidden) document.addEventListener('visibilitychange', () => location.reload(), { once: true }); else if (mobile && performance.now() - back < 4000) location.reload(); else stop('The picture is gone', 'The graphics card stopped answering.', again);
+    if (i.reason === 'destroyed') return; if (mobile && document.hidden) document.addEventListener('visibilitychange', () => location.reload(), { once: true }); else if (mobile && performance.now() - back < 4000) location.reload(); else stop('The picture is gone', 'The graphics card stopped answering.', restart);
   });
   let track!: Track; const quality = qualityFor(saved.settings.quality === 'auto' && saved.light ? 'low' : saved.settings.quality, g.adapter, mobile); if (test) { quality.name = 'fixed'; quality.shadow = Number(query.get('shadow') ?? 1024); quality.scale = Number(query.get('scale') ?? 1); }
   engine = await createEngine(g, canvas, query.get('base') ?? BASE, async f => (track = createTrack(await f.json<TrackData>('world/track.json'))), quality, (p, label) => { model.loading = { progress: p, label }; }, test, saved.step);
@@ -73,5 +73,5 @@ load().catch(e => {
   console.error(e); if (test) Object.assign(window, { dusklineFailed: String(e?.stack ?? e) });
   if (e instanceof Unsupported) stop('', e.message === 'adapter' && !host.app ? 'This browser knows WebGPU but found no graphics card it can use. Update the browser and the graphics driver, or turn on hardware acceleration in its settings.'
     : isSecureContext ? '' : 'This page came without https, and then browsers do not let it use the graphics card. Open the same address with https:// in front.', host.app ? ['Update the web view', () => host.store()] : undefined);
-  else stop('The coast did not load', host.app ? 'A part of the game could not be read.' : 'Part of the game could not be fetched. Check the connection.', again);
+  else stop('The coast did not load', host.app ? 'A part of the game could not be read.' : 'Part of the game could not be fetched. Check the connection.', restart);
 });

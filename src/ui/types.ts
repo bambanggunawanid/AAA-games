@@ -64,6 +64,7 @@ export interface LobbyModel {
 
 export interface UiModel {
   screen: Screen;
+  app: boolean;                                      // the page runs inside the Android app
   loading: { progress: number; label: string };      // 0..1
   unsupported: { title: string; text: string; /** What can be done about it, as one thing to press. */ press?: [word: string, go: () => void] };
   canPlayOnline: boolean; onlineNote: string;
@@ -86,7 +87,6 @@ export interface UiModel {
   rooms: { list: OpenRoom[]; busy: boolean; matching?: boolean };       // open rooms for the friends screen; matching: a quick match waits for the list
   touch: boolean;                // draw touch controls
   lite: boolean;                 // the picture is drawn the light way, made for tablets: no upscaling, no sharpening
-  app: boolean;                  // the page runs inside the Android app
   stats: string;                 // small text when settings.showStats
 }
 
