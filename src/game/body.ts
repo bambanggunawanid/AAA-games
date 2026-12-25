@@ -248,6 +248,8 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
   /* ---------- joints ---------- */
   /** What is beyond the limits at the start is given back slowly. */
   let give = 0;
+  /** By how much shoulder, hip and waist have given way, rad, because a limb still hangs in the air while he lies there limp. */
+  const YIELD = f64(PARTS);
   /** How a socket stands, measured from the middle of its cone: the direction of the bone into T[12..14], angle off the middle and the most it may be into T[8], T[9], twist into T[10]. */
   function swing(j: number): void {
     const k = j * 13; between(PARENT[j], j);
@@ -269,7 +271,7 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
     angle = clamp(angle, -most, most); bound = true; K[0] += TIGHT * x * x; K[1] += TIGHT * x * y; K[2] += TIGHT * x * z; K[3] += TIGHT * y * y; K[4] += TIGHT * y * z; K[5] += TIGHT * z * z; const e = TIGHT * angle;
     KE[0] += e * x; KE[1] += e * y; KE[2] += e * z; }
   function socket(j: number): void {
-    const p = PARENT[j], k = j * 13; swing(j); const dx = T[12], dy = T[13], dz = T[14], over = T[8] - T[9] - OVER[j * 2] * give, t = T[10], most = TWIST[j] + OVER[j * 2 + 1] * give;
+    const p = PARENT[j], k = j * 13; swing(j); const dx = T[12], dy = T[13], dz = T[14], over = T[8] - T[9] - OVER[j * 2] * give - YIELD[j], t = T[10], most = TWIST[j] + OVER[j * 2 + 1] * give + YIELD[j];
     if (over > 0) {
       const cx = CONE[k + 4], cy = CONE[k + 5], cz = CONE[k + 6], ax = cy * dz - cz * dy, ay = cz * dx - cx * dz, az = cx * dy - cy * dx, n = 1 / (Math.sqrt(ax * ax + ay * ay + az * az) || 1e-9); rot(p, ax * n, ay * n, az * n, 4);
       hold(j, T[4], T[5], T[6], -over);
@@ -307,7 +309,8 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
         ty = y - u * ny, tz = z - u * nz;
       if (tx * tx + ty * ty + tz * tz < GRIP * GRIP) { const t = n * 6; STUCK[n] = 1; CT[t] = CT[t + 3] = -tx * beat; CT[t + 1] = CT[t + 4] = -ty * beat; CT[t + 2] = CT[t + 5] = -tz * beat; }
     }
-    NEXT[n] = HEAD[b]; HEAD[b] = n; CB[n] = b; CO[n] = on; CI[n] = ref; CW[n] = wheel; CV[k] = CV[k + 9] = rx; CV[k + 1] = CV[k + 10] = ry; CV[k + 2] = CV[k + 11] = rz; CV[k + 3] = nx; CV[k + 4] = ny; CV[k + 5] = nz;
+    if (on !== GROUND && b < B) LEANS[b] = age; NEXT[n] = HEAD[b]; HEAD[b] = n; CB[n] = b; CO[n] = on; CI[n] = ref; CW[n] = wheel; CV[k] = CV[k + 9] = rx; CV[k + 1] = CV[k + 10] = ry; CV[k + 2] = CV[k + 11] = rz; CV[k + 3] = nx;
+    CV[k + 4] = ny; CV[k + 5] = nz;
     CV[k + 6] = sx; CV[k + 7] = sy; CV[k + 8] = sz; CS[n * 4] = 0; CS[n * 4 + 1] = rub; CS[n * 4 + 2] = bounce; CS[n * 4 + 3] = DEEP[n] = deep; n++;
   }
   const HIGH = f64(KEEP * KEEP), KEY = new Int32Array(KEEP * KEEP).fill(0x7fffffff);
@@ -559,7 +562,7 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
   function apart(): void {
     if (!live) return; segments(); for (let k = 0; k < live; k++) {
       const m = LIVE[k], e = PE[m], f = PF[m]; closest(e, f); const d = T[3], deep = thick(e, T[4]) + thick(f, T[5]) - d - SLACK[m] * give, soft = 1 - Math.min(1, NUMB[LP[e] || 1], NUMB[LP[f] || 1]);
-      if (deep <= 0 || d < 1e-6 || soft < 0.02) continue; const nx = T[0] / d, ny = T[1] / d, nz = T[2] / d, s = T[4], t = T[5], p = LP[e], o = LP[f], a = e * 6, c = f * 6;
+      if (deep <= 0 || d < 1e-6 || soft < 0.02) continue; const nx = T[0] / d, ny = T[1] / d, nz = T[2] / d, s = T[4], t = T[5], p = LP[e], o = LP[f], a = e * 6, c = f * 6; if (s > 0.35) LEANS[p] = age; if (t > 0.35) LEANS[o] = age;
       const rx = SEG[a] + (SEG[a + 3] - SEG[a]) * s - X[p * 3], ry = SEG[a + 1] + (SEG[a + 4] - SEG[a + 1]) * s - X[p * 3 + 1], rz = SEG[a + 2] + (SEG[a + 5] - SEG[a + 2]) * s - X[p * 3 + 2],
         qx = SEG[c] + (SEG[c + 3] - SEG[c]) * t - X[o * 3], qy = SEG[c + 1] + (SEG[c + 4] - SEG[c + 1]) * t - X[o * 3 + 1], qz = SEG[c + 2] + (SEG[c + 5] - SEG[c + 2]) * t - X[o * 3 + 2];
       const i = p * 3, j = o * 3, came = -((V0[i] + W0[i + 1] * rz - W0[i + 2] * ry - V0[j] - W0[j + 1] * qz + W0[j + 2] * qy) * nx + (V0[i + 1] + W0[i + 2] * rx - W0[i] * rz - V0[j + 1] - W0[j + 2] * qx + W0[j] * qz) * ny
@@ -609,8 +612,9 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
   let age = 0, vigour = 0, calm = 0, asleep = false, seed = 0, limp = 0, quiet = 0, gone = false, tired = 0, beat = 1;
   /** Weak springs toward a pose that protects: chin in, back round, hands before the face, knees up. And everything a joint swallows. */
   function muscles(): void {
-    const k = vigour, rate = 3 + 5 * k + 7 * limp;
+    const k = vigour;
     for (let j = 1; j < PARTS; j++) {
+      const rate = 3 + 5 * k + 7 * limp * (FREE[OF[j]] ? 0.15 : 1);
       const p = PARENT[j], a = p * 3, b = j * 3; let tx = 0, ty = 0, tz = 0; if (k > 0.01) {
         const pull = PULL[j] * k; if (j === 4 || j === 6 || j === 8 || j === 11) { flexion(j); const e = pull * clamp(T[12] - BENT[j] * (0.75 + 0.5 * hash(j, seed)), -1.2, 1.2); tx = -T[9] * e; ty = -T[10] * e; tz = -T[11] * e; }
         else {
@@ -624,13 +628,21 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
     }
   }
 
-  /** Head, arms, legs and the back go numb one by one, each after it has been lying still for a moment: what still hangs in the air falls first. After a while all of him does, whatever still twitches. */
-  let worn = 0; const NUMB = f64(PARTS), IDLE = f64(6), CHAINS = [[1], [2], [3, 4], [5, 6], [7, 8, 9], [10, 11, 12]];
+  /** Head, arms, legs and the back go numb one by one, each after it has been lying still for a moment. What still hangs in the air, an arm that stands on its elbow, has to come down first, with loose
+   *  joints: only what rests on something can be tired. After a while all of him is, whatever still twitches. */
+  const HEAVY = 2; let worn = 0; const NUMB = f64(PARTS), IDLE = f64(6), CHAINS = [[1], [2], [3, 4], [5, 6], [7, 8, 9], [10, 11, 12]], OF = new Uint8Array(PARTS), FREE = new Uint8Array(6), LEANS = f64(PARTS).fill(-9), TIP = f64(PARTS);
+  CHAINS.forEach((c, g) => { for (const j of c) OF[j] = g; }); for (const j of [4, 6]) TIP[j] = Math.hypot(...sub(plan.end[j], middle[j]));
   function rest(): void {
-    worn = tired >= 1 ? worn + DT : 0; const all = smooth(0.05, 0.5, worn) + 2 * smooth(0.5, 1, worn);
+    worn = tired >= 1 ? worn + DT : 0;
     for (let g = 0; g < 6; g++) {
-      const c = CHAINS[g], i = c[c.length - 1] * 3, v = V[i] * V[i] + V[i + 1] * V[i + 1] + V[i + 2] * V[i + 2]; IDLE[g] = tired <= 0 ? 0 : v < 0.04 ? IDLE[g] + DT : Math.max(0, IDLE[g] - 2 * DT);
-      const k = Math.max(all, tired * smooth(0.08, 0.35, IDLE[g])); for (let n = 0; n < c.length; n++) NUMB[c[n]] = k;
+      const c = CHAINS[g], e = c[c.length - 1], i = e * 3, v = V[i] * V[i] + V[i + 1] * V[i + 1] + V[i + 2] * V[i + 2]; FREE[g] = 0;
+      if (g && tired > 0) { const l = TIP[e]; ground(X[i] + U[i] * l, X[i + 2] + U[i + 2] * l); FREE[g] = X[i + 1] + U[i + 1] * l - T[20] > (g === 1 ? 0.24 : 0.14) && age - LEANS[e] > 0.03 ? 1 : 0; }
+      // and it pulls harder than its weight: that turns a twisted body over, which else would hold a leg up like a flagpole
+      if (FREE[g] && g > 1 && tired > 0.2) {
+        const l = g > 3, j = c[0]; YIELD[j] = Math.min(l ? 0.35 : 0.6, YIELD[j] + 0.7 * DT); if (l) YIELD[1] = Math.min(0.35, YIELD[1] + 0.7 * DT); for (let n = 0; n < c.length; n++) V[c[n] * 3 + 1] -= HEAVY * G * DT;
+      }
+      const late = worn - (FREE[g] ? 0.7 : 0); IDLE[g] = tired <= 0 || FREE[g] ? 0 : v < 0.04 ? IDLE[g] + DT : Math.max(0, IDLE[g] - 2 * DT);
+      const k = Math.max(smooth(0.05, 0.5, late) + 2 * smooth(0.5, 1, late), tired * smooth(0.08, 0.35, IDLE[g])); for (let n = 0; n < c.length; n++) NUMB[c[n]] = k;
     }
   }
 
@@ -731,7 +743,8 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
     /** 0..1 how tired he is: limbs that have come to rest stay as they are, and at the end the whole of him does. */
     set tired(k: number) { tired = k; },
     start(o: Start): void {
-      age = 0; calm = quiet = 0; asleep = gone = false; first = 0; vigour = 0; limp = tired = worn = 0; NUMB.fill(0); IDLE.fill(0); seed = Math.floor(o.seed ?? 0); give = 1; ticks = 0; touches.length = 0; met.length = 0;
+      age = 0; calm = quiet = 0; asleep = gone = false; first = 0; vigour = 0; limp = tired = worn = 0; NUMB.fill(0); IDLE.fill(0); FREE.fill(0); YIELD.fill(0); LEANS.fill(-9); seed = Math.floor(o.seed ?? 0); give = 1; ticks = 0;
+      touches.length = 0; met.length = 0;
       known.clear(); LAST.fill(-1); BL.set(usual); HA.set(HINGE0); OVER.fill(0); Q.set(o.at.q);
       for (let i = 0; i < N; i++) { tidy(i); const h = hang[i]; rot(i, h[0], h[1], h[2], 0); for (let c = 0; c < 3; c++) X[i * 3 + c] = o.at.p[i * 3 + c] - T[c]; }
       if (o.balls) for (let k = 0; k < NB; k++) {
@@ -815,7 +828,7 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
     },
     /** By how much the joint that is worst off is beyond what it can do, rad. For tests. */
     strain(): number {
-      let most = 0; for (const j of SOCKETS) { swing(j); most = Math.max(most, T[8] - T[9] - OVER[j * 2] * give, Math.abs(T[10]) - TWIST[j] - OVER[j * 2 + 1] * give); }
+      let most = 0; for (const j of SOCKETS) { swing(j); most = Math.max(most, T[8] - T[9] - OVER[j * 2] * give - YIELD[j], Math.abs(T[10]) - TWIST[j] - OVER[j * 2 + 1] * give - YIELD[j]); }
       for (const j of HINGES) {
         flexion(j); const k = j * 12, f = T[12] < -2 ? T[12] + 2 * Math.PI : T[12]; rot(j, HA[k + 3], HA[k + 4], HA[k + 5], 0);
         most = Math.max(most, f - FLEX[1] - OVER[j * 2 + 1] * give, FLEX[0] - f - OVER[j * 2] * give, Math.acos(clamp(T[0] * T[9] + T[1] * T[10] + T[2] * T[11], -1, 1)));
