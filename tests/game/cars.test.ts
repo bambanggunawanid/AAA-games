@@ -267,9 +267,9 @@ describe.skipIf(!drawable)('the camera', () => {
       // he falls when one car is that far down the road
       const at = 300 + i * 150, p = track.at(at), l = 1 / Math.hypot(p.tx, p.tz), t = when(i % s.traffic.count, at, gap); if (t < 0) continue; falls++;
       const r = stateOf({ t, s: at, d, x: p.x - p.tz * l * d, y: track.surfaceY(at, d), z: p.z + p.tx * l * d, yaw: Math.atan2(p.tx, p.tz) + turn }), cam = createChaseCamera(track, ground, things, s.traffic);
-      let { x, z } = cam.update(1 / 60, r, CALM); r.crash = { cause: 'car', time: 0, speed: 10, x: r.x, y: r.y, z: r.z, spin: 0 }; r.flags = F.Crashed;
+      let { x, z } = cam.update(1 / 60, r, CALM); const crash = r.crash = { cause: 'car' as const, time: 0, speed: 10, x: r.x, y: r.y, z: r.z }; r.flags = F.Crashed;
       for (let k = 0; k < 60 * 4; k++) {
-        r.t += FRAME; r.crash.time += 1 / 60; const q = cam.update(1 / 60, r, CALM); quick = Math.max(quick, Math.hypot(q.x - x, q.z - z) * 60); x = q.x; z = q.z;
+        r.t += FRAME; crash.time += 1 / 60; const q = cam.update(1 / 60, r, CALM); quick = Math.max(quick, Math.hypot(q.x - x, q.z - z) * 60); x = q.x; z = q.z;
         cars.length = 0; for (let j = 0; j < s.traffic.count; j++) if (Math.abs(s.traffic.where(j, r.t) - at) < 15 && s.traffic.pose(j, r.t, c)) cars.push({ ...c });
         expect(cut(q, cars), `lying at ${at}, ${d}`).toBe(false); if (cars.length) { views++; if (hides(q, r, cars)) hidden++; }
       }

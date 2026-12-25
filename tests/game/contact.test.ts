@@ -59,7 +59,7 @@ describe('rails and parapets', () => {
   it('steep and fast is a crash that names it', () => {
     for (const [, flags,, what] of kinds) for (const side of [-1, 1]) for (const v of [9, 16, 27]) for (const angle of [0.45, 1, 1.5]) {
       const L = lab({ flags: () => flags }, { v, d: side * 1.5 }); L.q.yaw = -side * angle; L.run(2, {}, () => L.st.crash !== null); expect(L.st.crash?.cause).toBe('rail');
-      expect(L.events.find(e => e.type === 'crash')).toMatchObject({ title: what === 'steel' ? 'Into the guard rail' : 'Into the parapet' }); L.run(1); expect(Math.abs(L.st.d)).toBeLessThan(HW + 1.1 - 0.5);
+      expect(L.events.find(e => e.type === 'crash')).toMatchObject({ title: what === 'steel' ? 'Into the guard rail' : 'Into the parapet' }); L.run(1); expect(Math.abs(L.st.d)).toBeLessThan(HW + 1.1 - 0.1);           // the middle of his body
     }
   });
 });

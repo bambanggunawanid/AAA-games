@@ -1,7 +1,9 @@
 /** Contracts of the simulation.  Everything in src/game is pure TypeScript without DOM or GPU, so it also runs in Node tests.
  *  World frame: see docs/CONTRACTS.md (Y up, metres, right = tangent x up, d > 0 is the rider's right). */
 import type { Knock, RiderAction, RiderNetState } from '../net/types.ts';
+import type { Against, Drawn } from './fallen.ts';
 import type { GearId, SkillId } from './roster.ts';
+import type { Shapes } from './shapes.ts';
 import type { Surface } from '../audio/types.ts';
 
 /* ---------- track ---------- */
@@ -71,7 +73,7 @@ export interface RiderState extends RiderNetState {
   bump: number;                                // -1..1 how much the legs are absorbing right now, smoothed
   draft: number;                               // 0..1 shelter from a rider ahead
   wobble: number;                              // 0..1 speed wobble
-  crash: { cause: CrashCause; time: number; speed: number; x: number; y: number; z: number; spin: number } | null;  // time = seconds since it happened
+  crash: { cause: CrashCause; time: number; speed: number; x: number; y: number; z: number; /** Metres of the middle of his body above the ground. */ high?: number } | null;  // time = seconds since it happened, and where; x, y, z of the state itself go with the body
 }
 
 /** Any rider that is not the local player: a remote person or a bot, already sampled for "now". */
@@ -108,6 +110,10 @@ export type GameEvent =
   | { type: 'knock'; what: 'cone' | 'post' | 'bush' | 'bale' | 'sign'; x: number; y: number; z: number; vx: number; vz: number; id: number }       // something light was run over; id = index among the instances of the world
   | { type: 'horn'; carId: number }
   | { type: 'crash'; cause: CrashCause; title: string; hint: string }
+  // a body that falls, or the board that has left it; id: 'me', a player or 'bot<i>'
+  | { type: 'thud'; id: string; board: boolean; on: Against; hard: number; x: number; y: number; z: number }                      // hits something with `hard` m/s
+  | { type: 'rasp'; id: string; board: boolean; on: Against; slip: number; x: number; y: number; z: number }                      // slides along something, told again and again while it does
+  | { type: 'thrown'; id: string; carId: number; hard: number; x: number; y: number; z: number }                                  // hit by a car
   | { type: 'reset' }
   | { type: 'finish'; timeMs: number; points: number }
   // skills, crates and fighting; ids: 'me' for this player, otherwise a player or 'bot<i>'
@@ -161,6 +167,9 @@ export interface SessionOptions {
   self?: string;                               // id of the local rider among `order`, default 'me'
   order?: readonly string[];                   // everybody on the grid, so that all clients agree on who an alien aims at
   whoOf?(id: string): number;                  // character of another player
+  gearOf?(id: string): GearId;                 // and what he rides
+  shapes?: Shapes;                             // what cars are like for whoever falls (shapes.ts); boxes until they are there
+  figure?: Drawn;                              // how somebody is drawn at this moment, so that his fall begins in that very pose
 }
 
 /** One run down the road for the local player, plus everything that is a pure function of seed and race clock (bots, traffic). */

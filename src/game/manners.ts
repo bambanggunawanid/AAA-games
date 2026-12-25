@@ -5,6 +5,7 @@ import { RiderFlags, type RiderNetState } from '../net/types.ts';
 import type { CarView, RiderState } from './types.ts';
 import { clamp, clamp01, lerp, smooth, wrap } from './math.ts';
 import { Gear, type GearId } from './roster.ts';
+import { probe, type Shapes } from './shapes.ts';
 import { newSample, type Road, type RoadPos } from './track.ts';
 import { CAR, newCar, type Traffic } from './traffic.ts';
 import { G, T } from './tuning.ts';
@@ -29,8 +30,10 @@ const boxes = (kind: CarView['kind'], x: number, y: number, z: number): number =
 /** Metres from a point to what is drawn of a car, negative inside. The point is given in the car's own frame: x to its left, where riders pass, y up from the road, z to its nose.
  *  Nothing slips under a car: it reaches down to the road. Everything in this file learns only from here what a car looks like. */
 export let skin = boxes;
-/** Puts the exact shape in place of the boxes, as soon as it is there. */
+/** Puts the exact shape in place of the boxes, as soon as it is there: `reshape(exactly(shapes))`. */
 export function reshape(exact: typeof boxes): void { skin = exact; widths.clear(); }
+/** The shapes on which bodies fall (shapes.ts), so that whoever rides and whoever falls meets the same car. */
+export const exactly = (s: Shapes): typeof boxes => { const way = new Float64Array(3); return (kind, x, y, z) => probe(s[kind], x, y, z, way); };
 /** From the middle to the mirrors of the widest car, to the farther end of the longest, and the top of the highest. */
 export const WIDE = 1.14, LONG = 2.8, TALL = 2.1;
 

@@ -5,6 +5,7 @@ import { RiderFlags } from '../net/types.ts';
 import type { Engine } from '../engine/engine.ts';
 import { createRiders, type RiderView, type Riders } from '../engine/riders.ts';
 import { type Mat4, type Quat, type V3, m4, quat, smooth, v3 } from '../engine/math.ts';
+import type { Down } from '../game/fallen.ts';
 import type { SkillId } from '../game/roster.ts';
 import { createLights, linear } from './lights.ts';
 import { type Heard, createShow } from './show.ts';
@@ -34,14 +35,14 @@ export function createStage(engine: Engine): Stage {
     p.tick = tick; scene.add({ model, m: p.m, prev: p.prev, tint, extra, lod, shadow });
   };
   /** What a rider threw up lately, carried over so that thin smoke still comes out evenly at every frame rate. */
-  const owed = new Map<string, { smoke: number; dust: number; glove: number; down: boolean; marks: boolean }>();
+  const owed = new Map<string, { smoke: number; dust: number; glove: number; spark: number; down: boolean; marks: boolean }>();
   const ground = (x: number, z: number, s: number): number => { const p = track.project(x, z, s), r = track.at(p.s), over = Math.abs(p.d) - (p.d < 0 ? r.hwl : r.hwr); return over < 2.2 || r.flags & 4 ? track.surfaceY(p.s, p.d) : land.height(x, z); };
 
   function trail(v: RiderView, dt: number, eye: V3): void {
-    const st = v.state as RiderNetState & Partial<RiderState>, id = v.id; let o = owed.get(id); if (!o) owed.set(id, o = { smoke: 0, dust: 0, glove: 0, down: false, marks: false });
+    const st = v.state as RiderNetState & Partial<RiderState>, id = v.id; let o = owed.get(id); if (!o) owed.set(id, o = { smoke: 0, dust: 0, glove: 0, spark: 0, down: false, marks: false });
     const speed = st.speed ?? Math.hypot(st.vx, st.vy, st.vz), far = v3.len(v3.sub([st.x, st.y, st.z], eye)), vel: V3 = [st.vx, st.vy, st.vz], down = (st.flags & RiderFlags.Crashed) !== 0, up = (st.flags & RiderFlags.Airborne) !== 0;
     const at = track.project(st.x, st.z, st.s), road = track.at(at.s), over = Math.abs(at.d) - (at.d < 0 ? road.hwl : road.hwr), paved = over < 0.05 || (road.flags & 4) !== 0;
-    if (down && !o.down && far < 160) { const p: V3 = [st.x, st.y + 0.25, st.z], w = v3.mul(vel, 0.45); engine.effects.emit(paved ? 'smoke' : 'dust', p, w, 14, 1.6, 1.3); engine.effects.emit(paved ? 'grit' : 'straw', p, v3.mul(vel, 0.6), 26, 2.6); }
+    if (v.body && far < 160) drag(v.body, o, dt, 1 - smooth(50, 160, far)); else if (down && !o.down && far < 160) { const p: V3 = [st.x, st.y + 0.25, st.z], w = v3.mul(vel, 0.45); engine.effects.emit(paved ? 'smoke' : 'dust', p, w, 14, 1.6, 1.3); engine.effects.emit(paved ? 'grit' : 'straw', p, v3.mul(vel, 0.6), 26, 2.6); }
     o.down = down; const wheels = riders?.wheels(id), slip = down || up ? 0 : Math.max(0, st.slide - 0.12) / 0.88;
     if (!wheels || down || up || far > 140) { if (o.marks) { for (let i = 0; i < 2; i++) engine.road.mark(`${id}${i}`, [0, 0, 0], [1, 0, 0], 0); o.marks = false; } return; }
     const move = v3.norm([st.vx, 0, st.vz]), side = v3.norm(v3.cross(move, Y)), mark = paved && speed > 4 ? smooth(0.1, 0.6, slip) * smooth(4, 9, speed) : 0;
@@ -52,17 +53,44 @@ export function createStage(engine: Engine): Stage {
     const g = riders?.glove(id); if (g && speed > 3) for (let c = n('glove', 26 * smooth(3, 14, speed)); c > 0; c--) engine.effects.emit(Math.random() < 0.3 ? 'smoke' : 'grit', g, [st.vx * 0.55, 0.5, st.vz * 0.55], 1, 0.8, 0.4);
   }
 
+  /** What flies up where a body, or the board that has left it, drags over something: dust and grit from cloth and wood, sparks from the metal below the board. */
+  function drag(d: Down, o: { smoke: number; dust: number; spark: number }, dt: number, near: number): void {
+    const { surface } = d.fall.body.place, loose = surface === 'gravel' || surface === 'grass', c = (k: 'smoke' | 'dust' | 'spark', rate: number) => { o[k] += rate * near * dt; const n = Math.floor(o[k]); o[k] -= n; return Math.min(n, 8); };
+    for (let k = 0; k < 2; k++) {
+      const s = d.fall.scrape[k], hard = smooth(0.8, 11, s.slip) * smooth(10, k ? 90 : 420, s.press); if (hard < 0.02) continue; const at: V3 = [s.x, s.y + 0.03, s.z], v = k ? [0, 0, 0] : d.fall.vel, ground = s.on === 'ground';
+      if (ground && loose) { const n = c('dust', 70 * hard); if (n) { engine.effects.emit('dust', at, [v[0] * 0.35, 0.6, v[2] * 0.35], n, 0.9, 0.95); if (Math.random() < 0.7) engine.effects.emit('straw', at, [v[0] * 0.5, 1.5, v[2] * 0.5], n, 1.8); } continue; }
+      const n = c('smoke', (k ? 26 : 62) * hard); if (n) { engine.effects.emit(ground ? 'smoke' : 'dust', at, [v[0] * 0.35, 0.3, v[2] * 0.35], n, 0.5, k ? 0.5 : 0.85); if (ground) engine.effects.emit('grit', at, [v[0] * 0.6, 1.1, v[2] * 0.6], n, 1.3); }
+      const m = k || s.on === 'fence' ? c('spark', (k ? 120 : 30) * hard) : 0; if (m && s.on !== 'thing') engine.effects.emit('spark', at, [v[0] * 0.5, 0.9, v[2] * 0.5], m, 1.8, 0.9);
+    }
+  }
+  /** A single blow: `hard` in m/s. */
+  function thud(e: Extract<GameEvent, { type: 'thud' }>): void {
+    const fx = engine.effects, p: V3 = [e.x, e.y + 0.04, e.z], k = smooth(1, 9, e.hard), n = (most: number) => Math.round(most * (0.25 + 0.75 * k));
+    if (e.on === 'soft') { fx.emit('dust', p, [0, 0.7 + k, 0], n(e.board ? 5 : 12), 1 + 1.4 * k, 0.8 + 0.7 * k); fx.emit('straw', p, [0, 1.4 + 1.5 * k, 0], n(e.board ? 8 : 18), 2.2); }
+    else if (e.on === 'ground') { if (!e.board) fx.emit('smoke', p, [0, 0.4, 0], n(12), 1 + 1.5 * k, 0.7 + 0.8 * k); fx.emit('grit', p, [0, 1 + 1.6 * k, 0], n(e.board ? 6 : 16), 1.6 + k); if (e.board) fx.emit('spark', p, [0, 0.8, 0], n(9), 2.2, 0.9); }
+    else if (e.on === 'wood') fx.emit('straw', p, [0, 1.2, 0], n(16), 2.4, 1.3);
+    else if (e.on === 'steel') { fx.emit('spark', p, [0, 1.2, 0], n(e.board ? 18 : 8), 3, 1); G.orb(p, 0.3, [1, 0.7, 0.35], (e.board ? 2.4 : 0.9) * k); }
+    else if (e.on === 'car') { fx.emit('grit', p, [0, 1.6, 0], n(16), 2.4 + 2 * k); fx.emit('smoke', p, [0, 0.6, 0], n(5), 1.4, 0.6); if (e.board) fx.emit('spark', p, [0, 1.2, 0], n(8), 2.6); }
+    else { fx.emit('dust', p, [0, 0.7, 0], n(9), 1.4, 0.9); fx.emit('grit', p, [0, 1.4, 0], n(12), 2); if (e.board) fx.emit('spark', p, [0, 1, 0], n(8), 2.4); }
+  }
+
   /* ---- cars ---- */
+  /** Those that have hit somebody: how long ago, s, and how hard, 0..1. The nose ducks and the brakes light up; the car drives on, because its way is the same for everybody. */
+  const shocks = new Map<number, { t: number; hard: number }>(), DUCK = 0.016, AXLE = 1.35;
   const hub = (car: string, w: string): V3 => lib.models.get(`${car}/${w}`)?.pivot ?? [0, 0.33, 0], WHEELS = [['wheel_fl', 1], ['wheel_fr', 1], ['wheel_rl', 0], ['wheel_rr', 0]] as const;
   function drive(c: CarView, eye: V3): void {
     const d = Math.hypot(c.x - eye[0], c.z - eye[2]); if (d > 1100) return; const id = `car${c.id}`, lod = d < 26 ? 0 : d < 90 ? 1 : 2;
-    const q = quat.mul(quat.mul(quat.axis(Y, c.yaw), quat.axis([1, 0, 0], -c.pitch)), quat.axis([0, 0, 1], c.roll)), body = m4.trs(m4.make(), [c.x, c.y, c.z], q, 1); put(id, c.kind, body, linear(c.tint), undefined, lod);
+    const q = quat.mul(quat.mul(quat.axis(Y, c.yaw), quat.axis([1, 0, 0], -c.pitch)), quat.axis([0, 0, 1], c.roll)), stand = m4.trs(m4.make(), [c.x, c.y, c.z], q, 1); let body = stand; const shock = shocks.get(c.id);
+    // it turns about its rear axle: whoever flies over the bonnet only gets more room, and the wheels stay on the road
+    if (shock) { const a = DUCK * shock.hard * Math.max(0, Math.sin(9 * shock.t)) * Math.exp(-2.6 * shock.t) * 1.5; body = m4.mul(m4.make(), stand, m4.trs(m4.make(), [0, -a * AXLE, 0], quat.axis([1, 0, 0], a), 1)); }
+    put(id, c.kind, body, linear(c.tint), undefined, lod);
+    if (shock && shock.t < 1.5) { const m = lib.models.get(c.kind), tail = (m?.min[2] ?? -2.3) + 0.03, on = smooth(0, 0.05, shock.t) * smooth(1.5, 1.2, shock.t); for (const x of [-0.67, 0.67]) G.orb(m4.point(body, [x, 0.78, tail]), engine.night ? 0.42 : 0.2, [1, 0.06, 0.03], (engine.night ? 6 : 2.6) * on); }
     if (engine.night && d < 900) {
       const m = lib.models.get(c.kind), nose = (m?.max[2] ?? 2.4) - 0.06, tail = (m?.min[2] ?? -2.3) + 0.05, dir = v3.norm(m4.clip(body, [0, -0.045, 1]).slice(0, 3).map((x, a) => x - body[12 + a]) as V3), to = v3.norm(v3.sub(eye, [c.x, c.y + 0.7, c.z])), glare = Math.max(0, v3.dot(dir, to)) ** 6;
       for (const x of [-0.62, 0.62]) { const p = m4.point(body, [x, 0.68, nose]); G.orb(p, 0.20 + 0.75 * glare, [1, 0.88, 0.68], 1.6 + 7 * glare); if (d < 220) G.cone(p, dir, 15, 2.3, [1, 0.88, 0.68], 0.05); G.orb(m4.point(body, [x * 1.08, 0.78, tail]), 0.22, [1, 0.05, 0.03], 2.2); }
       if (d < 200) lights.add(m4.point(body, [0, 0.72, nose]), [1, 0.88, 0.68], 62, 95, dir, 27);
     }
-    if (d < 260) for (const [w, front] of WHEELS) { const spin: Quat = quat.mul(quat.axis(Y, front ? c.steer : 0), quat.axis([1, 0, 0], c.wheel)); put(`${id}${w}`, `${c.kind}/${w}`, m4.mul(m4.make(), body, m4.trs(m4.make(), hub(c.kind, w), spin, 1)), undefined, undefined, lod ? 1 : 0); }
+    if (d < 260) for (const [w, front] of WHEELS) { const spin: Quat = quat.mul(quat.axis(Y, front ? c.steer : 0), quat.axis([1, 0, 0], c.wheel)); put(`${id}${w}`, `${c.kind}/${w}`, m4.mul(m4.make(), stand, m4.trs(m4.make(), hub(c.kind, w), spin, 1)), undefined, undefined, lod ? 1 : 0); }
   }
 
   /* ---- gulls ---- */
@@ -127,6 +155,7 @@ export function createStage(engine: Engine): Stage {
       if (e.type === 'fire') riders?.play(e.id, 'fire'); else if (e.type === 'shove') riders?.play(e.id, e.side < 0 ? 'shove_l' : 'shove_r');
       else if (e.type === 'skill') { const clip = GESTURE[e.skill]; if (clip) riders?.play(e.id, clip); const p: V3 = [e.x, e.y + 0.9, e.z], c = GLOWS[e.skill]; G.orb(p, 1.6, c, 1.6); show.blast('zap', p, 0.5); }
       if (e.type === 'rail' && e.x !== undefined) { const p: V3 = [e.x, e.y ?? 0, e.z ?? 0], hard = 0.5 + e.strength; if (e.what === 'steel') { fx.emit('spark', p, [0, 1.4, 0], Math.round(16 * hard), 3.4, 1.1); G.orb(p, 0.35, [1, 0.7, 0.35], 2.5 * hard); } else if (e.what === 'wood') fx.emit('straw', p, [0, 1.2, 0], 8, 2); else { fx.emit('spark', p, [0, 1, 0], 5, 2.4, 0.8); fx.emit('dust', p, [0, 0.5, 0], 3, 0.8, 0.6); } }
+      else if (e.type === 'thud') thud(e); else if (e.type === 'thrown') shocks.set(e.carId, { t: 0, hard: smooth(3, 22, e.hard) });
       else if (e.type === 'blast') show.blast(e.kind, [e.x, e.y, e.z], e.size);
       else if (e.type === 'knock') {
         const p: V3 = [e.x, e.y, e.z], v: V3 = [e.vx, 1.5 + 0.16 * Math.hypot(e.vx, e.vz), e.vz];
@@ -136,11 +165,11 @@ export function createStage(engine: Engine): Stage {
       }
     },
     draw({ riders: list, cars, dt, time, eye, ahead, arena }) {
-      tick++; scene.begin(); G.begin(); lights.begin(eye, ahead, time); riders?.draw(list, dt, time, eye, ground, cars); for (const c of cars) drive(c, eye); birds(time, eye); windy(time, eye); kicks(arena); tumble(dt, eye); show.draw(put, lights, eye, time, dt, arena ?? null); for (const v of list) { shine(v, eye); const own = riders?.drone(v.id); if (own) show.hum(lights, v.id, own, v.state, eye); } lights.end();
+      tick++; scene.begin(); G.begin(); lights.begin(eye, ahead, time); riders?.draw(list, dt, time, eye, ground, cars); for (const [id, o] of shocks) if ((o.t += dt) > 3) shocks.delete(id); for (const c of cars) drive(c, eye); birds(time, eye); windy(time, eye); kicks(arena); tumble(dt, eye); show.draw(put, lights, eye, time, dt, arena ?? null); for (const v of list) { shine(v, eye); const own = riders?.drone(v.id); if (own) show.hum(lights, v.id, own, v.state, eye); } lights.end();
       if (dt > 0) { for (const v of list) trail(v, dt, eye); engine.effects.update(dt, (x, z) => land.height(x, z)); }
       if (tick % 600 === 0) for (const [k, p] of parts) if (p.tick < tick - 600) parts.delete(k);
     },
     cut() { parts.clear(); riders?.settle(); },
-    clear() { riders?.rest(); for (const o of loose) back(o.id); loose.length = 0; show.clear(); parts.clear(); owed.clear(); engine.effects.clear(); engine.road.clearMarks(); },
+    clear() { riders?.rest(); for (const o of loose) back(o.id); loose.length = 0; shocks.clear(); show.clear(); parts.clear(); owed.clear(); engine.effects.clear(); engine.road.clearMarks(); },
   };
 }

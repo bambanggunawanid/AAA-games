@@ -143,7 +143,7 @@ describe('traffic', () => {
   const meet = (d: number) => { const s = open({ traffic: 2 }, plain, plainGround), all: GameEvent[] = []; for (let i = 1; i < 60 * 40 && !all.some(e => e.type === 'crash'); i++) { const r = s.rider, c = act({ steer: Math.max(-1, Math.min(1, (d - r.d) * 0.7 + r.yaw * 6)) }); all.push(...s.update(i / 0.06, c, []).map(e => ({ ...e }))); if (r.s > plain.finish - 20) break; } return all; };
   it('pays for a close pass, honks at a rider in the wrong lane and hits him', () => {
     const near = meet(-0.35), pass = near.filter(e => e.type === 'close_pass'); expect(pass.length).toBeGreaterThan(0); for (const p of pass) if (p.type === 'close_pass') { expect(p.points).toBeGreaterThanOrEqual(120); expect(p.points).toBeLessThanOrEqual(170); expect(p.gap).toBeLessThan(1.4); }
-    expect(meet(2.6).some(e => e.type === 'close_pass' || e.type === 'horn')).toBe(false); const head = meet(-2.1); expect(head.some(e => e.type === 'horn')).toBe(true); expect(head.at(-1)).toMatchObject({ type: 'crash', cause: 'car' }); expect(head.some(e => e.type === 'close_pass')).toBe(false);
+    expect(meet(2.6).some(e => e.type === 'close_pass' || e.type === 'horn')).toBe(false); const head = meet(-2.1); expect(head.some(e => e.type === 'horn')).toBe(true); expect(head.find(e => e.type === 'crash')).toMatchObject({ cause: 'car' }); expect(head.find(e => e.type === 'thrown')).toMatchObject({ id: 'me' }); expect(head.some(e => e.type === 'close_pass')).toBe(false);
   });
 });
 

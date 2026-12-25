@@ -24,11 +24,13 @@ import { DT, G } from './tuning.ts';
 
 /** A car has hit him hard: which one, how hard (m/s), where, and what became of it. */
 export interface CarHit { car: number; hard: number; x: number; y: number; z: number; way: 'over' | 'aside' | 'free' }
-/** Never higher than this above the ground, never farther than this in one flight, never faster round than this. */
-export const LIMITS = { high: 4.6, far: 25, spin: 8.5 } as const;
-/** Steps in which the solver alone decides, the longest time he is led, and until a car may throw him again, s. */
-const HONEST = 2, LED = 0.13, AGAIN = 0.7;
+/** Never higher than this above the ground (a slow hit lifts him less, down to `low`), never farther than this in one flight, never faster round than this. */
+export const LIMITS = { high: 4.6, low: 2.7, far: 25, spin: 8.5 } as const;
+/** Steps in which the solver alone decides, the longest time he is led, by the bumper and on the way over a windscreen and a roof, and until a car may throw him again, s. */
+const HONEST = 2, LED = 0.13, SLID = 0.32, AGAIN = 0.7;
 const LOOK = 0.04, AHEAD = 105;                                // his way and that of the car are compared at these times, until he lies still for sure
+/** Steps after which it is clear what a rail, a tree or a rock has taken from him, the share of it that throws him back and the share that throws him up, and the most of both, m/s. */
+const FELT = 4, BACK = 0.3, UP = 0.17, RECOIL = [4.2, 2.6] as const;
 /** Slowing down on the ground, m/s2: sliding flat, and tumbling with jumps in between. */
 const DRAG = [12, 6];
 
@@ -40,20 +42,22 @@ export function createFall(plan: Plan, deck: Deck | null, place: Place, shapes: 
   const body: Body = createBody(plan, deck, place, shapes), { mid, vel } = body, spin = new Float64Array(3), out = new Float64Array(3), frames = new Float64Array(AHEAD * 12), there = new Uint8Array(AHEAD);
   const car = { id: 0, kind: 'wagon', tint: 0, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, s: 0, d: 0, speed: 0, steer: 0, wheel: 0 } as CarView;
   /** The hit that is going on: with which car, since how many steps, his speed before it; and the lead he gets. */
-  let struck = -1, since = 0, last = -9, by = -1, led = 0, free = 0, hurt = 0, down = 0, slow = 0, tired = 0, seed = 0, hit: CarHit | null = null;
+  let struck = -1, since = 0, last = -9, by = -1, led = 0, free = 0, over1 = false, hurt = 0, down = 0, slow = 0, tired = 0, seed = 0, top: number = LIMITS.high, hit: CarHit | null = null;
+  /** The same for something firm: steps until it is clear, when the last one was, his speed before it. */
+  let recoil = 0, stopped = -9; const came: [number, number, number] = [0, 0, 0];
   const before: [number, number, number] = [0, 0, 0], slope: [number, number] = [0, 0], goal = new Float64Array(6);
 
   /** Way of the car from now on, at the times that are looked at. */
   function foresee(i: number, ms: number): CarView['kind'] { there.fill(0); let kind: CarView['kind'] = 'wagon'; for (let k = 0; k < AHEAD; k++) if (place.traffic!.pose(i, ms + (k + 1) * LOOK * 1000, car)) { frameOf(car, frames,
     k * 12); there[k] = 1; kind = car.kind; } return kind; }
   /** How much room is left at the narrowest moment if he flies off with the speed v: flight, landing and sliding on until he lies still, against the way of the car. Below zero they meet. How fast a
-   *  slide ends nobody knows beforehand, so a short and a long one have to be clear; how much both of them have to spare is left in `spare`. Who goes over a bonnet may still touch it for a tenth of a
-   *  second while he climbs. */
+   *  slide ends nobody knows beforehand, so a short and a long one have to be clear; how much both of them have to spare is left in `spare`. Who goes over a bonnet still touches the windscreen and
+   *  the edge of the roof while he climbs: they lift him. */
   let lx = 0, lz = 0, spare = 0; const slide = new Float64Array(8);
   function margin(kind: CarView['kind'], v: P3, near: number, wide: number, slopeX: number, slopeZ: number, climbs = false): number {
     const s = shapes[kind], x0 = mid[0], z0 = mid[2], h0 = body.floor(x0, z0); let x = x0, y = mid[1], z = z0, vy = v[1], flying = true, least = 9, gone = 0; spare = 9;
     for (let k = 0; k < AHEAD; k++) {
-      const o = k * 12, t = (k + 1) * LOOK, need = Math.min(flying ? 0.38 : wide, climbs ? 3.2 * t - 0.14 : near + 2.4 * t); let ahead = 0;
+      const o = k * 12, t = (k + 1) * LOOK, need = Math.min(flying ? 0.38 : wide, climbs ? 1.25 * t - 0.04 : near + 2.4 * t); let ahead = 0;
       if (flying) {
         vy -= G * LOOK; y += (vy + G * LOOK / 2) * LOOK; x += v[0] * LOOK; z += v[2] * LOOK;
         if (y < h0 + slopeX * (x - x0) + slopeZ * (z - z0) + 0.3 && vy < 0) { flying = false; lx = x; lz = z; for (let n = 0; n < 8; n += 4) { slide[n] = x; slide[n + 1] = z; slide[n + 2] = v[0]; slide[n + 3] = v[2]; } }
@@ -78,8 +82,9 @@ export function createFall(plan: Plan, deck: Deck | null, place: Place, shapes: 
       front = px * M[o + 6] + py * M[o + 7] + pz * M[o + 8] - s.max[2];
     const along = (v: ArrayLike<number>) => v[0] * fx + v[2] * fz, aside = (v: ArrayLike<number>) => v[0] * sx + v[2] * sz, floor = body.floor(mid[0], mid[2]), high = mid[1] - floor, [slopeX, slopeZ] = slope;
     const d0 = distanceTo(s, M, o, mid[0], mid[1], mid[2], out), near = clamp(d0, 0.1, 0.3) - 0.04, closing = Math.max(0, u - along(before)), chance = (n: number) => hash(n, seed) * 2 - 1;
+    top = lerp(LIMITS.low, LIMITS.high, smooth(8, 42, closing)) + 0.25 * chance(6);
     /** Up to what upward speed he stays below the limit. */
-    const most = Math.sqrt(2 * G * Math.max(0.3, LIMITS.high - high)), timeUp = (v: number) => (v + Math.sqrt(v * v + 2 * G * Math.max(0, high - 0.3))) / G;
+    const most = Math.sqrt(2 * G * Math.max(0.3, top - high)), timeUp = (v: number) => (v + Math.sqrt(v * v + 2 * G * Math.max(0, high - 0.3))) / G;
     /** A speed within the limits; `y` is reckoned against the ground, which rises under him when he flies up the road. */
     const keep = (x: number, y: number, z: number): [number, number, number] => {
       const v = Math.min(y, most), h = Math.hypot(x, z), far = LIMITS.far / Math.max(0.3, timeUp(v)), q = h > far ? far / h : 1; return [x * q, v + (slopeX * x + slopeZ * z) * q, z * q];
@@ -99,13 +104,13 @@ export function createFall(plan: Plan, deck: Deck | null, place: Place, shapes: 
       for (let p = 0; p < 13; p++) { const y = (body.X[p * 3] - M[o + 9]) * M[o + 3] + (body.X[p * 3 + 1] - M[o + 10]) * M[o + 4] + (body.X[p * 3 + 2] - M[o + 11]) * M[o + 5]; if (y > nose - 0.05) above += body.mass[p] / body.total; }
       const over = nose > 0.2 && nose < 1.25 && nose - up < 0.6 && up > 0.4 && frontal && closing > 7;
       // where the hit itself would like to send him: what is above the bonnet keeps its way, the rest is taken along
-      const keepsOn = over ? 0.25 + 0.7 * above : 0, wantF = over ? Math.min(u - 5.5, lerp(u * 0.9, along(before) * 0.75, keepsOn)) : u + 1.5 + 1.5 * hash(3, seed),
+      const keepsOn = over ? 0.5 + 0.5 * above : 0, wantF = over ? clamp(lerp(u * 0.9, along(before) * 0.8, keepsOn), -13, u - 5.5) : u + 1.5 + 1.5 * hash(3, seed),
         wantUp = Math.min(most, (over ? clamp(2.6 + 0.16 * closing, 3.6, 7.6) : clamp(1.5 + 0.14 * closing, 2, 6) * (up < 0.4 ? 0.75 : 1)) * (1 + 0.08 * chance(1)));
       const wantS = clamp(left * 1.4 + aside(before) * 0.4 + 0.6 * chance(2), -3.5, 3.5); let least = Infinity, fallback: [number, number, number] = honest, room = -Infinity;
       const list: { v: [number, number, number]; cost: number; way: CarHit['way'] }[] = [];
       /** What a throw costs: how far it is from what suits this hit, and for all but hard hits how far from what the solver said. Nobody flies straight up and down. */
       const gentle = !(frontal && closing > 10), add = (f: number, l: number, y: number, cost: number, way: CarHit['way']) => {
-        const v = keep(fx * f + sx * l, y, fz * f + sz * l); list.push({ v, cost: cost + (Math.max(0, 6.5 - Math.hypot(f, l)) / 3) ** 2 + (gentle ? ((v[0] - honest[0]) ** 2 + (v[1] - honest[1]) ** 2 + (v[2] - honest[2]) ** 2) / 50 : 0), way });
+        const v = keep(fx * f + sx * l, y, fz * f + sz * l); list.push({ v, cost: cost + (Math.max(0, 7.5 - Math.hypot(f, l)) / 3) ** 2 + (gentle ? ((v[0] - honest[0]) ** 2 + (v[1] - honest[1]) ** 2 + (v[2] - honest[2]) ** 2) / 50 : 0), way });
       };
       if (gentle) for (const side of [1, -1]) for (const l of [0.8, 1.6, 2.6, 4, 6]) for (const dy of [0, 1.5])
         list.push({ v: keep(honest[0] + sx * side * l, honest[1] - slopeX * honest[0] - slopeZ * honest[2] + dy, honest[2] + sz * side * l), cost: (l / 2.5) ** 2 + (dy / 2) ** 2 + (Math.sign(left) !== side ? 0.8 : 0), way: 'aside' });
@@ -126,7 +131,7 @@ export function createFall(plan: Plan, deck: Deck | null, place: Place, shapes: 
       more = way === 'over' ? Math.max(0, want - has) : 0, tilt = way === 'aside' ? Math.max(0, want - wide) * Math.sign(aside(best) || 1) : 0;
     goal[3] = spin[0] + ax * more + fx * tilt * 0.8; goal[4] = spin[1] * 0.8 + 1.4 * chance(5) * (way === 'free' ? 0 : 1); goal[5] = spin[2] + az * more + fz * tilt * 0.8;
     const w = Math.hypot(goal[3], goal[4], goal[5]), q = w > LIMITS.spin ? LIMITS.spin / w : 1; goal[3] *= q; goal[4] *= q; goal[5] *= q;
-    goal[0] = best[0]; goal[1] = best[1]; goal[2] = best[2]; led = LED; by = i; last = body.age; free = 0; if (hit) hit.way = way;
+    goal[0] = best[0]; goal[1] = best[1]; goal[2] = best[2]; led = (over1 = way === 'over') ? SLID : LED; by = i; last = body.age; free = 0; if (hit) hit.way = way;
   }
 
   return {
@@ -137,7 +142,7 @@ export function createFall(plan: Plan, deck: Deck | null, place: Place, shapes: 
     get high() { return mid[1] - body.floor(mid[0], mid[2]); },
     /** Substeps while nothing special happens: 4, or 2 for somebody far away. */
     set least(n: number) { body.least = n; },
-    start(o: Start): void { body.start(o); struck = by = -1; since = 0; last = -9; led = 0; free = 0; hurt = 0; down = slow = tired = 0; hit = null; seed = Math.floor(o.seed ?? 0); },
+    start(o: Start): void { body.start(o); struck = by = -1; since = 0; last = -9; led = 0; free = 0; hurt = 0; down = slow = tired = 0; hit = null; seed = Math.floor(o.seed ?? 0); top = LIMITS.high; recoil = 0; stopped = -9; },
     step(ms: number): void {
       hit = null; if (struck < 0) for (let c = 0; c < 3; c++) before[c] = vel[c];
       if (body.age > 0) { const x = mid[0], z = mid[2], h = body.floor(x, z); slope[0] = tilt(body.floor(x + 1, z) - h, h - body.floor(x - 1, z)); slope[1] = tilt(body.floor(x, z + 1) - h, h - body.floor(x, z - 1)); }
@@ -159,8 +164,11 @@ export function createFall(plan: Plan, deck: Deck | null, place: Place, shapes: 
       // soft as he is, he does not go on rolling down the hill like a barrel
       if (tired > 0.2 && body.still < 0.4) { const k = 0.5 * tired * tired; body.turning(spin); body.shove(-vel[0] * k, -vel[1] * k, -vel[2] * k, -spin[0] * k, -spin[1] * k, -spin[2] * k); }
       if (led > 0) {                                           // on the way that was chosen, while the car still pushes
-        led -= DT; goal[1] -= G * DT; body.turning(spin); const k = 0.35; body.shove(goal[0] - vel[0], goal[1] - vel[1], goal[2] - vel[2], (goal[3] - spin[0]) * k, (goal[4] - spin[1]) * k, (goal[5] - spin[2]) * k);
-        let touched = false; for (let c = 0; c < C.n; c++) if (C.id[c] === by && C.hit[c] > 0) touched = true; free = touched ? 0 : free + 1; if (free > 2 && led < LED - 0.03) led = 0; struck = -1; return;
+        // glass and roof may lift him more than that, and hold him up only a little
+        const all = over1 ? SLID : LED, late = all - led; led -= DT; goal[1] -= G * DT; body.turning(spin); const k = late < LED ? 0.35 : 0.08, on = late < LED ? 1 : 0.5; let up = goal[1] - vel[1]; if (over1 && up < 0 && late > 0.03) { up = 0; goal[1] = vel[1]; }
+        body.shove((goal[0] - vel[0]) * on, up, (goal[2] - vel[2]) * on, (goal[3] - spin[0]) * k, (goal[4] - spin[1]) * k, (goal[5] - spin[2]) * k);
+        let touched = false; for (let c = 0; c < C.n; c++) if (C.id[c] === by && C.hit[c] > 0) touched = true; free = touched ? 0 : free + 1; if (free > (over1 ? 5 : 2) && late > (over1 ? 0.15 : 0.03)) led = 0; struck = -1;
+        const most = Math.sqrt(2 * G * Math.max(0.1, top - mid[1] + body.floor(mid[0], mid[2]))), rises = vel[1] - slope[0] * vel[0] - slope[1] * vel[2]; if (rises > most) { body.shove(0, most - rises, 0); goal[1] = Math.min(goal[1], vel[1]); } return;
       }
       for (let c = 0; c < C.n; c++) {
         const i = C.id[c]; if (C.hit[c] <= 0 && i !== struck) continue; if (i === by && age - last < AGAIN) continue;
@@ -168,8 +176,13 @@ export function createFall(plan: Plan, deck: Deck | null, place: Place, shapes: 
         if (i === struck && ++since >= HONEST) { hit ??= { car: i, hard: C.hard[c], x: mid[0], y: mid[1], z: mid[2], way: 'free' }; throwOff(i, ms, c); struck = -1; }
         break;
       }
+      // whatever stands firm throws him back: flesh alone would only drop down in front of it
+      if (recoil > 0 && --recoil === 0 && struck < 0) {
+        const x = vel[0] - came[0], z = vel[2] - came[2], l = Math.hypot(x, z); if (l > 2) { const k = Math.min(BACK, RECOIL[0] / l), y = Math.max(0, Math.min(UP * l, RECOIL[1]) - vel[1]), r = 1.1 + 0.8 * hash(8, seed); body.shove(x * k, y, z * k, z / l * r, 0.8 * (hash(9, seed) - 0.5), -x / l * r); }
+      }
+      if (!recoil && age - stopped > 0.5 && struck < 0) for (const t of body.touches) if (t.part < 13 && t.hard > 3.5 && (t.on === 'thing' || t.on === 'fence') && Math.abs(t.ny) < 0.7) { recoil = FELT; stopped = age; for (let c = 0; c < 3; c++) came[c] = before[c]; break; }
       // a windscreen may throw him up again, but never out of sight
-      { const up = vel[1] - slope[0] * vel[0] - slope[1] * vel[2], h = mid[1] - body.floor(mid[0], mid[2]), most = Math.sqrt(2 * G * Math.max(0.1, LIMITS.high - h)); if (up > most) body.shove(0, most - up, 0); }
+      { const up = vel[1] - slope[0] * vel[0] - slope[1] * vel[2], h = mid[1] - body.floor(mid[0], mid[2]), most = Math.sqrt(2 * G * Math.max(0.1, top - h)); if (up > most) body.shove(0, most - up, 0); }
       // and he is no spinning top
       body.turning(spin); const w = Math.hypot(spin[0], spin[1], spin[2]); if (w > LIMITS.spin * 1.15) { const k = (LIMITS.spin * 1.15 / w - 1) * 0.25; body.shove(0, 0, 0, spin[0] * k, spin[1] * k, spin[2] * k); }
     },
