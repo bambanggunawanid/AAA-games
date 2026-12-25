@@ -564,7 +564,7 @@ html { --safe-l: max(env(safe-area-inset-left, 0px), var(--cut-l, 0px)); --safe-
     .hint, .fights .hint { left: var(--x); right: auto; bottom: calc(var(--yb) + 12.6rem + var(--lift, 0rem)); max-width: 42vw; }
     /* two hands hold a phone like this in the middle: the deeds climb up the right edge, so that the left one keeps its room */
     .ring.shove { right: calc(var(--r) + 6.9 * var(--u)); bottom: calc(var(--b) + 11.8 * var(--u)); } .ring.fire { right: calc(var(--r) + .9 * var(--u)); bottom: calc(var(--b) + 13.5 * var(--u)); }
-    .fights .hint { bottom: calc(var(--yb) + 14.8rem + var(--lift, 0rem)); max-width: 10.6rem; } .warn { left: 50%; top: 13.8rem; }
+    .fights .hint { bottom: calc(var(--yb) + 14.8rem + var(--lift, 0rem)); max-width: 9.8rem; } .warn { left: 50%; top: 13.8rem; }
     .hud:has(.foes:not([hidden])) .score { top: calc(var(--y) + 6.8rem); }
     .arms { left: calc(var(--x) + 13.6rem); margin: 0; } .lampkey { right: calc(var(--xr) + 2.4rem); }
   }
