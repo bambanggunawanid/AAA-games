@@ -4,7 +4,7 @@ import { choice, field, item, row, view, type View } from './controls.ts';
 import { keyed, watch } from './diff.ts';
 import { flag, h, shown, svg, text } from './dom.ts';
 import { alienSign } from './faces.ts';
-import { codeChars, gap, hex, inviteWords, phaseWords, pingText, placeWords, planWords, points, raceTime, rideWords, roomCode, roomWords, speedIn, unitName, wonWords } from './format.ts';
+import { codeChars, gap, hex, inviteWords, phaseWords, pingText, placeWords, planWords, points, raceTime, rideWords, roomCode, roomWords, serverWords, speedIn, unitName, wonWords } from './format.ts';
 import type { NearbyRoom, ResultRow, UiActions, UiModel } from './types.ts';
 
 const LOOK_AGAIN = 6000;                        // ms between two looks at the open rooms while the screen is up
@@ -70,7 +70,7 @@ export function nearby(act: UiActions): View {
       say(busy ? 'Connecting.' : m.rooms.matching ? 'Looking for an open room.' : mine || m.lobby?.notice || n.note || 'Phones on the same Wi-Fi find each other.');
       if (!busy && server && performance.now() - asked > LOOK_AGAIN) look();
       near(n.rooms, eachNear); isEmpty(n.wifi && !n.rooms.length); setNone(n.looking ? 'Looking around.' : 'Nobody yet. Is a room missing here? Type the address from its lobby as the server.');
-      distant(n.server ? m.rooms.list : [], eachFar); isSilent(!!n.server && !m.rooms.list.length); setSilent(n.answers === false ? 'It does not answer.' : n.answers ? 'No open room right now.' : 'Looking for rooms.');
+      distant(n.server ? m.rooms.list : [], eachFar); isSilent(!!n.server && !m.rooms.list.length); setSilent(serverWords(n.answers, n.server));
     },
   };
 }

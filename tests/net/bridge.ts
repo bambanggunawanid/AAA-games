@@ -29,7 +29,7 @@ function inJava(o: Options): StandIn {
   const hear = (t: Record<string, any>) => { if (t.events) mine?.postMessage(JSON.stringify(t.events)); if (t.wish) wishes.push(t.wish); if (t.stopped) gone(); return true; };
   tell({ do: 'bridge', addresses: o.addresses ?? ['192.168.1.23'], dist: o.dist, strict: !!o.strict });
   const again = () => { mine?.close(); const c = new MessageChannel(); mine = c.port1; mine.onmessage = (e) => tell({ do: 'hear', text: e.data }); tell({ do: 'begin' }); return c.port2; };
-  return { port: again(), wishes, again, addresses: (addresses) => tell({ do: 'addresses', addresses }), found: (found) => tell({ do: 'found', found }), stop: () => new Promise<void>((done) => { gone = () => { mine?.close(); done(); }; tell({ do: 'stop' }); }) };
+  return { port: again(), wishes, again, addresses: (addresses) => tell({ do: 'addresses', addresses }), found: (found) => tell({ do: 'found', found }), stop: () => new Promise<void>((done) => { gone = () => { mine?.close(); done(); }; tell({ do: 'stop' }); setTimeout(gone, 5000).unref(); }) };           // or it has died before
 }
 
 function inScript(o: Options): StandIn {

@@ -79,7 +79,7 @@ html { font-size: clamp(13px, 7px + 1vh, 40px); }
 }
 .dk[data-input=touch] .row::before { display: none; }
 
-.dk .entry { display: flex; align-items: baseline; gap: 1rem; --drop: .2rem; }
+.dk .entry { display: flex; align-items: baseline; gap: 1rem; --drop: .2rem; > :is(.item, .quiet) { flex: none; } }          /* what stands beside them makes room first */
 .dk .item { font: 400 2.1rem/1.32 'Young Serif', serif; letter-spacing: -.012em; padding: .06em 0; white-space: nowrap; }
 .dk .lead { --drop: .32rem; .item { font-size: 3.3rem; line-height: 1.16; letter-spacing: -.02em; } }
 .dk .note { font-size: 1.08rem; white-space: nowrap; }

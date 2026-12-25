@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanName, codeChars, crashLine, forInput, gap, hex, ordinal, pingText, placeWords, points, raceTime, roomCode, speedIn, unitName } from '../../src/ui/format.ts';
+import { cleanName, codeChars, crashLine, forInput, gap, hex, inviteWords, ordinal, pingText, placeWords, points, raceTime, roomCode, serverWords, speedIn, unitName } from '../../src/ui/format.ts';
 
 describe('times', () => {
   it('prints minutes, seconds and hundredths', () => {
@@ -89,5 +89,16 @@ describe('advice for the control in hand', () => {
     expect(crashLine('Hold space sooner.', 'touch')).toBe('Hold slide sooner. Tap to ride on');
     expect(crashLine('Stay off the gravel. Space to ride on', 'pad')).toBe('Stay off the gravel. A to ride on');
     expect(crashLine('', 'keys')).toBe('Space to ride on');
+  });
+});
+
+describe('friends', () => {
+  it('are told what it takes to get into a room on this phone', () => {
+    expect(inviteWords({ code: 'amber-gull-42', link: 'https://ride.example.com/?room=amber-gull-42' })).toBe('Ride with me in Duskline: https://ride.example.com/?room=amber-gull-42');
+    expect(inviteWords({ code: 'amber-gull-42', link: 'http://192.168.1.23:8787/?room=amber-gull-42', phone: { address: 'http://192.168.1.23:8787' } })).toBe('Ride with me in Duskline, room amber-gull-42. Join the Wi-Fi I am on, then open http://192.168.1.23:8787/?room=amber-gull-42');
+  });
+  it('hear what may be wrong when a server does not answer, and at home that is the Wi-Fi', () => {
+    expect([serverWords(null, 'ride.example.com'), serverWords(true, 'ride.example.com'), serverWords(false, 'ride.example.com')]).toEqual(['Looking for rooms.', 'No open room right now.', 'It does not answer.']);
+    for (const at of ['192.168.1.23:8787', '10.0.0.7']) expect(serverWords(false, at)).toContain('hotspot'); expect(serverWords(false, '1st.example.com')).toBe('It does not answer.');
   });
 });

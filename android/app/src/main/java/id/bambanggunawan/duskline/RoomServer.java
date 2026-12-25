@@ -50,7 +50,8 @@ public final class RoomServer {
   private static final int CONNECTIONS = 400;                                               // of everybody together: a phone runs out of handles before it runs out of anything else
 
   private final Options o; private final Loop loop; private final Rooms rooms; private final Times times; private final ServerSocketChannel door; private final double begun = Loop.now();
-  private final ThreadPoolExecutor worker = new ThreadPoolExecutor(2, 2, 10, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), r -> { Thread t = new Thread(r, "duskline-files"); t.setDaemon(true); return t; });
+  /** Reads and packs files. Somebody rides on this very phone meanwhile, so this work steps back behind the picture. */
+  private final ThreadPoolExecutor worker = new ThreadPoolExecutor(2, 2, 10, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), r -> { Thread t = new Thread(r, "duskline-files"); t.setDaemon(true); t.setPriority(Thread.NORM_PRIORITY - 1); return t; });
   private final HashSet<Visit> visits = new HashSet<>(); private final HashMap<String, Integer> from = new HashMap<>(); private int open;
   private volatile int roomCount, playerCount; private volatile double guestAt = -1e12; private boolean closing;
 
