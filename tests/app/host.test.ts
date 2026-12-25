@@ -16,7 +16,7 @@ const model = (screen: string, paused = false, smooth = 60, music = 0, master = 
 
 describe('the app around the page', () => {
   it('is not there in a browser, and then nothing happens', async () => {
-    const h = createHost({} as any); expect(h.app).toBe(false); h.watch(model('ride')); h.buzz(1, 1, 100); h.share('x'); h.store(); expect((await h.save('a.mp4', new Blob(['x']))).ok).toBe(false);
+    const h = createHost({} as any); expect(h.app).toBe(false); h.watch(model('ride')); h.buzz(1, 1, 100); h.store(); expect((await h.save('a.mp4', new Blob(['x']))).ok).toBe(false);
   });
   it('hears once what is on the screen and what the player aims for', () => {
     const p = page(), h = createHost(p.at); expect(h.app).toBe(true); expect(h.version).toBe('1.2.3 (45)');
@@ -48,6 +48,10 @@ describe('the app around the page', () => {
   });
   it('shakes as hard as a gamepad would, within what a hand likes', () => {
     expect(knock(1, 0.8, 420)).toEqual([420, 255]); expect(knock(0.1, 0.35, 90)).toEqual([90, 54]); expect(knock(0, 0, 0)).toEqual([10, 31]); expect(knock(9, 0, 5000)).toEqual([500, 255]);
+  });
+  it('does not let a short knock cut off a longer one that is as hard', () => {
+    let now = 1000; const clock = vi.spyOn(performance, 'now').mockImplementation(() => now), p = page(), h = createHost(p.at), felt = () => p.said.splice(0); h.buzz(1, 0.8, 420); h.buzz(1, 0.6, 130); expect(felt()).toEqual(['420 ms, 255']);          // the fall, and in the same moment the first blow of the body
+    now += 200; h.buzz(0.4, 0, 90); expect(felt()).toEqual([]); h.buzz(0.4, 0, 400); expect(felt()).toEqual(['400 ms, 102']); now += 100; h.buzz(1, 0, 100); expect(felt()).toEqual(['100 ms, 255']); now += 101; h.buzz(0.1, 0, 50); expect(felt()).toEqual(['50 ms, 31']); clock.mockRestore();
   });
   it('takes a clip in pieces, whole and in order, one at a time', async () => {
     const p = page(), h = createHost(p.at), b = Uint8Array.from({ length: 1_000_003 }, (_, i) => i * 31 & 255), clip = new Blob([b], { type: 'video/mp4;codecs=avc1' }), one = h.save('duskline.mp4', clip), r = await one;

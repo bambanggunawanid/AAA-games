@@ -32,7 +32,8 @@ async function hosted(host: { use(n: string): Promise<any> }, changed: () => voi
   return { self, rows: () => (own && !rows.some(r => r.id === self) ? [...rows, own] : rows), refresh: async () => {}, async put(r) { if (!mine) return; const old = cleanRow(self, (await mine.get()).data()), ms = Math.min(r.ms, old?.ms ?? Infinity); if (!old || r.ms < old.ms || r.name !== old.name) await mine.set({ ...r, ms, at: Date.now() }); own = { id: self, ...r, ms }; } };
 }
 
-/** The random word by which a server knows this browser again, '' where nothing can be kept. Whoever knows it can write in one's name, so servers of different people get different ones. */
+/** The random word by which a server knows this browser again, '' where nothing can be kept. Whoever knows it can write in one's name, so inside the app, where all pages are one, every server on the internet
+ *  gets one of its own. Rooms on phones share one: a phone has another address every day. */
 export function wordFor(key = KEY): string {
   try { let w = localStorage.getItem(key) ?? ''; if (!/^[a-z0-9]{16,40}$/.test(w)) localStorage.setItem(key, w = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(36).padStart(2, '0')).join('')); return w; } catch { return ''; }
 }

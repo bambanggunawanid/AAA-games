@@ -24,6 +24,9 @@ export interface Nearby {
   link(room: string): string;
   /** The room is left. The server on this phone goes on for as long as anybody else is in it. */
   leave(): void;
+  /** Notes in which room the player is, '' for none, so that a page that starts again by itself finds back. In a browser the address of the page does that. */
+  keep(room: string): void;
+  back(): { at: string | null; room: string } | null;
   /** Every frame. Looks around while the friends screen is up. */
   step(screen: string, now: number): void;
   look(): void;
@@ -48,8 +51,8 @@ export function cleanAddress(raw: unknown): { at: string; room: string } | null 
 /** A build for a server of one's own knows its address from the start: VITE_SERVER=ride.example.com npm run build. */
 const BUILT_FOR = cleanAddress(import.meta.env?.VITE_SERVER)?.at ?? '';
 
-/** ms between two questions to a phone that answers, and to one that does not; between two looks at the own address; of patience at first; that a code is kept. */
-const ASK = 2500, SILENT = 6000, STATE = 2000, FIRST = 3500, KEEP = 12 * 3600e3, ROOM = 'duskline.room';
+/** ms between two questions to a phone that answers, and to one that does not; between two looks at the own address; of patience at first; that a code is kept; after which nobody waits in a room any more. */
+const ASK = 2500, SILENT = 6000, STATE = 2000, FIRST = 3500, KEEP = 12 * 3600e3, AWAY = 3 * 60e3, ROOM = 'duskline.room', BACK = 'duskline.back';
 interface Phone { at: string; rooms: NearbyRoom[]; strange: boolean; asked: number; busy: boolean; misses: number; found: number }
 
 /** `where` remembers the code of the room on this phone. */
@@ -125,6 +128,8 @@ export function createNearby(native: Native, where: Pick<Storage, 'getItem' | 's
       const at = target || model.server; return at && `${isNear(at) ? 'http' : 'https'}://${at}/?room=${room}`;
     },
     leave() { target = ''; native.leave(); },
+    keep(room) { try { where?.setItem(BACK, room && JSON.stringify([target, room, Date.now()])); } catch { /* then nobody finds back */ } },
+    back() { try { const [at, room, when] = JSON.parse(where?.getItem(BACK) || '[]'); if (room && cleanRoomCode(room) === room && Math.abs(Date.now() - when) < AWAY && (at === null || at === '' || isNear(at))) return { at, room }; } catch { /* no note */ } return null; },
     step(screen, t) {
       const on = screen === 'friends'; if (on !== looking) { looking = on; if (on) began = t; else { phones.clear(); model.rooms = []; } native.look(on); refreshed = -Infinity; }
       if ((on || screen === 'lobby') && t - refreshed > STATE) { refreshed = t; native.refresh(); }
@@ -133,7 +138,7 @@ export function createNearby(native: Native, where: Pick<Storage, 'getItem' | 's
     look() { began = now(); native.look(true); native.refresh(); for (const p of phones.values()) p.asked = -Infinity; },
     share(text) { const app = (globalThis as { DusklineApp?: { share?(t: string): void } }).DusklineApp; if (app?.share) app.share(text); else void navigator.share?.({ text }).catch(() => {}); },
     async times(row) {
-      const at = place(), far = target === '' && !isNear(at), me = wordFor(far ? undefined : 'duskline.id.near'), url = `${far ? 'https' : 'http'}://${at}/times`, body = row && JSON.stringify({ me, ...row }); if (!at) throw new Error('no list');
+      const at = place(), far = target === '' && !isNear(at), me = wordFor(far ? `duskline.id@${at}` : 'duskline.id.near'), url = `${far ? 'https' : 'http'}://${at}/times`, body = row && JSON.stringify({ me, ...row }); if (!at) throw new Error('no list');
       // as plain text the browser asks nobody for leave first
       if (far) return body ? fetch(url, { method: 'POST', body }) : fetch(`${url}?me=${me}`, { cache: 'no-store' });
       const answer = await native.ask(body ? url : `${url}?me=${me}`, body); return new Response(answer?.text ?? '', { status: answer?.status ?? 503, headers: { 'content-type': 'application/json' } });

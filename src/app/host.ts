@@ -18,8 +18,6 @@ export interface Host {
   buzz(strong: number, weak: number, ms: number): void;
   /** Puts a filmed clip into the gallery. */
   save(name: string, clip: Blob): Promise<{ ok: boolean; text: string }>;
-  /** Android's share sheet. */
-  share(text: string): void;
   /** The store page of the web view. */
   store(): void;
 }
@@ -44,6 +42,7 @@ export function createHost(at: typeof globalThis & { DusklineApp?: Phone; duskli
       for (const type of ['keydown', 'keyup']) (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent(type, { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true })); return true;
     };
   }
+  let shakes = 0, force = 0;
   return {
     app: !!phone, version: phone?.version() ?? '',
     watch(m, silent = false) {
@@ -54,7 +53,8 @@ export function createHost(at: typeof globalThis & { DusklineApp?: Phone; duskli
       if (!shown) { shown = true; requestAnimationFrame(() => requestAnimationFrame(() => phone.ready())); }                     // two frames later the letters really stand there
     },
     speaker(on) { heard = on; },
-    buzz(strong, weak, ms) { phone?.buzz(...knock(strong, weak, ms)); },
+    // a new knock ends the one before: a short one must not cut off a longer one that is as hard, as the first blow of a fall would do to the fall itself
+    buzz(strong, weak, ms) { const [t, k] = knock(strong, weak, ms), now = performance.now(); if (!phone || (now + t < shakes && k <= force)) return; shakes = now + t; force = k; phone.buzz(t, k); },
     async save(name, clip) {
       const no = { ok: false, text: 'The clip was not saved' }; if (!phone || filing || !phone.clipOpen(name, clip.type.split(';')[0])) return no;
       for (let i = 0; i < clip.size; i += PIECE) {
@@ -63,7 +63,7 @@ export function createHost(at: typeof globalThis & { DusklineApp?: Phone; duskli
       }
       const saved = await new Promise<boolean>(ok => { filing = ok; phone.clipDone(); }); return saved ? { ok: true, text: 'Clip saved to the gallery' } : no;
     },
-    share(text) { phone?.share(text); }, store() { phone?.store(); },
+    store() { phone?.store(); },
   };
 }
 export const host = createHost();

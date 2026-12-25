@@ -111,8 +111,8 @@ describe('rooms nearby', () => {
     await p.near.to('192.168.1.30:8787', ''); await board.submit('Mira', 1, 200000); expect(board.top.map((r) => r.name)).toEqual(['near']);
       expect(bodies[0]).toEqual(['http://192.168.1.30:8787/times', { me: kept['duskline.id.near'], name: 'Mira', ms: 200000, color: 1 }]);
     p.near.leave(); await board.open(); expect(board.top).toEqual([]); p.near.server('ride.example.com'); await board.open(); expect(board.top.map((r) => r.name)).toEqual(['far']); await board.submit('Mira', 1, 190000);
-    expect(fetched.map(([u, o]) => [u, o?.method, o?.headers])).toEqual([[`https://ride.example.com/times?me=${kept['duskline.id']}`, undefined, undefined], ['https://ride.example.com/times', 'POST', undefined]]);
-      expect(kept['duskline.id']).not.toBe(kept['duskline.id.near']);
+    expect(fetched.map(([u, o]) => [u, o?.method, o?.headers])).toEqual([[`https://ride.example.com/times?me=${kept['duskline.id@ride.example.com']}`, undefined, undefined], ['https://ride.example.com/times', 'POST', undefined]]);
+    p.near.server('other.example.com'); await board.open(); const words = ['near', '@ride.example.com', '@other.example.com'].map((k) => kept[`duskline.id${k === 'near' ? '.near' : k}`]); expect([new Set(words).size, words.every((w) => /^[a-z0-9]{16,40}$/.test(w))]).toEqual([3, true]);          // who runs one server cannot write in one's name on another
   });
   it('are reached through the app wherever it has found them, never by the browser itself', async () => {
     vi.stubGlobal('WebSocket', class { constructor(url: string) { throw new Error(`the browser was asked for ${url}`); } }); vi.stubGlobal('fetch', async (u: string) => { throw new Error(`the browser was asked for ${u}`); });
@@ -123,6 +123,12 @@ describe('rooms nearby', () => {
       await p.near.to(at, 'Mira'); await expect(p.near.transport.open('amber-gull-42')).rejects.toThrow('That phone does not answer any more.'); expect(lines).toEqual([`ws://${at}/ws`]);
       await p.near.times(); expect(p.asked.at(-1)).toContain(`http://${at}/times?me=`);
     }
+  });
+  it('let a player back in after the page has started again by itself, but not for long and never by a strange address', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] }); const p = cardboard(); expect(p.near.back()).toBeNull(); await p.near.to('192.168.1.30:8787', ''); p.near.keep('amber-gull-42'); expect(p.near.back()).toEqual({ at: '192.168.1.30:8787', room: 'amber-gull-42' });
+    vi.advanceTimersByTime(2 * 60e3); p.near.keep('amber-gull-42'); vi.advanceTimersByTime(2 * 60e3); expect(p.near.back()?.room).toBe('amber-gull-42'); vi.advanceTimersByTime(2 * 60e3); expect(p.near.back()).toBeNull();
+    p.near.leave(); p.near.keep('amber-gull-42'); expect(p.near.back()).toEqual({ at: '', room: 'amber-gull-42' }); p.near.keep(''); expect(p.near.back()).toBeNull();
+    for (const bad of ['{', '[]', JSON.stringify(['evil.example.com', 'amber-gull-42', Date.now()]), JSON.stringify([null, '../x', Date.now()]), JSON.stringify([7, 'amber-gull-42', Date.now()])]) { p.shelf['duskline.back'] = bad; expect(p.near.back()).toBeNull(); } vi.useRealTimers();
   });
   it('hand a link to whoever can share it', () => { const p = cardboard(), said: string[] = []; vi.stubGlobal('DusklineApp', { share: (t: string) => said.push(t) }); p.near.share('come'); expect(said).toEqual(['come']); });
 });
