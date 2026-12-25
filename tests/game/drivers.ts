@@ -129,3 +129,16 @@ export function createFighter(track: Road, k: Skill, seed = 1, o: { dodge?: bool
     return c;
   };
 }
+
+/** Looks for trouble: rides where the cars drive, changes his mind every few seconds, uses his skill as often as he likes and goes back on the road as soon as he can. */
+export function createRowdy(track: Road, seed = 1) {
+  const rnd = random(seed * 77 + 5), out: Controls = { steer: 0, tuck: false, brake: false, slide: false, skill: false }; let goal = -2, until = 0, skill = 0, ask = 0;
+  return (s: SessionPlus, ms: number): Controls => {
+    const r = s.rider; Object.assign(out, { steer: 0, tuck: false, brake: false, slide: false, skill: false }); if (r.crash) { if (ms > ask) { s.respawn(); ask = ms + 100; } return out; }
+    if (ms > until) { until = ms + 1500 + 5000 * rnd(); const p = rnd(); goal = p < 0.45 ? -2.1 : p < 0.6 ? -1.2 : p < 0.75 ? -0.6 : p < 0.9 ? 0.4 : 1.8; }
+    const road = track.at(r.s), e = wrap(Math.atan2(road.tx, road.tz) - r.yaw), v = Math.max(4, r.speed), look = 4 + v * 0.55, off = track.kappaAt(r.s + look / 2) * look * look / 2 + goal - r.d - Math.sin(e) * look;
+    out.steer = clamp(2 * off / (look * look) * v * v / 10.4, -1, 1); const most = Math.sqrt(8 / Math.max(1e-4, Math.abs(track.kappaAt(r.s + v * 0.9)))); out.slide = v > most + 1; out.brake = !out.slide && v > most - 1; out.tuck = !out.brake && !out.slide && v < Math.min(most - 3, 24);
+    if (ms > skill) { skill = ms + 1200 + 2500 * rnd(); s.charge(1000); out.skill = true; if (rnd() < 0.6) out.steer = rnd() < 0.7 ? -1 : 1; }
+    return out;
+  };
+}

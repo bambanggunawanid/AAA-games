@@ -1,10 +1,11 @@
 /** Riders, what they ride and what they carry: chooses and blends the recorded poses, keeps feet on the deck and gloves on the road, and hands the result to the scene. */
 import { type Appearance, type RiderNetState, RiderFlags as F } from '../net/types.ts';
-import type { RiderState } from '../game/types.ts';
+import type { CarView, RiderState } from '../game/types.ts';
 import { Gear, type GearId, CHARACTERS, characterOf, gearFor } from '../game/roster.ts';
+import { LONG, into, look, wall } from '../game/manners.ts';
 import type { Shared } from './engine.ts';
 import type { Gltf } from './files.ts';
-import { type Body, type Clip, type Pose, type Rig, type Upper, type World, below, blend, forward, makeBody, makeLimbs, makePose, makeRig, makeWorld, overlay, posOf, reach, readClips, rotOf, sample, skinRows, turn, upper } from './skeleton.ts';
+import { type Body, type Clip, type Pose, type Rig, type Upper, type Wall, type World, below, blend, forward, makeBody, makeLimbs, makePose, makeRig, makeWorld, overlay, posOf, reach, readClips, rotOf, sample, skinRows, turn, upper } from './skeleton.ts';
 import { type Mat4, type Quat, type V3, clamp, damp, m4, mix, quat, sat, smooth, v3, wrapPi } from './math.ts';
 
 export interface RiderView { id: string; look: Appearance; state: RiderNetState & Partial<RiderState>; up: V3; hero?: boolean }
@@ -13,7 +14,8 @@ export interface Beam { p: V3; d: V3 }
 export interface Riders {
   /** Measures characters that have arrived, for about `ms` at a time: those somebody wears, and with `all` the others, too. False when there is nothing left to do. */
   prepare(ms?: number, all?: boolean): boolean;
-  draw(views: RiderView[], dt: number, time: number, eye: V3, ground: (x: number, z: number, s: number) => number): void;
+  /** `cars`: those on the road, arms fold when one comes too near. */
+  draw(views: RiderView[], dt: number, time: number, eye: V3, ground: (x: number, z: number, s: number) => number, cars?: readonly CarView[]): void;
   /** Top of the helmet, the gloves and the wheels that leave marks (the two rear ones, or one of each shoe) of a rider drawn in the last frame. */
   head(id: string): V3 | null; glove(id: string): V3 | null; wheels(id: string): V3[] | null;
   /** Mouths of the jets, front opening of the launcher, the drone, the head lamp and the glowing places below a hoverboard, as drawn in the last frame; null when there is none. */
@@ -127,7 +129,9 @@ export function createRiders(s: Shared, atOnce = false): Riders | null {
   // a whole field stands close together at the start: the light way draws only the own rider at full detail
   const [near0, near1] = s.quality?.lite ? [2.5, 13] : [7, 22];
   const level = (v: RiderView, eye: V3): [number, number] => { const d = v3.len(v3.sub([v.state.x, v.state.y, v.state.z], eye)); return [d, v.hero || d < near0 ? 0 : d < near1 ? 1 : 2]; };
-  const aiming = new Set<string>(); let tick = 0;
+  const aiming = new Set<string>(); let tick = 0, traffic: readonly CarView[] = [];
+  /** The car that somebody at p has beside him, or will have in a moment. Right in front of one nobody folds his arms to the side. */
+  const carAt = (p: V3): CarView | null => { for (const c of traffic) { if (Math.abs(c.x - p[0]) + Math.abs(c.z - p[2]) > 14) continue; look(c); const q = into(p[0], p[1], p[2]); if (Math.abs(q.x) < 2.8 && Math.abs(q.z) < LONG + 5 && q.y < 2.2 && (Math.abs(q.z) < LONG || Math.abs(q.x) > 0.8)) return c; } return null; };
 
   class Actor {
     rig: Rig; pose: Pose; tmp: Pose; w: World; over: World; rows: Float32Array; was: Float32Array; seen = 0; fresh = true; near = false;
@@ -181,6 +185,7 @@ export function createRiders(s: Shared, atOnce = false): Riders | null {
       /* the frame the board stands in: up from the road, forward from the heading. Shoes go across by their clip, and what was recorded sideways on a board looks ahead on them */
       const stop = shoes ? smooth(0, 0.25, e.slide) * sat(Math.abs(st.board) / ACROSS) : 0, slam = stomp && !crashed ? during(stomp) : 0, askew = shoes && !crashed ? (names.has('sk_glide') ? Math.max(e.leap, e.struck, slam) : 1) * SIDEWAYS : 0, skew = st.board * (1 - (WALKS && stop && !crashed ? stop * ACROSS / Math.max(0.01, Math.abs(st.board)) : 0)) + askew;
       const up = v3.norm(v.up), yaw = st.yaw + skew, f0: V3 = [Math.sin(yaw), 0, Math.cos(yaw)], left = v3.norm(v3.cross(up, f0)), fwd = v3.cross(left, up), at: V3 = [st.x, st.y, st.z], base = m4.basis(m4.make(), left, up, fwd, at);
+      const car = crashed || away > 60 ? null : carAt(at); close ||= car !== null;
       const beside = names.has(`style_${this.who}`) || !shoes ? e.still : 0; e.high = go(e.high, crashed ? DECK : mix(shoes ? SHOES : hover ? HOVER : DECK, shoes ? SHOES + BESIDE : hover ? BESIDE : DECK, beside), 11); const mid = hover ? 0.28 : 0.07;
       if (crashed && this.crashT < 0) { this.crashT = 0; const in_ = ((st as { d?: number }).d ?? 1) < 0 ? -2 : 2; this.loose = shoes ? null : { p: v3.mad(at, up, mid), v: [st.vx * 1.14 + left[0] * in_, st.vy + 0.8, st.vz * 1.14 + left[2] * in_], q: quatOf(base), w: [3 + Math.random() * 5, 2 - Math.random() * 6, 6 + Math.random() * 7] }; }
       if (!crashed) { this.crashT = -1; this.loose = null; } else this.crashT = st.crash?.time ?? this.crashT + dt;
@@ -237,7 +242,10 @@ export function createRiders(s: Shared, atOnce = false): Riders | null {
       if (close) {
         // hands stay above the deck and, beside it, above the road, which is not level in the frame of a leaning body
         const along = (i: number) => body[i] * up[0] + body[i + 1] * up[1] + body[i + 2] * up[2], ux = along(0), uy = Math.max(0.3, along(4)), uz = along(8), u0 = along(12) - v3.dot(at, up), wide = hover ? 0.17 : 0.12, plank = !crashed && !shoes && beside < 0.5;
-        this.limbs.arms(this.pose, this.w, dt, snap || !this.near, (x, z) => { const road = -(u0 + ux * x + uz * z) / uy; return plank ? mix(Math.max(road, 0), road, smooth(wide, wide + 0.1, Math.abs(x))) : road; }, crashed ? [0, 0] : [sat(this.down[0] * 1.2), sat(this.down[1] * 1.2)]);
+        let steel: Wall | null = null; if (car) {
+          look(car); const side = into(at[0], at[1], at[2]).x < 0 ? -1 : 1, a = car.yaw, way: V3 = [Math.cos(a) * side, 0, -Math.sin(a) * side]; steel = { out: [0, 4, 8].map(k => body[k] * way[0] + body[k + 1] * way[1] + body[k + 2] * way[2]) as V3, deep: (x, y, z) => { const p = m4.point(body, [x, y, z]); return wall(side, p[0], p[1], p[2]); } };
+        }
+        this.limbs.arms(this.pose, this.w, dt, snap || !this.near, (x, z) => { const road = -(u0 + ux * x + uz * z) / uy; return plank ? mix(Math.max(road, 0), road, smooth(wide, wide + 0.1, Math.abs(x))) : road; }, crashed ? [0, 0] : [sat(this.down[0] * 1.2), sat(this.down[1] * 1.2)], steel);
       }
       if (!crashed && this.down[this.low] > 0.02) { const g = m4.point(body, posOf(this.w, this.low ? B.hand_r : B.hand_l)); this.glove = [g[0], g[1] - 0.05, g[2]]; } this.near = close;
       this.carry(v, body, dt, time, away, armed);
@@ -323,8 +331,8 @@ export function createRiders(s: Shared, atOnce = false): Riders | null {
         if (performance.now() >= until) return true;
       }
     },
-    draw(views, dt, time, eye, ground) {
-      tick++; for (const v of views) {
+    draw(views, dt, time, eye, ground, cars = []) {
+      tick++; traffic = cars; for (const v of views) {
         const who = characterOf(v.look.who).id, gear = gearFor(who, v.look.gear), kit = kitOf(who); let o = actors.get(v.id);
         // another body or another gear: a new actor, who goes on where the old one was
         if (!o || o.kit !== kit || o.gear !== gear || o.who !== who) { const n = new Actor(kit, gear, who); if (o) { n.clock = o.clock; n.fly = o.fly; n.stride = o.stride; n.leg = o.leg; n.acts = o.acts; n.seen = o.seen; } actors.set(v.id, o = n); }

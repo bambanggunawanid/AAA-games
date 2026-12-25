@@ -8,6 +8,7 @@ import { qualityFor } from '../engine/quality.ts';
 import { createRoadView, type RoadView } from '../game/ahead.ts';
 import { gridSpot, newNetState } from '../game/bots.ts';
 import { createChaseCamera, type ChaseCamera } from '../game/camera.ts';
+import type { Passing } from '../game/manners.ts';
 import { createHazards, type Hazards } from '../game/obstacles.ts';
 import { createFilm, type Film } from '../game/film.ts';
 import type { Command, Input } from '../game/input.ts';
@@ -63,8 +64,8 @@ export function createGame(p: Parts): Game {
   /** What stands beside the road. It grows once, when the rest of the land has arrived, also in the middle of a ride. */
   let solid: Hazards | null = null, solidOf: Obstacle[] | null = null; const firm = (): Hazards => { const o = w.obstacles; if (o !== solidOf) { solidOf = o; solid = createHazards(o); } return solid!; };
   const beside: Hazards = { near: (x, z) => solid!.near(x, z), hit: (x, y, z, r) => solid!.hit(x, y, z, r) };
-  /** A camera behind a rider that knows about it. */
-  const follow = () => { firm(); return createChaseCamera(w.track, w.engine.shared.land, beside); };
+  /** A camera behind a rider that knows about it, and about the cars that come. */
+  const follow = (cars?: Passing) => { firm(); return createChaseCamera(w.track, w.engine.shared.land, beside, cars); };
   /** What the rivals of this ride wear: chosen once, so that nobody changes clothes when a player comes or goes. */
   const dressed = new Map<string, Appearance>();
   const lookOf = (id: string): Appearance => {
@@ -92,7 +93,7 @@ export function createGame(p: Parts): Game {
       seed: o.seed, bots: o.bots, traffic: o.traffic, gridIndex: o.grid, assist: saved.settings.assist, solo: !o.online, lateMs: o.late, mode: o.mode, who: saved.look.who, gear: saved.look.gear, skills: o.skills, rockets: o.rockets,
       self: o.online ? net.selfId : 'me', order: o.order ?? ['me'], whoOf: id => net.players.get(id)?.look.who ?? who.get(id) ?? 0,
     });
-    ride = { id: o.id, online: o.online, seed: o.seed, mode: o.mode, time: o.time, skills: o.skills, rockets: o.rockets, won: null, unlocked: [], session, camera: follow(), road: createRoadView(w.track), bots: o.bots, clock: o.clock, count: 9, intro: o.intro, over: 0, shown: false, closed: false, best: false, slow: 1, crash: null, firm: solids, who, people: new Map(), done: new Map(), list: [], rows: [], rowsAt: 0 };
+    ride = { id: o.id, online: o.online, seed: o.seed, mode: o.mode, time: o.time, skills: o.skills, rockets: o.rockets, won: null, unlocked: [], session, camera: follow(session.traffic), road: createRoadView(w.track), bots: o.bots, clock: o.clock, count: 9, intro: o.intro, over: 0, shown: false, closed: false, best: false, slow: 1, crash: null, firm: solids, who, people: new Map(), done: new Map(), list: [], rows: [], rowsAt: 0 };
     spectator = null; coach.reset(); m.results = null; m.crash = null; m.hud.section = ''; cut = true; fade = 0; music('ride'); open('ride');
     if (saved.rides++ === 0 || saved.rides % 10 === 0) store.save();
   }
@@ -235,7 +236,7 @@ export function createGame(p: Parts): Game {
 
     /* who is in the picture */
     views.length = 0; views.push({ id: 'me', look: saved.look, state: rider, up: [rider.nx, rider.ny, rider.nz], hero: true });
-    const others: OtherRider[] = [...s.bots, ...r.list].filter(o => !(o.state.flags & RiderFlags.Gone)); for (const o of others) if (!r.camera.blocked(o.state)) views.push({ id: o.id, look: lookOf(o.id), state: o.state, up: roadUp(o.state.s, o.state.x, o.state.z) });
+    const others: OtherRider[] = [...s.bots, ...r.list.map(o => ({ ...o, state: s.beside(o, lookOf(o.id).gear) }))].filter(o => !(o.state.flags & RiderFlags.Gone)); for (const o of others) if (!r.camera.blocked(o.state)) views.push({ id: o.id, look: lookOf(o.id), state: o.state, up: roadUp(o.state.s, o.state.x, o.state.z) });
     cars = s.cars; hero[0] = rider.x; hero[1] = rider.y; hero[2] = rider.z; pace = rider.speed;
 
     /* display */
