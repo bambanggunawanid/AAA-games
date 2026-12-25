@@ -31,7 +31,8 @@ const browser = await chromium.launch({ args: ['--enable-unsafe-webgpu', '--use-
 const killer = setTimeout(async () => { console.error(`gave up after ${limit} s`); await browser.close().catch(() => {}); process.exit(3); }, limit * 1000); let bad = 0;
 const page = await browser.newPage({ viewport: { width: w, height: h } }); page.setDefaultTimeout(limit * 1000);
 page.on('console', m => { if (m.type() === 'error' && !/404 \(Not Found\)|502 \(Bad Gateway\)|ws:|WebSocket|ERR_CONNECTION/.test(m.text())) { bad++; console.log(`[error] ${m.text().slice(0, 700)}`); } }); page.on('pageerror', e => { bad++; console.log(`[page] ${(e.stack ?? String(e)).slice(0, 900)}`); });
-await page.addInitScript(q => localStorage.setItem('duskline.1', JSON.stringify({ settings: { quality: q, assist: 0 }, unlocks: { rockets: true, aliens: true } })), quality);
+// always the same light shirt, which is easy to see against road and trees
+await page.addInitScript(q => localStorage.setItem('duskline.1', JSON.stringify({ look: { who: 0, gear: 0, shirt: 15656144, pants: 5005444, helmet: 2763048, shoes: 9133111, skin: 14001536, hair: 4140322, board: 0, wheels: 14964266 }, settings: { quality: q, assist: 0 }, unlocks: { rockets: true, aliens: true } })), quality);
 await page.goto(`${server.resolvedUrls.local[0]}?test&shadow=${shadow}`); await page.waitForFunction(() => window.duskline || window.dusklineFailed); const failed = await page.evaluate(() => window.dusklineFailed); if (failed) { console.log('failed:', failed); await browser.close(); process.exit(1); }
 console.log(`loaded at ${at()}`);
 
@@ -81,12 +82,12 @@ await page.evaluate(() => {
     const pictures = []; if (!blank) {
       await D.engine.g.queue.onSubmittedWorkDone(); if (want !== 'side') { if (!D.bright) { D.bright = await D.engine.settle(); render(last); await D.engine.g.queue.onSubmittedWorkDone(); } pictures.push(await png()); }
       if (want !== 'game') {
-        // stands still beside the road a little farther down where nothing is in its way, turns after him, and keeps him and a few metres around him in the picture
+        // stands still beside the road a little farther down where nothing is in its way, not on the side of the cars if that can be helped, turns after him, and keeps him and a few metres around him in the picture
         D.spot ??= (() => {
           let best = null; for (const sd of side === 'left' ? [-1] : side === 'right' ? [1] : [1, -1]) for (const by of [3.5, 6, 1, 9, -2]) for (const k of [7.2, 8.4, 6.2, 9.6]) {
             const p = road(D.where.s + by), x = p.x - p.tz * k * sd, z = p.z + p.tx * k * sd; let bad = 0; for (const o of D.obstacles) { if (o.h < 0.6 || Math.hypot(o.x - x, o.z - z) > 26) continue; if (Math.hypot(o.x - x, o.z - z) < o.r + 0.9) bad += 9;
               for (let a = -4; a <= 16; a += 2) { const q = D.track.at(D.where.s + a), dx = q.x - x, dz = q.z - z, l = dx * dx + dz * dz, t = Math.max(0, Math.min(1, ((o.x - x) * dx + (o.z - z) * dz) / l)); if (Math.hypot(o.x - x - dx * t, o.z - z - dz * t) < o.r + 0.15) bad += o.h > 1.5 ? 1 : 0.3; } }
-            const y = Math.max(D.engine.shared.land.height(x, z), D.track.surfaceY(D.where.s + by, Math.max(-6, Math.min(6, k * sd)))) + 1.5, drop = Math.abs(y - 1.5 - p.y), cost = bad + drop * 0.4 + Math.abs(by - 3.5) * 0.05 + Math.abs(k - 7.2) * 0.1 + (sd < 0 ? 0.6 : 0); if (!best || cost < best.cost) best = { cost, x, y, z };
+            const y = Math.max(D.engine.shared.land.height(x, z), D.track.surfaceY(D.where.s + by, Math.max(-6, Math.min(6, k * sd)))) + 1.5, drop = Math.abs(y - 1.5 - p.y), cost = bad + drop * 0.4 + Math.abs(by - 3.5) * 0.05 + Math.abs(k - 7.2) * 0.1 + (sd < 0 ? (D.about.car === undefined ? 0.6 : 4) : 0); if (!best || cost < best.cost) best = { cost, x, y, z };
           } return best;
         })();
         const { x, y, z } = D.spot;
