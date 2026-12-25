@@ -1,0 +1,113 @@
+/* Fingers and phones. Loaded after ui.css; nothing in here applies where a mouse is the main pointer. */
+
+/* everything one can press is at least 44 px high and wide */
+@media (pointer: coarse) {
+  .dk .item, .dk .quiet { min-height: 44px; min-width: 44px; }
+  .dk .lead .item { min-height: 46px; }
+  .dk .field { min-height: 46px; }
+  .dk .choice .set {
+    gap: 0; margin-left: -.65rem; flex-wrap: wrap;
+    label { display: flex; align-items: center; min-width: 44px; min-height: 44px; padding: 0 .65rem; }
+    span { padding: .3rem 0; }
+  }
+  /* the name stands beside the first line, however many the choices need */
+  .dk .choice { align-items: flex-start; .label { display: flex; align-items: center; min-height: 44px; } }
+  .dk .swatches .set { margin-left: -.55rem; flex-wrap: wrap; label { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; } i { width: 28px; height: 28px; } }
+  .dk .pictures .set { flex-wrap: wrap; label { display: grid; place-items: center; min-height: 46px; padding: .3rem .34rem; } }
+  .dk .track { height: 44px; input::-webkit-slider-thumb { height: 44px; width: 2.4rem; } i::after { width: 1.5rem; height: 1.5rem; margin: -.75rem; } }
+  .dk .write input { min-height: 44px; }
+  .dk .cast .set { gap: 0; label { min-width: 44px; min-height: 46px; display: grid; place-items: end center; } }
+  .dk .lobby header .entry .item { min-height: 44px; }
+}
+
+/* eight numbers do not fit side by side: the chosen one stands between less and more */
+@media (pointer: coarse) and (max-height: 480px), (pointer: coarse) and (max-width: 600px) {
+  .dk .amount {
+    .set { flex-wrap: nowrap; label { justify-content: center; padding: 0; } label:not(:has(:checked)) { position: absolute; opacity: 0; pointer-events: none; } } :checked + span { font-size: 1.25rem; text-decoration: none; }
+    .step { display: grid; place-items: center; width: 44px; height: 44px; font-size: 1.7rem; line-height: 1; } .step:disabled { opacity: .3; }
+  }
+}
+
+/* ---------- a phone held sideways ---------- */
+
+@media (pointer: coarse) and (max-height: 480px) {
+  /* the portraits need more than the left half, everything below them leaves the right one to the rider */
+  .dk .rider > .scroll { max-width: none; > :not(.cast) { max-width: calc(50vw - var(--side)); } }
+  .dk .rider :is(.swatches, .pictures).field {
+    display: grid; grid-template-columns: 1fr auto; padding: .3rem 0 .1rem;
+    .label { grid-area: 1 / 1; width: auto; } .said { display: block; grid-area: 1 / 2; margin: 0; opacity: .86; } .set { grid-column: 1 / -1; }
+  }
+  .dk .rider .pictures .set { flex-wrap: nowrap; label { flex: 0 1 6rem; padding: .3rem .28rem; } svg { width: 100%; } }
+
+  /* in a room the three words stand side by side, and what the host sets gets their place */
+  .dk .lobby .menu {
+    display: grid; grid-template: minmax(0, 1fr) auto auto / auto auto 1fr; column-gap: 1.5rem; align-self: stretch; align-content: end; align-items: baseline;
+    > :is(.rules, .plan, .more) { grid-column: 1 / -1; } > .rules { align-self: stretch; } > .plan { align-self: end; }
+    .note { display: none; } .item, .lead .item { font-size: 1.75rem; }
+  }
+  .dk .paused .help.fingers { position: absolute; right: var(--right); bottom: var(--foot); margin: 0; max-width: min(22rem, 40vw); text-align: right; text-wrap: balance; }
+  /* the keyboard covers more than half of such a picture: whoever writes sees the line at the top, whatever it belongs to */
+  .dk .scroll:has(.write input:focus) { mask-image: none; }
+  .dk .view .field:has(.write input:focus) {
+    position: fixed; z-index: 5; inset: 0 0 auto; display: flex; flex-wrap: nowrap; align-items: center; width: auto; max-width: none; min-height: 0; padding: calc(var(--safe-t) + .7rem) var(--right) .8rem var(--side);
+    background: rgb(21 18 26 / .98); box-shadow: 0 0 0 100vmax rgb(21 18 26 / .55); animation: none;
+    .label { width: auto; margin-right: 1.6rem; font: 500 1.2rem/1.3 Barlow, sans-serif; } .write input { width: min(26rem, 46vw); } &::before { display: none; }
+  }
+}
+
+/* small phones: 640 to 880 px wide */
+@media (max-height: 480px) and (max-width: 880px) {
+  /* the tick alone says who is ready, and the names get the room */
+  .dk .riders li { grid-template-columns: auto minmax(0, 1fr) auto 1rem; .state { min-width: 0; span { display: none; } } .ping { display: none; } }
+  /* the ride: the speed stands above the left thumb, what the coach says between the two, a message below the points */
+  .dk.thumbs {
+    .speed { left: var(--x); bottom: calc(var(--yb) + 7.6rem); } .fuel { left: calc(100% + 1rem); bottom: 0; span { width: 3.6rem; } }
+    :is(.hint, .fights .hint) { left: calc(var(--x) + 9.8rem); right: calc(max(1.4rem, var(--safe-r) + .4rem) + 18.8rem); width: auto; max-width: none; translate: none; text-align: center; text-wrap: balance; font-size: 1.15rem; }
+  }
+  .dk.thumbs .flash { top: 2.7rem; strong { font-size: 2.7rem; } &.long { top: 2.7rem; strong { font-size: 2.1rem; } } }
+}
+@media (max-height: 480px) and (max-width: 700px) {
+  .dk .results { grid-template-columns: minmax(0, 1fr) minmax(16.5rem, .86fr); column-gap: 1.6rem; h1 { font-size: 2.1rem; line-height: 1.15; text-wrap: balance; } .time { font-size: 3rem; } &.fought .time { font-size: 2.6rem; } }
+  .dk[data-view=title] .news { font-size: 1.05rem; }
+  .dk .lobby .menu { column-gap: 1.1rem; .item, .lead .item { font-size: 1.55rem; } .label { width: 3.9rem; } .choice .set label { padding: 0 .5rem; } .choice .set { margin-left: -.5rem; } }
+
+  /* a message stands between the clock and the road ahead */
+  .dk.thumbs .flash { inset-inline: calc(var(--x) + 15.4rem) calc(var(--xr) + 8.8rem); strong { font-size: 2.3rem; } span { font-size: 1.3rem; } &.long strong { font-size: 1.75rem; } }
+}
+
+/* news beside the heading of the pause, not on it */
+@media (max-height: 480px) and (max-width: 700px), (orientation: portrait) and (max-width: 600px) { .dk[data-view=paused] { .top { justify-items: end; padding-right: var(--right); text-align: right; } .news { max-width: 52vw; } } }
+
+/* on the narrowest ones a note goes below its word where it does not fit beside it, and names come before everything that stands beside them */
+@media (max-height: 480px) and (max-width: 600px) {
+  .dk .choose .entry { flex-wrap: wrap; row-gap: 0; .note { line-height: 1.2; } }
+  .dk .riders li { grid-template-columns: auto minmax(0, 1fr) 1rem; .kit { display: none; } }
+  .dk .results { grid-template-columns: minmax(0, 1fr) 18.6rem; column-gap: 1rem; }
+}
+
+/* half of a phone's screen, beside another page: the thumbs need all of it, so only the road, the clock and the speed stay (the app is never shown that small) */
+@media (max-height: 480px) and (max-width: 560px) { .dk.thumbs :is(.score, .hint) { display: none; } .dk.thumbs:has(.crash.on) .speed { display: none; } }
+
+/* a little wider, everything of a result fits into one line if the heading takes two */
+@media (max-height: 480px) and (min-width: 881px) and (max-width: 1000px) { .dk .results.fought h1 { max-width: 17rem; text-wrap: balance; } }
+
+/* on low screens the line for a code says itself what belongs there */
+@media (pointer: coarse) and (max-height: 370px) { .dk .friends .code:not(.address, :has(input:focus)) .label { position: absolute; width: 1px; height: 1px; min-height: 0; overflow: hidden; clip-path: inset(50%); } .dk .friends.nearby .lead { margin-bottom: 0; } }
+
+/* a phone set to the largest display size has only some 300 lines left */
+@media (pointer: coarse) and (max-height: 340px) {
+  .dk :is(.title, .paused) .help { display: none !important; }
+  .dk .paused .small { position: absolute; right: var(--right); bottom: var(--foot); }
+  .dk .friends .menu { min-height: 0; max-height: 100%; overflow: hidden auto; scrollbar-width: none; pointer-events: auto; > * { flex: none; } }
+  /* above the speed there is room for two lines: one for what is shown all the time, one for the latest news */
+  .dk[data-view=ride] .top { grid-template-columns: auto auto; justify-content: start; column-gap: 1.2rem; .news { grid-column: 1 / -1; } .news p:not(:last-child) { display: none; } }
+}
+
+/* ---------- a phone held upright in a browser ---------- */
+
+.dk .turn {
+  position: absolute; inset: 0; z-index: 20; display: grid; place-content: center; justify-items: center; gap: .9rem; padding: 2rem; text-align: center; text-wrap: balance; pointer-events: auto; background: rgb(21 18 26 / .975); text-shadow: none;
+  h1 { font-size: 2.6rem; } p { max-width: 21rem; font-size: 1.2rem; opacity: .92; } .item { margin-top: .8rem; color: var(--line); } .quiet { opacity: .86; }
+  .phone { width: 11rem; height: 11rem; overflow: visible; } .body { animation: turn 2.8s var(--ease) infinite; rect { fill: none; stroke: #fff; stroke-width: 2.6; } .sun { fill: var(--line); } .road { fill: #fff; } }
+}
+@keyframes turn { 0%, 18% { rotate: 0deg; } 52%, 88% { rotate: 90deg; } 94% { rotate: 90deg; opacity: 0; } 95% { rotate: 0deg; opacity: 0; } 100% { rotate: 0deg; } }

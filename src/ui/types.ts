@@ -3,7 +3,7 @@
 import type { Appearance, OpenRoom, PlayerView, RacePhase, RaceSettings } from '../net/types.ts';
 
 export type Screen = 'loading' | 'unsupported' | 'title' | 'rider' | 'settings' | 'friends' | 'lobby' | 'ride' | 'results';
-export type QualityName = 'auto' | 'low' | 'medium' | 'high' | 'ultra';
+export type QualityName = 'auto' | 'least' | 'low' | 'medium' | 'high' | 'ultra';
 
 /** How many of the pixels are drawn; the others are rebuilt from earlier frames. auto: as many as the frame time allows; native 100 %, quality 67 %, balanced 58 %, performance 50 % of each side. */
 export type Upscaling = 'auto' | 'native' | 'quality' | 'balanced' | 'performance';
@@ -13,6 +13,7 @@ export interface Settings {
   smooth: 30 | 60 | 120;                        // frames a second to aim for
   quality: QualityName; motionBlur: number; fov: number; units: 'mph' | 'kmh';
   master: number; effects: number; music: number; assist: number; shake: number; showStats: boolean;
+  buzz: boolean;                                // crashes and bumps can be felt; only in the app for phones
 }
 
 export interface HudModel {
@@ -63,8 +64,9 @@ export interface LobbyModel {
 
 export interface UiModel {
   screen: Screen;
+  app: boolean;                                      // the page runs inside the Android app
   loading: { progress: number; label: string };      // 0..1
-  unsupported: { title: string; text: string };
+  unsupported: { title: string; text: string; /** What can be done about it, as one thing to press. */ press?: [word: string, go: () => void] };
   canPlayOnline: boolean; onlineNote: string;
   name: string; look: Appearance; settings: Settings;
   best: { timeMs: number | null; score: number };

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Before the first picture: the same as the splash that Android 12 and later draw by themselves, so that nothing jumps. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/night" />
+    <item android:width="288dp" android:height="288dp" android:gravity="center" android:drawable="@drawable/emblem" />
+</layer-list>

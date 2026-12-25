@@ -1,0 +1,30 @@
+# Builds the Android app. By hand: Actions, Android, Run workflow. The APK lies at the end of the run's page; android/README.md says how it gets onto a phone.
+name: Android
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest                           # the Android SDK and a JDK are there already
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Parts of the SDK, in case they are missing
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0' > /dev/null || true
+      - run: npm run android -- --lint
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist-android/duskline.apk
+          archive: false                             # the APK itself and not a ZIP around it
+          if-no-files-found: error

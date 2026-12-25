@@ -1,5 +1,6 @@
 /** Opens the page: interface first, then the graphics card, then the world, then the game loop. */
 import './app/app.css';
+import { host } from './app/host.ts';
 import { createAudio } from './audio/index.ts';
 import { createGame, type Game } from './app/game.ts';
 import { createStage } from './app/stage.ts';
@@ -17,27 +18,32 @@ import type { UiActions, UiModel } from './ui/types.ts';
 
 const BASE = './assets/', query = new URLSearchParams(location.search), test = query.has('test');
 const canvas = document.getElementById('view') as HTMLCanvasElement, store = openStore(), saved = store.data;
+if (query.has('light')) { Object.assign(saved, { light: true, step: 0 }); saved.settings.quality = 'least'; store.save(); const rest = new URLSearchParams(query); rest.delete('light'); try { history.replaceState(null, '', location.pathname + (rest.size ? `?${rest}` : '')); } catch { /* it is said again next time */ } }          // the app had to start the page again because the phone ran out of memory
 const mobile = /android|iphone|ipad|mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && matchMedia('(pointer: coarse)').matches);
 const none = new Float32Array(0);
 const model: UiModel = {
-  screen: 'loading', loading: { progress: 0, label: '' }, unsupported: { title: '', text: '' }, canPlayOnline: true, onlineNote: '', name: saved.name, look: saved.look, settings: { ...saved.settings }, best: { ...saved.best },
+  screen: 'loading', app: host.app, loading: { progress: 0, label: '' }, unsupported: { title: '', text: '' }, canPlayOnline: true, onlineNote: '', name: saved.name, look: saved.look, settings: { ...saved.settings }, best: { ...saved.best },
   hud: { visible: false, speed: 0, clockMs: 0, score: 0, place: 0, of: 0, road: none, roadHeat: none, progress: 0, others: [], section: '', slide: 0, tuck: 0, draft: 0, hint: '', recording: false, tags: [], fight: null, lamp: null },
   lobby: null, results: null, fastest: [], crash: null, paused: false, mode: 0, time: 0, unlocks: saved.unlocks, rooms: { list: [], busy: false }, touch: mobile, lite: false, stats: '',
 };
 let game: Game | null = null, engine: Engine | null = null, failed = false;
 const actions = new Proxy({} as UiActions, { get: (_, key: keyof UiActions) => (...a: unknown[]) => (game?.actions[key] as ((...x: unknown[]) => void) | undefined)?.(...a) });
-const ui = createUi(document.getElementById('ui')!, actions), audio = createAudio(`${BASE}audio/`), input = createInput(window, undefined, mobile ? 'touch' : 'keys'); input.active = false;
+const ui = createUi(document.getElementById('ui')!, actions), audio = createAudio(`${BASE}audio/`, saved.settings.quality === 'least'), input = createInput(window, undefined, mobile ? 'touch' : 'keys', (strong, weak, ms) => { if (saved.settings.buzz) host.buzz(strong, weak, ms); }); input.active = false;
 
-const stop = (title: string, text: string) => { failed = true; model.unsupported = { title, text }; model.screen = 'unsupported'; canvas.classList.remove('on'); game = null; };
+const restart: [string, () => void] = ['Start again', () => location.reload()];                       // a game on the home screen has no button of a browser for that
+const stop = (title: string, text: string, press?: [string, () => void]) => { failed = true; model.unsupported = { title, text, press }; model.screen = 'unsupported'; canvas.classList.remove('on'); game = null; };
 const invited = cleanRoomCode(query.get('room') ?? location.hash.slice(1));
-for (const e of ['pointerdown', 'keydown'] as const) addEventListener(e, () => void audio.unlock(), { capture: true, passive: true });
-document.addEventListener('visibilitychange', () => { if (document.hidden) game?.hidden(); });
+if (mobile) addEventListener('contextmenu', e => { if (!/^(INPUT|TEXTAREA)$/.test((e.target as HTMLElement)?.tagName ?? '')) e.preventDefault(); });          // a thumb that rests is no wish for a menu
+// a mouse counts from the moment it presses, a finger only when it lets go
+for (const e of ['pointerdown', 'pointerup', 'keydown'] as const) addEventListener(e, () => void audio.unlock(), { capture: true, passive: true });
+host.speaker((share, other) => { audio.allow(share); if (!share) game?.hidden(); if (other) ui.toast('Another app plays its music now. To hear both, turn Music off in the settings.'); });          // a ride alone waits meanwhile
+let back = -1e9; document.addEventListener('visibilitychange', () => { if (document.hidden) game?.hidden(); else back = performance.now(); });
 addEventListener('keydown', e => { if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|TEXTAREA)$/.test((e.target as HTMLElement)?.tagName ?? '')) game?.actions.fullscreen(); const n = '1234'.indexOf(e.key); if (n >= 0 && e.key && !/^INPUT$/.test((e.target as HTMLElement)?.tagName ?? '')) game?.actions.emote(n); });
 let still = 0; addEventListener('pointermove', () => { still = 0; document.body.classList.remove('riding'); });
 
 function size(): void { const k = Math.min(devicePixelRatio || 1, 2); engine?.resize(Math.round(innerWidth * k), Math.round(innerHeight * k)); }
 let last = performance.now(), screen = ''; const gaps: number[] = [];
-function show(): void { if (model.screen !== screen) { screen = model.screen; document.body.dataset.screen = screen; } ui.render(model); }
+function show(): void { if (model.screen !== screen) { screen = model.screen; document.body.dataset.screen = screen; } ui.render(model); host.watch(model, audio.muted); }
 function loop(t: number): void {
   requestAnimationFrame(loop); const dt = Math.max(0, (t - last) / 1000); last = t; if (!game && dt > 0 && gaps.length < 600) gaps.push(dt * 1000);
   if (game && engine && !test) { size(); game.step(t, dt); game.paint(); still += dt; if (still > 1.6 && model.screen === 'ride' && !model.paused) document.body.classList.add('riding'); else if (model.screen !== 'ride' || model.paused) document.body.classList.remove('riding'); }
@@ -48,9 +54,13 @@ requestAnimationFrame(loop);
 async function load(): Promise<void> {
   const g = await createGpu((m, full) => {
     console.error('GPU:', m); if (!full || failed) return;
-    // too little memory: remember the lightest picture, so that a reload has a better chance
-    const light = saved.settings.quality === 'low'; saved.settings.quality = 'low'; store.save(); stop('Not enough graphics memory', light ? 'This device cannot hold the whole coast. Close other tabs and reload the page to try again.' : 'Reload the page: the game then starts with the lightest picture.');
-  }); void g.lost.then(i => { if (i.reason !== 'destroyed') stop('The picture is gone', 'The graphics card stopped answering. Reload the page to ride on.'); });
+    // too little memory: the next start asks for less, and in the end for the least
+    const was = saved.settings.quality, heavy = /^(medium|high|ultra)$/.test(was) || (was === 'auto' && !mobile && !saved.light); saved.settings.quality = heavy ? 'low' : 'least'; store.save();
+    stop('Not enough graphics memory', was === 'least' ? 'This device cannot hold the whole coast. Close other tabs and apps before you try again.' : `The next start uses ${heavy ? 'a lighter' : 'the lightest'} picture.`, restart);
+  }); void g.lost.then(i => {
+    // phones take the graphics chip away from games that nobody looks at: then it all starts anew as soon as somebody does
+    if (i.reason === 'destroyed') return; if (mobile && document.hidden) document.addEventListener('visibilitychange', () => location.reload(), { once: true }); else if (mobile && performance.now() - back < 4000) location.reload(); else stop('The picture is gone', 'The graphics card stopped answering.', restart);
+  });
   let track!: Track; const quality = qualityFor(saved.settings.quality === 'auto' && saved.light ? 'low' : saved.settings.quality, g.adapter, mobile); if (test) { quality.name = 'fixed'; quality.shadow = Number(query.get('shadow') ?? 1024); quality.scale = Number(query.get('scale') ?? 1); }
   engine = await createEngine(g, canvas, query.get('base') ?? BASE, async f => (track = createTrack(await f.json<TrackData>('world/track.json'))), quality, (p, label) => { model.loading = { progress: p, label }; }, test, saved.step);
   const stage = createStage(engine), world = engine, all = world.solids, kindOf = world.placed.flatMap(f => f.type.map(t => f.types[t])), early = world.placed[0].count;
@@ -58,12 +68,12 @@ async function load(): Promise<void> {
   let names: readonly string[] = [], solid: Solid[] = []; const obstacles = () => { const now = world.shared.scene.instances.names; if (now !== names) { names = now; const there = new Set(now); solid = all.filter(o => there.has(kindOf[o.id!]) && (world.enriched || o.id! < early)); } return solid; };
   const made = createGame({ canvas, ui, audio, input, model, store, mobile }); if (failed) return; size(); made.enter({ engine, stage, track, get obstacles() { return obstacles(); } }, invited);
   gaps.sort((a, b) => a - b); if (gaps.length > 40) engine.tune({ screen: gaps[Math.floor(gaps.length * 0.25)] });                          // while loading the screen showed how fast it is
-  game = made; canvas.classList.add('on');
-  if (test) Object.assign(window, { duskline: { game, engine, model, ui, input, track, stage, get obstacles() { return obstacles(); }, size } });
+  game = made; canvas.classList.add('on'); if (query.has('light')) ui.toast('The memory was full: a part of the land is missing. Settings, Picture brings it back.'); if (host.app) void audio.unlock();                          // in the app nobody has to touch the page before it may sound
+  if (test) Object.assign(window, { duskline: { game, engine, model, ui, input, audio, host, track, stage, get obstacles() { return obstacles(); }, size } });
 }
 load().catch(e => {
   console.error(e); if (test) Object.assign(window, { dusklineFailed: String(e?.stack ?? e) });
-  if (e instanceof Unsupported) stop('', e.message === 'adapter' ? 'This browser knows WebGPU but found no graphics card it can use. Update the browser and the graphics driver, or turn on hardware acceleration in its settings.'
-    : isSecureContext ? '' : 'This page came without https, and then browsers do not let it use the graphics card. Open the same address with https:// in front.');
-  else stop('The coast did not load', 'Part of the game could not be fetched. Check the connection and reload the page.');
+  if (e instanceof Unsupported) stop('', e.message === 'adapter' && !host.app ? 'This browser knows WebGPU but found no graphics card it can use. Update the browser and the graphics driver, or turn on hardware acceleration in its settings.'
+    : isSecureContext ? '' : 'This page came without https, and then browsers do not let it use the graphics card. Open the same address with https:// in front.', host.app ? ['Update the web view', () => host.store()] : undefined);
+  else stop('The coast did not load', host.app ? 'A part of the game could not be read.' : 'Part of the game could not be fetched. Check the connection.', restart);
 });

@@ -1,0 +1,4 @@
+// 9.5 wants Gradle 9.6 (gradle/wrapper), build tools 36 and a JDK 17 or newer
+plugins {
+    id 'com.android.application' version '9.5.3' apply false
+}

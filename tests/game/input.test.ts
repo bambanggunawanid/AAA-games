@@ -41,6 +41,11 @@ describe('gamepad and touch', () => {
     const t = new EventTarget(), input = createInput(t, () => [], 'touch'); expect(input.device).toBe('touch'); key(t, 'keydown', 'Escape', 'Escape'); expect([...input.update(0.016)]).toEqual(['pause']); expect(input.device).toBe('touch');
     key(t, 'keydown', 'KeyP', 'Escape', {}); key(t, 'keydown', 'ArrowLeft'); expect(input.device).toBe('keys'); expect(createInput(t, () => []).device).toBe('keys');
   });
+  it('shakes the phone in the hands while fingers steer, the gamepad while that does, and nothing on a keyboard', () => {
+    const t = new EventTarget(), felt: number[][] = [], shook: any[] = [], pad = { connected: true, axes: [0.9, 0], buttons: Array.from({ length: 17 }, () => ({ value: 0, pressed: false })), vibrationActuator: { playEffect: async (_: string, o: any) => { shook.push(o.strongMagnitude); } } }, pads: any[] = [];
+    const input = createInput(t, () => pads, 'keys', (...a) => { felt.push(a); }); input.rumble(1, 0, 100); expect([felt.length, shook.length]).toEqual([0, 0]); input.touch({ steer: 0.2 }); input.rumble(0.5, 0.4, 90); expect(felt).toEqual([[0.5, 0.4, 90]]);
+    pads.push(pad); input.update(0.016); expect(input.device).toBe('pad'); input.rumble(0.7, 0, 50); expect(felt.length).toBe(1); expect(shook).toEqual([0.7]);
+  });
   it('takes touch values from outside', () => { const { input } = setup(); input.touch({ steer: 0.4, slide: true }); input.update(0.016); expect(input.controls).toEqual({ steer: 0.4, tuck: false, brake: false, slide: true, ...none }); expect(input.device).toBe('touch'); input.touch(null); input.update(0.016); expect(input.controls.steer).toBe(0); });
 });
 

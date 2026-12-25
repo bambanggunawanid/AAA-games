@@ -1,0 +1,77 @@
+/* The same app as android/build.sh builds, from the same sources, manifest and resources. This way is for Android Studio and for the bundle that the Play Store wants;
+   build.sh needs no Gradle and no downloads. What is written here twice (package, SDK versions, version code) has to stay the same there. */
+import groovy.json.JsonSlurper
+
+plugins {
+    id 'com.android.application'
+}
+
+def game = file('../../dist-android/assets/www/index.html')
+def own = System.getenv('DUSKLINE_KEYSTORE')
+
+android {
+    namespace = 'id.bambanggunawan.duskline'
+    compileSdk = 36
+    enableKotlin = false                                 // there is none in here
+
+    defaultConfig {
+        applicationId = 'id.bambanggunawan.duskline'
+        minSdk = 26
+        targetSdk = 36
+        // minutes since 2026: every build can take the place of the one before
+        versionCode = System.getenv('VERSION_CODE') ? System.getenv('VERSION_CODE').toInteger() : ((System.currentTimeMillis() - 1767225600000L).intdiv(60000L)) as int
+        versionName = new JsonSlurper().parse(file('../../package.json')).version
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    // the built game and its assets, made by "npm run android:game"
+    sourceSets {
+        main {
+            assets.directories.add('../../dist-android/assets')
+        }
+    }
+    // pictures and sound are packed already, models and lists get about half as large
+    androidResources {
+        noCompress.addAll(['webp', 'jpg', 'png', 'ogg', 'woff2'])
+    }
+
+    signingConfigs {
+        // everybody has this key, so that each APK can replace the one before, whoever has built it
+        debug {
+            storeFile = file('../debug.keystore')
+            storePassword = 'android'
+            keyAlias = 'androiddebugkey'
+            keyPassword = 'android'
+        }
+        // a key of your own, for the Play Store: see README.md
+        if (own) {
+            store {
+                storeFile = file(own)
+                storePassword = System.getenv('DUSKLINE_KEYSTORE_PASSWORD')
+                keyAlias = System.getenv('DUSKLINE_KEY_ALIAS')
+                keyPassword = System.getenv('DUSKLINE_KEY_PASSWORD') ?: System.getenv('DUSKLINE_KEYSTORE_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            signingConfig = signingConfigs.debug
+        }
+        release {
+            // the whole program is a few classes, there is nothing to shrink
+            minifyEnabled = false
+            signingConfig = own ? signingConfigs.store : signingConfigs.debug
+        }
+    }
+}
+
+tasks.configureEach {
+    if (name == 'preBuild') doFirst {
+        if (!game.exists()) throw new GradleException('The game is not built yet. Run "npm run android:game" in the folder above.')
+    }
+}

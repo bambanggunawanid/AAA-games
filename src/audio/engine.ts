@@ -21,6 +21,8 @@ export interface Options {
   /** The road's description, for the echo between rock walls. */
   track?: string;
   worklet?: boolean;
+  /** Half as many samples a second, and never title and ride in memory at once. */
+  small?: boolean;
   random?: () => number;
   get?: (url: string) => Promise<Response>;
 }
@@ -42,8 +44,8 @@ export async function createSound(ctx: BaseAudioContext, o: Options) {
 
   /* files: Opus first, MP3 where a browser cannot read that */
   let kind = 0, gone = false;
-  const decode = async (name: string, rate?: number): Promise<Tape | null> => {
-    const at = rate && rate !== ctx.sampleRate && typeof OfflineAudioContext !== 'undefined' ? new OfflineAudioContext(1, 1, rate) : ctx;      // guitars end at 6 kHz: half the rate is half the memory
+  const decode = async (name: string, own?: number): Promise<Tape | null> => {
+    const rate = o.small ? (own ?? ctx.sampleRate) / 2 : own, at = rate && rate !== ctx.sampleRate && typeof OfflineAudioContext !== 'undefined' ? new OfflineAudioContext(1, 1, rate) : ctx;      // guitars end at 6 kHz: half the rate is half the memory
     for (let i = kind; i < 2; i++) {
       try { const buffer = await at.decodeAudioData(await (await file(o.base + name + ['.ogg', '.mp3'][i])).arrayBuffer()); kind = i; return { buffer, late: late(buffer, sheet!.click) }; } catch { /* next format */ }
     }
@@ -57,7 +59,7 @@ export async function createSound(ctx: BaseAudioContext, o: Options) {
   const openFight = async () => { const e = sheet?.fight, t = e && !sheets.some(s => s.takes === e.takes) ? await decode(e.file, e.rate) : null; if (t && e) sheets.push({ ...t, takes: e.takes }); };
   const openHums = async () => { const e = sheet?.hums, t = e && !things ? await decode(e.file, e.rate) : null; if (t && e && !gone) things = createThings(ctx, desk, t, e.takes, random); };
   const results = sheet?.short.takes.results?.[0], book: Book | null = sheet && { title: sheet.title, ride: sheet.ride, results: { start: results?.[0] ?? 0, length: results?.[1] ?? 0, downbeat: sheet.short.downbeat } };
-  const music = book ? createMusic(ctx, desk.music, book, decode, openShort) : null;
+  const music = book ? createMusic(ctx, desk.music, book, decode, openShort, !o.small) : null;
 
   /* what sounds all the time */
   let synth: Synth;
@@ -75,10 +77,10 @@ export async function createSound(ctx: BaseAudioContext, o: Options) {
   const seatCars = allocator(CAR_VOICES, 220), seatRiders = allocator(RIDER_VOICES, 75), h: Heard = { dist: 0, pan: 0, back: 0, ratio: 1, closing: 0 }, gap = { time: 0, gap: 0, speed: 0 };
   const horn = new Float64Array(CAR_VOICES), passed = new Uint8Array(CAR_VOICES).fill(1), hand = scrape(), volume = { master: 0.8, effects: 1, music: 0.5 };
   const rolling: AudioFrame['riders'] = [];
-  let slow = 1, gear = 0, riding = false, scraping = false, asked: { x: number; y: number; z: number } | null = null, muted = false, asleep = false, lastFinish = -9;
+  let slow = 1, gear = 0, riding = false, scraping = false, asked: { x: number; y: number; z: number } | null = null, muted = false, asleep = false, part = 1, lastFinish = -9;
   moveV[0] = 1; for (let i = 0; i < CAR_VOICES; i++) moveV[1 + i * CAR + 2] = 1; for (let i = 0; i < RIDER_VOICES; i++) moveV[1 + CAR_VOICES * CAR + i * RIDER + 2] = 1;
 
-  const levels = () => { desk.master(volumeGain('master', volume.master)); desk.effectsVolume(volumeGain('effects', volume.effects)); desk.musicVolume(volumeGain('music', volume.music) * (riding ? MUSIC_RIDE : MUSIC_IDLE)); desk.gate(muted || asleep ? 0 : 1); };
+  const levels = () => { desk.master(volumeGain('master', volume.master) * part); desk.effectsVolume(volumeGain('effects', volume.effects)); desk.musicVolume(volumeGain('music', volume.music) * (riding ? MUSIC_RIDE : MUSIC_IDLE)); desk.gate(muted || asleep ? 0 : 1); };
   levels(); desk.effects(EFFECTS_IDLE);
 
   function traffic(f: AudioFrame, tempo: number): void {
@@ -136,9 +138,11 @@ export async function createSound(ctx: BaseAudioContext, o: Options) {
     },
     music: (m: Mood) => music?.go(m),
     /** Loads everything that is not needed yet. */
-    async rest(): Promise<void> { await Promise.all([openFight(), openHums()]); await openShort(); await music?.prepare('title'); await music?.prepare('ride'); },
+    async rest(): Promise<void> { await Promise.all([openFight(), openHums()]); await openShort(); if (o.small) return; await music?.prepare('title'); await music?.prepare('ride'); },
     volumes(v: { master?: number; effects?: number; music?: number }): void { for (const k of ['master', 'effects', 'music'] as const) if (Number.isFinite(v[k])) volume[k] = Math.min(1, Math.max(0, v[k]!)); levels(); },
     mute(on: boolean): void { muted = on; levels(); },
+    /** Somebody else is heard as well, for a few words: quieter until then. 0..1. */
+    share(k: number): void { part = k; levels(); },
     /** The page is out of sight: everything fades. */
     sleep(on: boolean): void { asleep = on; levels(); },
     /** No frames arrive any more: the ride fades, the music stays.  The next update brings it back. */

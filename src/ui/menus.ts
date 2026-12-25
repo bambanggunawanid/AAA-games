@@ -27,14 +27,14 @@ export function loading(): View {
 }
 
 export function unsupported(): View {
-  const title = h('h1'), body = h('p', { class: 'say' }), setTitle = text(title), setBody = text(body);
-  const el = view('unsupported', h('div', { class: 'sunset' }, h('i'), svg(emblem)), title, body);
+  const title = h('h1'), body = h('p', { class: 'say' }), setTitle = text(title), setBody = text(body); let go = () => {};
+  const press = item('', () => go()), el = view('unsupported', h('div', { class: 'sunset' }, h('i'), svg(emblem)), title, body, press.el);
   el.style.setProperty('--p', '1');
   return {
     el,
-    update({ unsupported: u }) {
-      setTitle(u.title || 'This browser cannot draw the ride');
-      setBody(u.text || 'Duskline needs WebGPU. Open it in a current Chrome, Edge or Safari, on a computer or phone from the last few years.');
+    update({ unsupported: u, app }) {
+      press.show(!!u.press); if (u.press) { press.label(u.press[0]); go = u.press[1]; } setTitle(u.title || (app ? 'This phone cannot draw the ride' : 'This browser cannot draw the ride'));
+      setBody(u.text || (app ? 'It is drawn by the web view of this phone, and that is too old or too weak. The store may have a newer one.' : 'Duskline needs WebGPU. Open it in a current Chrome, Edge or Safari, on a computer or phone from the last few years.'));
     },
   };
 }
@@ -71,7 +71,7 @@ export function choose(act: UiActions, back: () => void): View {
 
 /** One line under the row says what a choice means. */
 const PICTURES: Record<Settings['quality'], string> = {
-  auto: 'Picks what this device can draw smoothly.', low: 'For tablets, phones and older laptops.', medium: 'Soft shadows, thick grass, haze in the light.',
+  auto: 'Picks what this device can draw smoothly.', least: 'For devices that run out of memory: smaller pictures, and only a part of the land.', low: 'For tablets, phones and older laptops.', medium: 'Soft shadows, thick grass, haze in the light.',
   high: 'Adds light that bounces, reflections in water, glass and paint, shadows from your lamp, leaves and dust in the air.',
   ultra: 'Everything on: shadows from four lamps, depth in gravel and soil, the thickest grass, the finest sea. For strong graphics cards.',
 }, SCALES: Record<Settings['upscaling'], string> = {
@@ -82,13 +82,14 @@ const PICTURES: Record<Settings['quality'], string> = {
 export function settings(act: UiActions, back: () => void): View {
   const set = <K extends keyof Settings>(key: K) => (v: Settings[K]) => act.settings({ [key]: v });
   const rows = {
-    quality: choice<Settings['quality']>('Picture', [['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']], set('quality')),
+    quality: choice<Settings['quality']>('Picture', [['auto', 'Auto'], ['least', 'Least'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']], set('quality')),
     upscaling: choice<Settings['upscaling']>('Smart upscaling', [['auto', 'Auto'], ['native', 'Native'], ['quality', 'Quality'], ['balanced', 'Balanced'], ['performance', 'Performance']], set('upscaling')),
     sharpness: percent('Sharpness', set('sharpness')),
     smooth: choice<Settings['smooth']>('Aim for', [[30, '30 frames'], [60, '60 frames'], [120, '120 frames']], set('smooth')),
     motionBlur: percent('Motion blur', set('motionBlur')),
     fov: slider('Field of view', { min: 50, max: 90, step: 1, say: v => `${Math.round(v)}°` }, set('fov')),
     shake: percent('Camera shake', set('shake')),
+    buzz: choice<boolean>('Vibration', [[true, 'On'], [false, 'Off']], set('buzz')),
     showStats: choice<boolean>('Frame rate', [[false, 'Hide'], [true, 'Show']], set('showStats')),
     units: choice<Settings['units']>('Speed in', [['mph', 'mph'], ['kmh', 'km/h']], set('units')),
     assist: percent('Steering help', set('assist')),
@@ -98,18 +99,17 @@ export function settings(act: UiActions, back: () => void): View {
   };
   const about = h('p', { class: 'about' }), tell = text(about), how = h('p', { class: 'about' }), tellHow = text(how), showHow = shown(how);
   const crisp = shown(rows.sharpness.el), full = choice<boolean>('Full screen', [[false, 'Off'], [true, 'On']], () => act.fullscreen());
-  full.show(!!document.fullscreenEnabled);
-  const el = view('settings', h('h1', null, 'Settings'),
-    h('div', { class: 'scroll' }, rows.quality.el, about, rows.upscaling.el, how, rows.sharpness.el, rows.smooth.el, full.el, rows.motionBlur.el, rows.fov.el, rows.shake.el, rows.showStats.el,
-      h('hr'), rows.units.el, rows.assist.el, h('hr'), rows.master.el, rows.effects.el, rows.music.el),
-    item('Back', back, { back: true }).el);
+  // a phone shows four or five rows at once: there sound and vibration come first, and the picture, which looks after itself, last
+  const picture = [rows.quality.el, about, rows.upscaling.el, how, rows.sharpness.el, rows.smooth.el, full.el, rows.motionBlur.el, rows.fov.el, rows.shake.el, rows.showStats.el], ride = [rows.units.el, rows.assist.el], sound = [rows.master.el, rows.effects.el, rows.music.el, rows.buzz.el];
+  const [one, two, three] = matchMedia('(pointer: coarse)').matches ? [sound, ride, picture] : [picture, ride, sound];
+  const el = view('settings', h('h1', null, 'Settings'), h('div', { class: 'scroll' }, ...one, h('hr'), ...two, h('hr'), ...three), item('Back', back, { back: true }).el);
   return {
     el, back,
-    update({ settings: s, lite }) {
-      rows.quality.update(s.quality); const heavy = !lite && s.quality !== 'low'; rows.upscaling.show(heavy); showHow(heavy); crisp(heavy); tell(PICTURES[s.quality]); tellHow(SCALES[s.upscaling]);          // the light way of drawing has neither
-       rows.upscaling.update(s.upscaling); rows.sharpness.update(s.sharpness); rows.smooth.update(s.smooth); rows.motionBlur.update(s.motionBlur); rows.fov.update(s.fov); rows.shake.update(s.shake); rows.showStats.update(s.showStats);
+    update({ settings: s, lite, app }) {
+      rows.quality.update(s.quality); const heavy = !lite && !/^(least|low)$/.test(s.quality); rows.upscaling.show(heavy); showHow(heavy); crisp(heavy); tell(PICTURES[s.quality]); tellHow(SCALES[s.upscaling]);          // the light way of drawing has neither
+       rows.upscaling.update(s.upscaling); rows.sharpness.update(s.sharpness); rows.smooth.update(s.smooth); rows.motionBlur.update(s.motionBlur); rows.fov.update(s.fov); rows.shake.update(s.shake); rows.buzz.update(s.buzz); rows.buzz.show(app); rows.showStats.update(s.showStats);
       rows.units.update(s.units); rows.assist.update(s.assist); rows.master.update(s.master); rows.effects.update(s.effects); rows.music.update(s.music);
-      full.update(!!document.fullscreenElement);
+      full.update(!!document.fullscreenElement); full.show(!app && !!document.fullscreenEnabled);          // the app always fills the screen
     },
   };
 }
@@ -118,16 +118,16 @@ export function paused(act: UiActions, openSettings: () => void): View {
   const again = item('Start over', () => act.restart()), note = h('p', { class: 'say' }, 'The race goes on while you are here.'), online = shown(note);
   const heading = h('h1'), say = text(heading);
   const alone = help('table keys', [...RIDE_KEYS, ...FIGHT_KEYS, ...MORE_KEYS]), together = help('table keys', [...RIDE_KEYS, ...FIGHT_KEYS, ...ONLINE_KEYS]), keysAlone = shown(alone), keysTogether = shown(together);
-  const quiet = (label: string, go: () => void) => h('button', { type: 'button', class: 'quiet', click: go }, label);
+  const quiet = (label: string, go: () => void) => h('button', { type: 'button', class: 'quiet', click: go }, label), full = quiet('Full screen', () => act.fullscreen()), fullShown = shown(full);
   const el = view('paused', heading, note,
     h('nav', { class: 'menu' }, item('Ride on', () => act.resume()).el, again.el, item('Settings', openSettings).el, item('Leave the ride', () => act.quit()).el,
-      row('entry small', quiet('Sound on or off', () => act.mute()), document.fullscreenEnabled && quiet('Full screen', () => act.fullscreen()), quiet('Film a clip', () => { act.clip(); act.resume(); }))),
+      row('entry small', quiet('Sound on or off', () => act.mute()), full, quiet('Film a clip', () => { act.clip(); act.resume(); }))),
     alone, together, help('table pad', PAD_KEYS), h('p', { class: 'help fingers' }, PAUSE_TOUCH_HELP));
   return {
     el, back: () => act.resume(),
     update(m) {
       const room = !!m.lobby;
-      online(room); keysAlone(!room); keysTogether(room);
+      online(room); keysAlone(!room); keysTogether(room); fullShown(!m.app && !!document.fullscreenEnabled);
       say(room ? 'Off the board' : 'Paused'); again.label(room ? 'Reset position' : 'Start over');        // online a restart only sets the rider back on the road
     },
   };

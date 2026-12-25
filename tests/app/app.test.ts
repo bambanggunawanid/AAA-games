@@ -16,6 +16,7 @@ describe('rivals', () => {
 describe('what is remembered', () => {
   it('starts with a name, an outfit and sensible settings', () => { const { data } = openStore(); expect(data.name.length).toBeGreaterThan(1); expect(LOOKS).toContainEqual(data.look); expect(data.settings.master).toBeGreaterThan(0); expect(data.best.timeMs).toBeNull(); });
   it('comes back as it was', () => { const a = openStore(); a.data.name = 'Mira'; a.data.settings.units = 'kmh'; a.data.best.timeMs = 201234; a.save(); vi.runAllTimers(); const b = openStore().data; expect([b.name, b.settings.units, b.best.timeMs]).toEqual(['Mira', 'kmh', 201234]); });
+  it('keeps the lightest picture once a phone needed it', () => { const a = openStore(); a.data.settings.quality = 'least'; Object.assign(a.data, { light: true, step: 0 }); a.save(); vi.runAllTimers(); const b = openStore().data; expect([b.settings.quality, b.light, b.step]).toEqual(['least', true, 0]); });
   it('keeps the better time when two tabs are open', () => { const a = openStore(), b = openStore(); a.data.best.timeMs = 199000; a.save(); vi.runAllTimers(); b.data.settings.master = 0.3; b.save(); vi.runAllTimers(); expect(openStore().data.best.timeMs).toBe(199000); });
   it('never takes back what another tab has won or learned', () => {
     const a = openStore(), b = openStore(); b.data.unlocks = { rockets: true, aliens: true }; b.data.learned.slide = 3; b.data.rides = 12; b.save(); vi.runAllTimers(); a.data.settings.master = 0.2; a.data.learned.steer = 2; a.save(); vi.runAllTimers();

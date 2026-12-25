@@ -1,6 +1,6 @@
 /** Friends, lobby and results. */
 import type { OpenRoom, PlayerView, RaceSettings } from '../net/types.ts';
-import { choice, field, item, row, view, type View } from './controls.ts';
+import { amount, choice, field, item, row, view, type View } from './controls.ts';
 import { keyed, watch } from './diff.ts';
 import { flag, h, shown, svg, text } from './dom.ts';
 import { alienSign } from './faces.ts';
@@ -70,8 +70,7 @@ export function lobby(act: UiActions): View {
   const rules = (s: Partial<RaceSettings>) => act.raceSettings(s);
   // a fight needs somebody to fight: with nobody set yet it starts with four
   const mode = choice<0 | 1>('Ride', [[0, 'Race'], [1, 'Against the aliens']], v => rules(v && !foes ? { mode: v, bots: 4 } : { mode: v }));
-  const many = (from: number) => [0, 1, 2, 3, 4, 5, 6, 7].filter(n => n >= from).map(n => [n, String(n)] as const);
-  const bots = choice('Rivals', many(0), n => rules({ bots: n })), aliens = choice('Aliens', many(1), n => rules({ bots: n }));
+  const bots = amount('Rivals', [0, 1, 2, 3, 4, 5, 6, 7], n => rules({ bots: n })), aliens = amount('Aliens', [1, 2, 3, 4, 5, 6, 7], n => rules({ bots: n }));
   const traffic = choice<0 | 1 | 2>('Traffic', [[0, 'None'], [1, 'Some'], [2, 'Busy']], n => rules({ traffic: n }));
   const time = choice<0 | 1>('Time', [[0, 'Sunset'], [1, 'Night']], v => rules({ time: v }));
   const skills = choice<boolean>('Skills', [[true, 'On'], [false, 'Off']], v => rules({ skills: v }));
@@ -97,7 +96,7 @@ export function lobby(act: UiActions): View {
     back() { if (document.activeElement === leave.btn && leaving) act.leaveRoom(); else { leave.btn.focus(); leaving = true; } },
     update(m) {
       const l = m.lobby;
-      if (document.activeElement !== leave.btn) leaving = false;
+      if (document.activeElement !== leave.btn) leaving = false; leave.mark(leaving);          // yellow: once more, and you are out
       if (!l) { say('Connecting.'); return; }
       url = l.link; on = l.selfReady; host = l.isHost;
       if (setCode(l.code)) { had = false; code.style.setProperty('--n', String(Math.max(8, l.code.length))); } had ||= l.settings.rockets; setLink(l.link.replace(/^https?:\/\/(www\.)?/, '')); copy.show(!!l.link);
@@ -165,7 +164,7 @@ export function results(act: UiActions): View {
     first() { body.querySelector('.self')?.scrollIntoView({ block: 'nearest' }); return again.el; },
     update(m) {
       const r = m.results;
-      if (!r) return; online = r.online; if (document.activeElement !== leave.btn) sure = false;
+      if (!r) return; online = r.online; if (document.activeElement !== leave.btn) sure = false; leave.mark(sure);
       first = null; let place = 0;
       for (const x of r.rows) { if (x.timeMs != null && (first == null || x.timeMs < first)) first = x.timeMs; if (x.self) place = x.place; }
       const own = r.timeMs == null ? 'Not finished' : place && r.rows.length > 1 ? placeWords(place) : 'At the beach', fight = r.mode === 1;

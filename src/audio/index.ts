@@ -7,10 +7,11 @@ export type { AudioFrame, Cue, GameAudio, Mover, Surface } from './types.ts';
 /** `stream()` gives what is heard as a media stream, for filming; null before `unlock`. */
 export interface DuskAudio extends GameAudio { stream(): MediaStream | null }
 
-export function createAudio(base = './assets/audio/'): DuskAudio {
+/** `small`: with half the memory, for devices that have run out of it. */
+export function createAudio(base = './assets/audio/', small = false): DuskAudio {
   const folder = base.endsWith('/') ? base : base + '/', volume: { master?: number; effects?: number; music?: number } = {};
   let ctx: AudioContext | null = null, sound: Sound | null = null, opening: Promise<void> | null = null, tap: MediaStreamAudioDestinationNode | null = null;
-  let mood: Mood = 'off', muted = false, gone = false, last = 0, resting = false, hidden = false, timer = 0;
+  let mood: Mood = 'off', muted = false, gone = false, last = 0, resting = false, hidden = false, share = 1, timer = 0;
 
   const Context = () => globalThis.AudioContext ?? (globalThis as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   async function open(): Promise<void> {
@@ -18,17 +19,18 @@ export function createAudio(base = './assets/audio/'): DuskAudio {
     try { ctx = new make({ sampleRate: 48000, latencyHint: 0.025 }); } catch { try { ctx = new make(); } catch { return; } }
     void ctx.resume().catch(() => {});                                              // asked for while the click still counts
     try {
-      const s = await createSound(ctx, { base: folder, track: folder + '../world/track.json' });
+      const s = await createSound(ctx, { base: folder, track: folder + '../world/track.json', small });
       if (gone) { s.dispose(); return; }
-      s.volumes(volume); s.mute(muted); sound = s; last = performance.now(); s.sleep(hidden); s.music(mood);
+      s.volumes(volume); s.mute(muted); s.share(share); sound = s; last = performance.now(); s.sleep(hidden); s.music(mood);
       void s.rest().catch(() => {});
     } catch (e) { console.warn('Sound stays off:', e); }
   }
 
   // The game stopped calling (paused, stuck, a dialog): the ride must not howl on.
   const watch = () => { if (sound && !resting && performance.now() - last > 500) { resting = true; sound.idle(); } };
+  /** Out of sight, or without a share of the speaker, nothing runs. */
   const seen = () => {
-    hidden = document.hidden; sound?.sleep(hidden);
+    hidden = document.hidden || share <= 0; sound?.sleep(hidden);
     if (!hidden) void ctx?.resume().catch(() => {});
     else setTimeout(() => { if (hidden && ctx?.state === 'running') void ctx.suspend().catch(() => {}); }, 250);
   };
@@ -46,6 +48,7 @@ export function createAudio(base = './assets/audio/'): DuskAudio {
     volumes(v) { Object.assign(volume, v); sound?.volumes(v); },
     get muted() { return muted; },
     mute(on) { muted = on; sound?.mute(on); },
+    allow(k) { share = k; if (k > 0) sound?.share(k); seen(); },
     stream() {
       if (!ctx || !sound || !ctx.createMediaStreamDestination) return null;
       if (!tap) { tap = ctx.createMediaStreamDestination(); sound.desk.out.connect(tap); }

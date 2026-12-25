@@ -41,6 +41,14 @@ export function choice<T>(label: string, options: readonly (readonly [T, string]
   return { el: r.el, show: r.show, update: (v: T) => r.mark(options.findIndex(o => o[0] === v)) };
 }
 
+/** A small number: all of them side by side, or, where fingers need the room, only the chosen one between less and more (phone.css). */
+export function amount(label: string, options: readonly number[], pick: (v: number) => void) {
+  const r = radios('choice amount', label, options.map(value => ({ value, name: String(value), face: h('span', null, String(value)) })), pick), set = r.el.querySelector('.set')!; let at = 0;
+  const step = (by: number, word: string, sign: string) => h('button', { type: 'button', class: 'step', 'aria-label': `${label}: ${word}`, click: () => { const v = options[at + by]; if (v !== undefined) pick(v); } }, sign), less = step(-1, 'one less', '\u2212'), more = step(1, 'one more', '+');
+  set.prepend(less); set.append(more);
+  return { el: r.el, show: r.show, update: (v: number) => { at = options.indexOf(v); r.mark(at); less.disabled = at <= 0; more.disabled = at === options.length - 1; } };
+}
+
 export function swatches(label: string, colors: readonly Swatch[], pick: (c: number) => void, kind = '') {
   const r = radios(`swatches ${kind}`, label, colors.map(s => ({ value: s.color, name: s.name, face: h('i', { style: `--c:${hex(s.color)}` }) })), pick);
   return { el: r.el, update: (c: number) => { const i = nearest(colors, c); r.mark(i); r.say(colors[i].name); } };

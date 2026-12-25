@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Made by tools/icons.mjs from src/ui/icon.svg. Front of the adaptive icon. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="150" android:viewportHeight="150">
+    <group android:translateX="75" android:translateY="75">
+        <path android:fillColor="#ffd23f" android:pathData="M-27-4.4a27 27 0 0 1 54 0z" />
+        <group android:translateY="-2" android:scaleX="0.88" android:scaleY="0.88">
+            <path android:fillColor="#ffffff" android:fillType="evenOdd" android:pathData="M-1.98 2.4H1.98L74.36 90H-74.36zM-2.05 34.85L-2.7 46H2.7L2.05 34.85zM-1.36 23.23L-1.67 28.4H1.67L1.36 23.23zM-.96 16.43L-1.15 19.57H1.15L.96 16.43zM-.68 11.65L-.82 13.94H.82L.68 11.65zM-.46 7.8L-.56 9.58H.56L.46 7.8zM-3.65 62L-4.94 84H4.94L3.65 62z" />
+        </group>
+    </group>
+</vector>

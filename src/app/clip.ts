@@ -1,4 +1,5 @@
 /** Films the canvas (and the sound, where it can be tapped) and hands over a video file. */
+import { host as phone } from './host.ts';
 type Host = { use(name: string): Promise<any> };
 
 export interface Clip { readonly on: boolean; start(sound?: MediaStream | null): boolean; stop(): void }
@@ -21,8 +22,9 @@ export function createClip(canvas: HTMLCanvasElement, limit: number, done: (r: {
     stop() { if (rec?.state === 'recording') rec.stop(); },
   };
 }
-/** Pages inside a frame may not start downloads themselves, the site around them does it. */
+/** Pages inside a frame may not start downloads themselves, the site around them does it. In our app the phone puts the clip into its gallery. */
 export async function save(name: string, blob: Blob): Promise<{ ok: boolean; text: string }> {
+  if (phone.app) return phone.save(name, blob);
   const host = (globalThis as { claude?: Host }).claude;
   if (typeof host?.use === 'function') {
     try { const d = await host.use('downloads'); if (d) { await d.save({ filename: name, data: blob }); return { ok: true, text: 'Clip saved' }; } } catch { return { ok: false, text: 'The clip was not saved' }; }

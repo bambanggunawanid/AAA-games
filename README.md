@@ -23,10 +23,14 @@ npm run play        # builds the game and starts the room server on http://local
 Open the address in a current Chrome, Edge or Safari, on a computer, tablet or phone. **Ride** starts at sunset or at night, as a race
 against three rivals or against the aliens. **Ride with friends** opens a room, finds an open one or joins by link.
 
+**On Android** there is also an app that holds the whole game and needs neither internet nor a server: [`android/README.md`](android/README.md) says how to install and how to build it. In a phone's browser
+*Add to home screen* gives the page an icon of its own and the full screen.
+
 Tablets and phones get a light way of drawing that follows their speed. On a computer, **Settings** has pictures from Low to Ultra:
 
 | | |
 |---|---|
+| Least | the light way with smaller pictures and only the land around the road, in less than half the memory. A phone that has run out of memory turns to it by itself |
 | Low | the light way of the tablets |
 | Medium | soft shadows, thick grass, haze in the light |
 | High | adds light that bounces between things, cars, cliffs and lamps mirrored in water, glass and paint, shadows from your head lamp, leaves, dust, spray and fireflies in the air |
@@ -86,11 +90,15 @@ Rivals, aliens, cars and crates follow from the race's seed and clock, so everyb
 | `src/audio`, `src/ui`, `src/app` | synthesised sound and music, the interface, and the game around it all |
 | `art` | Blender and Python scripts for every model, texture, the land, the sky and the sound, with the `.blend` sources |
 | `docs` | the contracts between the parts, and the art direction |
+| `android` | the app for phones and tablets: a window around the game, plain Java |
 
 ```bash
 npm run dev          # development server
 npm test             # tests of simulation, networking, sound and interface
 npm run shot         # still pictures from the renderer, headless
+npm run android      # the app for Android, see android/README.md
+node tools/phone.mjs # every screen of the interface in the sizes of phones, and what does not fit
+node tools/app.mjs   # plays the packed app without a phone
 node tools/upscaling.mjs toy out && node tools/upscaling.mjs judge out     # how close the rebuilt picture comes to the truth
 node tools/play.mjs title ride:20 finish results --out shots   # plays the real game headless and takes pictures (--night 1, --mode 1, --q low, --who 3 --gear 1)
 ```

@@ -14,7 +14,7 @@ function defaults(): Saved {
   const pick = <T,>(a: readonly T[]) => a[Math.floor(Math.random() * a.length)], lang = globalThis.navigator?.language ?? 'en-US';
   return {
     name: pick(NICKNAMES), look: { ...pick(LOOKS) }, best: { timeMs: null, score: 0 }, learned: {}, rides: 0, unlocks: { rockets: false, aliens: false }, duel: 4, light: false, step: 1,
-    settings: { quality: 'auto', upscaling: 'auto', sharpness: 0.5, smooth: 60, motionBlur: 0.7, fov: 60, units: /-(US|GB|LR)$/.test(lang) || lang === 'en' ? 'mph' : 'kmh', master: 0.8, effects: 1, music: 0.5, assist: 0.35, shake: 0.5, showStats: false },
+    settings: { quality: 'auto', upscaling: 'auto', sharpness: 0.5, smooth: 60, motionBlur: 0.7, fov: 60, units: /-(US|GB|LR)$/.test(lang) || lang === 'en' ? 'mph' : 'kmh', master: 0.8, effects: 1, music: 0.5, assist: 0.35, shake: 0.5, showStats: false, buzz: true },
   };
 }
 /** Takes over what fits the present shape, so a file from an older version never breaks anything. */
@@ -30,7 +30,7 @@ function merge(o: Saved, raw: any): Saved {
   o.look.gear = gearFor(o.look.who, o.look.gear); o.look.board &= 3;
   for (const k of Object.keys(o.settings) as (keyof Settings)[]) {
     const v = raw.settings?.[k], r = RANGE[k]; if (typeof v !== typeof o.settings[k]) continue;
-    if (r) { if (Number.isFinite(v)) (o.settings as any)[k] = Math.min(r[1], Math.max(r[0], v)); } else if (k === 'quality' ? /^(auto|low|medium|high|ultra)$/.test(v) : k === 'units' ? /^(mph|kmh)$/.test(v) : k === 'upscaling' ? /^(auto|native|quality|balanced|performance)$/.test(v) : k === 'smooth' ? v === 30 || v === 60 || v === 120 : true) (o.settings as any)[k] = v;
+    if (r) { if (Number.isFinite(v)) (o.settings as any)[k] = Math.min(r[1], Math.max(r[0], v)); } else if (k === 'quality' ? /^(auto|least|low|medium|high|ultra)$/.test(v) : k === 'units' ? /^(mph|kmh)$/.test(v) : k === 'upscaling' ? /^(auto|native|quality|balanced|performance)$/.test(v) : k === 'smooth' ? v === 30 || v === 60 || v === 120 : true) (o.settings as any)[k] = v;
   }
   // from before there was a light way of drawing: tablets and phones start again with the picture that suits them
   if (raw.light === undefined && globalThis.matchMedia?.('(pointer: coarse)').matches) o.settings.quality = 'auto';

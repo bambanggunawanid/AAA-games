@@ -17,7 +17,7 @@ export interface Input {
   update(dt: number): readonly Command[];
   /** Values of the touch controls, null when no finger is down. */
   touch(c: Partial<Controls> | null): void;
-  /** Shakes the gamepad if it can. 0..1 each. */
+  /** Shakes the gamepad if it can, or the phone in the hands. 0..1 each. */
   rumble(strong: number, weak: number, ms: number): void;
   release(): void;
   dispose(): void;
@@ -38,7 +38,7 @@ const DEAD = 0.12;
 
 const typing = (e: Event) => { const t = e.target as HTMLElement | null; return !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName ?? '')); };
 
-export function createInput(target: EventTarget, pads: () => ArrayLike<Gamepad | null> = () => globalThis.navigator?.getGamepads?.() ?? [], first: Device = 'keys'): Input {
+export function createInput(target: EventTarget, pads: () => ArrayLike<Gamepad | null> = () => globalThis.navigator?.getGamepads?.() ?? [], first: Device = 'keys', phone?: (strong: number, weak: number, ms: number) => void): Input {
   const controls: Controls = { steer: 0, tuck: false, brake: false, slide: false, skill: false, shove: false, fire: false }, finger: Controls = { ...controls };
   const held: Record<Key, Set<string>> = { left: new Set(), right: new Set(), up: new Set(), down: new Set(), slide: new Set(), skill: new Set(), shove: new Set(), fire: new Set() };
   const hit = new Set<Key>(), given: Command[] = [], out: Command[] = [], padWas = new Set<number>();
@@ -111,6 +111,7 @@ export function createInput(target: EventTarget, pads: () => ArrayLike<Gamepad |
       if (c) device = 'touch';
     },
     rumble(strong, weak, ms) {
+      if (device === 'touch') phone?.(strong, weak, ms);
       if (device !== 'pad' || !pad) return;
       const motor = (pad as { vibrationActuator?: { playEffect?(t: string, o: object): Promise<unknown> } }).vibrationActuator;
       motor?.playEffect?.('dual-rumble', { duration: ms, strongMagnitude: clamp(strong, 0, 1), weakMagnitude: clamp(weak, 0, 1) }).catch(() => {});

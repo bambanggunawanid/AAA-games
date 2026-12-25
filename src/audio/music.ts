@@ -12,13 +12,13 @@ export interface Tape { buffer: AudioBuffer; late: number }
 
 interface Deck { kind: Mood; sources: AudioBufferSourceNode[]; stems: GainNode[]; gain: GainNode; pos: number; beat: number }
 
-export function createMusic(ctx: BaseAudioContext, out: AudioNode, book: Book, load: (file: string, rate?: number) => Promise<Tape | null>, short: () => Promise<Tape | null>) {
+export function createMusic(ctx: BaseAudioContext, out: AudioNode, book: Book, load: (file: string, rate?: number) => Promise<Tape | null>, short: () => Promise<Tape | null>, keep = true) {
   // Two gentle low-passes in a row: a slide or a crash closes them like a door.
   const door = [0, 1].map(() => { const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.Q.value = 0.6; f.frequency.value = 20000; return f; }), level = ctx.createGain();
   door[0].connect(door[1]).connect(level).connect(out);
   const cut = door.map(f => fader(ctx, calm(f.frequency), 0.09)), levelTo = fader(ctx, level.gain, 0.12);
   const ready: { [k in 'title' | 'ride']?: Promise<(Tape | null)[]> } = {};
-  const fetchAll = (k: 'title' | 'ride') => (ready[k] ??= Promise.all(book[k].files.map((f, i) => load(f, book[k].rates?.[i]))));
+  const fetchAll = (k: 'title' | 'ride') => { if (!keep) delete ready[k === 'title' ? 'ride' : 'title']; return ready[k] ??= Promise.all(book[k].files.map((f, i) => load(f, book[k].rates?.[i]))); };
   let want: Mood = 'off', turn = 0, deck: Deck | null = null, playing: Mood = 'off', stems: ((v: number) => void)[] = [], last = 0, rate = 1, sent = 1, after = Infinity;
 
   const leave = (d: Deck | null, when: number, tau: number) => {

@@ -1,7 +1,16 @@
 node_modules/
 dist/
 dist-artifact/
+dist-android/
 .cache/
+# Android: only the key that everybody may know is in here
+*.keystore
+*.jks
+!/android/debug.keystore
+/android/.gradle/
+/android/**/build/
+/android/local.properties
+
 *.blend1
 __pycache__/
 *.pyc

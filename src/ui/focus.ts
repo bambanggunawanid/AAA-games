@@ -9,7 +9,7 @@ const KEYS: Record<string, Dir> = {
   ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', KeyW: 'up', KeyS: 'down', KeyA: 'left', KeyD: 'right',
   Enter: 'ok', NumpadEnter: 'ok', Space: 'ok', Escape: 'back',
 };
-const USABLE = 'button:not(:disabled), input:not(:disabled)';
+const USABLE = 'button:not(:disabled, .step), input:not(:disabled)';
 const usable = (row: Element) => row.querySelector<HTMLElement>('input:checked:not(:disabled)') ?? row.querySelector<HTMLElement>(USABLE);
 const isText = (el: unknown): el is HTMLInputElement => el instanceof HTMLInputElement && el.type === 'text';
 const isRange = (el: unknown): el is HTMLInputElement => el instanceof HTMLInputElement && el.type === 'range';
@@ -27,7 +27,8 @@ export interface Focus {
 
 export function createFocus(layer: HTMLElement, act: Pick<UiActions, 'move' | 'confirm' | 'back'>, onInput: (by: Input) => void): Focus {
   let view: HTMLElement | null = null, goBack: (() => void) | undefined, row: HTMLElement | null = null;
-  let by: Input = matchMedia('(any-pointer: fine)').matches ? 'keys' : 'touch', open = 0;
+  // some phones claim to have a mouse as well, because of their pen
+  let by: Input = matchMedia('(any-pointer: fine)').matches && !/android|iphone|ipad/i.test(navigator.userAgent) ? 'keys' : 'touch', open = 0;
   const down = new Set<string>();                // keys pressed since the view opened: a key held from the ride must not act here
   const off = new AbortController(), on = { signal: off.signal }, first = { signal: off.signal, capture: true };
 
@@ -78,7 +79,7 @@ export function createFocus(layer: HTMLElement, act: Pick<UiActions, 'move' | 'c
     e.preventDefault(); e.stopImmediatePropagation();
     if (!e.repeat) down.add(e.code); else if (!down.has(e.code) || dir === 'ok' || dir === 'back') return;
     if ((dir === 'ok' || dir === 'back') && performance.now() < open) return;
-    used('keys');
+    if (e.isTrusted) used('keys');                // the back button of a phone sends Escape by script
     press(dir);
   }, first);
   // Firefox presses a button when Space is released, even though the key press was already used

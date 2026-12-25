@@ -103,7 +103,7 @@ export async function parseGltf(files: Files, path: string): Promise<Gltf> {
     const a = j.accessors[i], v = j.bufferViews[a.bufferView] ?? { byteOffset: 0 }, A = TYPE[a.componentType as keyof typeof TYPE], size = SIZE[a.type];
     const start = bin.byteOffset + (v.byteOffset ?? 0) + (a.byteOffset ?? 0), n = a.count * size, stride = v.byteStride ?? 0, tight = size * A.BYTES_PER_ELEMENT;
     let data;
-    if (a.bufferView === undefined) data = new A(n);
+    if (a.bufferView === undefined) data = new A(n); else if (a.extras?.dk_d) data = walk(new Uint8Array(bin.buffer, start, n * A.BYTES_PER_ELEMENT), new A(n), size);
     else if (stride && stride !== tight) { data = new A(n); const src = new DataView(bin.buffer, start), g = ({ 1: 'getUint8', 2: 'getUint16', 4: A === Float32Array ? 'getFloat32' : 'getUint32' } as const)[A.BYTES_PER_ELEMENT as 1 | 2 | 4]; for (let k = 0; k < a.count; k++) for (let c = 0; c < size; c++) data[k * size + c] = (src as any)[g](k * stride + c * A.BYTES_PER_ELEMENT, true); }
     else { const B = A as unknown as new (b: ArrayBufferLike, o: number, n: number) => Accessor['data']; data = start % A.BYTES_PER_ELEMENT ? new B(bin.buffer.slice(start, start + n * A.BYTES_PER_ELEMENT), 0, n) : new B(bin.buffer, start, n); }
     // written by tools/pack-models.mjs: values on a 16-bit grid, normals as two numbers
@@ -150,6 +150,12 @@ export async function parseGltf(files: Files, path: string): Promise<Gltf> {
   };
 }
 
+/** Written by tools/build-phone.mjs, because archives pack it far smaller: column by column only the step from the value before (0, -1, 1, -2 … as 0, 1, 2, 3 …), all low bytes ahead of the high ones. */
+function walk<T extends Accessor['data']>(b: Uint8Array, out: T, size: number): T {
+  const n = out.length / size, two = out.BYTES_PER_ELEMENT === 2;
+  for (let c = 0, at = 0; c < size; c++, at += two ? 2 * n : n) for (let k = 0, v = 0, o = c; k < n; k++, o += size) { const z = two ? b[at + k] | (b[at + n + k] << 8) : b[at + k]; out[o] = v += (z >>> 1) ^ -(z & 1); }
+  return out;
+}
 /** Direction from its two octahedral numbers. */
 function unfold(a: number, b: number): [number, number, number] { let x = a, z = b; const y = 1 - Math.abs(a) - Math.abs(b); if (y < 0) { x = (1 - Math.abs(b)) * (a < 0 ? -1 : 1); z = (1 - Math.abs(a)) * (b < 0 ? -1 : 1); } const l = 1 / (Math.hypot(x, y, z) || 1); return [x * l, y * l, z * l]; }
 
