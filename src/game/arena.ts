@@ -338,7 +338,7 @@ export function createArena({ track, ground, opt, rider, bots, near, lineOf, lea
         if (b >= 0) strike(b, a.t, a.b >= 1 ? 1 : 0, 'shove', from, false);
         if (target !== 'me' || !p || !foe(from) || live.crash || over || untouchable() || q.leapT >= 0 || Math.hypot(p.x - live.x, p.z - live.z) > 5) break;
         const loose = q.wob > 0.6; emit({ type: 'hurt', how: 'shove', by: from }); hurt = Math.max(hurt, 0.5);
-        if (a.b >= 1 && loose) rider.crash('shove'); else rider.shake(0.2 + 0.4 * a.b, 0.03 + 0.07 * a.b, (0.05 + 0.09 * a.b) * (a.a < 0 ? -1 : 1));
+        if (a.b >= 1 && loose) { const side = a.a < 0 ? -1 : 1; rider.crash('shove', -Math.cos(q.yaw) * side, Math.sin(q.yaw) * side); } else rider.shake(0.2 + 0.4 * a.b, 0.03 + 0.07 * a.b, (0.05 + 0.09 * a.b) * (a.a < 0 ? -1 : 1));
         break;
       }
       case ActionKind.Skill: {

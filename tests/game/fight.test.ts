@@ -54,7 +54,10 @@ describe('against the aliens', () => {
   });
   it('a struck one spins to a stop, three hits take it out, and it never finishes', () => {
     const s = against(); ride(s, 0, 20_000); s.setKnocks([{ bot: 0, t: 20_100, hits: 1 }]); ride(s, 20_000, 21_000); const b = s.bots[0]; expect(b.hp).toBe(2); expect(b.state.flags & RiderFlags.Struck).toBeTruthy(); expect(Math.hypot(b.state.vx, b.state.vz)).toBeLessThan(0.1);
-    const list = [{ bot: 0, t: 20_100, hits: 1 }, { bot: 0, t: 26_000, hits: 1 }, { bot: 0, t: 32_000, hits: 1 }]; s.setKnocks(list); const e = ride(s, 21_000, 34_000); expect(b.hp).toBe(0); expect(b.state.flags & RiderFlags.Gone).toBeTruthy(); expect(has(e, 'blast').filter(x => x.kind === 'board').length).toBe(1); expect(s.expectedFinish(0)).toBe(Infinity);
+    const list = [{ bot: 0, t: 20_100, hits: 1 }, { bot: 0, t: 26_000, hits: 1 }, { bot: 0, t: 32_000, hits: 1 }]; s.setKnocks(list); const e = ride(s, 21_000, 34_000); expect(b.hp).toBe(0);
+    // it flies off its board, lies there for a while, and is gone
+    expect(b.state.flags & RiderFlags.Crashed).toBeTruthy(); expect(b.state.flags & RiderFlags.Gone).toBeFalsy(); const d = s.fallen(b.id)!; expect(d.fall.high).toBeLessThan(0.6); expect(Math.hypot(b.state.x - d.fall.mid[0], b.state.z - d.fall.mid[2])).toBeLessThan(1e-6);
+    e.push(...ride(s, 34_000, 36_500)); expect(b.state.flags & RiderFlags.Gone).toBeTruthy(); expect(s.fallen(b.id)).toBeNull(); expect(has(e, 'thud').filter(x => x.id === b.id).length).toBeGreaterThan(1); expect(has(e, 'blast').filter(x => x.kind === 'board').length).toBe(1); expect(s.expectedFinish(0)).toBe(Infinity);
     expect(s.place([]).of).toBe(6);
   });
   it('give every client the same ride to the centimetre, whatever its frame rate and the order of the news', () => {

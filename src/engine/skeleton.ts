@@ -180,11 +180,13 @@ const gap = (x: Float32Array, a: number, b: number) => Math.hypot(x[b] - x[a], x
 
 /** Height a hand must stay above at a place of the model frame. */
 export type Floor = (x: number, z: number) => number;
+/** Something beside him that arms have to stay out of: how many metres a point of the model frame is inside it, and the way out. */
+export interface Wall { deep(x: number, y: number, z: number): number; out: V3 }
 export interface Limbs {
   /** Knees leave the trunk and each other while the feet stay; what the knees cannot give, the back does. `low`: the least height of a knee. `w` is up to date before and after. */
   legs(o: Pose, w: World, dt: number, snap: boolean, low: number): void;
-  /** Arms and hands go around the body. `pin`: how firmly each hand keeps its height above the floor, left and right, 0..1. */
-  arms(o: Pose, w: World, dt: number, snap: boolean, floor: Floor, pin: readonly [number, number]): void;
+  /** Arms and hands go around the body and stay this side of a wall. `pin`: how firmly each hand keeps its height above the floor, left and right, 0..1. */
+  arms(o: Pose, w: World, dt: number, snap: boolean, floor: Floor, pin: readonly [number, number], wall?: Wall | null): void;
 }
 
 export function makeLimbs(rig: Rig, body: Body): Limbs {
@@ -198,7 +200,7 @@ export function makeLimbs(rig: Rig, body: Body): Limbs {
   /* arms: shoulder, elbow, wrist and fingers of both sides as points, 12 numbers a side */
   const raw = new Float32Array(24), goal = new Float32Array(24), x = new Float32Array(24), off = new Float32Array(24), len = new Float32Array(8), side = new Float32Array(3); let busy = false;
   const thick = [body.upper, body.upper * 0.8, body.fore[0], body.fore[1], body.hand, body.hand * 0.9], mass = new Float32Array([0, 1, 1, 1, 0, 1, 1, 1]), held = [0, 0], above = [0, 0], FROM = [0.6, 0, 0], ball = new Float32Array(PARTS * 4), far = new Uint8Array(PARTS * 6);
-  function relax(p: Float32Array, turns: number, floor: Floor, look: boolean): boolean {
+  function relax(p: Float32Array, turns: number, floor: Floor, look: boolean, wall?: Wall | null): boolean {
     let any = false;
     for (let it = 0; it < turns; it++) {
       let hit = false;
@@ -213,6 +215,7 @@ export function makeLimbs(rig: Rig, body: Body): Limbs {
           const b = hx * nx + hy * ny + hz * nz, go = Math.sqrt(Math.max(0, b * b - hd * hd + r * r)) - b; if (go > 1e-3) hit = true; shove(p, u, u + 3, mass[m + g], mass[m + g + 1], hs, nx * go, ny * go, nz * go);
         }
         for (let g = 2; g < 4; g++) { const u = a + g * 3, y = floor(p[u], p[u + 2]) + thick[4] * 0.8; if (p[u + 1] < y && mass[m + g] > 0.5) { if (y - p[u + 1] > 1e-3) hit = true; p[u + 1] = y; } }
+        if (wall) for (let g = 1; g < 4; g++) { const u = a + g * 3, d = wall.deep(p[u], p[u + 1], p[u + 2]) + thick[4]; if (d > 0) { if (d > 1e-3) hit = true; for (let i = 0; i < 3; i++) p[u + i] += wall.out[i] * d; } }
       }
       // one arm against the other
       for (let g = 1; g < 3; g++) for (let h = 1; h < 3; h++) { const u = g * 3, v = 12 + h * 3; closest(p, u, u + 3, 0, 1, p, v, v + 3); const r = thick[g * 2] + (thick[g * 2 + 1] - thick[g * 2]) * hs + thick[h * 2] + (thick[h * 2 + 1] - thick[h * 2]) * ht; if (hd >= r) continue; const q = (r - hd) / 2 / (hd + 1e-6), s = hs, t = ht, dx = hx * q, dy = hy * q, dz = hz * q; if (r - hd > 1e-3) hit = true; shove(p, u, u + 3, mass[g], mass[g + 1], s, dx, dy, dz); shove(p, v, v + 3, mass[4 + h], mass[5 + h], t, -dx, -dy, -dz); }
@@ -253,17 +256,17 @@ export function makeLimbs(rig: Rig, body: Body): Limbs {
       const keep = leg.map(([a, , c]) => ({ hip: rotOf(w, a), at: posOf(w, c), foot: rotOf(w, c) })); turn(rig, o, w, hips, quat.axis(across, -lift / 2)); forward(rig, o, w, back); for (const j of spine) { turn(rig, o, w, j, quat.axis(across, -lift / 4)); forward(rig, o, w, back); }
       leg.forEach(([a], k) => o.r.set(quat.norm(quat.mul(quat.inv(rotOf(w, hips)), keep[k].hip)), a * 4)); forward(rig, o, w, hipSet); leg.forEach(([a, b, c], k) => { reach(rig, o, w, a, b, c, keep[k].at, keep[k].foot); forward(rig, o, w, legSet[k]); });
     },
-    arms(o, w, dt, snap, floor, pin) {
+    arms(o, w, dt, snap, floor, pin, wall) {
       place(w, 0, PARTS); for (let c = 0; c < PARTS; c++) { const q = c * 6; for (let i = 0; i < 3; i++) ball[c * 4 + i] = (C[q + i] + C[q + 3 + i]) / 2; ball[c * 4 + 3] = gap(C, q, q + 3) / 2 + Math.max(R[c * 2], R[c * 2 + 1]); }
       side.set(quat.rot(rotOf(w, chest), restX));
       for (let k = 0; k < 2; k++) {
         const [a, b, c, m1, m3] = arm[k], h = k * 12, m = k * 4; for (let i = 0; i < 3; i++) { raw[h + i] = w.p[a * 3 + i]; raw[h + 3 + i] = w.p[b * 3 + i]; raw[h + 6 + i] = w.p[c * 3 + i]; raw[h + 9 + i] = m1 < 0 ? w.p[c * 3 + i] * 1.4 - w.p[b * 3 + i] * 0.4 : m3 < 0 ? w.p[m1 * 3 + i] : (w.p[m1 * 3 + i] + w.p[m3 * 3 + i]) / 2; }
         len[m] = gap(raw, h, h + 3); const B = len[m + 1] = gap(raw, h + 3, h + 6), H = len[m + 2] = gap(raw, h + 6, h + 9); len[m + 3] = Math.min(gap(raw, h + 3, h + 9), Math.sqrt(B * B + H * H + 0.7 * B * H)); held[k] = pin[k]; above[k] = raw[h + 7] - floor(raw[h + 6], raw[h + 8]);
       }
-      goal.set(raw); const any = relax(goal, 5, floor, true); if (!any && !busy) return;
+      goal.set(raw); const any = relax(goal, 5, floor, true, wall); if (!any && !busy) return;
       // eased towards the free pose, then once more around whatever lies between
       const f = snap ? 0 : Math.exp(-20 * dt); let rest = 0; for (let i = 0; i < 24; i++) { const to = goal[i] - raw[i]; off[i] = to + (off[i] - to) * f; x[i] = raw[i] + off[i]; rest += Math.abs(off[i]); }
-      if (!any && rest < 1e-3) { off.fill(0); busy = false; return; } busy = true; relax(x, 4, floor, false);
+      if (!any && rest < 1e-3) { off.fill(0); busy = false; return; } busy = true; relax(x, 4, floor, false, wall);
       for (let k = 0; k < 2; k++) {
         const [a, b, c] = arm[k], h = k * 12, hand = rotOf(w, c), d0 = v3.norm([raw[h + 9] - raw[h + 6], raw[h + 10] - raw[h + 7], raw[h + 11] - raw[h + 8]]), d1 = v3.norm([x[h + 9] - x[h + 6], x[h + 10] - x[h + 7], x[h + 11] - x[h + 8]]), W: V3 = [x[h + 6], x[h + 7], x[h + 8]], S = posOf(w, a); for (let i = 0; i < 12; i++) off[h + i] = x[h + i] - raw[h + i];
         reach(rig, o, w, a, b, c, W); forward(rig, o, w, joint[k]); const ax = v3.norm(v3.sub(posOf(w, c), S)), perp = (d: V3) => v3.mad(d, ax, -v3.dot(d, ax)), p = perp(v3.sub(posOf(w, b), S)), q = perp([x[h + 3] - S[0], x[h + 4] - S[1], x[h + 5] - S[2]]), roll = Math.atan2(v3.dot(v3.cross(p, q), ax), v3.dot(p, q)) * smooth(0.005, 0.04, Math.min(v3.len(p), v3.len(q)));

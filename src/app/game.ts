@@ -8,6 +8,7 @@ import { qualityFor } from '../engine/quality.ts';
 import { createRoadView, type RoadView } from '../game/ahead.ts';
 import { gridSpot, newNetState } from '../game/bots.ts';
 import { createChaseCamera, type ChaseCamera } from '../game/camera.ts';
+import { exactly, reshape, type Passing } from '../game/manners.ts';
 import { createHazards, type Hazards } from '../game/obstacles.ts';
 import { createFilm, type Film } from '../game/film.ts';
 import type { Command, Input } from '../game/input.ts';
@@ -27,6 +28,7 @@ import { createCoach } from './coach.ts';
 import { type Team, createEar, fightHud, teamOf, tell } from './fight.ts';
 import { host } from './host.ts';
 import { rivalLook } from './looks.ts';
+import { createRattle } from './rattle.ts';
 import type { Stage } from './stage.ts';
 import type { Saved } from './store.ts';
 import { createTimes, served } from './times.ts';
@@ -52,7 +54,7 @@ const RIVALS = 3, LATE = 60000, LAST_CALL = 150000, FULL = 16;
 export function createGame(p: Parts): Game {
   const { ui, audio, input, model: m, store, nearby } = p, saved = store.data, net = createMultiplayer({ lead: true, stragglersMs: LAST_CALL, transport: nearby?.transport }), coach = createCoach(saved.learned, store.save), times = createTimes(() => { m.fastest = times.top; }, nearby ? c => served(c, nearby.times, true) : undefined), calm = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
   let w: World, film: Film | null = null, ride: Ride | null = null, spectator: { camera: ChaseCamera; state: RiderState; id: string } | null = null;
-  let time = 30, now = performance.now(), last = 0, hudOn = true, stood = 0, skipped = '', notice = '', joining = false, inRoom = false, soundT = 0, fade = 0, cut = true, sea = 0.3, trees = 0, mood = '';
+  let time = 30, now = performance.now(), last = 0, hudOn = true, held = false, stood = 0, skipped = '', notice = '', joining = false, inRoom = false, soundT = 0, fade = 0, cut = true, sea = 0.3, trees = 0, mood = '';
   const pose: CameraPose = { x: 0, y: 0, z: 0, tx: 0, ty: 0, tz: 1, roll: 0, fov: 1, focus: 6, aperture: 0 }, views: RiderView[] = [], hero: V3 = [0, 0, 0]; let cars: readonly CarView[] = [], pace = 0, frameDt = 0;
   const clip: Clip = createClip(p.canvas, 30, r => ui.toast(r.text)), page = document.querySelector<HTMLMetaElement>('meta[name="duskline-page"]')?.content;
 
@@ -65,8 +67,8 @@ export function createGame(p: Parts): Game {
   /** What stands beside the road. It grows once, when the rest of the land has arrived, also in the middle of a ride. */
   let solid: Hazards | null = null, solidOf: Obstacle[] | null = null; const firm = (): Hazards => { const o = w.obstacles; if (o !== solidOf) { solidOf = o; solid = createHazards(o); } return solid!; };
   const beside: Hazards = { near: (x, z) => solid!.near(x, z), hit: (x, y, z, r) => solid!.hit(x, y, z, r) };
-  /** A camera behind a rider that knows about it. */
-  const follow = () => { firm(); return createChaseCamera(w.track, w.engine.shared.land, beside); };
+  /** A camera behind a rider that knows about it, and about the cars that come. */
+  const follow = (cars?: Passing) => { firm(); return createChaseCamera(w.track, w.engine.shared.land, beside, cars); };
   /** What the rivals of this ride wear: chosen once, so that nobody changes clothes when a player comes or goes. */
   const dressed = new Map<string, Appearance>();
   const lookOf = (id: string): Appearance => {
@@ -78,7 +80,7 @@ export function createGame(p: Parts): Game {
   };
   const nameOf = (id: string) => (id === 'me' || id === net.selfId ? saved.name : net.players.get(id)?.name ?? ride?.session.bots.find(b => b.id === id)?.name ?? 'Somebody');
   const spotOf = (id: string): { x: number; y: number; z: number } | null => { if (!ride) return null; if (id === 'me' || id === net.selfId) return ride.session.rider; if (id === 'ufo') return ride.session.arena.ufo; const st = ride.session.bots.find(b => b.id === id)?.state ?? ride.people.get(id)?.state; return st ? { x: st.x, y: st.y + 1, z: st.z } : null; };
-  const ear = createEar(sound); let lamp = true, night = false, guarded = false, idle = 0;
+  const ear = createEar(sound), rattle = createRattle(); let lamp = true, night = false, guarded = false, idle = 0;
   /** Day or night, whatever is on the screen: the ride decides, then the room, then what was ridden last. Clothes are chosen by daylight. */
   function sky(): void { const n = ride ? ride.time === 1 : m.screen === 'lobby' ? net.race.settings.time === 1 : m.screen === 'rider' ? false : m.time === 1; if (n === night) return; night = n; w.engine.night = n; cut = true; fade = 0; }
   const shining = (st: RiderNetState, on = true): RiderNetState => { if (night && on && !(st.flags & RiderFlags.Gone)) st.flags |= RiderFlags.Lamp; return st; };
@@ -92,12 +94,13 @@ export function createGame(p: Parts): Game {
 
   function begin(o: { id: string; online: boolean; seed: number; mode: 0 | 1; time: 0 | 1; skills: boolean; rockets: boolean; bots: number; traffic: 0 | 1 | 2; grid: number; clock: number; intro: number; late?: number; order?: readonly string[] }): void {
     if (!o.online) m.lobby = null;                               // what an earlier attempt to join left behind
-    dressed.clear(); ear.clear(); w.stage.clear(); m.mode = o.mode; m.time = o.time; lamp = true; if (o.mode) for (const f of ['ufo', 'alien_a', 'alien_b', 'hover', 'gear']) w.engine.shared.need(f);
+    dressed.clear(); ear.clear(); rattle.clear(); w.stage.clear(); m.mode = o.mode; m.time = o.time; lamp = true; if (o.mode) for (const f of ['ufo', 'alien_a', 'alien_b', 'hover', 'gear']) w.engine.shared.need(f);
     const who = new Map([...net.players.values()].map(pl => [pl.id, pl.look.who])), solids = firm(), session = createSession(w.track, w.engine.shared.land, solids, {
       seed: o.seed, bots: o.bots, traffic: o.traffic, gridIndex: o.grid, assist: saved.settings.assist, solo: !o.online, lateMs: o.late, mode: o.mode, who: saved.look.who, gear: saved.look.gear, skills: o.skills, rockets: o.rockets,
       self: o.online ? net.selfId : 'me', order: o.order ?? ['me'], whoOf: id => net.players.get(id)?.look.who ?? who.get(id) ?? 0,
+      gearOf: id => lookOf(id).gear, shapes: w.engine.shapes, figure: id => w.stage.riders?.figure(id) ?? null,
     });
-    ride = { id: o.id, online: o.online, seed: o.seed, mode: o.mode, time: o.time, skills: o.skills, rockets: o.rockets, won: null, unlocked: [], session, camera: follow(), road: createRoadView(w.track), bots: o.bots, clock: o.clock, count: 9, intro: o.intro, over: 0, shown: false, closed: false, best: false, slow: 1, crash: null, firm: solids, who, people: new Map(), done: new Map(), list: [], rows: [], rowsAt: 0 };
+    ride = { id: o.id, online: o.online, seed: o.seed, mode: o.mode, time: o.time, skills: o.skills, rockets: o.rockets, won: null, unlocked: [], session, camera: follow(session.traffic), road: createRoadView(w.track), bots: o.bots, clock: o.clock, count: 9, intro: o.intro, over: 0, shown: false, closed: false, best: false, slow: 1, crash: null, firm: solids, who, people: new Map(), done: new Map(), list: [], rows: [], rowsAt: 0 };
     spectator = null; coach.reset(); m.results = null; m.crash = null; m.hud.section = ''; cut = true; fade = 0; music('ride'); open('ride');
     if (saved.rides++ === 0 || saved.rides % 10 === 0) store.save();
   }
@@ -178,7 +181,9 @@ export function createGame(p: Parts): Game {
 
   function happened(e: GameEvent, r: Ride): void {
     const rider = r.session.rider; w.stage.happened(e); if (tell(e, { ui, cue: sound, rumble: (a, b, ms) => input.rumble(a, b, ms), name: nameOf, where: spotOf, droneLost: () => guarded && r.session.arena.drone === 0, alien: id => isAlien(lookOf(id).who) })) return;
+    for (const n of rattle.of(e, r.clock, e.type === 'thrown' && isAlien(lookOf(e.id).who))) sound(n.cue, n);
     switch (e.type) {
+      case 'thud': if (e.id === 'me' && !e.board) input.rumble(smooth(1, 9, e.hard), 0.6 * smooth(1, 6, e.hard), 130); break;
       case 'push': sound('push'); break;
       case 'glove': sound('glove', e); input.rumble(0.1, 0.35, 90); break;
       case 'slide_end': if (e.points > 0) ui.flash(distance(e.metres), `+${e.points}`, { ms: 1300 }); break;
@@ -197,7 +202,7 @@ export function createGame(p: Parts): Game {
       }
       case 'rail': sound('rail', { gain: e.strength, x: e.x, y: e.y, z: e.z }); input.rumble(e.strength, 0.5, 160); break;
       case 'horn': { const c = r.session.cars.find(x => x.id === e.carId); if (c) sound('horn', { x: c.x, y: c.y + 0.8, z: c.z }); break; }
-      case 'crash': r.crash = { title: e.title, hint: e.hint }; sound('crash', { gain: 1 }); input.rumble(1, 0.8, 420); r.slow = r.online || calm?.matches ? 1 : 0.28; break;
+      case 'crash': r.crash = { title: e.title, hint: e.hint }; sound('bump', { gain: 0.9 }); input.rumble(1, 0.8, 420); r.slow = r.online || calm?.matches ? 1 : 0.28; break;
       case 'reset': r.crash = null; w.stage.riders?.jump('me'); cut = true; fade = Math.min(fade, 0.25); break;
       case 'finish': {
         const old = saved.best.timeMs; r.best = old === null || e.timeMs < old; if (r.best) saved.best.timeMs = Math.round(e.timeMs); saved.best.score = Math.max(saved.best.score, rider.score); store.save(); m.best = { ...saved.best };
@@ -222,7 +227,8 @@ export function createGame(p: Parts): Game {
       if (!state) { r.people.delete(pl.id); continue; } if (!o) r.people.set(pl.id, o = { id: pl.id, name: pl.name, state, bot: false }); o.state = state; o.name = pl.name; o.news = net.heard(pl.id); r.list.push(o);
     }
     const act = m.paused || r.shown ? IDLE : controls;
-    if (s.rider.crash && (act.slide || commands.includes('confirm'))) s.respawn();
+    // a new press puts him back: whoever fell out of a slide still holds that key
+    if (s.rider.crash && ((act.slide && !held) || commands.includes('confirm'))) s.respawn(); held = act.slide;
     if (!stop) for (const e of s.update(r.clock, act, r.list)) if (!r.shown || e.type === 'reset' || e.type === 'won') happened(e, r);
     const rider = s.rider, a = s.arena, done = s.takeActions(), hits = s.takeKnocks(); shining(rider, lamp); for (const b of s.bots) shining(b.state);
     if (r.online) { for (const x of done) net.act(x); for (const x of hits) net.knock(x); if (net.race.id === r.id) s.setKnocks(net.race.knocks); } guarded = a.drone > 0; w.stage.aim('me', a.ammo > 0 && a.lock !== null && !rider.crash); if (!stop) ear.listen(a, rider); for (const p of w.stage.heard.bursts) sound('firework', { x: p[0], y: p[1], z: p[2] });
@@ -239,8 +245,8 @@ export function createGame(p: Parts): Game {
     }
 
     /* who is in the picture */
-    views.length = 0; views.push({ id: 'me', look: saved.look, state: rider, up: [rider.nx, rider.ny, rider.nz], hero: true });
-    const others: OtherRider[] = [...s.bots, ...r.list].filter(o => !(o.state.flags & RiderFlags.Gone)); for (const o of others) if (!r.camera.blocked(o.state)) views.push({ id: o.id, look: lookOf(o.id), state: o.state, up: roadUp(o.state.s, o.state.x, o.state.z) });
+    views.length = 0; views.push({ id: 'me', look: saved.look, state: rider, up: [rider.nx, rider.ny, rider.nz], hero: true, body: s.fallen('me') });
+    const others: OtherRider[] = [...s.bots, ...r.list.map(o => ({ ...o, state: s.beside(o, lookOf(o.id).gear) }))].filter(o => !(o.state.flags & RiderFlags.Gone)); for (const o of others) if (!r.camera.blocked(o.state)) views.push({ id: o.id, look: lookOf(o.id), state: o.state, up: roadUp(o.state.s, o.state.x, o.state.z), body: s.fallen(o.id) });
     cars = s.cars; hero[0] = rider.x; hero[1] = rider.y; hero[2] = rider.z; pace = rider.speed;
 
     /* display */
@@ -281,7 +287,7 @@ export function createGame(p: Parts): Game {
     for (const id of ids) { const st = net.sample(id, now, newNetState()); if (!st) continue; states.set(id, st); views.push({ id, look: lookOf(id), state: st, up: roadUp(st.s, st.x, st.z) }); if (!(st.flags & RiderFlags.Finished) && st.s > far) { far = st.s; lead = id; } }
     if (!lead) { views.length = 0; return false; } const st = states.get(lead)!;
     if (spectator?.id !== lead) { spectator = { id: lead, camera: follow(), state: blankRider() }; cut = true; }
-    const o = spectator.state; Object.assign(o, st); o.speed = Math.hypot(st.vx, st.vy, st.vz); o.d = w.track.project(st.x, st.z, st.s).d; o.crash = st.flags & RiderFlags.Crashed ? { cause: 'bend', time: 1, speed: 0, x: st.x, y: st.y, z: st.z, spin: 0 } : null;
+    const o = spectator.state; Object.assign(o, st); o.speed = Math.hypot(st.vx, st.vy, st.vz); o.d = w.track.project(st.x, st.z, st.s).d; o.crash = st.flags & RiderFlags.Crashed ? { cause: 'bend', time: 1, speed: 0, x: st.x, y: st.y, z: st.z } : null;
     Object.assign(pose, spectator.camera.update(dt, o, { fovScale: 1, shake: 0.3, reduced: false })); cut ||= spectator.camera.cut; place(st.x, st.y, st.z); pace = o.speed; return true;
   }
   const set = (x: number, y: number, z: number, tx: number, ty: number, tz: number, fov: number, focus: number, aperture: number) => { pose.x = x; pose.y = y; pose.z = z; pose.tx = tx; pose.ty = ty; pose.tz = tz; pose.roll = 0; pose.fov = fov; pose.focus = focus; pose.aperture = aperture; };
@@ -348,7 +354,7 @@ export function createGame(p: Parts): Game {
   const game: Game = {
     actions, state: { get screen() { return m.screen; }, get ride() { return ride?.session ?? null; }, net, get clock() { return ride?.clock ?? 0; }, get film() { return film; } },
     enter(world, invited) {
-      w = world; m.lite = w.engine.quality.lite; for (const f of [characterOf(saved.look.who).model, isAlien(saved.look.who) ? 'hover' : 'gear']) w.engine.shared.need(f);          // the own rider comes before everything else that is still missing
+      w = world; reshape(exactly(w.engine.shapes)); m.lite = w.engine.quality.lite; for (const f of [characterOf(saved.look.who).model, isAlien(saved.look.who) ? 'hover' : 'gear']) w.engine.shared.need(f);          // the own rider comes before everything else that is still missing
       settle({}); void online(); void times.open(); toTitle(); sky(); if (invited) void enterRoom(invited, { ...USUAL }); void w.engine.enrich(); },
     hidden() { if (ride && !ride.online && !ride.shown && m.screen === 'ride') { m.paused = true; input.active = false; } input.release(); },
     step(at, dt) {

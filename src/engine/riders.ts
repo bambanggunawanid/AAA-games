@@ -1,23 +1,30 @@
 /** Riders, what they ride and what they carry: chooses and blends the recorded poses, keeps feet on the deck and gloves on the road, and hands the result to the scene. */
 import { type Appearance, type RiderNetState, RiderFlags as F } from '../net/types.ts';
-import type { RiderState } from '../game/types.ts';
+import type { CarView, RiderState } from '../game/types.ts';
+import type { Ball, Plan } from '../game/body.ts';
+import type { Down, Figure } from '../game/fallen.ts';
 import { Gear, type GearId, CHARACTERS, characterOf, gearFor } from '../game/roster.ts';
+import { LONG, into, look, wall } from '../game/manners.ts';
 import type { Shared } from './engine.ts';
 import type { Gltf } from './files.ts';
-import { type Body, type Clip, type Pose, type Rig, type Upper, type World, below, blend, forward, makeBody, makeLimbs, makePose, makeRig, makeWorld, overlay, posOf, reach, readClips, rotOf, sample, skinRows, turn, upper } from './skeleton.ts';
+import { type Link, createLink, planOf } from './parts.ts';
+import { type Body, type Clip, type Pose, type Rig, type Upper, type Wall, type World, below, blend, forward, makeBody, makeLimbs, makePose, makeRig, makeWorld, overlay, posOf, reach, readClips, rotOf, sample, skinRows, turn, upper } from './skeleton.ts';
 import { type Mat4, type Quat, type V3, clamp, damp, m4, mix, quat, sat, smooth, v3, wrapPi } from './math.ts';
 
-export interface RiderView { id: string; look: Appearance; state: RiderNetState & Partial<RiderState>; up: V3; hero?: boolean }
+export interface RiderView { id: string; look: Appearance; state: RiderNetState & Partial<RiderState>; up: V3; hero?: boolean; /** The body that falls, while he is down: he is drawn as it lies. */ body?: Down | null }
 /** A place in the world and the way it points. */
 export interface Beam { p: V3; d: V3 }
 export interface Riders {
   /** Measures characters that have arrived, for about `ms` at a time: those somebody wears, and with `all` the others, too. False when there is nothing left to do. */
   prepare(ms?: number, all?: boolean): boolean;
-  draw(views: RiderView[], dt: number, time: number, eye: V3, ground: (x: number, z: number, s: number) => number): void;
+  /** `cars`: those on the road, arms fold when one comes too near. */
+  draw(views: RiderView[], dt: number, time: number, eye: V3, ground: (x: number, z: number, s: number) => number, cars?: readonly CarView[]): void;
   /** Top of the helmet, the gloves and the wheels that leave marks (the two rear ones, or one of each shoe) of a rider drawn in the last frame. */
   head(id: string): V3 | null; glove(id: string): V3 | null; wheels(id: string): V3[] | null;
   /** Mouths of the jets, front opening of the launcher, the drone, the head lamp and the glowing places below a hoverboard, as drawn in the last frame; null when there is none. */
   jets(id: string): Beam[] | null; muzzle(id: string): V3 | null; drone(id: string): V3 | null; lamp(id: string): Beam | null; hover(id: string): V3[] | null;
+  /** How somebody is drawn right now, for a fall that begins in this very pose; null when he is not in the picture. The next call writes over it. */
+  figure(id: string): Figure | null;
   /** Launcher at the shoulder or on the back. Counts only while the flag Armed is set. */
   aim(id: string, on: boolean): void;
   /** Plays something once: fire, shove_l, shove_r, cast, signal with the upper body, stomp with the whole of it; 'zap' kicks the drone. Unknown names do nothing. */
@@ -41,6 +48,8 @@ const SHOES = 0.095, HOVER = 0.34, BESIDE = 0.11, ASIDE = 0.48;
 const ACROSS = 1.396, SIDEWAYS = 1.1;
 /** From the wrist of the right hand to the origin of the launcher, in the axes of the launcher: the middle of the closed hand and from there up to the tube (art/blender/rider_poses2.py, grip_frame). */
 const GRIP: V3 = [0.0377, 0.0514, 0.0814];
+/** The launcher as balls in its own frame, for somebody who falls on it: tube, sight and both grips. */
+const TUBE: readonly (readonly [number, number, number, number])[] = [[0, 0.085, -0.43, 0.068], [0, 0.08, -0.2, 0.068], [0, 0.09, 0.08, 0.08], [0, 0.088, 0.38, 0.072], [0, -0.055, 0, 0.037], [-0.02, -0.05, 0.3, 0.037]];
 
 /** Ankles of both feet through a clip: position and orientation, left then right, 14 numbers a sample. */
 interface Steps { n: number; data: Float32Array }
@@ -56,6 +65,8 @@ interface Kit {
   clip(name: string): Clip | null;
   /** Frames in the space of a bone: head lamp on the brow (head), launcher across the back (spine_03), wheel frames below the soles (feet). */
   lamp(): Mat4; pack(): Mat4; sole: Mat4[];
+  /** Measures for a fall, with what he wears besides his clothes: wheel shoes, a launcher on the back, a lamp on the brow. */
+  plan(shoes: boolean, armed: boolean, lamp: boolean): Plan;
   /** Launcher in the right hand and the left hand on its front grip, from the aim clip. */
   hold(): { gun: Quat; left: V3; turn: Quat } | null;
 }
@@ -104,16 +115,21 @@ export function createRiders(s: Shared, atOnce = false): Riders | null {
   const kits = new Map<string, Kit | null>(), making = new Map<string, Generator<void, Kit | null>>();
   function* kitFrom(model: string, file: Gltf): Generator<void, Kit | null> {
     const rig = makeRig(file), bone = Object.fromEntries(BONES.map(n => [n, rig.at.get(n) ?? -1])); if (BONES.some(n => bone[n] < 0)) { console.warn(`${model} has no skeleton that can ride`); return null; }
-    const armBones = new Set(['l', 'r'].flatMap(k => below(rig, rig.at.get(`clavicle_${k}`) ?? bone[`upperarm_${k}`]))), clips = new Map<string, Clip | null>(), rest: World = { p: rig.restP, q: rig.restQ }, on = (j: number, m: Mat4) => m4.mul(m4.make(), m4.invert(m4.make(), m4.trs(m4.make(), posOf(rest, j), rotOf(rest, j), 1)), m); let lamp: Mat4 | null = null, pack: Mat4 | null = null, hold: ReturnType<Kit['hold']> | undefined;
+    const armBones = new Set(['l', 'r'].flatMap(k => below(rig, rig.at.get(`clavicle_${k}`) ?? bone[`upperarm_${k}`]))), clips = new Map<string, Clip | null>(), rest: World = { p: rig.restP, q: rig.restQ }, on = (j: number, m: Mat4) => m4.mul(m4.make(), m4.invert(m4.make(), m4.trs(m4.make(), posOf(rest, j), rotOf(rest, j), 1)), m); let lamp: Mat4 | null = null, pack: Mat4 | null = null, hold: ReturnType<Kit['hold']> | undefined; const plans = new Map<number, Plan>();
+    const planFor = (shoes: boolean, armed: boolean, lit: boolean): Plan => {
+      const key = (shoes ? 1 : 0) | (armed ? 2 : 0) | (lit ? 4 : 0); let p = plans.get(key); if (p) return p; if (key < 2) { plans.set(key, p = planOf(file, rig, shoes ? SHOES : 0)); return p; }
+      const q = planFor(shoes, false, false), more: Ball[] = []; if (armed) { const m = packOf(file, rig); for (const [x, y, z, r] of TUBE) more.push({ part: 1, at: m4.point(m, [x, y, z]), r, on: 'spine_03' }); } if (lit) more.push({ part: 2, at: v3.add(browOf(file, rig), [0, 0, 0.018]), r: 0.03, on: 'head' });
+      plans.set(key, p = { ...q, balls: [...q.balls, ...more] }); return p;
+    };
     const clip = (n: string) => { let c = clips.get(n); if (c === undefined) clips.set(n, c = readClips(src, rig, own, n).get(n) ?? null); return c; }; let top = 0, n = 0; yield; for (const [P, i, j, k] of corners(file, /^$/)) { top = Math.max(top, P[i + 1], P[j + 1], P[k + 1]); if (++n % 4000 === 0) yield; }
     yield; const body = makeBody(file, rig); yield; const kit: Kit = {
       model, rig, bone, clip, body, upper: upper(rig, bone.spine_02, bone.spine_01), arm: ['l', 'r'].map(k => below(rig, bone[`upperarm_${k}`])), top: top - rig.restP[bone.head * 3 + 1] + 0.06, arms: Float32Array.from({ length: rig.n }, (_, j) => (armBones.has(j) ? 1 : 0)),
       sole: ['foot_l', 'foot_r'].map(n => { const p = posOf(rest, bone[n]); return on(bone[n], m4.trs(m4.make(), [p[0], 0, p[2]], ONE, 1)); }),
-      lamp: () => lamp ??= on(bone.head, m4.trs(m4.make(), browOf(file, rig), ONE, 1)), pack: () => pack ??= on(bone.spine_03, packOf(file, rig)),
+      plan: planFor, lamp: () => lamp ??= on(bone.head, m4.trs(m4.make(), browOf(file, rig), ONE, 1)), pack: () => pack ??= on(bone.spine_03, packOf(file, rig)),
       hold() { if (hold !== undefined) return hold; const c = clip('aim'); if (!c) return hold = null; const o = makePose(rig), w = makeWorld(rig); sample(rig, c, 0, true, o); forward(rig, o, w); return hold = { gun: quat.inv(rotOf(w, bone.hand_r)), left: v3.sub(posOf(w, bone.hand_l), v3.add(posOf(w, bone.hand_r), GRIP)), turn: rotOf(w, bone.hand_l) }; },
     };
     // what else would be measured in the middle of a ride
-    kit.lamp(); yield; kit.pack(); yield; kit.hold(); for (const c of ['sk_glide', 'hv_cruise', 'cruise', 'tuck', 'sk_tuck', 'hv_tuck', 'carve_heel', 'carve_toe', 'sk_carve_l', 'sk_carve_r', 'airbrake']) { yield; const m = real(c); if (clip(m)) stepsOf(m); }
+    kit.lamp(); yield; kit.pack(); yield; planFor(false, false, false); yield; planFor(true, false, false); yield; kit.hold(); for (const c of ['sk_glide', 'hv_cruise', 'cruise', 'tuck', 'sk_tuck', 'hv_tuck', 'carve_heel', 'carve_toe', 'sk_carve_l', 'sk_carve_r', 'airbrake']) { yield; const m = real(c); if (clip(m)) stepsOf(m); }
     return kit;
   }
   /** The body of a character; one that is still on its way is stood in for by one of the first two. */
@@ -127,7 +143,9 @@ export function createRiders(s: Shared, atOnce = false): Riders | null {
   // a whole field stands close together at the start: the light way draws only the own rider at full detail
   const [near0, near1] = s.quality?.lite ? [2.5, 13] : [7, 22];
   const level = (v: RiderView, eye: V3): [number, number] => { const d = v3.len(v3.sub([v.state.x, v.state.y, v.state.z], eye)); return [d, v.hero || d < near0 ? 0 : d < near1 ? 1 : 2]; };
-  const aiming = new Set<string>(); let tick = 0;
+  const aiming = new Set<string>(); let tick = 0, traffic: readonly CarView[] = [];
+  /** The car that somebody at p has beside him, or will have in a moment. Right in front of one nobody folds his arms to the side. */
+  const carAt = (p: V3): CarView | null => { for (const c of traffic) { if (Math.abs(c.x - p[0]) + Math.abs(c.z - p[2]) > 14) continue; look(c); const q = into(p[0], p[1], p[2]); if (Math.abs(q.x) < 2.8 && Math.abs(q.z) < LONG + 5 && q.y < 2.2 && (Math.abs(q.z) < LONG || Math.abs(q.x) > 0.8)) return c; } return null; };
 
   class Actor {
     rig: Rig; pose: Pose; tmp: Pose; w: World; over: World; rows: Float32Array; was: Float32Array; seen = 0; fresh = true; near = false;
@@ -136,7 +154,9 @@ export function createRiders(s: Shared, atOnce = false): Riders | null {
     /** Where the ankles belong now, blended in the frame of the deck so that they never drift. */
     feet = new Float32Array(14); drop: number; limbs; armed: number[]; held = new Float32Array(24); acts: { name: string; t: number }[] = []; grip: Quat = ONE; busy = 0;
     parts = new Map<string, Part>(); drawn: Part[] = []; head: V3 = [0, 0, 0]; glove: V3 | null = null; rear: V3[] = []; jets: Beam[] | null = null; muzzle: V3 | null = null; lamp: Beam | null = null; hover: V3[] | null = null;
-    loose: { p: V3; v: V3; q: Quat; w: V3 } | null = null; at: V3 | null = null; pace = 0; fly: { p: V3; at: V3; yaw: number; kick: number } | null = null; bone: Record<string, number>;
+    loose: { p: V3; v: V3; q: Quat; w: V3 } | null = null; at: V3 | null = null;
+    /** The matrices he and what he rides were drawn with last, and the way he went; the body that falls and what ties his bones to it; where the launcher hung on his chest when it began. */
+    root: Mat4 | null = null; deck: Mat4 | null = null; yaw = 0; falls: Down | null = null; link: Link | null = null; plan: Plan | null = null; slung: { p: V3; q: Quat } | null = null; rolls = 0; packed = false; lit = false; pace = 0; fly: { p: V3; at: V3; yaw: number; kick: number } | null = null; bone: Record<string, number>;
     constructor(readonly kit: Kit, readonly gear: GearId, readonly who: number) {
       const r = this.rig = kit.rig; this.pose = makePose(r); this.tmp = makePose(r); this.w = makeWorld(r); this.over = makeWorld(r); this.rows = new Float32Array(r.n * 12); this.was = this.rows.slice(); this.limbs = makeLimbs(r, kit.body); this.bone = kit.bone;
       this.drop = r.restP[this.bone.foot_l * 3 + 1] - own.restP[(own.at.get('foot_l') ?? 0) * 3 + 1]; this.armed = BONES.slice(12).map(n => this.bone[n]);
@@ -166,7 +186,28 @@ export function createRiders(s: Shared, atOnce = false): Riders | null {
     /** World matrix of something fixed to a bone. */
     on(body: Mat4, j: number, m: Mat4): Mat4 { const o = m4.trs(m4.make(), posOf(this.w, j), rotOf(this.w, j), 1); m4.mul(o, o.slice(), m); return m4.mul(m4.make(), body, o); }
 
+    /** Ties the bones to a body as they were drawn last. */
+    tie(): Figure | null {
+      if (!this.root) return null; const plan = this.kit.plan(this.gear === Gear.Shoes, this.packed, this.lit); if (this.plan !== plan) { this.plan = plan; this.link = createLink(this.rig, plan); }
+      const { at, balls } = this.link!.start(this.w, this.root, this.deck ?? undefined), [x, y, z] = this.at ?? [0, 0, 0]; return { plan, at, balls, x, y, z, yaw: this.yaw };
+    }
+    /** He falls: every bone rides on its part of the body, and the board goes its own way. */
+    tumble(v: RiderView, o: Down, dt: number, time: number, away: number) {
+      const st = v.state, armed = (st.flags & F.Armed) !== 0; this.clock += dt * 0.8; this.drawn = [];
+      if (this.falls !== o) {
+        if (!this.root) { const c = this.kit.clip(real(this.gear === Gear.Shoes ? 'sk_glide' : this.gear === Gear.Hover ? 'hv_cruise' : 'cruise')); if (c) sample(this.rig, c, 0, true, this.pose); forward(this.rig, this.pose, this.w); this.root = m4.trs(m4.make(), [st.x, st.y + DECK, st.z], quat.axis(Y, st.yaw), 1); }
+        this.falls = o; this.tie(); const gun = this.parts.get('launcher'); this.slung = null; this.rolls = v3.len([st.vx, st.vy, st.vz]);
+        if (armed && gun && gun.tick === tick - 1 && this.e.gun > 0.05) { const m = m4.mul(m4.make(), m4.invert(m4.make(), this.on(this.root, this.bone.spine_03, m4.make())), gun.m); this.slung = { p: [m[12], m[13], m[14]], q: quat.fromMat(m) }; }
+      }
+      const { p } = o.pose, at: V3 = [p[0], p[1], p[2]], root = m4.trs(m4.make(), at, ONE, 1); this.link!.bones(o.pose, at, this.w); this.root = root; this.yaw = st.yaw; this.e.gun = 0; this.glove = null; this.near = false; this.crashT = o.fall.age; this.rolls *= Math.exp(-0.9 * dt);
+      this.carry(v, root, dt, time, away, armed); this.wear(root); if (this.gear === Gear.Shoes) this.skates(root, away); else this.board(v, root, root, 0, 0, dt, this.rolls, () => 0, away, this.link!.board(o.pose, [0, 0, 0], m4.make()));
+    }
+    /** Skin and helmet follow the bones. */
+    wear(root: Mat4) { const k = this.was; this.was = this.rows; this.rows = k; skinRows(this.rig, this.w, root, this.rows); this.head = m4.point(root, v3.add(posOf(this.w, this.bone.head), [0, this.kit.top, 0])); }
+
     update(v: RiderView, dt: number, time: number, ground: (x: number, z: number, s: number) => number, away: number, close: boolean) {
+      if (v.body) { this.tumble(v, v.body, dt, time, away); if (this.fresh) { this.was.set(this.rows); this.fresh = false; } return; }
+      if (this.falls) { this.falls = null; this.slung = null; this.fresh = true; }                  // on his feet again
       const st = v.state, flags = st.flags, e = this.e, { gear } = this, speed = st.speed ?? Math.hypot(st.vx, st.vy, st.vz), snap = this.fresh, go = (x: number, to: number, rate: number) => (snap ? to : damp(x, to, rate, dt)), crashed = (flags & F.Crashed) !== 0, shoes = gear === Gear.Shoes, hover = gear === Gear.Hover;
       this.clock += dt * (0.8 + 0.4 * sat(speed / 25)); this.drawn = []; const slid = sat(st.slide), dir = Math.abs(st.board) > 0.12 ? Math.sign(st.board) : -Math.sign(st.lean || 1);
       e.lean = go(e.lean, st.lean, 14); e.tuck = go(e.tuck, sat(st.crouch), 12); e.slide = go(e.slide, slid, 11); e.side = go(e.side, slid > 0.05 ? dir : e.side, 14); const free = 1 - e.slide;
@@ -181,6 +222,7 @@ export function createRiders(s: Shared, atOnce = false): Riders | null {
       /* the frame the board stands in: up from the road, forward from the heading. Shoes go across by their clip, and what was recorded sideways on a board looks ahead on them */
       const stop = shoes ? smooth(0, 0.25, e.slide) * sat(Math.abs(st.board) / ACROSS) : 0, slam = stomp && !crashed ? during(stomp) : 0, askew = shoes && !crashed ? (names.has('sk_glide') ? Math.max(e.leap, e.struck, slam) : 1) * SIDEWAYS : 0, skew = st.board * (1 - (WALKS && stop && !crashed ? stop * ACROSS / Math.max(0.01, Math.abs(st.board)) : 0)) + askew;
       const up = v3.norm(v.up), yaw = st.yaw + skew, f0: V3 = [Math.sin(yaw), 0, Math.cos(yaw)], left = v3.norm(v3.cross(up, f0)), fwd = v3.cross(left, up), at: V3 = [st.x, st.y, st.z], base = m4.basis(m4.make(), left, up, fwd, at);
+      const car = crashed || away > 60 ? null : carAt(at); close ||= car !== null;
       const beside = names.has(`style_${this.who}`) || !shoes ? e.still : 0; e.high = go(e.high, crashed ? DECK : mix(shoes ? SHOES : hover ? HOVER : DECK, shoes ? SHOES + BESIDE : hover ? BESIDE : DECK, beside), 11); const mid = hover ? 0.28 : 0.07;
       if (crashed && this.crashT < 0) { this.crashT = 0; const in_ = ((st as { d?: number }).d ?? 1) < 0 ? -2 : 2; this.loose = shoes ? null : { p: v3.mad(at, up, mid), v: [st.vx * 1.14 + left[0] * in_, st.vy + 0.8, st.vz * 1.14 + left[2] * in_], q: quatOf(base), w: [3 + Math.random() * 5, 2 - Math.random() * 6, 6 + Math.random() * 7] }; }
       if (!crashed) { this.crashT = -1; this.loose = null; } else this.crashT = st.crash?.time ?? this.crashT + dt;
@@ -210,7 +252,7 @@ export function createRiders(s: Shared, atOnce = false): Riders | null {
       /* the deck tips into the turn, the trucks steer, the body leans a little beyond its pose; shoes roll over the edge of their wheels, a hoverboard banks */
       const bank = clamp(e.lean, -1, 1), wob = (st.wobble ?? 0) * Math.sin(time * 38) * 0.05, tip = hover ? bank * 0.30 * (1 - 0.35 * e.slide) * (1 - e.still) : bank * 0.17 * (1 - 0.55 * e.slide), steer = bank * 0.15 * (1 - e.slide), PIVOT = hover ? 0.24 : DECK * 0.55, bob = hover ? 0.014 * Math.sin(time * 2.3 + this.rig.n) + 0.006 * Math.sin(time * 5.1) : 0, roll = shoes ? bank * 0.17 * (1 - stop) * (1 - e.still) : 0;
       const tilt = m4.mul(m4.make(), base, m4.trs(m4.make(), [0, PIVOT + bob, 0], quat.mul(quat.axis(Z, tip + wob), quat.axis(X, hover ? (0.07 * e.tuck - 0.13 * e.arms) * (1 - e.still) + 0.012 * Math.sin(time * 1.7) : 0)), 1)), body = m4.make(), side = beside * (shoes ? ASIDE : 0);
-      if (crashed) m4.trs(body, v3.mad(at, up, e.high), quat.mul(quat.axis(Y, st.yaw + (st.crash?.spin ?? 0) * Math.min(1.2, this.crashT)), ONE), 1);
+      if (crashed) m4.trs(body, v3.mad(at, up, e.high), quat.axis(Y, st.yaw), 1);
       else if (shoes) m4.mul(body, base, m4.mul(m4.make(), m4.trs(m4.make(), [side, 0, 0], quat.axis(Z, roll), 1), m4.trs(m4.make(), [0, e.high, 0], ONE, 1)));
       else m4.mul(body, tilt, m4.trs(m4.make(), [0, e.high - PIVOT - bob * beside, 0], quat.axis(Z, e.lean * 0.10 * (1 - e.slide * 0.7)), 1));
       // the wheels under a shoe stay where they touch the road while the body rolls over them, and never go into it when the foot bends
@@ -237,18 +279,20 @@ export function createRiders(s: Shared, atOnce = false): Riders | null {
       if (close) {
         // hands stay above the deck and, beside it, above the road, which is not level in the frame of a leaning body
         const along = (i: number) => body[i] * up[0] + body[i + 1] * up[1] + body[i + 2] * up[2], ux = along(0), uy = Math.max(0.3, along(4)), uz = along(8), u0 = along(12) - v3.dot(at, up), wide = hover ? 0.17 : 0.12, plank = !crashed && !shoes && beside < 0.5;
-        this.limbs.arms(this.pose, this.w, dt, snap || !this.near, (x, z) => { const road = -(u0 + ux * x + uz * z) / uy; return plank ? mix(Math.max(road, 0), road, smooth(wide, wide + 0.1, Math.abs(x))) : road; }, crashed ? [0, 0] : [sat(this.down[0] * 1.2), sat(this.down[1] * 1.2)]);
+        let steel: Wall | null = null; if (car) {
+          look(car); const side = into(at[0], at[1], at[2]).x < 0 ? -1 : 1, a = car.yaw, way: V3 = [Math.cos(a) * side, 0, -Math.sin(a) * side]; steel = { out: [0, 4, 8].map(k => body[k] * way[0] + body[k + 1] * way[1] + body[k + 2] * way[2]) as V3, deep: (x, y, z) => { const p = m4.point(body, [x, y, z]); return wall(side, p[0], p[1], p[2]); } };
+        }
+        this.limbs.arms(this.pose, this.w, dt, snap || !this.near, (x, z) => { const road = -(u0 + ux * x + uz * z) / uy; return plank ? mix(Math.max(road, 0), road, smooth(wide, wide + 0.1, Math.abs(x))) : road; }, crashed ? [0, 0] : [sat(this.down[0] * 1.2), sat(this.down[1] * 1.2)], steel);
       }
       if (!crashed && this.down[this.low] > 0.02) { const g = m4.point(body, posOf(this.w, this.low ? B.hand_r : B.hand_l)); this.glove = [g[0], g[1] - 0.05, g[2]]; } this.near = close;
-      this.carry(v, body, dt, time, away, armed);
-      const k = this.was; this.was = this.rows; this.rows = k; skinRows(this.rig, this.w, body, this.rows); this.head = m4.point(body, v3.add(posOf(this.w, B.head), [0, this.kit.top, 0]));
+      this.carry(v, body, dt, time, away, armed); this.wear(body); this.root = body; this.yaw = st.yaw;
       if (shoes) this.skates(body, away); else this.board(v, base, tilt, mid, steer, dt, speed, ground, away);
       if (this.fresh) { this.was.set(this.rows); this.fresh = false; }
     }
 
     /** Launcher, head lamp and drone. */
     carry(v: RiderView, body: Mat4, dt: number, time: number, away: number, armed: boolean) {
-      const st = v.state, B = this.bone, k = this.e.gun; this.muzzle = null; this.lamp = null;
+      const st = v.state, B = this.bone, k = this.e.gun; this.muzzle = null; this.lamp = null; this.packed = armed; this.lit = (st.flags & F.Lamp) !== 0;
       // the hand turns so that the barrel looks down the road, the launcher sits in it, and the other hand finds the front grip unless it has something else to do; the hands let go slowly even when the launcher is gone at once
       const hold = k > 0.01 ? this.kit.hold() : null; let q: Quat = ONE, at: V3 = [0, 0, 0]; if (hold) {
         const p = this.rig.parent[B.hand_r], hand = quat.nlerp(rotOf(this.w, B.hand_r), this.grip, k); this.pose.r.set(quat.norm(quat.mul(quat.inv(rotOf(this.w, p)), hand)), B.hand_r * 4); forward(this.rig, this.pose, this.w, this.kit.arm[1]);
@@ -257,6 +301,7 @@ export function createRiders(s: Shared, atOnce = false): Riders | null {
       }
       if (armed && has('gear', 'launcher')) {
         const m = this.on(m4.make(), B.spine_03, this.kit.pack()); if (hold) m4.trs(m, v3.mix([m[12], m[13], m[14]], at, k), quat.nlerp(quat.fromMat(m), q, k), st.flags & F.Armed ? 1 : Math.max(0.01, smooth(0.02, 0.4, k)));
+        if (this.falls && this.slung) { const { p, q: turned } = this.slung, chest = this.on(m4.make(), B.spine_03, m4.trs(m4.make(), p, turned, 1)), f = smooth(0, 0.2, this.crashT); m4.trs(m, v3.mix([chest[12], chest[13], chest[14]], [m[12], m[13], m[14]], f), quat.nlerp(quat.fromMat(chest), quat.fromMat(m), f), 1); }      // from the hands to the back
         const g = m4.mul(m4.make(), body, m); this.muzzle = m4.point(g, spot('gear', 'muzzle', [0, 0.085, 0.45])); if (away < 160) this.put('launcher', 'launcher', g, away < 12 ? 0 : 1);
       }
       if (st.flags & F.Lamp) { const m = this.on(body, B.head, this.kit.lamp()), d: V3 = v3.norm([m[8], m[9], m[10]]); this.lamp = { p: m4.point(m, [0, 0.002, 0.045]), d }; if (has('gear', 'headlamp') && away < 40) this.put('headlamp', 'headlamp', m, away < 9 ? 0 : 1, WHITE, undefined, false); }
@@ -271,7 +316,7 @@ export function createRiders(s: Shared, atOnce = false): Riders | null {
 
     /** Wheel frames below both shoes. */
     skates(body: Mat4, away: number) {
-      this.rear = []; this.jets = this.hover = null; const there = has('gear', 'skate_l') && lib.models.has('skate_r');
+      this.rear = []; this.jets = this.hover = this.deck = null; const there = has('gear', 'skate_l') && lib.models.has('skate_r');
       ['l', 'r'].forEach((k, i) => { const m = this.on(body, this.bone[`foot_${k}`], this.kit.sole[i]); if (there && away < 120) this.put(`skate_${k}`, `skate_${k}`, m, away < 9 ? 0 : 1); this.rear.push(m4.point(m, [0, -SHOES, -0.04])); });
     }
 
@@ -287,12 +332,12 @@ export function createRiders(s: Shared, atOnce = false): Riders | null {
       const along = quat.rot(o.q, Z), f = !hover && on > 0.9 ? v3.dot(o.v, along) : 0, rest = v3.mad(o.v, along, -f), s = v3.len(rest); o.v = v3.add(v3.mul(rest, s > 0 ? Math.max(0, 1 - 6 * dt / s) : 0), v3.mul(along, f * Math.exp(-0.5 * dt)));
     }
 
-    /** What is under the feet, or tumbles down the road after a fall. */
-    board(v: RiderView, base: Mat4, tilt: Mat4, mid: number, steer: number, dt: number, speed: number, ground: (x: number, z: number, s: number) => number, away: number) {
-      const st = v.state, L = v.look, hover = this.gear === Gear.Hover, o = this.loose; let ride = base; if (o) {
+    /** What is under the feet, or tumbles down the road after a fall: `alone` = where the body says it is. */
+    board(v: RiderView, base: Mat4, tilt: Mat4, mid: number, steer: number, dt: number, speed: number, ground: (x: number, z: number, s: number) => number, away: number, alone?: Mat4) {
+      const st = v.state, L = v.look, hover = this.gear === Gear.Hover, o = alone ? null : this.loose, free = !!(o || alone); let ride = alone ?? base; if (o) {
         this.slip(o, v3.norm(v.up), mid, dt, ground(o.p[0], o.p[2], st.s)); ride = m4.trs(m4.make(), o.p, o.q, 1); m4.mul(ride, ride.slice(), m4.trs(m4.make(), [0, -mid, 0], ONE, 1));
       }
-      this.jets = this.hover = null; this.rear = []; const lowered = (h: number) => (o ? ride : m4.mul(m4.make(), tilt, m4.trs(m4.make(), [0, -h, 0], ONE, 1)));
+      this.jets = this.hover = null; this.rear = []; const lowered = (h: number) => this.deck = free ? ride : m4.mul(m4.make(), tilt, m4.trs(m4.make(), [0, -h, 0], ONE, 1));
       if (hover) {
         const deck = lowered(0.24), kind = this.who === 7 ? 'hover_b' : 'hover_a'; if (has('hover', kind)) this.put('deck', kind, deck, away < 12 ? 0 : 1); else this.put('deck', 'deck', m4.mul(m4.make(), deck, m4.trs(m4.make(), [0, HOVER - DECK, 0], ONE, 1)), away > 14 ? 1 : 0, WHITE, [0, 0, L.board * 0.25, 0]);
         this.hover = [spot('hover', 'glow_f', [0, 0.222, 0.245]), spot('hover', 'glow_r', [0, 0.222, -0.245])].map(p => m4.point(deck, p)); return;
@@ -302,7 +347,7 @@ export function createRiders(s: Shared, atOnce = false): Riders | null {
       if (this.gear === Gear.Jet) { if (has('gear', 'jetboard')) this.put('deck', 'jetboard', deck, away < 12 ? 0 : 1); const d = v3.norm([-deck[8], -deck[9], -deck[10]]); this.jets = [spot('gear', 'jet_l', [0.075, 0.14, -0.55]), spot('gear', 'jet_r', [-0.075, 0.14, -0.55])].map(p => ({ p: m4.point(deck, p), d })); }
       if (this.gear !== Gear.Jet || !lib.models.has('jetboard')) this.put('deck', 'deck', deck, far, WHITE, [0, 0, L.board * 0.25, 0]);
       for (const [t, sg, ws] of [['truck_front', -1, ['wheel_fl', 'wheel_fr']], ['truck_rear', 1, ['wheel_rl', 'wheel_rr']]] as [string, number, string[]][]) {
-        const tp = piv(t), tq = quat.axis(Y, o ? 0 : sg * steer), tm = m4.mul(m4.make(), ride, m4.trs(m4.make(), tp, tq, 1)); if (small) this.put(t, `board/${t}`, tm, far);
+        const tp = piv(t), tq = quat.axis(Y, free ? 0 : sg * steer), tm = m4.mul(m4.make(), ride, m4.trs(m4.make(), tp, tq, 1)); if (small) this.put(t, `board/${t}`, tm, far);
         for (const n of ws) { const p = v3.sub(piv(n), tp); if (small) this.put(n, `board/${n}`, m4.mul(m4.make(), tm, m4.trs(m4.make(), p, quat.axis(X, this.spin), 1)), far, wheel); if (sg > 0) { const q = m4.point(tm, p); this.rear.push([q[0], q[1] - WHEEL, q[2]]); } }
       }
     }
@@ -323,8 +368,8 @@ export function createRiders(s: Shared, atOnce = false): Riders | null {
         if (performance.now() >= until) return true;
       }
     },
-    draw(views, dt, time, eye, ground) {
-      tick++; for (const v of views) {
+    draw(views, dt, time, eye, ground, cars = []) {
+      tick++; traffic = cars; for (const v of views) {
         const who = characterOf(v.look.who).id, gear = gearFor(who, v.look.gear), kit = kitOf(who); let o = actors.get(v.id);
         // another body or another gear: a new actor, who goes on where the old one was
         if (!o || o.kit !== kit || o.gear !== gear || o.who !== who) { const n = new Actor(kit, gear, who); if (o) { n.clock = o.clock; n.fly = o.fly; n.stride = o.stride; n.leg = o.leg; n.acts = o.acts; n.seen = o.seen; } actors.set(v.id, o = n); }
@@ -335,6 +380,7 @@ export function createRiders(s: Shared, atOnce = false): Riders | null {
     },
     head: id => get(id, o => o.head), glove: id => get(id, o => o.glove), wheels: id => get(id, o => (o.rear.length ? o.rear : null)),
     jets: id => get(id, o => o.jets), muzzle: id => get(id, o => o.muzzle), drone: id => get(id, o => o.fly && [...o.fly.p] as V3), lamp: id => get(id, o => o.lamp), hover: id => get(id, o => o.hover),
+    figure: id => get(id, o => o.tie()),
     aim(id, on) { if (on) aiming.add(id); else aiming.delete(id); },
     play(id, clip) { const o = actors.get(id); if (!o) return; if (clip === 'zap') { if (o.fly) o.fly.kick = 1; return; } if (!ONCE.has(clip) || clip === 'bail' || !o.kit.clip(real(clip))) return; o.acts = [...o.acts.filter(a => a.name !== clip), { name: clip, t: 0 }].slice(-3); },
     jump(id) { const o = actors.get(id); if (o) o.fresh = true; }, settle() { tick += 2; }, rest() { for (const o of actors.values()) o.acts = []; },

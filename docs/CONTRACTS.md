@@ -131,7 +131,7 @@ Heel side is `+X` (a left turn), toe side is `-X` (a right turn).
 Actions exported in `rider_a.glb` (same bone names work on `rider_b`), 30 fps:
 `idle` (standing beside or on the board, loop 3 s), `cruise` (loop 2 s), `tuck` (loop 1 s), `carve_heel`, `carve_toe`, `slide_heel` (left turn, hand down behind on the heel side),
 `slide_toe` (right turn, rear knee dropped, hand down in front), `airbrake` (standing tall, arms wide), `push` (loop 0.9 s), `bail` (tumble, 1.2 s), `cheer` (loop 1.5 s).
-Single poses may be a 2-key action.
+Single poses may be a 2-key action. Nobody falls by a clip any more, see 10; `bail` is left for those who are too far away for a body of their own, and for spectators.
 
 ## 7. Tiling textures: `public/assets/tex/`
 
@@ -154,3 +154,30 @@ Frame at 1080p on a mid-range desktop GPU: 16 ms.
 * Scripts must rebuild their output from nothing (fixed seeds), so art can be regenerated.
 * Everything is made here: no downloads, no third-party assets, except the CC0 MakeHuman body data the rider task names. No real brands or logos.
 * Look at your own renders with the Read tool and be hard on them. Finished means it would pass in a commercial game, not that the script ran.
+
+## 10. Falls
+
+Whoever falls gets a body: thirteen rigid parts and the board, stepped with everything else at 120 Hz of the race clock. It begins in the pose of the last picture, among the same cars, rails and things,
+and a car stays solid all the time. Nothing of it is a clip.
+
+| file | what |
+|---|---|
+| `src/game/body.ts` | the solver: masses, joints and their limits, contacts, the board. `PART` names the parts: pelvis, chest, head, upper and fore arm left and right, thigh, calf and foot left and right; 13 = the board |
+| `src/game/fall.ts` | what he does himself, the throw by a car (`LIMITS`: it never aims higher than 4.6 m or farther than 25 m, nor turns him faster than 8.5 rad/s), the recoil from firm things, coming to rest |
+| `src/game/place.ts`, `src/game/shapes.ts` | what is there: ground, rails and parapets, `Solid`s, cars |
+| `src/game/fallen.ts` | who is down (own rider, players, aliens that are out), how each kind of fall begins, which events tell of it |
+| `src/engine/parts.ts` | a character as a `Plan` (joints, balls, weight), and the bridge between bones and parts |
+| `public/assets/world/cars.png` | distances to the outside of `wagon`, `van`, `pickup`, 8 cm a cell. Made from the models by `tools/bake-cars.mjs`: **run it again when one of them changes.** Without the file plain boxes stand in |
+
+* **Frame.** World axes, metres. The turn of a part is its turn from the rest pose of its rig, `boneWorld * inverse(boneRest)`; its place is that of its joint. The board: origin on the road between the wheels, front +Z.
+  A bone keeps its place on its part as it was when the fall began, so helmets, lamps, launchers and wheel shoes need nothing of their own. Something new that he wears and that sticks out needs balls in `Kit.plan` (`src/engine/riders.ts`).
+* **From the picture to the body and back.** `Riders.figure(id)` gives the pose as it was drawn last, `SessionOptions.figure` hands it to the simulation. `Session.fallen(id)` gives the body for this picture, `RiderView.body` draws it.
+* **State.** While `RiderFlags.Crashed` is set, `x, y, z` of a `RiderNetState` lie 0.9 m below the middle of his body, or on the ground when he is lower than that, and `vx, vy, vz` is the speed of that middle; the posture is zero.
+  Every client lets others fall by itself from that and leads the body to where its owner says it is; a jump in the speed that is told is a blow, and hits him there at once. The protocol has no field for it, and a client that knows nothing of bodies still draws a clip at the right place.
+* **Cars** never brake or swerve for anybody, because their way follows from seed and clock alone. One that has hit somebody only ducks its nose and lights its brakes for the eye (`src/app/stage.ts`), and blows its horn a moment later.
+* **Others on the road.** Rivals ride round somebody who is down (`manners.round`). Who lies where differs a little from client to client, so for that second a rival may be drawn a metre farther aside on one screen than on another.
+  The own rider who rides over somebody stumbles and loses speed, but does not fall for it.
+* **Events.** `thud`: a body or a board hits something with `hard` m/s; `rasp`: it slides along something, told five times a second; `thrown`: a car has hit somebody. `id` is 'me', a player or 'bot<i>'.
+  Their sound is put together in `src/app/rattle.ts`, their dust and sparks in `src/app/stage.ts`.
+* **Afterwards.** Back on the road after lying still for 0.3 s, at the earliest after 1.2 s, at the latest after 4.2 s (`tuning.ts`). A new press of the key puts him back as soon as the 1.2 s are over.
+* **Looking at it.** `tools/crash.mjs` takes film strips of the real game, `tools/falls.ts` draws single hits without a browser in seconds. `tools/together.mjs --fall 1` lets a car throw one of two riders in a room and compares both screens. `tests/game/fallen.test.ts` looks for drawn vertices inside of cars in whole races.

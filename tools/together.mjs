@@ -1,7 +1,7 @@
 /** Two riders in one room, headless: does everybody see everybody, start together and get the same rivals and cars?
- *    node tools/together.mjs [--server 1 | --at http://localhost:8787] [--seconds 20] [--fight aliens|rockets]
+ *    node tools/together.mjs [--server 1 | --at http://localhost:8787] [--seconds 20] [--fight aliens|rockets] [--fall 1]
  *    --server 1 plays through server/index.mjs, --at in the finished game wherever it is served, otherwise between tabs;
- *    --fight also shoots: at an alien that both have to see struck, or at the other rider
+ *    --fight also shoots: at an alien that both have to see struck, or at the other rider; --fall sends the second rider into a car, and his body has to fall alike on both screens
  *  Runs in real time because the network does; nothing is drawn. */
 import { spawn } from 'node:child_process';
 import { createReadStream, existsSync, statSync } from 'node:fs';
@@ -10,7 +10,7 @@ import { join, resolve } from 'node:path';
 import { createServer } from 'vite';
 
 const args = process.argv.slice(2), opt = (n, d) => { const i = args.indexOf(`--${n}`); return i < 0 ? d : args[i + 1]; };
-const root = resolve(import.meta.dirname, '..'), overlay = opt('overlay', ''), seconds = +opt('seconds', 20), withServer = opt('server', '') !== '', people = +opt('people', 2), fight = opt('fight', '');
+const root = resolve(import.meta.dirname, '..'), overlay = opt('overlay', ''), seconds = +opt('seconds', 20), withServer = opt('server', '') !== '', people = +opt('people', 2), fight = opt('fight', ''), fall = opt('fall', '') !== '';
 const relay = withServer ? spawn(process.execPath, ['server/index.mjs'], { cwd: root, env: { ...process.env, PORT: '8787' }, stdio: ['ignore', 'pipe', 'pipe'] }) : null; relay?.stderr.on('data', d => console.log(`[server] ${d}`.trim()));
 const plugins = [{ name: 'stand-ins', enforce: 'pre', configureServer(s) { s.middlewares.use((req, res, next) => {
   const url = decodeURIComponent((req.url ?? '').split('?')[0]), p = url.replace(/^\/assets\//, ''); if (p === url || p.includes('..')) return next();
@@ -27,8 +27,9 @@ try {
     await p.evaluate(i => {
       const D = window.duskline; D.log = []; D.toasts = []; D.events = []; const was = D.stage.happened; D.stage.happened = e => { D.events.push({ ...e, clock: D.game.state.clock }); was(e); }; const toast = D.ui.toast; D.ui.toast = t => { D.toasts.push(t); toast(t); }; let last = performance.now(); const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
       D.timer = setInterval(() => {
-        const now = performance.now(), s = D.game.state.ride; if (s) { const r = s.rider, p = D.track.at(r.s + 5 + r.speed * 0.5), d = p.line * 0.75 + (i ? 0.7 : -0.5), e = wrap(Math.atan2(p.x + p.rx * d - r.x, p.z + p.rz * d - r.z) - r.yaw), heat = Math.max(...D.model.hud.roadHeat.slice(0, 26)); D.input.touch({ steer: Math.max(-1, Math.min(1, -e * 3.4)), tuck: r.speed < 5 || (heat < 0.05 && Math.abs(e) < 0.12), brake: false, slide: heat > 0.6 }); }
+        const now = performance.now(), s = D.game.state.ride; if (s) { const r = s.rider, p = D.track.at(r.s + 5 + r.speed * 0.5), d = D.lane ?? p.line * 0.75 + (i ? 0.7 : -0.5), e = wrap(Math.atan2(p.x + p.rx * d - r.x, p.z + p.rz * d - r.z) - r.yaw), heat = Math.max(...D.model.hud.roadHeat.slice(0, 26)); D.input.touch({ steer: Math.max(-1, Math.min(1, -e * 3.4)), tuck: r.speed < 5 || (heat < 0.05 && Math.abs(e) < 0.12), brake: false, slide: heat > 0.6 }); }
         D.game.step(now, Math.min(0.1, (now - last) / 1000)); last = now; D.ui.render(D.model);
+        if (s) { const id = i ? 'me' : [...D.game.state.net.players.values()].find(p => !p.isSelf)?.id, b = id && s.fallen(id); if (b) (D.lay ??= []).push([D.game.state.clock, ...b.fall.mid, b.fall.high]); }
       }, 16);
       D.see = () => { const st = D.game.state, r = st.ride; return { screen: st.screen, clock: r && st.net.race.phase !== 'lobby' ? performance.now() - st.net.race.startAt : st.clock, phase: st.net.race.phase, host: st.net.isHost, players: [...st.net.players.values()].map(p => p.name), self: st.net.selfId, me: r ? [r.rider.x, r.rider.z, r.rider.s] : null, bots: r ? r.bots.map(b => [b.name, b.state.x, b.state.z]) : [], cars: r ? r.cars.map(c => [c.id, c.x, c.z]) : [], tags: D.model.hud.tags.map(t => t.name), others: D.model.hud.others.map(o => [o.id, o.progress]), at: performance.timeOrigin + performance.now() }; };
     }, i);
@@ -45,6 +46,21 @@ try {
   check(ride[0].cars.length === ride[1].cars.length || Math.abs(ride[0].cars.length - ride[1].cars.length) === 1, `the same traffic (${ride.map(r => r.cars.length).join(', ')} cars)`);
   const seen = await Promise.all(pages.map(p => p.evaluate(() => { const D = window.duskline, n = D.game.state.net, o = [...n.players.values()].find(x => !x.isSelf), s = n.sample(o.id, performance.now(), {}); return { s: s && s.s, own: D.game.state.ride.rider.s, at: performance.timeOrigin + performance.now() }; }))); console.log('seen', JSON.stringify(seen));
   check(seen.every((x, i) => x.s && Math.abs(x.s - seen[1 - i].own) < 9), 'each sees the other within a few metres of the truth');
+  if (fall) {
+    // the second rider is put into the lane of a car, a second and a half before it comes; from then on everything is the network and the bodies
+    const meets = await pages[1].evaluate(() => {
+      const D = window.duskline, r = D.game.state.ride, c = {}, now = D.game.state.clock; let best = null;
+      for (let k = 0; k < r.traffic.count; k++) for (let ms = now + 3000; ms < now + 25000; ms += 50) { const s = r.traffic.where(k, ms); if (s > r.rider.s + 60 && s < 4100 && (!best || ms < best.ms) && r.traffic.pose(k, ms, c)) best = { k, ms, s, d: c.d, kind: c.kind }; } if (!best) return null;
+      const v = 15, go = setInterval(() => { const left = best.ms - D.game.state.clock; if (left > 1500) return; clearInterval(go); D.lay = []; D.lane = best.d; r.put(best.s - 2.6 - v * left / 1000, best.d, v); }, 5); return { ...best, now };
+    }); if (!meets) throw new Error('no car comes'); await pages[0].evaluate(() => { window.duskline.lay = []; }); await wait(meets.ms - meets.now + 6500);
+    const [there, here] = await Promise.all([pages[1], pages[0]].map(p => p.evaluate(() => ({ lay: window.duskline.lay ?? [], down: !!window.duskline.game.state.ride.rider.crash, events: window.duskline.events.filter(e => e.type === 'thrown' || e.type === 'crash').map(e => `${e.type} ${e.id ?? e.cause}`) }))));
+    const top = l => Math.max(0, ...l.map(q => q[4])), far = l => (l.length ? Math.hypot(l.at(-1)[1] - l[0][1], l.at(-1)[3] - l[0][3]) : 0); console.log('a', meets.kind, 'at', (meets.ms / 1000).toFixed(1), 's;', [there, here].map(p => `${p.lay.length} pictures of the fall, ${top(p.lay).toFixed(1)} m high, ${far(p.lay).toFixed(1)} m far, ${p.events.join(', ')}`).join(' | '));
+    check(there.lay.length > 20 && top(there.lay) > 1.5, 'the car throws him'); check(here.lay.length > 20, 'the other one sees him fall'); check(here.lay.length > 20 && Math.abs(here.lay[0][0] - there.lay[0][0]) < 450, `within ${here.lay.length ? (here.lay[0][0] - there.lay[0][0]).toFixed(0) : '?'} ms`);
+    // where he is at the same moment of the race, on the way and at the end
+    const off = here.lay.map(q => { const k = there.lay.findIndex(p => p[0] >= q[0]); if (k < 1) return null; const a = there.lay[k - 1], b = there.lay[k], f = (q[0] - a[0]) / (b[0] - a[0] || 1); return [q[0], Math.hypot(...[1, 2, 3].map(c => a[c] + (b[c] - a[c]) * f - q[c]))]; }).filter(Boolean), late = off.filter(q => q[0] > here.lay[0][0] + 700).map(q => q[1]);
+    check(late.length > 5 && Math.max(...late) < 3, `from 0.7 s after that on he is where he says he is, ${late.length ? Math.max(...late).toFixed(2) : '?'} m off at most`); const last = there.lay.at(-1), end = here.lay.at(-1); check(!!last && !!end && Math.hypot(last[1] - end[1], last[3] - end[3]) < 1, `and lies there, ${last && end ? Math.hypot(last[1] - end[1], last[3] - end[3]).toFixed(2) : '?'} m off`);
+    await pages[1].evaluate(() => { window.duskline.lane = undefined; });
+  }
   if (fight) {
     const ask = f => Promise.all(pages.map(p => p.evaluate(f))), arena = await ask(() => { const D = window.duskline, s = D.game.state.ride, a = s.arena; return { mode: D.game.state.net.race.settings.mode, who: s.bots.map(b => `${b.name} ${b.who} ${b.hp}/${b.maxHp}`), at: s.rider.s, crates: a.crates.map(c => ({ s: c.s, is: `${c.kind} ${c.x.toFixed(1)} ${c.z.toFixed(1)}` })), hud: !!D.model.hud.fight }; });
     console.log('field', arena[0].who.join(', ')); check(JSON.stringify(arena[0].who) === JSON.stringify(arena[1].who), 'the same field with the same strength'); // each sees from 15 m behind to 220 m ahead, except what was taken: what one sees in the stretch in view of both, the other sees at the same place, or it is gone for one of them

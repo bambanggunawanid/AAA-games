@@ -4,7 +4,7 @@ import type { Solid } from '../../src/game/obstacles.ts';
 import type { Obstacle } from '../../src/game/types.ts';
 import { TrackFlag } from '../../src/game/types.ts';
 import { random, wrap } from '../../src/game/math.ts';
-import { DT, G } from '../../src/game/tuning.ts';
+import { DT, G, T } from '../../src/game/tuning.ts';
 import { lab } from './plain.ts';
 
 const D = 180 / Math.PI;
@@ -170,11 +170,16 @@ describe('trouble', () => {
       L.run(1); expect(Math.hypot(L.st.x - o.x, L.st.z - o.z)).toBeGreaterThan(0.6);
     }
   });
-  it('tumbles, comes to rest and stands on the road again: on request after 1.2 s, by itself after 2.5', () => {
+  it('falls by a body of its own, comes to rest and stands on the road again: on request after 1.2 s, by itself as soon as he has lain still for a moment', () => {
     for (const ask of [true, false]) {
-      const L = lab({}, { v: 22 }); L.run(1); L.rider.crash('highside'); const s = L.st.s; let spun = 0; if (ask) L.rider.ask();
-      const t = L.run(5, {}, () => { spun = Math.max(spun, L.st.crash?.spin ?? 0); return L.st.crash === null; });
-      expect(t).toBeCloseTo(ask ? 1.2 : 2.5, 1); expect(spun).toBeGreaterThan(2); expect(L.events.at(-1)?.type).toBe('reset');
+      const L = lab({}, { v: 22 }); L.run(1); const x0 = L.st.x, z0 = L.st.z; L.rider.crash('highside'); const s = L.st.s; let high = 0, still = 0, far = 0, jump = 0, was = L.st.z; if (ask) L.rider.ask();
+      expect(L.st.flags & RiderFlags.Crashed).toBeTruthy(); expect(Math.hypot(L.st.x - x0, L.st.z - z0)).toBeLessThan(0.05);                  // where he was a moment ago
+      const t = L.run(6, {}, () => {
+        const f = L.rider.down?.fall; if (!f || !L.st.crash) return true; high = Math.max(high, f.high); still = f.still; far = Math.hypot(L.st.x - x0, L.st.z - z0); jump = Math.max(jump, Math.abs(L.st.z - was)); was = L.st.z; expect(L.st.crash.high).toBe(f.high); return false;
+      });
+      if (ask) expect(t).toBeCloseTo(1.2, 1); else { expect(t).toBeGreaterThan(1.6); expect(t).toBeLessThan(T.respawnMax + 0.05); expect(still).toBeGreaterThan(0.25); expect(L.st.crash).toBeNull(); }
+      expect(high).toBeGreaterThan(1.3); expect(high).toBeLessThan(3.5); expect(far).toBeGreaterThan(8); expect(jump).toBeLessThan(0.25); expect(L.rider.down).toBeNull(); expect(L.events.at(-1)?.type).toBe('reset');
+      const thuds = L.events.filter(e => e.type === 'thud'); expect(thuds.length).toBeGreaterThan(1); for (const e of thuds) if (e.type === 'thud') { expect(e.hard).toBeGreaterThan(1); expect(e.id).toBe('me'); expect(e.on).toBe('ground'); }
       expect(L.st.speed).toBeCloseTo(4, 1); expect(L.st.s).toBeLessThan(s); expect(s - L.st.s).toBeLessThan(60); expect(Math.abs(L.st.d)).toBeLessThan(3);
     }
   });
