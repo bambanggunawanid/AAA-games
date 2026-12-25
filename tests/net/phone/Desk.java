@@ -74,7 +74,8 @@ public final class Desk {
     Thread watch = new Thread(() -> {
       HashMap<Integer, String> told = new HashMap<>();
       for (;;) {
-        synchronized (servers) { for (Map.Entry<Integer, RoomServer> e : servers.entrySet()) { String now = e.getValue().rooms() + ",\"players\":" + e.getValue().players(); if (!now.equals(told.put(e.getKey(), now))) say("{\"id\":" + e.getKey() + ",\"rooms\":" + now + "}"); } }
+        synchronized (servers) { for (Map.Entry<Integer, RoomServer> e : servers.entrySet()) { String now = e.getValue().rooms() + ",\"players\":" + e.getValue().players();
+          if (!now.equals(told.put(e.getKey(), now))) say("{\"id\":" + e.getKey() + ",\"rooms\":" + now + "}"); } }
         try { Thread.sleep(2); } catch (InterruptedException e) { return; }
       }
     }); watch.setDaemon(true); watch.start();
@@ -82,16 +83,19 @@ public final class Desk {
       Map<String, Object> m = Json.object(line); if (m == null) { say("{\"id\":0,\"error\":\"not understood\"}"); continue; }
       int id = (int) Json.num(m.get("id")); Bridge bridge = bridges.get(id);              // gone once it was stopped, and a page may still have been talking to it
       switch (String.valueOf(m.get("do"))) {
-        case "start": try { RoomServer s = new RoomServer(options(m)); synchronized (servers) { servers.put(id, s); } say("{\"id\":" + id + ",\"port\":" + s.port() + "}"); } catch (BindException e) { say("{\"id\":" + id + ",\"error\":\"EADDRINUSE\"}"); } break;
+        case "start": try { RoomServer s = new RoomServer(options(m));
+          synchronized (servers) { servers.put(id, s); } say("{\"id\":" + id + ",\"port\":" + s.port() + "}"); } catch (BindException e) { say("{\"id\":" + id + ",\"error\":\"EADDRINUSE\"}"); } break;
         case "close": { RoomServer s; synchronized (servers) { s = servers.remove(id); } if (s == null) say("{\"id\":" + id + ",\"closed\":true}"); else s.close(() -> say("{\"id\":" + id + ",\"closed\":true}")); break; }
-        case "bridge": { Dummy d = new Dummy(id); d.addresses = strings(m.get("addresses")); dummies.put(id, d); String dist = Json.string(m.get("dist")), data = Json.string(m.get("data")); RoomServer.Files files = dist == null ? name -> null : new Folder(dist);
+        case "bridge": { Dummy d = new Dummy(id); d.addresses = strings(m.get("addresses")); dummies.put(id, d); String dist = Json.string(m.get("dist")), data = Json.string(m.get("data"));
+          RoomServer.Files files = dist == null ? name -> null : new Folder(dist); File kept = data == null ? null : new File(data);
           // The other phones of the tests are other ports of this computer. An app never connects to those, unless it is asked to be strict here too.
-          bridges.put(id, Boolean.TRUE.equals(m.get("strict")) ? new Bridge(d, files, data == null ? null : new File(data)) : new Bridge(d, files, data == null ? null : new File(data)) { @Override boolean near(InetAddress a) { return a.isLoopbackAddress() || super.near(a); } }); break;
+          boolean strict = Boolean.TRUE.equals(m.get("strict")); bridges.put(id, new Bridge(d, files, kept) { @Override boolean near(InetAddress a) { return (!strict && a.isLoopbackAddress()) || super.near(a); } }); break;
         }
         case "begin": if (bridge != null) bridge.begin(events -> say("{\"id\":" + id + ",\"events\":" + events + "}")); break;
         case "hear": if (bridge != null) bridge.hear(Json.string(m.get("text"))); break;
         case "addresses": dummies.get(id).addresses = strings(m.get("addresses")); if (bridge != null) bridge.changed(); break;
-        case "found": { ArrayList<Bridge.Found> all = new ArrayList<>(); for (Object o : Json.list(m.get("found"))) all.add(new Bridge.Found(Json.string(Json.map(o).get("name")), Json.string(Json.map(o).get("at")))); if (bridge != null) bridge.found(all); break; }
+        case "found": { ArrayList<Bridge.Found> all = new ArrayList<>(); for (Object o : Json.list(m.get("found"))) all.add(new Bridge.Found(Json.string(Json.map(o).get("name")), Json.string(Json.map(o).get("at"))));
+          if (bridge != null) bridge.found(all); break; }
         case "stop": if (bridges.remove(id) != null) bridge.stop(() -> say("{\"id\":" + id + ",\"stopped\":true}")); break;
         case "json": { String text; try { text = Json.text(Json.parse(Json.string(m.get("text")))); } catch (Json.Bad e) { text = null; } say("{\"id\":" + id + ",\"text\":" + Json.text(text) + "}"); break; }
         default: say("{\"id\":" + id + ",\"error\":\"unknown\"}");

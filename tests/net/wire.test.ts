@@ -33,7 +33,8 @@ function frame(op: number, data: Buffer | string = '', o: { fin?: boolean; mask?
 /** What the server has sent after the handshake. */
 function frames(all: Buffer): { op: number; data: Buffer }[] {
   const out = []; let at = all.indexOf('\r\n\r\n') + 4;
-  while (at >= 4 && at + 2 <= all.length) { let n = all[at + 1] & 127, head = 2; expect(all[at + 1] & 128).toBe(0); if (n === 126) { n = all.readUInt16BE(at + 2); head = 4; } if (at + head + n > all.length) break; out.push({ op: all[at] & 15, data: all.subarray(at + head, at + head + n) }); at += head + n; }
+  while (at >= 4 && at + 2 <= all.length) { let n = all[at + 1] & 127, head = 2; expect(all[at + 1] & 128).toBe(0); if (n === 126) { n = all.readUInt16BE(at + 2); head = 4; } if (at + head + n > all.length) break;
+    out.push({ op: all[at] & 15, data: all.subarray(at + head, at + head + n) }); at += head + n; }
   return out;
 }
 const goodbye = (all: Buffer) => { const c = frames(all).find((f) => f.op === 8); return c ? (c.data.length ? c.data.readUInt16BE(0) : 1005) : 0; };
@@ -49,7 +50,8 @@ describe('frames', () => {
       ['code 1005', frame(8, code(1005)), 1002], ['code 999', frame(8, code(999)), 1002], ['code 1006', frame(8, code(1006)), 1002], ['code 2999', frame(8, code(2999)), 1002], ['a reason that is no text', frame(8, code(1000, bad)), 1007],
       ['no text', frame(1, bad), 1007], ['cut letter', frame(1, Buffer.from('"\u20ac"').subarray(0, 3)), 1007],
       ['too long', frame(1, 'x'.repeat(4097)), 1009], ['says it is enormous', frame(1, '', { length: 1n << 40n }), 1009], ['says it is below zero', frame(1, '', { length: 1n << 63n }), 1009],
-      ['too long in pieces', [frame(1, 'x'.repeat(4000), { fin: false }), frame(0, 'x'.repeat(97))], 1009], ['a picture', frame(2, 'x'), 4004], ['endless crumbs', [frame(1, '', { fin: false }), Buffer.concat(Array.from({ length: 17000 }, () => frame(0, '', { fin: false })))], 1008],
+      ['too long in pieces', [frame(1, 'x'.repeat(4000), { fin: false }), frame(0, 'x'.repeat(97))], 1009], ['a picture', frame(2, 'x'), 4004],
+      ['endless crumbs', [frame(1, '', { fin: false }), Buffer.concat(Array.from({ length: 17000 }, () => frame(0, '', { fin: false })))], 1008],
       ['a proper goodbye', frame(8, code(1000)), 1000], ['one with a reason', frame(8, code(4321, 'enough')), 4321], ['one without a word', frame(8), 1005],
     ];
     await Promise.all(cases.map(async ([what, say, want]) => {
@@ -65,7 +67,8 @@ describe('frames', () => {
     const { port } = await serve(), said = (c: ReturnType<typeof tcp>) => frames(c.got).filter((f) => f.op === 1).map((f) => JSON.parse(String(f.data)));
     const crumbs = tcp(port); for (const b of Buffer.concat([Buffer.from(HELLO), frame(1, '{"t":"ping","c":1}')])) { crumbs.say(Buffer.from([b])); if (b % 16 === 0) await wait(1); }
     await until(() => said(crumbs).length === 2); expect(said(crumbs)[1]).toEqual({ t: 'pong', c: 1 });
-    const pieces = tcp(port); pieces.say(Buffer.concat([Buffer.from(HELLO), frame(1, '{"t":"pi', { fin: false }), frame(9, 'still there?'), frame(0, '', { fin: false }), frame(0, 'ng","c":2}'), frame(1, '{"t":"ping","c":3}'), frame(1, '{"t":"join","room":"x"}')]));
+    const pieces = tcp(port); pieces.say(Buffer.concat([Buffer.from(HELLO), frame(1, '{"t":"pi', { fin: false }), frame(9, 'still there?'), frame(0, '', { fin: false }), frame(0, 'ng","c":2}'), frame(1, '{"t":"ping","c":3}'),
+      frame(1, '{"t":"join","room":"x"}')]));
     await until(() => said(pieces).length === 4); expect(said(pieces).map((m) => m.c ?? m.t)).toEqual(['hello', 2, 3, 'room']); expect(frames(pieces.got).filter((f) => f.op === 10).map((f) => String(f.data))).toEqual(['still there?']);
     const long = tcp(port), text = `{"t":"set","p":{"a":"${'\u20ac'.repeat(1100)}"}}`; long.say(HELLO); long.say(frame(1, '{"t":"join","room":"x"}')); long.say(frame(1, text));
     await until(() => said(pieces).some((m) => Object.values<any>(m.p ?? {}).some((p) => p.a?.length === 1100)));
@@ -89,9 +92,12 @@ describe('requests', () => {
     const { port } = await serve();
     for (const [what, text, want] of [
       ['nonsense', 'hello there\r\n\r\n', 400], ['a wrong version', 'GET / HTTP/7.1\r\nHost: x\r\n\r\n', 400], ['no host', 'GET /health HTTP/1.1\r\n\r\n', 400], ['a header without a name', 'GET /health HTTP/1.1\r\nHost: x\r\n: y\r\n\r\n', 400],
-      ['a gap before the colon', 'GET /health HTTP/1.1\r\nHost: x\r\nA : y\r\n\r\n', 400], ['two lengths', 'POST /times HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\nContent-Length: 3\r\n\r\n{}', 400], ['a length that is none', 'POST /times HTTP/1.1\r\nHost: x\r\nContent-Length: -2\r\n\r\n{}', 400],
-      ['a length and chunks', 'POST /times HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n', 400], ['a control character', 'GET /health HTTP/1.1\r\nHost: x\r\nA: b\u0001c\r\n\r\n', 400], ['far too long', `GET /health HTTP/1.1\r\nHost: x\r\nA: ${'x'.repeat(20000)}\r\n\r\n`, 431],
-      ['a handshake without a key', HELLO.replace(/Sec-WebSocket-Key.*\r\n/, ''), 400], ['one with a bad key', HELLO.replace('dGhlIHNhbXBsZSBub25jZQ==', 'short'), 400], ['one of an old version', HELLO.replace('Version: 13', 'Version: 7'), 400], ['one to another place', HELLO.replace('/ws', '/rooms'), 404],
+      ['a gap before the colon', 'GET /health HTTP/1.1\r\nHost: x\r\nA : y\r\n\r\n', 400], ['two lengths', 'POST /times HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\nContent-Length: 3\r\n\r\n{}', 400],
+      ['a length that is none', 'POST /times HTTP/1.1\r\nHost: x\r\nContent-Length: -2\r\n\r\n{}', 400],
+      ['a length and chunks', 'POST /times HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n', 400], ['a control character', 'GET /health HTTP/1.1\r\nHost: x\r\nA: b\u0001c\r\n\r\n', 400],
+      ['far too long', `GET /health HTTP/1.1\r\nHost: x\r\nA: ${'x'.repeat(20000)}\r\n\r\n`, 431],
+      ['a handshake without a key', HELLO.replace(/Sec-WebSocket-Key.*\r\n/, ''), 400], ['one with a bad key', HELLO.replace('dGhlIHNhbXBsZSBub25jZQ==', 'short'), 400], ['one of an old version', HELLO.replace('Version: 13', 'Version: 7'), 400],
+      ['one to another place', HELLO.replace('/ws', '/rooms'), 404],
     ] as const) expect([what, status(await ask(port, text))]).toEqual([what, [want]]);
     expect(await (await fetch(`http://127.0.0.1:${port}/health`)).json()).toMatchObject({ ok: true });
   });
@@ -102,7 +108,8 @@ describe('requests', () => {
     expect(status(row)).toEqual([200, 200, 404, 200, 200]); expect(row.match(/\{"rooms":\[\]\}/g)).toHaveLength(1);           // HEAD names the size and sends nothing
     expect(status(await ask(port, 'GET /health HTTP/1.0\r\n\r\n'))).toEqual([200]);
     const time = JSON.stringify({ me: 'a'.repeat(16), name: 'Mira', ms: 200000 }), half = time.length >> 1, hex = (n: number) => n.toString(16);
-    const posts = await ask(port, get('/times', `Content-Length: ${time.length}\r\n`, 'POST') + time + get('/times', `${last}Transfer-Encoding: chunked\r\n`, 'POST') + `${hex(half)}\r\n${time.slice(0, half)}\r\n${hex(time.length - half)};x=y\r\n${time.slice(half)}\r\n0\r\n\r\n`);
+    const chunks = `${hex(half)}\r\n${time.slice(0, half)}\r\n${hex(time.length - half)};x=y\r\n${time.slice(half)}\r\n0\r\n\r\n`;
+    const posts = await ask(port, get('/times', `Content-Length: ${time.length}\r\n`, 'POST') + time + get('/times', `${last}Transfer-Encoding: chunked\r\n`, 'POST') + chunks);
     expect(status(posts)).toEqual([200, 200]); expect(posts.match(/"id":"me","name":"Mira","ms":200000/g)).toHaveLength(2);
     // What somebody brings along uninvited is never taken for the next request.
     const hidden = await ask(port, `POST /rooms HTTP/1.1\r\nHost: x\r\nContent-Length: ${get('/health').length}\r\n\r\n${get('/health')}${get('/rooms', last)}`);
@@ -121,7 +128,8 @@ describe('requests', () => {
     const dist = mkdtempSync(join(tmpdir(), 'duskline-weak-')), sizes = Array.from({ length: 22 }, (_, i) => (3500 + i * 60) * 1024); cleanup.push(() => rmSync(dist, { recursive: true, force: true }));
     for (const n of sizes) { const f = join(dist, `${n}.webp`); writeFileSync(f, ''); truncateSync(f, n); }
     const { port } = await serve({ dist, limits: { perAddress: 60 } }), got = await Promise.all(sizes.map((n) => new Promise<number>((done) => {
-      const s = connect(port, '127.0.0.1'); let sum = 0, head = 0; s.on('connect', () => s.write(`GET /${n}.webp HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`)); s.on('error', () => {}); s.on('close', () => done(sum - head)); cleanup.push(() => s.destroy());
+      const s = connect(port, '127.0.0.1'); let sum = 0, head = 0; s.on('connect', () => s.write(`GET /${n}.webp HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`)); s.on('error', () => {});
+        s.on('close', () => done(sum - head)); cleanup.push(() => s.destroy());
       s.on('data', (d) => { if (!head) { head = d.indexOf('\r\n\r\n') + 4; s.pause(); setTimeout(() => s.resume(), 3000); } sum += d.length; });
     })));
     expect(got).toEqual(sizes);
@@ -142,10 +150,13 @@ describe('a friend with bad intentions', () => {
       ws.on('message', (d) => { const m = JSON.parse(String(d)); if (m.t === 'hello') ws.send(JSON.stringify({ t: 'join', room })); else { if (m.q) ws.send(`{"t":"ack","q":${m.q}}`); if (m.t === 'room') done(ws); hear(m); } });
     });
     const late: number[] = [], ann = await open('honest', () => {}); await open('honest', (m) => { for (const p of Object.values<any>(m.p ?? {})) if (p.at) late.push(performance.now() - p.at); });
-    const measure = async (ms: number) => { late.length = 0; for (const end = performance.now() + ms; performance.now() < end;) { ann.send(JSON.stringify({ t: 'set', p: { at: performance.now() } })); await wait(40); } late.sort((a, b) => a - b); return { n: late.length, mid: late[late.length >> 1], most: late[Math.floor(late.length * 0.95)], worst: late.at(-1)! }; };
+    const measure = async (ms: number) => { late.length = 0; for (const end = performance.now() + ms; performance.now() < end;) { ann.send(JSON.stringify({ t: 'set', p: { at: performance.now() } })); await wait(40); } late.sort((a, b) => a - b);
+      return { n: late.length, mid: late[late.length >> 1], most: late[Math.floor(late.length * 0.95)], worst: late.at(-1)! }; };
     await measure(400); const calm = await measure(1500), random = prng(5);
     // Junk of every kind from forty lines at once, each opened again as soon as the server has had enough of it.
-    let on = true, thrown = 0; const junk = () => [randomBytes(1 + random() * 900), Buffer.from('GET /health HTTP/1.1\r\nHost: x\r\n\r\n'.repeat(20)), Buffer.from(`GET /${'a/../'.repeat(400)} HTTP/1.1\r\nHost: x\r\nX: ${' \t'.repeat(3000)}y\r\n\r\n`), Buffer.concat([Buffer.from(HELLO), frame(1, '['.repeat(4000)), frame(1, `[${'5e-324,'.repeat(500)}1]`), frame(1, `{"t":"join","room":"evil","p":{"a":${'['.repeat(1000)}`)]),
+    let on = true, thrown = 0; const junk = () => [randomBytes(1 + random() * 900), Buffer.from('GET /health HTTP/1.1\r\nHost: x\r\n\r\n'.repeat(20)),
+      Buffer.from(`GET /${'a/../'.repeat(400)} HTTP/1.1\r\nHost: x\r\nX: ${' \t'.repeat(3000)}y\r\n\r\n`),
+      Buffer.concat([Buffer.from(HELLO), frame(1, '['.repeat(4000)), frame(1, `[${'5e-324,'.repeat(500)}1]`), frame(1, `{"t":"join","room":"evil","p":{"a":${'['.repeat(1000)}`)]),
       Buffer.concat([Buffer.from(HELLO), frame(1, '{"t":"join","room":"evil"}'), ...Array.from({ length: 200 }, (_, i) => frame(1, JSON.stringify({ t: 'set', p: { n: i, s: 'x'.repeat(3000) } })))])][Math.floor(random() * 5)];
     const attack = async () => { while (on) { const c = tcp(port); c.say(junk()); thrown++; for (let i = 0; i < 60 && on && !c.closed; i++) await wait(5); c.s.destroy(); } }, all = Array.from({ length: 40 }, attack);
     const storm = await measure(3000); on = false; await Promise.all(all);
@@ -159,10 +170,18 @@ describe.runIf(JAVA)('JSON in Java', () => {
   it('means the same as in a browser', { timeout: LIMIT }, async () => {
     const d = phone(), there = (text: string) => new Promise<string | null>((done) => d.ask({ do: 'json', text }, (t) => { done(t.text); return false; })), here = (text: string) => { try { return JSON.stringify(JSON.parse(text)); } catch { return null; } };
     const random = prng(11), pick = <T,>(a: readonly T[]) => a[Math.floor(random() * a.length)];
-    const texts = ['', ' ', '{}', '[]', ' { "a" : [ 1 , 2 ] } ', '{"a":1,"a":2}', '{"a":1,}', '[1,]', '[,1]', '{"a"}', '{a:1}', "{'a':1}", '01', '-', '-0', '0.0', '-0.0', '1.', '.5', '1e', '1e+', '1E5', '1e-7', '0.000001', '0.0000001', '1e21', '1e20', '123456789012345678', '9007199254740993', '1e999', '-1e999', '5e-324', '0.1', '0.30000000000000004', '3.141592653589793', '100', '1.50', '1.5e3', '12e-1', 'true', 'tru', 'truex', 'null', 'nul',
-      '"', '"\\', '"\\u12', '"\\u12G4"', '"\\ud83d\\ude00"', '"\\ud83d"', '"\\ude00x"', '"\\x"', '"\t"', '"\\t\\n\\r\\b\\f\\/\\\\\\""', '"\u007f\u2028\u00e9\u20ac\u{1f600}"', '\ufeff{}', '{"__proto__":1,"constructor":2}', '[1 2]', '[1]]', '{"a":1}}', '[[[[[[]]]]]]', `${'['.repeat(3000)}${']'.repeat(3000)}`.slice(0, 5999), '\u00a01', '1\n', '1\u000b'];
-    const value = (deep: number): unknown => { const k = Math.floor(random() * (deep ? 8 : 6)); return k === 0 ? pick([true, false, null]) : k === 1 ? Math.round(random() * 1e6) - 5e5 : k === 2 ? (random() - 0.5) * 10 ** Math.floor(random() * 60 - 30) : k === 3 ? Math.round(random() * 1e5) / 10 ** Math.floor(random() * 5) : k === 4 ? Array.from({ length: random() * 6 }, () => String.fromCharCode(pick([34, 92, 9, 10, 97, 8364, 0xd83d, 0xde00, 31, 127]))).join('') : k === 5 ? pick(['', 'a', '\u{1f6f9}']) : k === 6 ? Array.from({ length: random() * 5 }, () => value(deep - 1)) : Object.fromEntries(Array.from({ length: random() * 5 }, () => [pick(['a', 'b', 'c', 'x"y', '\n', 'z']), value(deep - 1)])); };
-    for (let i = 0; i < 3000; i++) { let t = JSON.stringify(value(4)); if (i % 3 === 0 && t.length) { const at = Math.floor(random() * t.length); t = t.slice(0, at) + pick(['', ',', '"', '\\', '}', ']', '0', 'e', '-', ' ', '.', ':', '\u0000']) + t.slice(at + Math.floor(random() * 3)); } texts.push(t); }
+    const texts = ['', ' ', '{}', '[]', ' { "a" : [ 1 , 2 ] } ', '{"a":1,"a":2}', '{"a":1,}', '[1,]', '[,1]', '{"a"}', '{a:1}', "{'a':1}", '01', '-', '-0', '0.0', '-0.0', '1.', '.5', '1e', '1e+', '1E5', '1e-7', '0.000001', '0.0000001', '1e21',
+      '1e20', '123456789012345678', '9007199254740993', '1e999', '-1e999', '5e-324', '0.1', '0.30000000000000004', '3.141592653589793', '100', '1.50', '1.5e3', '12e-1', 'true', 'tru', 'truex', 'null', 'nul',
+      '"', '"\\', '"\\u12', '"\\u12G4"', '"\\ud83d\\ude00"', '"\\ud83d"', '"\\ude00x"', '"\\x"', '"\t"', '"\\t\\n\\r\\b\\f\\/\\\\\\""', '"\u007f\u2028\u00e9\u20ac\u{1f600}"', '\ufeff{}', '{"__proto__":1,"constructor":2}', '[1 2]', '[1]]', '{"a":1}}',
+      '[[[[[[]]]]]]', `${'['.repeat(3000)}${']'.repeat(3000)}`.slice(0, 5999), '\u00a01', '1\n', '1\u000b'];
+    const some = <T,>(most: number, fn: () => T) => Array.from({ length: random() * most }, fn), kinds: ((deep: number) => unknown)[] = [
+      () => pick([true, false, null]), () => Math.round(random() * 1e6) - 5e5, () => (random() - 0.5) * 10 ** Math.floor(random() * 60 - 30), () => Math.round(random() * 1e5) / 10 ** Math.floor(random() * 5),
+      () => some(6, () => String.fromCharCode(pick([34, 92, 9, 10, 97, 8364, 0xd83d, 0xde00, 31, 127]))).join(''), () => pick(['', 'a', '\u{1f6f9}']),
+      (deep) => some(5, () => value(deep - 1)), (deep) => Object.fromEntries(some(5, () => [pick(['a', 'b', 'c', 'x"y', '\n', 'z']), value(deep - 1)])),
+    ];
+    const value = (deep: number): unknown => kinds[Math.floor(random() * (deep ? 8 : 6))](deep);
+    for (let i = 0; i < 3000; i++) { let t = JSON.stringify(value(4));
+      if (i % 3 === 0 && t.length) { const at = Math.floor(random() * t.length); t = t.slice(0, at) + pick(['', ',', '"', '\\', '}', ']', '0', 'e', '-', ' ', '.', ':', '\u0000']) + t.slice(at + Math.floor(random() * 3)); } texts.push(t); }
     const got = await Promise.all(texts.map(there));
     // Letter by letter, but for two things: JavaScript puts names that are numbers first, and of the very smallest numbers 4.9e-324 and 5e-324 are the same one.
     for (const [i, t] of texts.entries()) if (t.length < 5000) expect([t, got[i] && /"\d+":|\de-3[12]\d/.test(got[i]!) ? here(got[i]!) : got[i]]).toEqual([t, here(t)]);

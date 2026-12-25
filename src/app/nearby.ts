@@ -48,7 +48,8 @@ export function cleanAddress(raw: unknown): { at: string; room: string } | null 
 /** A build for a server of one's own knows its address from the start: VITE_SERVER=ride.example.com npm run build. */
 const BUILT_FOR = cleanAddress(import.meta.env?.VITE_SERVER)?.at ?? '';
 
-const ASK = 2500, SILENT = 6000, STATE = 2000, FIRST = 3500, KEEP = 12 * 3600e3, ROOM = 'duskline.room';       // ms between two questions to a phone that answers, and to one that does not; between two looks at the own address; of patience at first; that a code is kept
+/** ms between two questions to a phone that answers, and to one that does not; between two looks at the own address; of patience at first; that a code is kept. */
+const ASK = 2500, SILENT = 6000, STATE = 2000, FIRST = 3500, KEEP = 12 * 3600e3, ROOM = 'duskline.room';
 interface Phone { at: string; rooms: NearbyRoom[]; strange: boolean; asked: number; busy: boolean; misses: number; found: number }
 
 /** `where` remembers the code of the room on this phone. */
@@ -70,7 +71,8 @@ export function createNearby(native: Native, where: Pick<Storage, 'getItem' | 's
     const rooms = [...phones.values()].flatMap((p) => p.rooms).sort((a, b) => b.riders - a.riders || Number(a.phase !== 'lobby') - Number(b.phase !== 'lobby') || (a.at + a.code < b.at + b.code ? -1 : 1));
     if (JSON.stringify(rooms) !== JSON.stringify(model.rooms)) model.rooms = rooms;
     model.wifi = s.addresses.length > 0; model.looking = !rooms.length && t - began < FIRST;
-    model.note = s.problem || (!model.wifi ? 'This phone is on no Wi-Fi. Join one, or switch on its hotspot and let your friends join that.' : [...phones.values()].some((p) => p.strange) ? 'Somebody nearby has another version of Duskline. Everybody needs the same one.' : '');
+    model.note = s.problem || (!model.wifi ? 'This phone is on no Wi-Fi. Join one, or switch on its hotspot and let your friends join that.' : [...phones.values()].some((p) => p.strange)
+      ? 'Somebody nearby has another version of Duskline. Everybody needs the same one.' : '');
   }
   async function ask(p: Phone): Promise<void> {
     p.busy = true; const answer = await native.ask(`http://${p.at}/rooms`); p.busy = false; p.asked = now();

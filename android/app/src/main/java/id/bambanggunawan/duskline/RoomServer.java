@@ -98,7 +98,7 @@ public final class RoomServer {
   private void take(SocketChannel c) throws IOException {
     // A phone may also have an address on the mobile network. From there nobody gets in: this is for the same Wi-Fi.
     InetSocketAddress who = (InetSocketAddress) c.getRemoteAddress(); if (who == null || !(who.getAddress().isLoopbackAddress() || Wire.near(who.getAddress()))) { c.close(); return; }
-    String name = who.getAddress().getHostAddress(); Integer has = from.get(name);
+    String name = Rooms.network(who.getAddress().getHostAddress()); Integer has = from.get(name);
     if (open >= CONNECTIONS || (has != null && has > 2 * o.limits.perAddress + 40 && o.trustProxy == 0)) { c.close(); return; }       // the browser of a friend needs six
     boolean guest = !who.getAddress().isLoopbackAddress(); if (guest) guestAt = Loop.now();
     Visit v = new Visit(name, guest); v.wire = Wire.accepted(loop, c, v); visits.add(v); open++; from.put(name, has == null ? 1 : has + 1);
