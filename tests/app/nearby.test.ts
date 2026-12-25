@@ -30,25 +30,29 @@ describe('an address that somebody types', () => {
     for (const at of ['192.168.1.23:8787', '10.0.0.1', '172.16.0.1:80', '172.31.255.1', '169.254.3.4']) expect([at, isNear(at)]).toEqual([at, true]);
     for (const at of ['192.169.1.1', '172.32.0.1', '8.8.8.8', '10.example.com', 'ride.example.com', '127.0.0.1:8787', '192.168.1', '']) expect([at, isNear(at)]).toEqual([at, false]);
   });
-  it('is remembered, and a build for a server of one\'s own knows it from the start', async () => {
+  it('is remembered', async () => {
     let kept: Record<string, string> = {}; vi.stubGlobal('window', globalThis); vi.stubGlobal('localStorage', { getItem: (k: string) => kept[k] ?? null, setItem: (k: string, v: string) => { kept[k] = v; } });
     const a = openStore(); expect(a.data.server).toBe(''); a.data.server = 'ride.example.com'; a.save(); await wait(300); expect(openStore().data.server).toBe('ride.example.com');
     kept = { 'duskline.1': JSON.stringify({ server: 'java script:1', name: 'Mira' }) }; expect([openStore().data.server, openStore().data.name]).toEqual(['', 'Mira']);
-    vi.stubEnv('VITE_SERVER', 'https://ride.example.com/'); vi.resetModules(); kept = {}; expect((await import('../../src/app/store.ts')).openStore().data.server).toBe('ride.example.com'); vi.unstubAllEnvs(); vi.resetModules();
   });
 });
 
 /** A phone made of cardboard: answers what the test has written on it. */
-function cardboard() {
+function cardboard(create = createNearby) {
   const states = signal<PhoneState>(), asked: string[] = [], wishes: string[] = [], shelf: Record<string, string> = {}; let time = 1000, state: PhoneState = { port: 0, addresses: ['192.168.1.23'], found: [], problem: '' };
   const says: Record<string, unknown> = {}, tell = (s: Partial<PhoneState>) => { state = { ...state, ...s }; states.emit(state); };
   const native: Native = {
     WebSocket: class {} as never, get state() { return state; }, onState: states.on, ask: async (url) => { asked.push(url); const a = says[url]; return a === undefined ? null : { status: 200, text: typeof a === 'string' ? a : JSON.stringify(a) }; },
     host: (n) => { wishes.push(`host ${n}`); }, leave: () => { wishes.push('leave'); }, look: (on) => { wishes.push(`look ${on}`); }, refresh: () => { wishes.push('refresh'); },
   };
-  const near = createNearby(native, { getItem: (k) => shelf[k] ?? null, setItem: (k, v) => { shelf[k] = v; } }, () => time);
+  const near = create(native, { getItem: (k) => shelf[k] ?? null, setItem: (k, v) => { shelf[k] = v; } }, () => time);
   return { near, native, asked, wishes, says, shelf, tell, async pass(ms: number, screen = 'friends') { for (let t = 0; t < ms; t += 100) { time += 100; near.step(screen, time); for (let i = 0; i < 4; i++) await Promise.resolve(); } } };
 }
+it('a build for a server of one\'s own knows its address, and never remembers it as if it had been typed', async () => {
+  vi.stubEnv('VITE_SERVER', 'https://ride.example.com/'); vi.resetModules(); const { near } = cardboard((await import('../../src/app/nearby.ts')).createNearby); vi.unstubAllEnvs(); vi.resetModules();
+  expect([near.server(''), near.model.server]).toEqual(['', 'ride.example.com']); expect([near.server('192.168.1.10:8787'), near.model.server]).toEqual(['192.168.1.10:8787', '192.168.1.10:8787']);
+  expect([near.server('ride.example.com'), near.model.server]).toEqual(['', 'ride.example.com']); const plain = cardboard().near; expect([plain.server('ride.example.com'), plain.server(''), plain.model.server]).toEqual(['ride.example.com', '', '']);
+});
 const room = (code: string, more: object = {}) => ({ v: PROTOCOL, code, host: 'Mira', riders: 1, mode: 0, time: 0, phase: 'lobby', ...more });
 
 describe('rooms nearby', () => {

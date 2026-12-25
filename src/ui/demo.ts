@@ -1,8 +1,8 @@
 /** Every screen of the interface over a still picture, with made-up data. Serve the repo with vite and open /src/ui/demo.html
  *  ?screen=ride&pic=sea|oaks|hills  &touch  &still (nothing moves)  &riders=12  &guest  &solo  &crash  &paused  &note
  *  &night &open (aliens and rockets unlocked) &who=2 &gear=1 &norooms &alien (against the aliens, also lobby and results) &lost
- *  &nearby[=ride.example.com] (inside the Android app, with a server or without) &nowifi &alone (nobody found, only oneself in the lobby)
  *  &fight[=energy] &run=.6 (skill runs) &ammo=4 &drone=.5 &fuel=.4 &hurt=.8 &lock=.6 &foes=7 &warn
+ *  &nearby[=ride.example.com] (inside the Android app, with a server or without) &nowifi &alone (nobody found, only oneself in the lobby)
  *  Keys during the ride: 1 message, 2 crash, 3 news, C recording, Esc pause. */
 import { characterOf, gearFor, SKILLS, usualLook } from '../game/roster.ts';
 import type { OpenRoom, PlayerView } from '../net/types.ts';

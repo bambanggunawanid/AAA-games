@@ -328,7 +328,7 @@ export function createGame(p: Parts): Game {
     joinNearby: (at, code) => { wish++; void enterRoom(code, { ...USUAL, open: true }, at); }, lookAround: () => nearby?.look(), share: t => nearby?.share(t),
     server(text) {
       const a = cleanAddress(text); if (!a && text.trim()) { ui.toast('That does not look like an address'); return; }
-      saved.server = a?.at ?? ''; store.save(); nearby?.server(saved.server); m.rooms = { list: [], busy: false }; void (looking ?? Promise.resolve()).then(findRooms); if (a?.room) actions.joinRoom(a.room);
+      saved.server = nearby?.server(a?.at ?? '') ?? ''; store.save(); m.rooms = { list: [], busy: false }; void (looking ?? Promise.resolve()).then(findRooms); if (a?.room) actions.joinRoom(a.room);
     },
     createRoom: (mode = m.mode, open = false, light = m.time) => { wish++; void enterRoom(makeRoomCode(), { ...USUAL, mode, open, time: light, bots: mode ? 4 : USUAL.bots }); }, joinRoom: code => { const c = cleanRoomCode(code); wish++; if (c) void enterRoom(c, { ...USUAL }); else ui.toast('That does not look like a room code'); }, leaveRoom() { leaveRoom(); toTitle(); open('friends'); },
     ready: on => net.setReady(on), start: () => net.startRace(), raceSettings: s => net.setSettings(s),
@@ -339,12 +339,12 @@ export function createGame(p: Parts): Game {
     fullscreen() { try { if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => ui.toast('Full screen is not available here')); } catch { ui.toast('Full screen is not available here'); } },
     move: () => sound('ui_move'), confirm: () => sound('ui_ok'), back: () => sound('ui_back'), touch: c => input.touch(c),
   };
-  async function online(): Promise<void> { if (nearby) { m.canPlayOnline = true; m.onlineNote = ''; return; } const a = await onlineAvailability(); m.canPlayOnline = a.canPlayOnline; m.onlineNote = a.reach === 'friends' ? '' : a.onlineNote; }
+  async function online(): Promise<void> { if (nearby) { nearby.server(saved.server ?? ''); m.nearby = nearby.model; m.canPlayOnline = true; m.onlineNote = ''; return; } const a = await onlineAvailability(); m.canPlayOnline = a.canPlayOnline; m.onlineNote = a.reach === 'friends' ? '' : a.onlineNote; }
 
   const game: Game = {
     actions, state: { get screen() { return m.screen; }, get ride() { return ride?.session ?? null; }, net, get clock() { return ride?.clock ?? 0; }, get film() { return film; } },
     enter(world, invited) {
-      w = world; m.lite = w.engine.quality.lite; if (nearby) { nearby.server(saved.server); m.nearby = nearby.model; } for (const f of [characterOf(saved.look.who).model, isAlien(saved.look.who) ? 'hover' : 'gear']) w.engine.shared.need(f);          // the own rider comes before everything else that is still missing
+      w = world; m.lite = w.engine.quality.lite; for (const f of [characterOf(saved.look.who).model, isAlien(saved.look.who) ? 'hover' : 'gear']) w.engine.shared.need(f);          // the own rider comes before everything else that is still missing
       settle({}); void online(); void times.open(); toTitle(); sky(); if (invited) void enterRoom(invited, { ...USUAL }); void w.engine.enrich(); },
     hidden() { if (ride && !ride.online && !ride.shown && m.screen === 'ride') { m.paused = true; input.active = false; } input.release(); },
     step(at, dt) {

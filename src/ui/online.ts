@@ -48,7 +48,7 @@ export function friends(act: UiActions): View {
 export function nearby(act: UiActions): View {
   const note = h('p', { class: 'say', role: 'status' }), say = text(note); let mode: 0 | 1 = 0, time: 0 | 1 = 0, asked = 0, mine = '', server = '';
   const open = item('Open a room on this phone', () => { mine = ''; act.openHere(mode, time); }, { kind: 'lead' });
-  const address = field('Server on the internet', { max: 400, hint: 'ride.example.com', kind: 'code address', clean: t => t, done: () => { mine = ''; address.input.blur(); act.server(address.input.value); } }, h('button', { type: 'submit', class: 'quiet' }, 'Connect'));
+  const address = field('Server on the internet', { max: 400, hint: 'ride.example.com', kind: 'code address', clean: t => t, done: () => { mine = ''; address.input.blur(); act.server(address.input.value); address.input.value ||= server; } }, h('button', { type: 'submit', class: 'quiet' }, 'Connect'));
   for (const [k, v] of [['autocapitalize', 'none'], ['inputmode', 'url']]) address.input.setAttribute(k, v);
   const quiet = (word: string, go: () => void) => h('button', { type: 'button', class: 'quiet', click: () => { mine = ''; go(); } }, word);
   const there = row('entry small there', quiet('Quick match', () => act.quickMatch()), quiet('New room there', () => act.createRoom(mode, false, time)));

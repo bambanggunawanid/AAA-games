@@ -14,8 +14,8 @@ export interface Nearby {
   readonly model: NearbyModel;
   /** What friends without the app type into their browser, for a room on this phone: '' while it is on no Wi-Fi. null when the room is somewhere else. */
   readonly phone: { address: string } | null;
-  /** The address of a server on the internet, '' for none. */
-  server(address: string): void;
+  /** The address of a server on the internet, '' for the one this build is made for, if there is one. Gives back what is worth remembering: only what a person has typed, as the next build may lead elsewhere. */
+  server(address: string): string;
   /** Where the next room is: on another phone, with '' on the server on the internet, with null on this phone, whose server stands when this is done. */
   to(at: string | null, name: string): Promise<void>;
   /** The code of the room on this phone. The same for half a day, so that whoever got lost finds back. */
@@ -44,6 +44,9 @@ export function cleanAddress(raw: unknown): { at: string; room: string } | null 
   const near = isNear(host), path = near ? '' : u.pathname.replace(/\/(?:index\.html|ws)?$/, ''), port = u.port || (near ? '8787' : ''); if (!/^(?:\/[\w.~-]+)*$/.test(path)) return null;
   return { at: host + (port && `:${port}`) + path, room };
 }
+
+/** A build for a server of one's own knows its address from the start: VITE_SERVER=ride.example.com npm run build. */
+const BUILT_FOR = cleanAddress(import.meta.env?.VITE_SERVER)?.at ?? '';
 
 const ASK = 2500, SILENT = 6000, STATE = 2000, FIRST = 3500, KEEP = 12 * 3600e3, ROOM = 'duskline.room';       // ms between two questions to a phone that answers, and to one that does not; between two looks at the own address; of patience at first; that a code is kept
 interface Phone { at: string; rooms: NearbyRoom[]; strange: boolean; asked: number; busy: boolean; misses: number; found: number }
@@ -104,7 +107,7 @@ export function createNearby(native: Native, where: Pick<Storage, 'getItem' | 's
         model.answers = there; return there ? all : [];
       },
     },
-    server(at) { if (at !== model.server) { model.server = at; model.answers = null; } },
+    server(typed) { const at = typed || BUILT_FOR; if (at !== model.server) { model.server = at; model.answers = null; } return at === BUILT_FOR ? '' : at; },
     async to(at, name) {
       if (at !== null && at !== own()) { target = at; return; }
       native.host(name);

@@ -2,7 +2,6 @@
 import './app/app.css';
 import { createAudio } from './audio/index.ts';
 import { createGame, type Game } from './app/game.ts';
-import { createNearby } from './app/nearby.ts';
 import { createStage } from './app/stage.ts';
 import { openStore } from './app/store.ts';
 import { createEngine, type Engine } from './engine/engine.ts';
@@ -14,6 +13,7 @@ import { createTrack } from './game/track.ts';
 import type { Track, TrackData } from './game/types.ts';
 import { cleanRoomCode } from './net/index.ts';
 import { openNative } from './net/native-socket.ts';
+import { createNearby } from './app/nearby.ts';
 import { createUi } from './ui/index.ts';
 import type { UiActions, UiModel } from './ui/types.ts';
 
