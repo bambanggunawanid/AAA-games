@@ -7,7 +7,7 @@ import { openTranslator } from '../../src/engine/gl/naga.ts';
 import { openFiles, parseGltf } from '../../src/engine/files.ts';
 import { opacity, packCode, packerOf } from '../../src/engine/gl/pack.ts';
 import { TABLE_WIDTH, patchGl } from '../../src/engine/gl/patch.ts';
-import { FULLSCREEN, U, Unsupported, createGpu } from '../../src/engine/gpu.ts';
+import { FULLSCREEN, T, U, Unsupported, createGpu, screenPass } from '../../src/engine/gpu.ts';
 import { farCards } from '../../src/engine/models.ts';
 import { patch } from '../../src/engine/surface.ts';
 import { BC, MOBILE } from '../../src/engine/textures.ts';
@@ -119,6 +119,14 @@ describe.skipIf(!canServe)('the whole light way without WebGPU', () => {
     // and the check itself sees such a draw
     const f = fakeGl(), g = f.gl, t = g.createTexture()!, p = g.createProgram()!, w = g.createFramebuffer()!; g.useProgram(p); g.uniform1i(g.getUniformLocation(p, 't'), 3); g.activeTexture(g.TEXTURE0 + 3); g.bindTexture(g.TEXTURE_2D, t); g.bindFramebuffer(g.FRAMEBUFFER, w); g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, t, 1);
     g.drawArrays(g.TRIANGLES, 0, 3); expect(f.loops).toBe(1); g.bindTexture(g.TEXTURE_2D, g.createTexture()); g.drawArrays(g.TRIANGLES, 0, 3); expect(f.loops).toBe(1);
+  });
+  it('never asks for some levels of a texture only, because phones fetch texels of the largest one all the same: whoever wants a smaller level gets a copy of it', () => {
+    const { g } = b.engine, D = g.device, t = D.createTexture({ size: [16, 16], format: 'rgba8unorm', usage: T.sampled | T.copyDst | T.target, mipLevelCount: 4 }), out = D.createTexture({ size: [4, 4], format: 'rgba8unorm', usage: T.target });
+    const pass = screenPass(g, 'peek', '@group(0) @binding(0) var src: texture_2d<f32>;\n@fragment fn fs(i: FS) -> @location(0) vec4f { return textureLoad(src, vec2i(i.pos.xy), 0); }', ['rgba8unorm'], ['tex-uf']), log = b.fake.log; log.length = 0; b.fake.loud = true;
+    for (const level of [0, 2]) { const e = D.createCommandEncoder(), p = e.beginRenderPass({ colorAttachments: [{ view: out.createView(), loadOp: 'clear', storeOp: 'store' }] }); pass.draw(p, pass.bind([t.createView({ baseMipLevel: level, mipLevelCount: 1 })])); p.end(); g.queue.submit([e.finish()]); } b.fake.loud = false;
+    const G = b.fake.gl, own = (t as unknown as { gl: unknown }).gl, at = (f: (k: string, a: unknown[]) => boolean) => log.findIndex(([k, a]) => f(k, a)), draws = log.flatMap(([k], i) => (/^draw/.test(k) ? [i] : [])), seen = draws.map(i => log.slice(0, i).findLast(([k, a]) => k === 'bindTexture' && a[0] === G.TEXTURE_2D)![1][1]);
+    expect(draws.length).toBe(2); expect(seen[0]).toBe(own); expect(seen[1]).not.toBe(own); const from = at((k, a) => k === 'framebufferTexture2D' && a[3] === own && a[4] === 2), copy = at(k => k === 'copyTexSubImage2D'); expect(from).toBeGreaterThan(draws[0]); expect(copy).toBeGreaterThan(from); expect(draws[1]).toBeGreaterThan(copy); expect(log[copy][1].slice(-2)).toEqual([4, 4]); t.destroy(); out.destroy();
+    expect(b.fake.calls.get('texParameteri')).toBeGreaterThan(20); expect(b.fake.shifted).toBe(0); const f = fakeGl(); f.gl.texParameteri(f.gl.TEXTURE_2D, f.gl.TEXTURE_BASE_LEVEL, 1); expect(f.shifted).toBe(1);
   });
   it('leaves no texture hanging in a frame when it deletes it: a driver that knows textures by their numbers would go on reading the old one', () => {
     expect(b.fake.calls.get('deleteTexture')).toBeGreaterThan(10); expect(b.fake.left).toBe(0); b.engine.resize(900, 500); b.frame(306); b.engine.resize(1280, 720); b.frame(306.4); expect(b.fake.left).toBe(0);

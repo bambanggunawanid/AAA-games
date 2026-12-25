@@ -15,7 +15,7 @@ const UNITS = [0, 10, 15, 24], RING = 3;
 
 export interface Buf { label: string; size: number; gl: WebGLBuffer | null; target: number; /** A table: one texture, or a few in turn for those that are written every frame. */ table: WebGLTexture[] | null; now: number; rows: number; stream: boolean; /** Read back: pixels on their way, then their bytes. */ pbo: WebGLBuffer | null; way: Way | null; bytes: ArrayBuffer | null; dead: boolean; destroy(): void; mapAsync(): Promise<void>; getMappedRange(): ArrayBuffer; unmap(): void }
 interface Way { w: number; h: number; row: number; /** Brighter than white: squeezed into bytes on the way. */ bright: boolean; format: string }
-interface Tex { label: string; width: number; height: number; depthOrArrayLayers: number; mipLevelCount: number; format: GPUTextureFormat; sampleCount: number; gl: WebGLTexture | null; rb: WebGLRenderbuffer | null; target: number; lo: number; hi: number; whole: View | null; frames: WebGLFramebuffer[]; bytes: number; createView(d?: GPUTextureViewDescriptor): View; destroy(): void }
+interface Tex { label: string; width: number; height: number; depthOrArrayLayers: number; mipLevelCount: number; format: GPUTextureFormat; sampleCount: number; gl: WebGLTexture | null; rb: WebGLRenderbuffer | null; target: number; whole: View | null; frames: WebGLFramebuffer[]; bytes: number; createView(d?: GPUTextureViewDescriptor): View; destroy(): void }
 interface View { tex: Tex; mip: number; mips: number; layer: number; fbos: Map<View | null, WebGLFramebuffer> | null; screen: boolean }
 interface Samp { sampler: WebGLSampler }
 /** What lies behind a number of a group: `k` 0 uniform block, 1 texture, 2 table, 3 sampler. */
@@ -132,7 +132,7 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
   function createTexture({ label = '', size, format, usage, mipLevelCount: mips = 1, sampleCount = 1 }: GPUTextureDescriptor): Tex {
     const [w, h, n] = sizeOf(size as GPUExtent3DStrict), [internal, , , each] = how(format), kind = n > 1 ? gl.TEXTURE_2D_ARRAY : gl.TEXTURE_2D, seen = usage & 16 && !(usage & 2) ? 'targets' : 'textures'; let bytes = 0; for (let m = 0; m < mips; m++) bytes += Math.max(1, w >> m) * Math.max(1, h >> m) * n * each * sampleCount;
     const t: Tex = {
-      label, width: w, height: h, depthOrArrayLayers: n, mipLevelCount: mips, format, sampleCount, gl: null, rb: null, target: kind, lo: 0, hi: mips - 1, whole: null, frames: [], bytes,
+      label, width: w, height: h, depthOrArrayLayers: n, mipLevelCount: mips, format, sampleCount, gl: null, rb: null, target: kind, whole: null, frames: [], bytes,
       createView(d) {
         if (!d || (d.baseMipLevel === undefined && d.baseArrayLayer === undefined && d.mipLevelCount === undefined)) return t.whole ??= { tex: t, mip: 0, mips, layer: 0, fbos: null, screen: false };
         const mip = d.baseMipLevel ?? 0; return { tex: t, mip, mips: d.mipLevelCount ?? mips - mip, layer: d.baseArrayLayer ?? 0, fbos: null, screen: false };
@@ -144,8 +144,6 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
     t.gl = gl.createTexture(); work(t); if (n > 1) gl.texStorage3D(kind, mips, internal, w, h, n); else gl.texStorage2D(kind, mips, internal, w, h);
     gl.texParameteri(kind, gl.TEXTURE_MIN_FILTER, mips > 1 ? gl.NEAREST_MIPMAP_NEAREST : gl.NEAREST); gl.texParameteri(kind, gl.TEXTURE_MAG_FILTER, gl.NEAREST); gl.texParameteri(kind, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(kind, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); return t;
   }
-  /** Only some of the levels can be seen, while a smaller one is drawn from a larger one. */
-  function levels(t: Tex, lo: number, hi: number): void { if (t.lo === lo && t.hi === hi) return; work(t); if (t.lo !== lo) gl.texParameteri(t.target, gl.TEXTURE_BASE_LEVEL, lo); if (t.hi !== hi) gl.texParameteri(t.target, gl.TEXTURE_MAX_LEVEL, hi); t.lo = lo; t.hi = hi; }
   const originOf = (o?: GPUOrigin3D): [number, number, number] => { const a = (o ?? []) as number[]; return [a[0] ?? 0, a[1] ?? 0, a[2] ?? 0]; };
   function writeTexture(to: GPUTexelCopyTextureInfo, from: ArrayBuffer | ArrayBufferView, l: GPUTexelCopyBufferLayout, size: GPUExtent3DStrict): void {
     const t = to.texture as unknown as Tex, [w, h] = sizeOf(size), [x, y, z] = originOf(to.origin), [, format, type, each] = how(t.format), start = (ArrayBuffer.isView(from) ? from.byteOffset : 0) + (l.offset ?? 0), buf = (ArrayBuffer.isView(from) ? from.buffer : from) as ArrayBuffer, n = Math.min(buf.byteLength - start, (l.bytesPerRow ?? w * each) * h);
@@ -235,7 +233,7 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
     for (const { at, to } of uses) {
       const s = g.by[at]!;
       if (s.k === 0) { const b = s.buf!.gl; if (blocks[to] !== b || blockAt[to] !== s.offset) { if (s.offset) gl.bindBufferRange(gl.UNIFORM_BUFFER, to, b, s.offset, s.bytes); else gl.bindBufferBase(gl.UNIFORM_BUFFER, to, b); blocks[to] = b; blockAt[to] = s.offset; } }
-      else if (s.k === 1) { const v = s.view!, t = v.tex; if (t === drawn) { texture(to, gl.TEXTURE_2D, aside(t, v.mip, v.layer).gl); continue; } if (t.lo !== v.mip || t.hi !== v.mip + v.mips - 1) levels(t, v.mip, v.mip + v.mips - 1); texture(to, t.target, t.gl); }
+      else if (s.k === 1) { const v = s.view!, t = v.tex; if (t === drawn || v.mip) texture(to, gl.TEXTURE_2D, aside(t, v.mip, v.layer).gl); else texture(to, t.target, t.gl); }
       else texture(to, gl.TEXTURE_2D, s.buf!.table![s.buf!.now]);
     }
   }
@@ -289,14 +287,15 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
   /* ---------- copies, and waiting for the card ---------- */
   const side = { read: null as WebGLFramebuffer | null };
   /** Whatever can be read as a frame: a level and layer of a texture. Nothing stays in that frame: a texture that is deleted while it hangs there lives on, the next one often gets its number, and then a driver that
-   *  looks only at the number goes on reading the old one. That was seen on Android 14, where far trees became solid boxes. */
+   *  looks only at the number goes on reading the old one. That was seen on Android 14. */
   function readFrom(t: Tex, mip: number, layer: number, take: () => void): void {
     side.read ??= gl.createFramebuffer()!; gl.bindFramebuffer(gl.READ_FRAMEBUFFER, side.read); frame = undefined; if (t.target === gl.TEXTURE_2D) gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.gl, mip); else gl.framebufferTextureLayer(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, t.gl, mip, layer);
     take(); gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0);
   }
-  /** A smaller level of a picture is drawn from the larger one before it. WebGL 2 allows that as long as only the larger one can be seen, but Android's web view (seen with Chromium 113) refuses every
-   *  draw that reads the texture it draws into, whatever the level: no smaller levels, and everything far away is black. So the level that is read is copied aside first. The copies, one of each size,
-   *  are given back when nothing has been made for a while. */
+  /** One level of a picture to read from, as a texture of its own. WebGL 2 could show it in place, but phones cannot be trusted with that. A smaller level is drawn from the larger one before it, and Android's
+   *  web view (seen with Chromium 113) refuses every draw that reads the texture it draws into, whatever the level: no smaller levels, and everything far away is black. And the first level that is to be seen
+   *  (TEXTURE_BASE_LEVEL) means nothing to texelFetch on some drivers: seen on Android 14, where each smaller level was packed out of a corner of the largest one, and far trees became solid boxes.
+   *  So the level is copied, and a view that begins with the largest level shows all of them. There is one copy of each size, good until the next one is asked for; they are given back when nothing has been made for a while. */
   const asides = new Map<string, Tex>(); let tidy: ReturnType<typeof setTimeout> | undefined;
   function aside(t: Tex, mip: number, layer: number): Tex {
     const w = Math.max(1, t.width >> mip), h = Math.max(1, t.height >> mip), key = `${t.format} ${w} ${h}`, was = frame; let c = asides.get(key); if (!c) asides.set(key, c = createTexture({ label: 'aside', size: [w, h], format: t.format, usage: 2 }));
@@ -307,7 +306,7 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
   function squeezed(t: Tex, w: number, h: number): Tex {
     if (!squeeze) { const own = program = gl.createProgram()!; for (const [k, c] of [[gl.VERTEX_SHADER, CORNERS], [gl.FRAGMENT_SHADER, SQUEEZE]] as const) gl.attachShader(own, compile(k, c)); gl.linkProgram(own); gl.useProgram(own); gl.uniform1i(gl.getUniformLocation(own, 't'), WORK); squeeze = { own: { gl: own }, test: 0, mask: false, cull: false, ccw: true, bias: 0, slope: 0, blend: null, colour: 15, cover: false } as Pipe; }
     if (small?.width !== w || small.height !== h) { small?.destroy(); small = createTexture({ label: 'squeezed', size: [w, h], format: 'rgba8unorm', usage: 16 }); }
-    target(frameOf(small.createView(), null)); gl.viewport(0, 0, w, h); settle(squeeze); vertexArray(null); work(t); sampler(WORK, null); levels(t, 0, t.mipLevelCount - 1); gl.drawArrays(gl.TRIANGLES, 0, 3); live = null; stale = true; return small;
+    target(frameOf(small.createView(), null)); gl.viewport(0, 0, w, h); settle(squeeze); vertexArray(null); work(t); sampler(WORK, null); gl.drawArrays(gl.TRIANGLES, 0, 3); live = null; stale = true; return small;
   }
   const encoder = {
     beginRenderPass, finish: () => encoder,
