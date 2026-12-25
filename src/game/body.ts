@@ -343,8 +343,20 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
   const car = { id: 0, kind: 'wagon', tint: 0, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, s: 0, d: 0, speed: 0, steer: 0, wheel: 0 } as CarView, list: number[] = [],
     C = { n: 0, id: new Int32Array(CARS), kind: [] as CarView['kind'][], a: f64(CARS * 12), b: f64(CARS * 12), m: f64(CARS * 12), v: f64(CARS * 12), hit: f64(CARS), hard: f64(CARS) };
 
+  /** Fences and walls are thinner than an arm is long. Pushed out on the nearest way, an arm that has got halfway through would go to both sides at once and leap. So every part belongs where the joint is on which
+   *  it hangs, counted from the pelvis outward: 1 or -1. 0: that joint is above the wall or beside its end, there the nearest way out is right. */
+  const WALLS = 16, THIN = 0.3, PAST = 0.5, BELONGS = new Int8Array(WALLS * PARTS);
+  function belong(): void {
+    const l = around[0].things; for (let t = 0; t < l.length && t < WALLS; t++) {
+      const o = l[t], box = o.box, thin = box && plain(o) && Math.min(box.hx, box.hz) <= THIN; for (let b = 0; b < PARTS; b++) {
+        if (!thin) { BELONGS[t * PARTS + b] = 0; continue; } const h = hang[b], i = b * 3; if (b) rot(b, h[0], h[1], h[2], 0); else T[0] = T[1] = T[2] = 0;
+        const x = X[i] + T[0] - o.x, z = X[i + 2] + T[2] - o.z, u = x * box.ux + z * box.uz, v = z * box.ux - x * box.uz, along = box.hx > box.hz;
+        BELONGS[t * PARTS + b] = X[i + 1] + T[1] > o.y + o.h || Math.abs(along ? u : v) > (along ? box.hx : box.hz) + PAST ? 0 : (b ? BELONGS[t * PARTS + PARENT[b]] : 0) || ((along ? v : u) < 0 ? -1 : 1);
+      }
+    }
+  }
   function contacts(): void {
-    for (let b = first; b < parts; b++) {
+    if (!first) belong(); for (let b = first; b < parts; b++) {
       const i = b * 3, reach = REACH[b], from = FROM[b], to = FROM[b + 1], deck_ = b === B, bounce = deck_ ? 0.3 : 0.1, { things, fences, n: rails } = around[deck_ ? 1 : 0]; ground(X[i], X[i + 2]);
       if (X[i + 1] - T[20] < reach * (1 + Math.abs(T[21]) + Math.abs(T[22])) + 0.05) for (let k = from; k < to; k++) {
         rot(b, BL[k * 3], BL[k * 3 + 1], BL[k * 3 + 2], 0); const rx = T[0], ry = T[1], rz = T[2], y = X[i + 1] + ry, r = BR[k]; ground(X[i] + rx, X[i + 2] + rz);
@@ -369,11 +381,12 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
       }
       for (let t = 0; t < things.length; t++) {
         const o = things[t]; if (X[i + 1] - o.y - o.h > reach || X[i + 1] + reach < o.y - ROOTS || !plain(o) || gap(o, X[i], X[i + 2]) > reach) continue; const box = o.box;
+        const on = deck_ || t >= WALLS || !box ? 0 : BELONGS[t * PARTS + b], onU = on && box!.hx <= box!.hz ? on : 0, onV = on && !onU ? on : 0;
         for (let k = from; k < to; k++) {
           rot(b, BL[k * 3], BL[k * 3 + 1], BL[k * 3 + 2], 0); const rx = T[0], ry = T[1], rz = T[2], r = BR[k], x = X[i] + rx - o.x, z = X[i + 2] + rz - o.z, up = X[i + 1] + ry - o.y - o.h; if (up >= r) continue;
           let d: number, nx: number, nz: number, ny = 0;
           if (box) {
-            const u = x * box.ux + z * box.uz, v = z * box.ux - x * box.uz, su = u < 0 ? -1 : 1, sv = v < 0 ? -1 : 1, eu = su * u - box.hx, ev = sv * v - box.hz; let nu = 0, nv = 0;
+            const u = x * box.ux + z * box.uz, v = z * box.ux - x * box.uz, su = onU || (u < 0 ? -1 : 1), sv = onV || (v < 0 ? -1 : 1), eu = su * u - box.hx, ev = sv * v - box.hz; let nu = 0, nv = 0;
             if (eu > 0 && ev > 0) { d = Math.sqrt(eu * eu + ev * ev); nu = su * eu / d; nv = sv * ev / d; } else if (eu > ev) { d = eu; nu = su; } else { d = ev; nv = sv; } nx = nu * box.ux - nv * box.uz;
             nz = nu * box.uz + nv * box.ux;
           }

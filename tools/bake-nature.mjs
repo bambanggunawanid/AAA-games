@@ -1,5 +1,5 @@
 /** Bakes what rocks and trees are to somebody who falls against them: for each a grid of distances to its outside, negative within, read by src/game/shapes.ts.
- *    node tools/bake-nature.mjs [--look folder]        about 40 s; writes public/assets/world/nature.png, and with --look cuts through the result
+ *    node tools/bake-nature.mjs [--look folder]        about 10 s; writes public/assets/world/nature.png, and with --look cuts through the result
  *  Riders keep out of plain cylinders, because the game has to be fair to them. Bodies lie down on what is drawn: roots that spread, trunks that lean, the uneven back of an outcrop.
  *  Leaves are not solid, nor is anything higher than HIGH. Run it again when one of these models in public/assets/models changes.
  *
@@ -42,7 +42,7 @@ export function bake(T, step, lies) {
   const lo = [9, 9, 9], hi = [-9, -9, -9]; for (let i = 0; i < T.length; i++) { lo[i % 3] = Math.min(lo[i % 3], T[i]); hi[i % 3] = Math.max(hi[i % 3], T[i]); }
   const a0 = lo.map((v, a) => (a === 1 ? DEEP : Math.max(v, -WIDE * 1.6) - MARGIN)), a1 = hi.map((v, a) => (a === 1 ? Math.min(v, HIGH) : Math.min(v, WIDE * 1.6)) + MARGIN), n = a0.map((v, a) => Math.ceil((a1[a] - v) / step) + 1), fine = step / 4;
   const M = n.map(k => (k - 1) * 4), [MX, MY, MZ] = M, cell = (x, y, z) => (x * MY + y) * MZ + z, inside = new Uint8Array(MX * MY * MZ);
-  // Within is where a ray has gone in more often than out. The models are open below, and branches at their ends, so rays from three sides are asked: from above alone for what lies on the ground,
+  // Within is where a ray has gone in more often than out. The models are open below, and branches at their ends, so rays from three sides are asked: the one from above is enough for what lies on the ground,
   // two of three for a trunk
   const deep = [0, 1, 2].map(axis => {
     const D = new Int16Array(MX * MY * MZ), [u, v] = [0, 1, 2].filter(a => a !== axis), at = [0, 0, 0];
