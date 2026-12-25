@@ -86,8 +86,8 @@ export function createGame(p: Parts): Game {
   const shining = (st: RiderNetState, on = true): RiderNetState => { if (night && on && !(st.flags & RiderFlags.Gone)) st.flags |= RiderFlags.Lamp; return st; };
   const distance = (metres: number) => (saved.settings.units === 'mph' ? `${Math.round(metres * FEET)} ft` : `${Math.round(metres)} m`);
 
-  /** Some pictures only come with a fresh start. An app has no button to load the page again, so it does that by itself the next time the title comes up, as soon as the choice is saved. */
-  let stale = false; const fresh = () => { setTimeout(() => location.reload(), 300); }, anew = (text: string) => { stale = host.app; ui.toast(host.app ? 'The game starts again with this picture when you are back at the title' : text); };
+  /** Some pictures only come with a fresh start. An app, or a page on the home screen, has no button to load it again, so it does that by itself the next time the title comes up, as soon as the choice is saved. */
+  let stale = false; const fresh = () => { setTimeout(() => location.reload(), 300); }, anew = (text: string) => { stale = host.app || !!globalThis.matchMedia?.('(display-mode: fullscreen), (display-mode: standalone)').matches; ui.toast(stale ? 'The game starts again with this picture when you are back at the title' : text); };
 
   /* ---------- modes ---------- */
   function toTitle(): void { if (stale) return fresh(); ride = null; spectator = null; music('title'); cut = true; fade = 0; w.stage.clear(); film ??= createFilm(w.track, w.engine.shared.land, 5, w.engine.shared.land.info.shots); film.skip(); open('title'); m.results = null; m.crash = null; m.hud.recording = false; }
@@ -116,7 +116,7 @@ export function createGame(p: Parts): Game {
     const link = nearby ? nearby.link(net.room) : page && net.kind === 'artifact' ? `${page}#${net.room}` : `${location.origin}${location.pathname}?room=${net.room}`, me = net.players.get(net.selfId);
     m.lobby = { code: net.room, link, phone: nearby?.phone, status: net.status, kind: net.kind, players: [...net.players.values()], isHost: net.isHost, selfReady: me?.status === 'ready', settings: net.race.settings, phase: net.race.phase, canStart: net.status === 'online' && (net.race.phase === 'lobby' || net.race.phase === 'results'), notice: notice || (net.kind === 'local' ? 'No game server answered, so this room only connects tabs of this browser.' : '') };
   }
-  const address = (room: string) => { if (nearby) { if (!room) nearby.leave(); return; } if (net.kind === 'artifact') return; try { const u = new URL(location.href); if (room) u.searchParams.set('room', room); else u.searchParams.delete('room'); history.replaceState(null, '', u); } catch { /* embedded pages keep their address */ } };
+  const address = (room: string) => { if (nearby) { nearby.keep(room); if (!room) nearby.leave(); return; } if (net.kind === 'artifact') return; try { const u = new URL(location.href); if (room) u.searchParams.set('room', room); else u.searchParams.delete('room'); history.replaceState(null, '', u); } catch { /* embedded pages keep their address */ } };
   /** `mine`: how the room is set when nobody else is in it. Without that it would go on with the settings of the last one. `at`: in the app, on which phone it is, null = on this one. */
   async function enterRoom(code: string, mine: RaceSettings, at: string | null = ''): Promise<void> {
     if (joining) return; joining = true; notice = ''; m.lobby = { code, link: '', status: 'connecting', kind: 'server', players: [], isHost: false, selfReady: false, settings: { ...USUAL }, phase: 'lobby', canStart: false, notice: '' }; if (!isIn('friends')) open('friends');
@@ -125,8 +125,8 @@ export function createGame(p: Parts): Game {
     joining = false;
   }
   /** The search that is going on. Whoever asks meanwhile gets the same answer. */
-  let looking: Promise<void> | null = null, matching = 0, wish = 0;
-  const findRooms = (): Promise<void> => looking ??= (async () => { m.rooms = { ...m.rooms, busy: true }; const list = await net.openRooms().catch(() => []); m.rooms = { ...m.rooms, list, busy: false }; })().finally(() => { looking = null; });
+  let looking: Promise<void> | null = null, matching = 0, wish = 0, kept = 0;
+  const findRooms = (): Promise<void> => looking ??= (async () => { m.rooms = { ...m.rooms, busy: true }; const list = await net.openRooms().catch(() => []); m.rooms = { ...m.rooms, list, busy: false }; if (m.onlineNote) await online(); })().finally(() => { looking = null; });          // a server that was too slow at the start may answer now
   async function quickMatch(): Promise<void> {
     if (joining || !w || (matching && matching === wish)) return; const mine = matching = ++wish; m.rooms = { ...m.rooms, matching: true }; await findRooms(); if (mine === matching) { matching = 0; m.rooms = { ...m.rooms, matching: false }; }
     if (mine !== wish || joining || inRoom || m.screen !== 'friends') return;                       // the player has thought better of it meanwhile
@@ -179,6 +179,9 @@ export function createGame(p: Parts): Game {
     music('results'); m.crash = null; open('results'); if (r.session.finished === null) void times.open();
   }
 
+  /** Whether he is the first is said at once when he rides alone. With others it waits until their times have arrived, or two who cross the line together would both be told so. */
+  const HEARD = 0.6;
+  function arrived(r: Ride): void { const first = rows(r)[0]?.self; sound(first ? 'win' : 'finish'); w.stage.fireworks(first ? 14 : 7); ui.flash(first ? 'First to the beach' : 'You made it to the beach', '', { tone: 'good', ms: 2600 }); }
   function happened(e: GameEvent, r: Ride): void {
     const rider = r.session.rider; w.stage.happened(e); if (tell(e, { ui, cue: sound, rumble: (a, b, ms) => input.rumble(a, b, ms), name: nameOf, where: spotOf, droneLost: () => guarded && r.session.arena.drone === 0, alien: id => isAlien(lookOf(id).who) })) return;
     for (const n of rattle.of(e, r.clock, e.type === 'thrown' && isAlien(lookOf(e.id).who))) sound(n.cue, n);
@@ -206,13 +209,13 @@ export function createGame(p: Parts): Game {
       case 'reset': r.crash = null; w.stage.riders?.jump('me'); cut = true; fade = Math.min(fade, 0.25); break;
       case 'finish': {
         const old = saved.best.timeMs; r.best = old === null || e.timeMs < old; if (r.best) saved.best.timeMs = Math.round(e.timeMs); saved.best.score = Math.max(saved.best.score, rider.score); store.save(); m.best = { ...saved.best };
-        void times.submit(saved.name, saved.look.shirt, e.timeMs); if (r.online) net.finish(e.timeMs); r.over = 0.001; const first = rows(r)[0]?.self; sound(first ? 'win' : 'finish'); sound('cheer', { gain: 0.6 }); w.stage.fireworks(first ? 14 : 7); ui.flash(first ? 'First to the beach' : 'You made it to the beach', '', { tone: 'good', ms: 2600 }); break;
+        void times.submit(saved.name, saved.look.shirt, e.timeMs); if (r.online) net.finish(e.timeMs); r.over = 0.001; sound('cheer', { gain: 0.6 }); if (!r.online) arrived(r); break;
       }
     }
   }
 
   function rideStep(r: Ride, dt: number, controls: Controls, commands: readonly Command[]): void {
-    const s = r.session, stop = m.paused && !r.online; r.slow += (1 - r.slow) * (1 - Math.exp(-dt / (r.slow < 0.5 ? 0.75 : 0.35))); const sdt = stop ? 0 : dt * (r.online ? 1 : r.slow);
+    const s = r.session, stop = m.paused && !r.online; if (!stop) r.slow += (1 - r.slow) * (1 - Math.exp(-dt / (r.slow < 0.5 ? 0.75 : 0.35))); const sdt = stop ? 0 : dt * (r.online ? 1 : r.slow);
     if (r.online) r.clock = now - net.race.startAt; else r.clock += sdt * 1000;
     time += sdt; frameDt = sdt;
     const n = Math.ceil(-r.clock / 1000); if (n !== r.count && n >= 0 && n <= 3 && !stop) { if (n < r.count) { ui.count(n); sound(n ? 'count' : 'go'); } r.count = n; }
@@ -261,7 +264,7 @@ export function createGame(p: Parts): Game {
     h.hint = coach.update(sdt, { clock: r.clock, speed: rider.speed, controls: act, worst: r.road.worst, bend: Math.abs(t.at(rider.s + 12).kappa), lying: rider.crash !== null, done: s.finished !== null || m.paused, device: input.device,
       fight: h.fight && { energy: a.energy, ammo: a.ammo, locked: (a.lock?.hold ?? 0) >= 1, crate: a.crates.some(c => c.kind === 'rocket' && c.s > rider.s && c.s < rider.s + 90), beside: shoving && others.some(o => (!r.mode || isAlien(lookOf(o.id).who) !== alien1) && Math.abs(o.state.s - rider.s) < 2.2 && Math.hypot(o.state.x - rider.x, o.state.z - rider.z) < 2.4), bolt: a.shots.some(q => q.kind === 'plasma' && q.to === 'me'), fuel: a.fuel } });
 
-    if (r.over > 0 && !r.shown && (r.over += dt) > 3.4) showResults();
+    if (r.over > 0 && !r.shown) { const was = r.over; r.over += dt; if (r.online && was < HEARD && r.over >= HEARD) arrived(r); if (r.over > 3.4) showResults(); }
     if (r.shown && now - r.rowsAt > 250) { r.rowsAt = now; r.rows = rows(r); if (m.results) { m.results.rows = r.rows; m.results.isHost = net.isHost; m.results.score = rider.score; } }
   }
 
@@ -316,7 +319,7 @@ export function createGame(p: Parts): Game {
   const look = (n: string, l: Appearance) => { saved.name = cleanName(n); saved.look = { ...l }; m.name = saved.name; m.look = saved.look; store.save(); if (inRoom) net.setProfile({ name: saved.name, look: saved.look }); };
   function settle(s: Partial<Settings>): void {
     Object.assign(saved.settings, s); m.settings = { ...saved.settings }; store.save(); const v = saved.settings; audio.volumes({ master: v.master, effects: v.effects, music: v.music }); w?.engine.tune(v);
-    if (s.quality && w) { const q = qualityFor(v.quality, w.engine.g.adapter, p.mobile), was = w.engine.loaded; stale = false; w.engine.setQuality(q); saved.light = false; store.save(); if (q.lite !== was.lite || q.whole !== was.whole) anew('This picture comes after a reload'); else if (Math.min(q.maxTexture, 2048) > Math.min(was.maxTexture, 2048) || q.terrain > was.terrain + 0.15) anew('Finer textures and terrain come after a reload'); }
+    if (s.quality && w) { const q = qualityFor(w.engine.g.gl && v.quality !== 'least' ? 'low' : v.quality, w.engine.g.adapter, p.mobile), was = w.engine.loaded; stale = false; w.engine.setQuality(q); saved.light = false; store.save(); if (q.lite !== was.lite || q.whole !== was.whole) anew('This picture comes after a reload'); else if (Math.min(q.maxTexture, 2048) > Math.min(was.maxTexture, 2048) || q.terrain > was.terrain + 0.15) anew('Finer textures and terrain come after a reload'); }
     // another share of the pixels or another aim is a new trial: Auto starts from its first guess again
     else if ((s.upscaling || s.smooth) && v.quality === 'auto' && w && !w.engine.quality.lite) { const q = qualityFor('auto', w.engine.g.adapter, p.mobile); if (q.name !== w.engine.quality.name) w.engine.setQuality(q); }
   }
@@ -355,7 +358,7 @@ export function createGame(p: Parts): Game {
     actions, state: { get screen() { return m.screen; }, get ride() { return ride?.session ?? null; }, net, get clock() { return ride?.clock ?? 0; }, get film() { return film; } },
     enter(world, invited) {
       w = world; reshape(exactly(w.engine.shapes)); m.lite = w.engine.quality.lite; m.plain = !!w.engine.g.gl; for (const f of [characterOf(saved.look.who).model, isAlien(saved.look.who) ? 'hover' : 'gear']) w.engine.shared.need(f);          // the own rider comes before everything else that is still missing
-      settle({}); void online(); void times.open(); toTitle(); sky(); if (invited) void enterRoom(invited, { ...USUAL }); void w.engine.enrich(); },
+      settle({}); void online(); void times.open(); toTitle(); sky(); const lost = invited ? null : nearby?.back(); if (invited) void enterRoom(invited, { ...USUAL }); else if (lost) void enterRoom(lost.room, { ...USUAL, open: true }, lost.at); void w.engine.enrich(); },
     hidden() { if (ride && !ride.online && !ride.shown && m.screen === 'ride') { m.paused = true; input.active = false; } input.release(); },
     step(at, dt) {
       now = at; nearby?.step(m.screen, at); dt = clamp(dt, 0, 0.1); frameDt = dt; const commands = input.update(dt);
@@ -364,7 +367,7 @@ export function createGame(p: Parts): Game {
         else if (!ride || ride.shown) continue; else if (c === 'lamp') torch();
         else if (c === 'pause') { m.paused = !m.paused; input.active = !m.paused; } else if (c === 'hud') hudOn = !hudOn; else if (c === 'restart' && !m.paused) { if (ride.online) ride.session.respawn(); else solo(true); }
       }
-      if (inRoom) followRace(); sky();
+      if (inRoom) { followRace(); if (nearby && at - kept > 5000) { kept = at; nearby.keep(net.room); } } sky();
       // a share of the pixels that the player chose is no proof against the quality, nor is an aim above sixty against this way of drawing
       if (saved.settings.quality === 'auto' && w.engine.struggling && (w.engine.quality.lite || saved.settings.upscaling === 'auto' || saved.settings.upscaling === 'performance')) { const now_ = w.engine.quality, next = ({ ultra: 'high', high: 'medium', medium: 'low' } as const)[now_.name as 'high'], q = next && qualityFor(next, '', p.mobile);
         if (q && q.lite === now_.lite) w.engine.setQuality(q); else if (q && !saved.light && saved.settings.smooth <= 60) { saved.light = true; store.save(); anew('Reload the page for a lighter, smoother picture'); } }
@@ -374,10 +377,11 @@ export function createGame(p: Parts): Game {
       fade = Math.min(1, fade + dt / (cut ? 0.6 : 0.45)); if ((soundT += dt) > 0) { hear(soundT); soundT = 0; }
       m.touch = input.device === 'touch' || (p.mobile && input.device !== 'pad'); m.stats = m.settings.showStats ? `${dt ? Math.round(1 / Math.max(last = last ? last * 0.95 + dt * 0.05 : dt, 1e-4)) : 0} fps, ${w.engine.stats()}` : '';
     },
+    /** The blur of motion goes by the time that passes on the road. Slow motion is a slower camera, not a longer shutter, and whoever falls over a car is meant to be seen and not to melt into it. */
     paint() {
       const eye: V3 = [pose.x, pose.y, pose.z]; if (cut) w.stage.cut(); const l = Math.hypot(pose.tx - pose.x, pose.ty - pose.y, pose.tz - pose.z) || 1, ahead: V3 = [(pose.tx - pose.x) / l, (pose.ty - pose.y) / l, (pose.tz - pose.z) / l]; w.stage.draw({ riders: views, cars, dt: frameDt, time, eye, ahead, arena: ride?.session.arena ?? null });
       const light = !ride && film && m.screen !== 'rider' && m.screen !== 'lobby' ? film.light : 1, eased = fade * fade * (3 - 2 * fade);
-      w.engine.render({ time, dt: Math.max(frameDt, 1e-3), camera: pose, speed: clamp(pace / 30, 0, 1), hero, fade: eased * light, cut, motionBlur: frameDt > 0 ? saved.settings.motionBlur : 0 }); cut = false;
+      w.engine.render({ time, dt: Math.max(frameDt, 1e-3), camera: pose, speed: clamp(pace / 30, 0, 1), hero, fade: eased * light, cut, motionBlur: frameDt > 0 ? saved.settings.motionBlur * (ride ? (ride.online ? 1 : ride.slow) * (ride.session.rider.crash ? 0.35 : 1) : 1) : 0 }); cut = false;
     },
   };
   return game;

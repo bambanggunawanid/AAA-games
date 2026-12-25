@@ -25,7 +25,7 @@ if (query.has('light')) { Object.assign(saved, { light: true, step: 0 }); saved.
 const mobile = /android|iphone|ipad|mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && matchMedia('(pointer: coarse)').matches);
 const none = new Float32Array(0);
 const model: UiModel = {
-  screen: 'loading', app: host.app, loading: { progress: 0, label: '' }, unsupported: { title: '', text: '' }, canPlayOnline: true, onlineNote: '', name: saved.name, look: saved.look, settings: { ...saved.settings }, best: { ...saved.best },
+  screen: 'loading', app: host.app, version: host.version, loading: { progress: 0, label: '' }, unsupported: { title: '', text: '' }, canPlayOnline: true, onlineNote: '', name: saved.name, look: saved.look, settings: { ...saved.settings }, best: { ...saved.best },
   hud: { visible: false, speed: 0, clockMs: 0, score: 0, place: 0, of: 0, road: none, roadHeat: none, progress: 0, others: [], section: '', slide: 0, tuck: 0, draft: 0, hint: '', recording: false, tags: [], fight: null, lamp: null },
   lobby: null, results: null, fastest: [], crash: null, paused: false, mode: 0, time: 0, unlocks: saved.unlocks, rooms: { list: [], busy: false }, touch: mobile, lite: false, plain: false, stats: '',
 };
@@ -57,12 +57,14 @@ requestAnimationFrame(loop);
 
 const rescue = createRescue({ mobile, store, over: () => failed, leave() { failed = true; game = null; } });
 async function load(): Promise<void> {
+  let light = false;
   const g = await createGpu((m, full) => {
     console.error('GPU:', m); if (failed) return; if (!full) { if (!game) rescue.other(); return; }
     // too little memory: the next start asks for less, and in the end for the least
-    const was = saved.settings.quality, heavy = /^(medium|high|ultra)$/.test(was) || (was === 'auto' && !mobile && !saved.light); saved.settings.quality = heavy ? 'low' : 'least'; store.save();
+    const was = saved.settings.quality, heavy = !light && (/^(medium|high|ultra)$/.test(was) || (was === 'auto' && !mobile && !saved.light)); saved.settings.quality = heavy ? 'low' : 'least'; store.save();
     stop('Not enough graphics memory', was === 'least' ? 'This device cannot hold the whole coast. Close other tabs and apps before you try again.' : `The next start uses ${heavy ? 'a lighter' : 'the lightest'} picture.`, restart);
   }, undefined, { canvas, first: rescue.first, force: query.has('gl'), plain: query.get('gl') === 'plain' });
+  light = !!g.gl;                                // WebGL draws the light picture already
   rescue.watch(g, () => stop('The picture is gone', 'The graphics card stopped answering.', restart));
   let track!: Track; const quality = g.gl ? qualityFor(saved.settings.quality === 'least' ? 'least' : 'low', '', mobile) : qualityFor(saved.settings.quality === 'auto' && saved.light ? 'low' : saved.settings.quality, g.adapter, mobile); if (test) { quality.name = 'fixed'; quality.shadow = Number(query.get('shadow') ?? 1024); quality.scale = Number(query.get('scale') ?? 1); }
   engine = await createEngine(g, canvas, query.get('base') ?? BASE, async f => (track = createTrack(await f.json<TrackData>('world/track.json'))), quality, (p, label) => { model.loading = { progress: p, label }; }, test, saved.step);
@@ -79,6 +81,6 @@ load().catch(async e => {
   const newer: [string, () => void] | undefined = host.app ? ['Update the web view', () => host.store()] : undefined;
   if (why === 'nothing') stop('', e.message === 'adapter' && !host.app ? 'This browser knows WebGPU but found no graphics card it can use. Update the browser and the graphics driver, or turn on hardware acceleration in its settings.'
     : isSecureContext ? '' : 'This page came without https, and then browsers do not let it use the graphics card. Open the same address with https:// in front.', newer);
-  else if (why === 'driver') stop('', `Its graphics driver stumbled over the picture. ${host.app ? 'A newer web view may help.' : 'Update the browser, or try another one.'} This is what it said: ${inShort(e)}`, newer);
+  else if (why === 'driver') stop('', `Its graphics driver stumbled over the picture. ${host.app ? 'A newer web view may help.' : 'Update the browser, or try another one.'} This is what it said: ${inShort(e)}${host.app ? ` (Duskline ${host.version})` : ''}`, newer);
   else stop('The coast did not load', host.app ? 'A part of the game could not be read.' : 'Part of the game could not be fetched. Check the connection.', restart);
 });
