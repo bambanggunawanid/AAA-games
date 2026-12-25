@@ -59,7 +59,7 @@ export function createStage(engine: Engine): Stage {
     for (let k = 0; k < 2; k++) {
       const s = d.fall.scrape[k], hard = smooth(0.8, 11, s.slip) * smooth(10, k ? 90 : 420, s.press); if (hard < 0.02) continue; const at: V3 = [s.x, s.y + 0.03, s.z], v = k ? [0, 0, 0] : d.fall.vel, ground = s.on === 'ground';
       if (ground && loose) { const n = c('dust', 70 * hard); if (n) { engine.effects.emit('dust', at, [v[0] * 0.35, 0.6, v[2] * 0.35], n, 0.9, 0.95); if (Math.random() < 0.7) engine.effects.emit('straw', at, [v[0] * 0.5, 1.5, v[2] * 0.5], n, 1.8); } continue; }
-      const n = c('smoke', (k ? 26 : 62) * hard); if (n) { engine.effects.emit(ground ? 'smoke' : 'dust', at, [v[0] * 0.35, 0.3, v[2] * 0.35], n, 0.5, k ? 0.5 : 0.85); if (ground) engine.effects.emit('grit', at, [v[0] * 0.6, 1.1, v[2] * 0.6], n, 1.3); }
+      const n = c('smoke', (k ? 26 : 62) * hard); if (n) { engine.effects.emit(ground ? 'smoke' : 'dust', at, [v[0] * 0.35, 0.3, v[2] * 0.35], n, 0.5, k ? 0.5 : 0.85); if (ground && n > 1) engine.effects.emit('grit', at, [v[0] * 0.6, 0.9, v[2] * 0.6], n >> 1, 0.9); }
       const m = k || s.on === 'fence' ? c('spark', (k ? 120 : 30) * hard) : 0; if (m && s.on !== 'thing') engine.effects.emit('spark', at, [v[0] * 0.5, 0.9, v[2] * 0.5], m, 1.8, 0.9);
     }
   }
@@ -67,10 +67,10 @@ export function createStage(engine: Engine): Stage {
   function thud(e: Extract<GameEvent, { type: 'thud' }>): void {
     const fx = engine.effects, p: V3 = [e.x, e.y + 0.04, e.z], k = smooth(1, 9, e.hard), n = (most: number) => Math.round(most * (0.25 + 0.75 * k));
     if (e.on === 'soft') { fx.emit('dust', p, [0, 0.7 + k, 0], n(e.board ? 5 : 12), 1 + 1.4 * k, 0.8 + 0.7 * k); fx.emit('straw', p, [0, 1.4 + 1.5 * k, 0], n(e.board ? 8 : 18), 2.2); }
-    else if (e.on === 'ground') { if (!e.board) fx.emit('smoke', p, [0, 0.4, 0], n(12), 1 + 1.5 * k, 0.7 + 0.8 * k); fx.emit('grit', p, [0, 1 + 1.6 * k, 0], n(e.board ? 6 : 16), 1.6 + k); if (e.board) fx.emit('spark', p, [0, 0.8, 0], n(9), 2.2, 0.9); }
+    else if (e.on === 'ground') { if (!e.board) fx.emit('smoke', p, [0, 0.4, 0], n(12), 1 + 1.5 * k, 0.7 + 0.8 * k); fx.emit('grit', p, [0, 0.8 + k, 0], n(e.board ? 4 : 7), 0.9 + 0.7 * k); if (e.board) fx.emit('spark', p, [0, 0.8, 0], n(9), 2.2, 0.9); }
     else if (e.on === 'wood') fx.emit('straw', p, [0, 1.2, 0], n(16), 2.4, 1.3);
     else if (e.on === 'steel') { fx.emit('spark', p, [0, 1.2, 0], n(e.board ? 18 : 8), 3, 1); G.orb(p, 0.3, [1, 0.7, 0.35], (e.board ? 2.4 : 0.9) * k); }
-    else if (e.on === 'car') { fx.emit('grit', p, [0, 1.6, 0], n(16), 2.4 + 2 * k); fx.emit('smoke', p, [0, 0.6, 0], n(5), 1.4, 0.6); if (e.board) fx.emit('spark', p, [0, 1.2, 0], n(8), 2.6); }
+    else if (e.on === 'car') { fx.emit('grit', p, [0, 1.4, 0], n(10), 1.6 + 1.6 * k); fx.emit('smoke', p, [0, 0.6, 0], n(5), 1.4, 0.6); if (e.board) fx.emit('spark', p, [0, 1.2, 0], n(8), 2.6); }
     else { fx.emit('dust', p, [0, 0.7, 0], n(9), 1.4, 0.9); fx.emit('grit', p, [0, 1.4, 0], n(12), 2); if (e.board) fx.emit('spark', p, [0, 1, 0], n(8), 2.4); }
   }
 
@@ -84,7 +84,7 @@ export function createStage(engine: Engine): Stage {
     // it turns about its rear axle: whoever flies over the bonnet only gets more room, and the wheels stay on the road
     if (shock) { const a = DUCK * shock.hard * Math.max(0, Math.sin(9 * shock.t)) * Math.exp(-2.6 * shock.t) * 1.5; body = m4.mul(m4.make(), stand, m4.trs(m4.make(), [0, -a * AXLE, 0], quat.axis([1, 0, 0], a), 1)); }
     put(id, c.kind, body, linear(c.tint), undefined, lod);
-    if (shock && shock.t < 1.5) { const m = lib.models.get(c.kind), tail = (m?.min[2] ?? -2.3) + 0.03, on = smooth(0, 0.05, shock.t) * smooth(1.5, 1.2, shock.t); for (const x of [-0.67, 0.67]) G.orb(m4.point(body, [x, 0.78, tail]), engine.night ? 0.42 : 0.2, [1, 0.06, 0.03], (engine.night ? 6 : 2.6) * on); }
+    if (shock && shock.t < 1.5) { const m = lib.models.get(c.kind), tail = (m?.min[2] ?? -2.3) + 0.03, on = smooth(0, 0.05, shock.t) * smooth(1.5, 1.2, shock.t); for (const x of [-0.67, 0.67]) G.orb(m4.point(body, [x, 0.78, tail]), engine.night ? 0.4 : 0.13, [1, 0.06, 0.03], (engine.night ? 5 : 0.9) * on); }
     if (engine.night && d < 900) {
       const m = lib.models.get(c.kind), nose = (m?.max[2] ?? 2.4) - 0.06, tail = (m?.min[2] ?? -2.3) + 0.05, dir = v3.norm(m4.clip(body, [0, -0.045, 1]).slice(0, 3).map((x, a) => x - body[12 + a]) as V3), to = v3.norm(v3.sub(eye, [c.x, c.y + 0.7, c.z])), glare = Math.max(0, v3.dot(dir, to)) ** 6;
       for (const x of [-0.62, 0.62]) { const p = m4.point(body, [x, 0.68, nose]); G.orb(p, 0.20 + 0.75 * glare, [1, 0.88, 0.68], 1.6 + 7 * glare); if (d < 220) G.cone(p, dir, 15, 2.3, [1, 0.88, 0.68], 0.05); G.orb(m4.point(body, [x * 1.08, 0.78, tail]), 0.22, [1, 0.05, 0.03], 2.2); }

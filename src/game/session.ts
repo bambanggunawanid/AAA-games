@@ -4,6 +4,7 @@ import type { BotView, CarView, Controls, CrashCause, GameEvent, Ground, Obstacl
 import { clamp, clamp01, lerp, smooth, wrap } from './math.ts';
 import { createArena, type Presses } from './arena.ts';
 import { createBots, newNetState } from './bots.ts';
+import { MIDDLE } from './fall.ts';
 import { blowOf, createFalls, tell, type Down } from './fallen.ts';
 import { createManners, type Passing } from './manners.ts';
 import { createHazards, type Hazards } from './obstacles.ts';
@@ -12,7 +13,7 @@ import { characterOf, gearFor, type GearId } from './roster.ts';
 import { gridSpot, parkSpot } from './spots.ts';
 import { asRoad, newSample } from './track.ts';
 import { CAR, createTraffic, newCar } from './traffic.ts';
-import { DT, STEP_MS, T, tuneOf } from './tuning.ts';
+import { DT, G, STEP_MS, T, tuneOf } from './tuning.ts';
 
 /** 'section' events also carry the bonus for having ridden the section before without a mistake, 0 if there was one. */
 export type SectionEvent = Extract<GameEvent, { type: 'section' }> & { points: number };
@@ -180,12 +181,14 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
     }
   }
 
-  /** Another player who says that he is down falls here, too: out of the pose in which he was drawn, among the same cars, and gently led to where he says he is. */
+  /** Another player who says that he is down falls here, too: out of the pose in which he was drawn, among the same cars, and led to where he says he is. What he said last counts, not what is
+   *  drawn between two of his messages: that melts a wrong guess away, and a body does so by itself. */
   function lying(p: OtherRider, now: number, ago: number): void {
     const o = p.state, d = falls.of(p.id); if (!(o.flags & RiderFlags.Crashed)) { if (d) falls.end(p.id); return; }
-    const far = Math.hypot(o.x - live.x, o.z - live.z), who = opt.whoOf?.(p.id) ?? 0, wears = opt.gearOf?.(p.id) ?? gearFor(who, 0);
-    if (d) { d.fall.least = far > NEAR ? 2 : 4; d.fall.lead(o.x + o.vx * ago, o.z + o.vz * ago, o.vx, o.vz); d.fall.step(now); tell(d, now, emit); return; }
-    if (far < SEEN) falls.begin(p.id, { who, gear: wears, ...manners.beside(p.id, o, wears, now) }, now, { ...blowOf('shove', [o.vx, o.vy, o.vz], 0, 0, Math.round(o.t)), v: [o.vx, o.vy, o.vz] });
+    const far = Math.hypot(o.x - live.x, o.z - live.z), who = opt.whoOf?.(p.id) ?? 0, wears = opt.gearOf?.(p.id) ?? gearFor(who, 0), said = p.news && p.news.flags & RiderFlags.Crashed && Math.abs(now - p.news.t) < 600 ? p.news : o, { x, y, z, vx, vy, vz } = said;
+    if (!d) { if (far < SEEN) falls.begin(p.id, { who, gear: wears, ...manners.beside(p.id, o, wears, now) }, now, { ...blowOf('shove', [vx, vy, vz], 0, 0, Math.round(o.t)), v: [vx, vy, vz] }); return; }
+    const t = said === o ? ago : Math.min(0.25, (now - said.t) / 1000), flies = vy !== 0 && t > 0 && y > d.fall.body.floor(x, z) + 0.05, drop = flies ? G * t : 0;
+    d.fall.least = far > NEAR ? 2 : 4; d.fall.lead(x + vx * t, y + (vy - drop / 2) * t, z + vz * t, vx, vy - drop, vz); d.fall.step(now); tell(d, now, emit);
   }
   /** A rival whose board has blown up flies off it, lies there for a while and is gone. */
   function blownOff(i: number, since: number, now: number): void {
@@ -323,7 +326,7 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
   }
   /** What is said about somebody who is down: he is where his body is. */
   function laid(o: RiderNetState, d: Down): RiderNetState {
-    const [x, y, z] = d.fall.mid, high = d.fall.high; o.x = x; o.y = y - high + Math.max(0, high - 0.9); o.z = z; [o.vx, o.vy, o.vz] = d.fall.vel; o.lean = o.crouch = o.board = o.slide = 0; o.flags = o.flags & ~(RiderFlags.Gone | RiderFlags.Struck) | RiderFlags.Crashed; return o;
+    const [x, y, z] = d.fall.mid, high = d.fall.high; o.x = x; o.y = y - high + Math.max(0, high - MIDDLE); o.z = z; [o.vx, o.vy, o.vz] = d.fall.vel; o.lean = o.crouch = o.board = o.slide = 0; o.flags = o.flags & ~(RiderFlags.Gone | RiderFlags.Struck) | RiderFlags.Crashed; return o;
   }
 
   /** Others as they are drawn, for shots on their way. */
@@ -339,7 +342,7 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
     arena: arena.view, receive: arena.receive, takeActions: arena.takeActions, takeKnocks: arena.takeKnocks, setKnocks: arena.setKnocks,
     get rider() { return out; }, bots, cars: traffic.cars, slide, traffic: seen, fallen: falls.of,
     beside: (o, gear) => { const d = falls.of(o.id); return d ? laid({ ...o.state }, d) : manners.beside(o.id, o.state, gear, q.clock); },
-    put(s, d, v, turn = 0) { falls.clear(); rider.place(s, d, v); rider.q.safe = 0; rider.q.yaw += turn; live.yaw = rider.q.yaw; copy(prev, live); },
+    put(s, d, v, turn = 0) { falls.end('me'); rider.place(s, d, v); rider.q.safe = 0; rider.q.yaw += turn; live.yaw = rider.q.yaw; copy(prev, live); },
     trip(cause) { rider.crash(cause); },
     get clock() { return q.clock; }, get finished() { return finished; }, get topSpeed() { return q.top; },
     update(clock, controls, people) {

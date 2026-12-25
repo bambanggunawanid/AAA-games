@@ -146,7 +146,7 @@ export function run(c: Case, shapes: Shapes): Report {
     r.high = Math.max(r.high, fall.high); if (first === Infinity && t > t0 + 0.15 && fall.high < 0.45) { first = t; r.air = t - t0; r.far = Math.hypot(fall.mid[0] - x0, fall.mid[2] - z0); }
     if (first === Infinity && t > t0 + 0.15) r.spin = Math.max(r.spin, Math.hypot(...body.turning(sp)));
     r.gap = Math.max(r.gap, open(pose)); r.strain = Math.max(r.strain, body.strain()); r.backward = Math.max(r.backward, wrong(pose));
-    const C = body.cars; for (let k = 0; k < C.n; k++) if (C.hit[k] > 0) pushed = t; const now = body.energy(), more = now - was; was = now; if (t - pushed > 0.15 && more > 0) { r.jump = Math.max(r.jump, more); r.gained += more; }
+    const C = body.cars; for (let k = 0; k < C.n; k++) if (C.hit[k] > 0) pushed = t; if (fall.recoil) pushed = t; const now = body.energy(), more = now - was; was = now; if (t - pushed > 0.15 && more > 0) { r.jump = Math.max(r.jump, more); r.gained += more; }
     const B = body.balls(), cars: { kind: CarKind; at: number }[] = [], T = c.place.traffic;
     if (T) for (let k = 0; k < T.count; k++) if (T.where(k, ms) >= 0 && T.pose(k, ms, car) && Math.hypot(car.x - fall.mid[0], car.z - fall.mid[2]) < 40) cars.push({ kind: car.kind, at: k });
     for (const k of cars) {

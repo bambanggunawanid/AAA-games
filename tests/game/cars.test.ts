@@ -6,16 +6,17 @@ import type { CarView, RiderState, SessionOptions } from '../../src/game/types.t
 import { createBots, newNetState } from '../../src/game/bots.ts';
 import { createChaseCamera } from '../../src/game/camera.ts';
 import { createFilm } from '../../src/game/film.ts';
-import { follow, into, look, newShape, reach, reshape, skin, stand, wall } from '../../src/game/manners.ts';
+import { exactly, follow, into, look, newShape, reach, reshape, skin, stand, wall } from '../../src/game/manners.ts';
 import { random, wrap } from '../../src/game/math.ts';
 import { createHazards } from '../../src/game/obstacles.ts';
 import { characterOf } from '../../src/game/roster.ts';
 import { createSession, type SessionPlus } from '../../src/game/session.ts';
+import type { Shapes } from '../../src/game/shapes.ts';
 import { newCar } from '../../src/game/traffic.ts';
 import { createPlayback } from '../../src/net/playback.ts';
 import { createRowdy } from './drivers.ts';
 import { act, still } from './plain.ts';
-import { createStage, deepIn, drawable, load, stateOf } from './steel.ts';
+import { carShapes, createStage, deepIn, drawable, load, stateOf } from './steel.ts';
 import { made, madeGround, real, realGround, realThings } from './world.ts';
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 60_000 });   // whole races, on a machine that may be busy
@@ -23,7 +24,9 @@ vi.setConfig({ testTimeout: 120_000, hookTimeout: 60_000 });   // whole races, o
 /** Metres of him that may be in the paint: three centimetres nobody sees, and two for the grid. Hands may have a finger tip more. */
 const SEEN = 0.05, FINGER = 0.07;
 const track = real ?? made, ground = realGround ?? madeGround, things = createHazards(realThings), FRAME = 1000 / 60, STILL = { ...still, brake: true };
-const open = (o: Partial<SessionOptions>): SessionPlus => createSession(track, ground, things, { seed: 1, bots: 0, traffic: 2, gridIndex: 0, assist: 0.5, solo: true, skills: true, gear: gearOf(o.who ?? 0), ...o });
+/** The exact shapes, as in the game. */
+let shapes: Shapes; beforeAll(async () => { shapes = await carShapes(); reshape(exactly(shapes)); });
+const open = (o: Partial<SessionOptions>): SessionPlus => createSession(track, ground, things, { seed: 1, bots: 0, traffic: 2, gridIndex: 0, assist: 0.5, solo: true, skills: true, gear: gearOf(o.who ?? 0), shapes, ...o });
 const gearOf = (who: number) => characterOf(who).gears[0];
 /** A place seen from a car: metres to its left, where riders pass, and ahead of its middle. */
 const from = (c: CarView, o: { x: number; z: number }) => { const sy = Math.sin(c.yaw), cy = Math.cos(c.yaw), dx = o.x - c.x, dz = o.z - c.z; return { x: dx * cy - dz * sy, z: dx * sy + dz * cy }; };

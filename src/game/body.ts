@@ -20,7 +20,7 @@ export const PART = { pelvis: 0, chest: 1, head: 2, upper_l: 3, fore_l: 4, upper
 export const PARTS = 13, PARENT: readonly number[] = [-1, 0, 1, 1, 3, 1, 5, 0, 7, 8, 0, 10, 11];
 
 /** A round spot of the skin that touches things. `on`: the bone it rides on, for whoever has bones. */
-export interface Ball { part: number; at: P3; r: number; on: string }
+export interface Ball { part: number; at: P3; r: number; on: string; /** Rolls along the foot and hardly across it. */ wheel?: boolean }
 /** One character in the rest pose of its rig: metres, facing +Z, his left at +X. Plain data; src/engine/parts.ts measures it, PLAN stands in until then. */
 export interface Plan {
   /** Where each part hangs on its parent (for the pelvis the root of its bone) and where it ends: hands at the knuckles, feet at the toes, the head at the crown. */
@@ -68,7 +68,7 @@ export function makePlan(m: Measures): Plan {
     const u = bones(U, m.upper[i], 'upperarm'), f = bones(F, m.fore[i], 'lowerarm', 'lowerarm', 'lowerarm', 'middle_01', 'middle_03'), t = bones(T, m.thigh[i], 'thigh'), c = bones(C, m.calf[i], 'calf'), o = bones(O, m.foot[i], 'foot', 'ball');
     chain(upper[i], ...u, ...f); chain(hips[i], ...t, ...c); rods.push([c[3], o[0]], [c[3], o[1]], [o[0], o[1]]); limbs.push([U, u[0], u[1]], [F, f[0], f[2]], [F, f[2], f[4]], [T, t[0], t[2]], [C, c[0], c[3]], [O, o[0], o[1]]);
     for (const s of m.fingers[i]) rods.push([f[2], put(F, s, s.on)]);
-    if (m.skates) { const r = 0.036, y = m.foot[i][0].p[1] - m.foot[i][0].r - m.skates + r, [x, , z] = m.ankle[i]; rods.push([put(O, { p: [x, y, z - 0.09], r }, `foot_${k}`), put(O, { p: [x, y, z + 0.17], r }, `foot_${k}`)]); }
+    if (m.skates) { const r = 0.036, y = m.foot[i][0].p[1] - m.foot[i][0].r - m.skates + r, [x, , z] = m.ankle[i]; const w = [put(O, { p: [x, y, z - 0.09], r }, `foot_${k}`), put(O, { p: [x, y, z + 0.17], r }, `foot_${k}`)] as [number, number]; rods.push(w); for (const n of w) balls[n] = { ...balls[n], wheel: true }; }
   }
   return {
     joint: [m.pelvis, m.waist, m.neck, m.shoulder[0], m.elbow[0], m.shoulder[1], m.elbow[1], m.hip[0], m.knee[0], m.ankle[0], m.hip[1], m.knee[1], m.ankle[1]],
@@ -170,7 +170,7 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
   }
   const order = plan.balls.map((_, i) => i).sort((a, b) => plan.balls[a].part - plan.balls[b].part || a - b), NB = order.length, nb = NB + (deck?.balls.length ?? 0), slot = new Int32Array(NB), BL = f64(nb * 3), BR = f64(nb),
     BW = new Uint8Array(nb), FROM = new Int32Array(N + 1), REACH = f64(N), usual = f64(nb * 3);
-  order.forEach((k, i) => { const b = plan.balls[k]; slot[k] = i; BR[i] = b.r; usual.set(sub(b.at, middle[b.part]), i * 3); });
+  order.forEach((k, i) => { const b = plan.balls[k]; slot[k] = i; BR[i] = b.r; BW[i] = b.wheel ? 1 : 0; usual.set(sub(b.at, middle[b.part]), i * 3); });
   deck?.balls.forEach((b, i) => { BR[NB + i] = b.r; BW[NB + i] = b.wheel ? 1 : 0; usual.set(sub(b.at, deck.mid), (NB + i) * 3); });
   for (let p = 0, i = 0; p <= N; p++) { while (i < NB && plan.balls[order[i]].part < p) i++; FROM[p] = p === N ? nb : i; }
   /** Rods between balls, for what is small enough to slip between two of them, the mirror of a van: part it counts for, both ends, radius and half length. */
@@ -203,7 +203,7 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
   for (const s of [5, 11]) { for (const h of [s + 1, s + 2]) for (const o of [0, 1, 2, 3, 4, 8, 14]) PAIRS.push([h, o]); PAIRS.push([s, 4], [s + 3, 1], [s + 3, 3], [s + 4, s === 5 ? 14 : 8], [s + 5, s === 5 ? 15 : 9], [s + 2, 9], [s + 2, 15]); }
   PAIRS.push([6, 12], [6, 13], [7, 12], [7, 13], [8, 14], [9, 15], [10, 16]);
   const NP = PAIRS.length, PE = Int32Array.from(PAIRS, p => p[0]), PF = Int32Array.from(PAIRS, p => p[1]), LP = Int32Array.from(limbs, l => l[0]), L0 = Int32Array.from(limbs, l => slot[l[1]]),
-    L1 = Int32Array.from(limbs, l => slot[l[2]]), LONG = f64(NL), SLACK = f64(NP), LIVE = new Int32Array(NP), SEG = f64(NL * 6);
+    L1 = Int32Array.from(limbs, l => slot[l[2]]), LONG = f64(NL), SLACK = f64(NP), LIVE = new Int32Array(NP), SEG = f64(NL * 6 + 6);
   let live = 0;
 
   /* ---------- small tools; results go into T ---------- */
@@ -246,8 +246,8 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
   }
 
   /* ---------- joints ---------- */
-  /** What is beyond the limits at the start is given back slowly. */
-  let give = 0;
+  /** What is beyond the limits at the start, or a little in the ground, is given back slowly. */
+  let give = 0; const SUNK = f64(nb);
   /** By how much shoulder, hip and waist have given way, rad, because a limb still hangs in the air while he lies there limp. */
   const YIELD = f64(PARTS);
   /** How a socket stands, measured from the middle of its cone: the direction of the bone into T[12..14], angle off the middle and the most it may be into T[8], T[9], twist into T[10]. */
@@ -324,7 +324,7 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
   /** What stands around the body [0] and around the board [1], which may lie far from him. */
   const around = [0, 1].map(() => ({ things: [] as Solid[], fences: [0, 1].map((): Fence => ({ x: 0, y: 0, z: 0, tx: 0, tz: 1, nx: 1, nz: 0, bend: 0, rise: 0, from: -99, to: 99, h: 0, wide: 0, stuff: 'steel' })), n: 0 })),
     keepIn = [true, true], shown = [false, false], side = [0, 0], known = new Set<Solid>(), met: Solid[] = [];
-  let rubs = 1, first = 0;
+  let rubs = 1, eased = 1, first = 0;
   function survey(o: (typeof around)[0], x: number, z: number, reach: number): void {
     place.look(x, z); o.n = Math.min(2, place.fences.length); for (let f = 0; f < o.n; f++) Object.assign(o.fences[f], place.fences[f]); o.things.length = 0;
     for (let k = 0; k < 4; k++) { const l = place.near(x + (k & 1 ? 0.5 : -0.5), z + (k & 2 ? 0.5 : -0.5)); for (let i = 0; i < l.length; i++) if (gap(l[i], x, z) < reach && !o.things.includes(l[i])) o.things.push(l[i]); }
@@ -337,7 +337,7 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
       const i = b * 3, reach = REACH[b], from = FROM[b], to = FROM[b + 1], deck_ = b === B, bounce = deck_ ? 0.3 : 0.1, { things, fences, n: rails } = around[deck_ ? 1 : 0]; ground(X[i], X[i + 2]);
       if (X[i + 1] - T[20] < reach * (1 + Math.abs(T[21]) + Math.abs(T[22])) + 0.05) for (let k = from; k < to; k++) {
         rot(b, BL[k * 3], BL[k * 3 + 1], BL[k * 3 + 2], 0); const rx = T[0], ry = T[1], rz = T[2], y = X[i + 1] + ry, r = BR[k]; ground(X[i] + rx, X[i + 2] + rz);
-        const l = 1 / Math.sqrt(1 + T[21] * T[21] + T[22] * T[22]), deep = r - (y - T[20]) * l; if (deep <= 0) continue;
+        const l = 1 / Math.sqrt(1 + T[21] * T[21] + T[22] * T[22]), deep = r - (y - T[20]) * l - SUNK[k] * give; if (deep <= 0) continue;
         const nx = -T[21] * l, nz = -T[22] * l; meet(b, rx - nx * r, ry - l * r, rz - nz * r, nx, l, nz, deep, 0, 0, 0, deck_ ? 0.55 : rubs, bounce, GROUND, 0, BW[k]);
       }
       for (let f = 0; f < rails; f++) {
@@ -573,6 +573,16 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
     }
   }
 
+  /** The board gets out of his way, also from under him. It is light: he hardly feels it, and it shoots off to the side. */
+  function clear(): void {
+    if (!deck || age < 0.3) return; const o = NL * 6, i = B * 3; rot(B, 0, 0, deck.half[2] - 0.07, 0); for (let c = 0; c < 3; c++) { SEG[o + c] = X[i + c] + T[c]; SEG[o + 3 + c] = X[i + c] - T[c]; }
+    for (let l = 0; l < NL; l++) {
+      closest(l, NL); const d = T[3], r = thick(l, T[4]) + 0.075; if (d >= r) continue; const p = LP[l] * 3; let x = -T[0], y = -T[1] * 0.35, z = -T[2], n = Math.sqrt(x * x + z * z);
+      if (n < 0.03) { x = X[i] - mid[0]; z = X[i + 2] - mid[2]; n = Math.sqrt(x * x + z * z); if (n < 0.05) { rot(B, 0, 0, 1, 0); x = T[0]; z = T[2]; } y = 0; } n = 1 / (Math.sqrt(x * x + y * y + z * z) || 1); x *= n; y *= n; z *= n;
+      const want = Math.min(3, 0.4 + (r - d) / 0.05), has = (V[i] - V[p]) * x + (V[i + 1] - V[p + 1]) * y + (V[i + 2] - V[p + 2]) * z; if (has < want) { V[i] += x * (want - has); V[i + 1] += y * (want - has); V[i + 2] += z * (want - has); quiet = 0; gone = false; }
+    }
+  }
+
   /* ---------- what is reported ---------- */
   const pool: Touch[] = Array.from({ length: 24 }, () => ({ part: 0, on: 'ground', hard: 0, slip: 0, x: 0, y: 0, z: 0, nx: 0, ny: 1, nz: 0, thing: null, fence: null, car: -1 })), touches: Touch[] = [], LAST = f64(N * 4),
     scrape: Scrape[] = [0, 1].map(() => ({ on: 'ground', slip: 0, press: 0, x: 0, y: 0, z: 0 }));
@@ -596,11 +606,11 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
       // soft flesh does not roll for long
       if (b < B && on !== CAR) { const w = Math.sqrt(W[i] * W[i] + W[i + 1] * W[i + 1] + W[i + 2] * W[i + 2]), t = Math.min(0.05 * press, 0.5 * w / IA[b]); if (w > 1e-6) spin(b, -W[i] / w * t, -W[i + 1] / w * t, -W[i + 2] / w * t); }
       if (slip < 1e-6 || STUCK[c]) continue; const rub = CS[c * 4 + 1], s = scrape[b === B ? 1 : 0]; if (slip * press > s.slip * s.press) { s.on = ONS[on]; s.slip = slip; s.press = press; s.x = X[i] + rx; s.y = X[i + 1] + ry; s.z = X[i + 2] + rz; }
-      if (CW[c]) {                                             // a wheel rolls along the board and scrapes across it
-        rot(B, 0, 0, 1, 0); let fx = T[0], fy = T[1], fz = T[2]; const a = fx * nx + fy * ny + fz * nz; fx -= nx * a; fy -= ny * a; fz -= nz * a; const q = Math.sqrt(fx * fx + fy * fy + fz * fz); if (q > 0.5) {
+      if (CW[c]) {                                             // a wheel rolls along its board or its shoe and scrapes across it
+        rot(b, 0, 0, 1, 0); let fx = T[0], fy = T[1], fz = T[2]; const a = fx * nx + fy * ny + fz * nz; fx -= nx * a; fy -= ny * a; fz -= nz * a; const q = Math.sqrt(fx * fx + fy * fy + fz * fz); if (q > 0.5) {
           fx /= q; fy /= q; fz /= q;
           const gx = ny * fz - nz * fy, gy = nz * fx - nx * fz, gz = nx * fy - ny * fx, va = tx * fx + ty * fy + tz * fz, vc = tx * gx + ty * gy + tz * gz,
-            ja = clamp(-va / gives(b, fx, fy, fz, rx, ry, rz), -0.03 * press, 0.03 * press), jc = clamp(-vc / gives(b, gx, gy, gz, rx, ry, rz), -0.8 * press, 0.8 * press);
+            ja = clamp(-va / gives(b, fx, fy, fz, rx, ry, rz), -0.03 * press, 0.03 * press), side = 0.8 * press * (b < B ? eased : 1), jc = clamp(-vc / gives(b, gx, gy, gz, rx, ry, rz), -side, side);
           kick(b, fx * ja + gx * jc, fy * ja + gy * jc, fz * ja + gz * jc, rx, ry, rz); continue; }
       }
       // it drags a limb along, but skin and shoes hardly turn a bone about itself: that would wind up a foot within a blink
@@ -745,7 +755,7 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
     start(o: Start): void {
       age = 0; calm = quiet = 0; asleep = gone = false; first = 0; vigour = 0; limp = tired = worn = 0; NUMB.fill(0); IDLE.fill(0); FREE.fill(0); YIELD.fill(0); LEANS.fill(-9); seed = Math.floor(o.seed ?? 0); give = 1; ticks = 0;
       touches.length = 0; met.length = 0;
-      known.clear(); LAST.fill(-1); BL.set(usual); HA.set(HINGE0); OVER.fill(0); Q.set(o.at.q);
+      known.clear(); KEY.fill(0x7fffffff); LAST.fill(-1); BL.set(usual); HA.set(HINGE0); OVER.fill(0); Q.set(o.at.q);
       for (let i = 0; i < N; i++) { tidy(i); const h = hang[i]; rot(i, h[0], h[1], h[2], 0); for (let c = 0; c < 3; c++) X[i * 3 + c] = o.at.p[i * 3 + c] - T[c]; }
       if (o.balls) for (let k = 0; k < NB; k++) {
         const i = slot[k], b = plan.balls[k].part; unrot(b, o.balls[k * 3] - X[b * 3], o.balls[k * 3 + 1] - X[b * 3 + 1], o.balls[k * 3 + 2] - X[b * 3 + 2], 0); BL[i * 3] = T[0]; BL[i * 3 + 1] = T[1]; BL[i * 3 + 2] = T[2];
@@ -769,14 +779,16 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
       V.fill(0); W.fill(0); measure(); const s = o.spin ?? [0, 0, 0];
       for (let i = 0; i < PARTS; i++) { const r: P3 = [X[i * 3] - mid[0], X[i * 3 + 1] - mid[1], X[i * 3 + 2] - mid[2]]; V.set(add(o.v, cross(s, r)), i * 3); W.set(s, i * 3); } V.set(o.board?.v ?? o.v, B * 3);
       W.set(o.board?.spin ?? [0, 0, 0], B * 3); measure();
-      place.look(mid[0], mid[2]); traffic(o.ms); if (list.length) { cars(o.ms); outOf(0, PARTS, 0); if (deck) outOf(B, N, B); C.n = 0; measure(); } survey(around[0], mid[0], mid[2], 1.6); shown[0] = shown[1] = false; rails();
+      place.look(mid[0], mid[2]); traffic(o.ms); if (list.length) { cars(o.ms); outOf(0, PARTS, 0); if (deck) outOf(B, N, B); C.n = 0; measure(); }
+      for (let p = 0; p < parts; p++) for (let k = FROM[p]; k < FROM[p + 1]; k++) { rot(p, BL[k * 3], BL[k * 3 + 1], BL[k * 3 + 2], 0); const x = X[p * 3] + T[0], y = X[p * 3 + 1] + T[1]; ground(x, X[p * 3 + 2] + T[2]); SUNK[k] = clamp(BR[k] - (y - T[20]) / Math.sqrt(1 + T[21] * T[21] + T[22] * T[22]), 0, 0.12); }
+      survey(around[0], mid[0], mid[2], 1.6); shown[0] = shown[1] = false; rails();
       publish(now); was.p.set(now.p); was.q.set(now.q);
     },
     /** Goes on by one step of 1/120 s, to the race clock `ms`. */
     step(ms: number): void {
       was.p.set(now.p); was.q.set(now.q); touches.length = 0; met.length = 0; age += DT; scrape[0].slip = scrape[0].press = scrape[1].slip = scrape[1].press = 0; const i = B * 3;
       if (ticks++ % 12 === 0) { place.look(mid[0], mid[2]); traffic(ms); } const fast = cars(ms); loose = 0; if (C.n) asleep = gone = false; if (asleep && (gone || !deck)) { calm += DT; return; }
-      first = asleep ? B : 0; if (deck) { survey(around[1], X[i], X[i + 2], 0.8); } if (!first) { survey(around[0], mid[0], mid[2], 1.6); rails(); rubs = place.surface === 'grass' ? 1.2 : place.surface === 'gravel' ? 1.05 : 1; }
+      first = asleep ? B : 0; if (deck) { survey(around[1], X[i], X[i + 2], 0.8); } if (!first) { survey(around[0], mid[0], mid[2], 1.6); rails(); eased = smooth(0, 0.12, age); rubs = (place.surface === 'grass' ? 1.2 : place.surface === 'gravel' ? 1.05 : 1) * eased; }        // what stood or slid on the road a moment ago is not torn away from under him
       give = 1 - smooth(0, 0.4, age); if (!first) {
         segments(); live = 0;
         for (let k = 0; k < NP; k++) {
@@ -786,7 +798,7 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
         muscles(); rest();
       } const had = first ? 0 : energy();
       const k = clamp(Math.ceil(Math.max(fast, brisk) * DT / 0.016), least, fast > 0 ? 24 : 8), h = DT / k; for (let i = 0; i < k; i++) substep(h, (i + 1) / k, (i & 1) > 0); loose = k; let pushed = false;
-      for (let c = 0; c < C.n; c++) if (C.hit[c] > 0) pushed = true; if (!first && !pushed) temper(had);
+      for (let c = 0; c < C.n; c++) if (C.hit[c] > 0) pushed = true; if (!first && !pushed) temper(had); if (!first) clear();
       measure(); publish(now); brisk = 0; for (let b = 0; b < PARTS * 3; b += 3) { const x = V[b] - vel[0], y = V[b + 1], z = V[b + 2] - vel[2]; brisk = Math.max(brisk, x * x + y * y + z * z); } brisk = Math.sqrt(brisk);
       // still is who has not really moved for a while, whatever flickers from one step to the next; and who only creeps in the end may stop
       calm += DT; const lax = 6e-4 + 4e-3 * clamp01(worn);

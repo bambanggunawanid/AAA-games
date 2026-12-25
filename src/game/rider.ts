@@ -5,6 +5,7 @@ import type { Surface } from '../audio/types.ts';
 import { RiderFlags } from '../net/types.ts';
 import type { Controls, CrashCause, GameEvent, Ground, RiderState } from './types.ts';
 import { TrackFlag } from './types.ts';
+import { MIDDLE } from './fall.ts';
 import { blowOf, createFalls, tell, type Blow, type Down } from './fallen.ts';
 import { clamp, clamp01, hash, lerp, noise, smooth, TAU, wrap } from './math.ts';
 import { gap, type Hazards, type Solid, type Stuff } from './obstacles.ts';
@@ -41,8 +42,6 @@ export type Rider = ReturnType<typeof createRider>;
 export interface Boost { wind: number; glue: number; bullet: number }
 /** Metres kept to the edge of the asphalt by dash, blink and jump jet. */
 const VERGE = 0.95, LEAP_UP = 4.2, DASH = 0.42;
-/** Height of the middle of somebody who stands on his board: that far below the middle of the falling body the state of the rider goes on, or on the ground. */
-const MIDDLE = 0.9;
 
 /** `T`: the numbers of this rider on this gear, see tuneOf(). `fallOff` gives him a body as soon as he falls: it begins as `st` says at race clock `ms`. */
 export function createRider(track: Road, ground: Ground, hazards: Hazards, assist: number, hooks: RiderHooks, T: Tune = USUAL, fallOff: (st: RiderState, ms: number, blow: Blow) => Down = plainly(track, ground, hazards)) {

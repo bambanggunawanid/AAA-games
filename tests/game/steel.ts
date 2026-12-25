@@ -1,18 +1,22 @@
 /** What is really drawn: cars as fine grids and riders down to every vertex of skin, clothes, board and gear. For tests that ask whether anything is inside a car. */
 import { existsSync, readFileSync } from 'node:fs';
 import type { Shared } from '../../src/engine/engine.ts';
-import { parseGltf, type Files, type Gltf } from '../../src/engine/files.ts';
-import { createRiders, type RiderView } from '../../src/engine/riders.ts';
+import { decodePng, parseGltf, type Files, type Gltf } from '../../src/engine/files.ts';
+import { createRiders, type RiderView, type Riders } from '../../src/engine/riders.ts';
 import type { SkinDraw } from '../../src/engine/scene.ts';
 import type { CarView, RiderState } from '../../src/game/types.ts';
 import { blankRider } from '../../src/game/rider.ts';
 import { usualLook, type GearId } from '../../src/game/roster.ts';
+import { boxShapes, readShapes, type Shapes } from '../../src/game/shapes.ts';
 import type { Road } from '../../src/game/track.ts';
 import type { RiderNetState } from '../../src/net/types.ts';
 
 const folder = new URL('../../public/assets/models/', import.meta.url), files = { bytes: async (p: string) => { const b = readFileSync(new URL(p, folder)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); } } as unknown as Files;
 const RIDERS = ['rider_a', 'rider_b', 'rider_c', 'rider_d', 'rider_e', 'rider_f', 'alien_a', 'alien_b', 'rider_anim', 'board', 'gear', 'hover'], KINDS = ['wagon', 'van', 'pickup'] as const;
 export const drawable = [...RIDERS, ...KINDS].every(n => existsSync(new URL(`${n}.glb`, folder)));
+
+/** The shapes on which bodies fall, as the game loads them. */
+export const carShapes = async (): Promise<Shapes> => { const f = new URL('../world/cars.png', folder); return existsSync(f) ? readShapes(await decodePng(await files.bytes('../world/cars.png')))! : boxShapes(); };
 
 /* ---------- cars ---------- */
 
@@ -107,14 +111,17 @@ export function createStage(track?: Road) {
   const scene = { addSkinned: (skin: SkinDraw) => list.push({ skin, parts: [] }), add: (p: Drawn['parts'][number]) => list[list.length - 1].parts.push(p) };
   const riders = createRiders({ lib: { gltf: store, models: measured() }, scene, need: (f: string) => store.has(f) } as unknown as Shared, true)!;
   const ground = (x: number, z: number, s: number) => { if (!track) return 0; const p = track.project(x, z, s); return track.surfaceY(p.s, p.d); };
+  /** How somebody was drawn last, for his fall. */
+  const figure: Riders['figure'] = id => riders.figure(id);
   const up = (s: RiderNetState): RiderView['up'] => { if (!track) return [0, 1, 0]; const r = track.at(s.s); return [r.nx, r.ny, r.nz]; };
   return {
+    figure,
     draw(people: readonly Person[], dt: number, cars: readonly CarView[]): void {
       const e = people[0].state, views = people.map(p => ({ ...p, look: { ...usualLook(p.who), gear: p.gear }, up: p.up ?? up(p.state) })); list = []; time += dt;
       riders.draw(views, dt, time, [e.x, e.y + 1.4, e.z + 3], ground, cars); drawn.clear(); views.forEach((v, i) => drawn.set(v.id, list[i]));
     },
     /** Every vertex drawn of somebody, in the world; `arm`: it belongs to an arm or a hand. */
-    each(id: string, fn: (x: number, y: number, z: number, arm: boolean) => void): void {
+    each(id: string, fn: (x: number, y: number, z: number, arm: boolean, part?: string) => void): void {
       const { skin, parts } = drawn.get(id)!, m = skin.joints, g = store.get(skin.model)!, arms = g.skins[0].joints.map(j => /^(upperarm|lowerarm|hand|thumb|index|middle|ring|pinky)/.test(g.nodes[j].name));
       for (const p of meshOf(skin.model)) {
         const P = p.attrs.POSITION.data, J = p.attrs.JOINTS_0?.data, W = p.attrs.WEIGHTS_0?.data; if (!J || !W) continue; const one = W instanceof Float32Array ? 1 : W instanceof Uint8Array ? 255 : 65535;
@@ -128,12 +135,12 @@ export function createStage(track?: Road) {
         }
       }
       for (const { model, m: n } of parts) for (const p of meshOf(model)) {
-        const P = p.attrs.POSITION.data, at = (i: number, r: number) => n[r] * P[i] + n[4 + r] * P[i + 1] + n[8 + r] * P[i + 2] + n[12 + r]; for (let i = 0; i < P.length; i += 3) fn(at(i, 0), at(i, 1), at(i, 2), false);
+        const P = p.attrs.POSITION.data, at = (i: number, r: number) => n[r] * P[i] + n[4 + r] * P[i + 1] + n[8 + r] * P[i + 2] + n[12 + r]; for (let i = 0; i < P.length; i += 3) fn(at(i, 0), at(i, 1), at(i, 2), false, model);
       }
     },
-    /** How deep the deepest vertex of somebody at `o` is inside any of the cars: arms, and all the rest of him with his board. */
-    inside(id: string, o: { x: number; z: number }, cars: readonly CarView[]): { body: number; arms: number } {
-      const near = cars.filter(c => Math.hypot(c.x - o.x, c.z - o.z) < 5.5), out = { body: 0, arms: 0 };
+    /** How deep the deepest vertex of somebody at `o` is inside any of the cars: arms, and all the rest of him with his board, which may lie at `board`. */
+    inside(id: string, o: { x: number; z: number }, cars: readonly CarView[], board = o): { body: number; arms: number } {
+      const near = cars.filter(c => Math.hypot(c.x - o.x, c.z - o.z) < 5.5 || Math.hypot(c.x - board.x, c.z - board.z) < 4), out = { body: 0, arms: 0 };
       if (near.length) this.each(id, (x, y, z, arm) => { for (const c of near) { const d = deepIn(c, x, y, z); if (arm) out.arms = Math.max(out.arms, d); else out.body = Math.max(out.body, d); } });
       return out;
     },

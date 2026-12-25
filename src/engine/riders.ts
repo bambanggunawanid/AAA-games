@@ -48,8 +48,8 @@ const SHOES = 0.095, HOVER = 0.34, BESIDE = 0.11, ASIDE = 0.48;
 const ACROSS = 1.396, SIDEWAYS = 1.1;
 /** From the wrist of the right hand to the origin of the launcher, in the axes of the launcher: the middle of the closed hand and from there up to the tube (art/blender/rider_poses2.py, grip_frame). */
 const GRIP: V3 = [0.0377, 0.0514, 0.0814];
-/** Where along the launcher somebody who lies on it feels it. */
-const TUBE = [-0.4, -0.12, 0.16, 0.42];
+/** The launcher as balls in its own frame, for somebody who falls on it: tube, sight and both grips. */
+const TUBE: readonly (readonly [number, number, number, number])[] = [[0, 0.085, -0.43, 0.068], [0, 0.08, -0.2, 0.068], [0, 0.09, 0.08, 0.08], [0, 0.088, 0.38, 0.072], [0, -0.055, 0, 0.037], [-0.02, -0.05, 0.3, 0.037]];
 
 /** Ankles of both feet through a clip: position and orientation, left then right, 14 numbers a sample. */
 interface Steps { n: number; data: Float32Array }
@@ -118,7 +118,7 @@ export function createRiders(s: Shared, atOnce = false): Riders | null {
     const armBones = new Set(['l', 'r'].flatMap(k => below(rig, rig.at.get(`clavicle_${k}`) ?? bone[`upperarm_${k}`]))), clips = new Map<string, Clip | null>(), rest: World = { p: rig.restP, q: rig.restQ }, on = (j: number, m: Mat4) => m4.mul(m4.make(), m4.invert(m4.make(), m4.trs(m4.make(), posOf(rest, j), rotOf(rest, j), 1)), m); let lamp: Mat4 | null = null, pack: Mat4 | null = null, hold: ReturnType<Kit['hold']> | undefined; const plans = new Map<number, Plan>();
     const planFor = (shoes: boolean, armed: boolean, lit: boolean): Plan => {
       const key = (shoes ? 1 : 0) | (armed ? 2 : 0) | (lit ? 4 : 0); let p = plans.get(key); if (p) return p; if (key < 2) { plans.set(key, p = planOf(file, rig, shoes ? SHOES : 0)); return p; }
-      const q = planFor(shoes, false, false), more: Ball[] = []; if (armed) { const m = packOf(file, rig); for (const z of TUBE) more.push({ part: 1, at: m4.point(m, [0, 0.085, z]), r: 0.075, on: 'spine_03' }); } if (lit) more.push({ part: 2, at: v3.add(browOf(file, rig), [0, 0, 0.018]), r: 0.03, on: 'head' });
+      const q = planFor(shoes, false, false), more: Ball[] = []; if (armed) { const m = packOf(file, rig); for (const [x, y, z, r] of TUBE) more.push({ part: 1, at: m4.point(m, [x, y, z]), r, on: 'spine_03' }); } if (lit) more.push({ part: 2, at: v3.add(browOf(file, rig), [0, 0, 0.018]), r: 0.03, on: 'head' });
       plans.set(key, p = { ...q, balls: [...q.balls, ...more] }); return p;
     };
     const clip = (n: string) => { let c = clips.get(n); if (c === undefined) clips.set(n, c = readClips(src, rig, own, n).get(n) ?? null); return c; }; let top = 0, n = 0; yield; for (const [P, i, j, k] of corners(file, /^$/)) { top = Math.max(top, P[i + 1], P[j + 1], P[k + 1]); if (++n % 4000 === 0) yield; }

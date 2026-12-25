@@ -2,6 +2,7 @@
  *  Roll follows the engine: positive raises the right edge of the picture, so banking with a right turn is negative. */
 import { RiderFlags, type RiderNetState } from '../net/types.ts';
 import type { CameraPose, Ground, RiderState, Track } from './types.ts';
+import { MIDDLE } from './fall.ts';
 import { createLens, type Passing } from './manners.ts';
 import type { Hazards } from './obstacles.ts';
 import { TrackFlag } from './types.ts';
@@ -108,7 +109,7 @@ export function createChaseCamera(given: Track, ground: Ground, solid?: Hazards,
       const f = k(0.09); q.vx += (r.vx - q.vx) * f; q.vz += (r.vz - q.vz) * f; q.x += q.vx * dt; q.z += q.vz * dt; const c = k(0.16), dx = r.x - q.x, dz = r.z - q.z, far = Math.hypot(dx, dz) * (1 - c), most = far > LAG ? c + (1 - c) * (1 - LAG / far) : c; q.x += dx * most; q.z += dz * most;
     } else { q.x = r.x; q.z = r.z; q.vx = r.vx; q.vz = r.vz; }
     // whoever flies is seen from below, with the road he flies over: the lens rises only a little with him, and goes back
-    q.fly += ((lying ? Math.max(0, (r.crash!.high ?? 0) - 0.9) : 0) - q.fly) * k(0.12);
+    q.fly += ((lying ? Math.max(0, (r.crash!.high ?? 0) - MIDDLE) : 0) - q.fly) * k(0.12);
 
     const yaw = q.yaw + q.orbit * (still > 0.001 ? 1 : 0) + q.turn, dist = lerp(q.dist, 4.3 + 0.5 * q.fly, still), high = lerp(q.high, lerp(1.35, 1.15, q.park), still) - 0.62 * q.fly;
     const fx = Math.sin(yaw), fz = Math.cos(yaw), aside = 0.2 * (1 - still) - 0.55 * q.park;              // he rides a little right of the middle

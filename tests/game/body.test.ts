@@ -201,7 +201,7 @@ describe('the body alone', () => {
   it('is led gently to where somebody else says he is', () => {
     const go = (k: number) => {
       const F = createFall(PLAN, DECKS.board, flat(), shapes); F.start({ at: drop(0), ms: 0, v: [0, 1, 8], seed: 4 }); let most = 0, vx = 0, vz = 8;
-      for (let i = 1; i <= 360; i++) { if (k) F.lead(2, 9, 0, 0, k); F.step(i * 1000 / 120); if (i > 60) most = Math.max(most, Math.hypot(F.vel[0] - vx, F.vel[2] - vz)); vx = F.vel[0]; vz = F.vel[2]; }
+      for (let i = 1; i <= 360; i++) { if (k) F.lead(2, 0, 9, 0, 0, 0); F.step(i * 1000 / 120); if (i > 60) most = Math.max(most, Math.hypot(F.vel[0] - vx, F.vel[2] - vz)); vx = F.vel[0]; vz = F.vel[2]; }
       return { off: Math.hypot(F.mid[0] - 2, F.mid[2] - 9), most };
     }, alone = go(0), led = go(1);
     expect(led.off).toBeLessThan(0.8); expect(led.off).toBeLessThan(alone.off); expect(led.most).toBeLessThan(4);

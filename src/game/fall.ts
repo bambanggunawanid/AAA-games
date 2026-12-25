@@ -8,7 +8,7 @@
  *    fall.pose(f, pose);                                                           // thirteen parts and the board, f = 0..1 between the last two steps: draw this with link.bones() and link.board()
  *    fall.mid, fall.vel, fall.high, fall.still                                     // where his middle is, how fast, how high above the ground, for how long he has been lying still
  *    fall.touches, fall.scrape, fall.met, fall.hit                                 // what happened in this step, for sound, dust, sparks, flying cones, and for the car that hit him
- *    fall.lead(x, z, vx, vz)                                                       // before a step: gently toward where his own client says he is
+ *    fall.lead(x, y, z, vx, vy, vz)                                                // before a step: toward where his own client says he is
  *
  *  Same start, same steps, same cars: same fall, on every machine. A second start() begins a new one. Somebody far away gets least = 2.
  *
@@ -26,11 +26,15 @@ import { DT, G } from './tuning.ts';
 export interface CarHit { car: number; hard: number; x: number; y: number; z: number; way: 'over' | 'aside' | 'free' }
 /** Never higher than this above the ground (a slow hit lifts him less, down to `low`), never farther than this in one flight, never faster round than this. */
 export const LIMITS = { high: 4.6, low: 2.7, far: 25, spin: 8.5 } as const;
+/** Height of the middle of somebody who stands on his board. What the game and other clients are told of somebody who falls is the place so far below his middle, or on the ground. */
+export const MIDDLE = 0.9;
 /** Steps in which the solver alone decides, the longest time he is led, by the bumper and on the way over a windscreen and a roof, and until a car may throw him again, s. */
 const HONEST = 2, LED = 0.13, SLID = 0.32, AGAIN = 0.7;
 const LOOK = 0.04, AHEAD = 105;                                // his way and that of the car are compared at these times, until he lies still for sure
 /** Steps after which it is clear what a rail, a tree or a rock has taken from him, the share of it that throws him back and the share that throws him up, and the most of both, m/s. */
 const FELT = 4, BACK = 0.3, UP = 0.17, RECOIL = [4.2, 2.6] as const;
+/** How hard somebody may be led to where his own client says he is, at first and later, m/s2. */
+const GUIDE = [38, 11] as const;
 /** Slowing down on the ground, m/s2: sliding flat, and tumbling with jumps in between. */
 const DRAG = [12, 6];
 
@@ -44,7 +48,9 @@ export function createFall(plan: Plan, deck: Deck | null, place: Place, shapes: 
   /** The hit that is going on: with which car, since how many steps, his speed before it; and the lead he gets. */
   let struck = -1, since = 0, last = -9, by = -1, led = 0, free = 0, over1 = false, hurt = 0, down = 0, slow = 0, tired = 0, seed = 0, top: number = LIMITS.high, hit: CarHit | null = null;
   /** The same for something firm: steps until it is clear, when the last one was, his speed before it. */
-  let recoil = 0, stopped = -9; const came: [number, number, number] = [0, 0, 0];
+  let recoil = 0, stopped = -9, thrown = false; const came: [number, number, number] = [0, 0, 0];
+  /** Place and speed that somebody else has told, see lead(). */
+  let told = false; const truth = new Float64Array(6);
   const before: [number, number, number] = [0, 0, 0], slope: [number, number] = [0, 0], goal = new Float64Array(6);
 
   /** Way of the car from now on, at the times that are looked at. */
@@ -125,6 +131,7 @@ export function createFall(plan: Plan, deck: Deck | null, place: Place, shapes: 
       }
       if (least === Infinity) { best = fallback; way = 'aside'; }
     }
+    if (told) { const d = (c: number) => clamp((truth[c] - mid[c]) * 2.5, -5, 5); best = keep(truth[3] + d(0), Math.max(lift, truth[4] + d(1) - slopeX * truth[3] - slopeZ * truth[5]), truth[5] + d(2)); way = 'free'; }
     // he goes round forward over a bonnet, sideways off a corner; what the hit gave him counts first
     body.turning(spin);
     const wide = Math.hypot(spin[0], spin[1], spin[2]), want = way === 'over' ? 5.2 + 1.2 * chance(4) : way === 'aside' ? 4 : 0, ax = -fz, az = fx, has = spin[0] * ax + spin[2] * az,
@@ -138,13 +145,15 @@ export function createFall(plan: Plan, deck: Deck | null, place: Place, shapes: 
     body, mid, vel, get touches() { return body.touches; }, get scrape() { return body.scrape; }, get met() { return body.met; }, get still() { return body.still; }, get age() { return body.age; },
     /** The car that has begun to hit him in this step or, once its throw is decided, has thrown him; null most of the time. */
     get hit() { return hit; },
+    /** In this step something firm, a rail, a tree or a rock, has thrown him back. */
+    get recoil() { return thrown; },
     /** Metres of his middle above the ground. */
     get high() { return mid[1] - body.floor(mid[0], mid[2]); },
     /** Substeps while nothing special happens: 4, or 2 for somebody far away. */
     set least(n: number) { body.least = n; },
-    start(o: Start): void { body.start(o); struck = by = -1; since = 0; last = -9; led = 0; free = 0; hurt = 0; down = slow = tired = 0; hit = null; seed = Math.floor(o.seed ?? 0); top = LIMITS.high; recoil = 0; stopped = -9; },
+    start(o: Start): void { body.start(o); struck = by = -1; since = 0; last = -9; led = 0; free = 0; hurt = 0; down = slow = tired = 0; hit = null; seed = Math.floor(o.seed ?? 0); top = LIMITS.high; recoil = 0; stopped = -9; told = false; },
     step(ms: number): void {
-      hit = null; if (struck < 0) for (let c = 0; c < 3; c++) before[c] = vel[c];
+      hit = null; thrown = false; if (struck < 0) for (let c = 0; c < 3; c++) before[c] = vel[c];
       if (body.age > 0) { const x = mid[0], z = mid[2], h = body.floor(x, z); slope[0] = tilt(body.floor(x + 1, z) - h, h - body.floor(x - 1, z)); slope[1] = tilt(body.floor(x, z + 1) - h, h - body.floor(x, z - 1)); }
       // muscles: a moment of surprise, then he makes himself small and holds his arms before his head; they give in with the first blows and as he slows down
       const age = body.age, speed = Math.hypot(vel[0], vel[1], vel[2]), high = body.age > 0 ? mid[1] - body.floor(mid[0], mid[2]) : 1; slow = speed < 0.6 ? slow + DT : 0; const lies = high < 0.5 || slow > 0.25;
@@ -178,7 +187,7 @@ export function createFall(plan: Plan, deck: Deck | null, place: Place, shapes: 
       }
       // whatever stands firm throws him back: flesh alone would only drop down in front of it
       if (recoil > 0 && --recoil === 0 && struck < 0) {
-        const x = vel[0] - came[0], z = vel[2] - came[2], l = Math.hypot(x, z); if (l > 2) { const k = Math.min(BACK, RECOIL[0] / l), y = Math.max(0, Math.min(UP * l, RECOIL[1]) - vel[1]), r = 1.1 + 0.8 * hash(8, seed); body.shove(x * k, y, z * k, z / l * r, 0.8 * (hash(9, seed) - 0.5), -x / l * r); }
+        const x = vel[0] - came[0], z = vel[2] - came[2], l = Math.hypot(x, z); if (l > 2) { thrown = true; const k = Math.min(BACK, RECOIL[0] / l), y = Math.max(0, Math.min(UP * l, RECOIL[1]) - vel[1]), r = 1.1 + 0.8 * hash(8, seed); body.shove(x * k, y, z * k, z / l * r, 0.8 * (hash(9, seed) - 0.5), -x / l * r); }
       }
       if (!recoil && age - stopped > 0.5 && struck < 0) for (const t of body.touches) if (t.part < 13 && t.hard > 3.5 && (t.on === 'thing' || t.on === 'fence') && Math.abs(t.ny) < 0.7) { recoil = FELT; stopped = age; for (let c = 0; c < 3; c++) came[c] = before[c]; break; }
       // a windscreen may throw him up again, but never out of sight
@@ -187,9 +196,15 @@ export function createFall(plan: Plan, deck: Deck | null, place: Place, shapes: 
       body.turning(spin); const w = Math.hypot(spin[0], spin[1], spin[2]); if (w > LIMITS.spin * 1.15) { const k = (LIMITS.spin * 1.15 / w - 1) * 0.25; body.shove(0, 0, 0, spin[0] * k, spin[1] * k, spin[2] * k); }
     },
     pose: (f: number, o: Pose): Pose => body.pose(f, o),
-    /** Leads him gently to where somebody else says he is, for riders of other clients: to be called every step. `k` 0..1 how firmly. */
-    lead(x: number, z: number, vx: number, vz: number, k = 1): void {
-      const ax = clamp((x - mid[0]) * 10 + (vx - vel[0]) * 5, -9, 9) * k * DT, az = clamp((z - mid[2]) * 10 + (vz - vel[2]) * 5, -9, 9) * k * DT; if (Math.abs(ax) + Math.abs(az) > 0.004) body.shove(ax, 0, az);
+    /** Leads him to where somebody else says he is, for riders of other clients: to be called every step with the place of his state (MIDDLE below his own) and its speed. A blow that he took over there
+     *  and not here hits him at once; the rest goes firmly in the first moments, while what was drawn of him had to be a guess, then gently, and harder again if he is far off. A car that hits him here
+     *  as well throws him the way it has thrown him there. */
+    lead(x: number, foot: number, z: number, vx: number, vy: number, vz: number): void {
+      const under = body.floor(x, z), flies = foot - under > 0.03, y = flies ? foot + MIDDLE : under + 0.4, age = body.age; told = true; truth.set([x, y, z, vx, vy, vz]); if (body.still > 0.2) return;
+      const high = age > 0 ? mid[1] - body.floor(mid[0], mid[2]) : 1, air = flies && age < 0.8 ? 1 : smooth(0.4, 0.8, high), ex = x - mid[0], ey = y - mid[1], ez = z - mid[2], ux = vx - vel[0], uy = (vy - vel[1]) * air, uz = vz - vel[2];
+      if (age < 0.7 && ux * ux + uy * uy + uz * uz > 64) { body.shove(ux * 0.6, uy * 0.6, uz * 0.6); return; }
+      const most = lerp(GUIDE[0], GUIDE[1], smooth(0.3, 0.9, age)) + 8 * clamp(Math.sqrt(ex * ex + ez * ez) - 1, 0, 3), ax = ex * 30 + ux * 9, ay = ey * 30 * air + uy * 9, az = ez * 30 + uz * 9, l = Math.sqrt(ax * ax + ay * ay + az * az), k = l > most ? most / l * DT : DT;
+      if (l > 0.5) body.shove(ax * k, ay * k, az * k);
     },
   };
 }
