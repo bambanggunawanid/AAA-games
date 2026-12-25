@@ -406,6 +406,8 @@ html { --safe-l: max(env(safe-area-inset-left, 0px), var(--cut-l, 0px)); --safe-
 .dk .news { display: grid; gap: .15rem; max-width: min(38rem, 92vw); font-size: 1.2rem; line-height: 1.3; font-weight: 600; text-wrap: balance; p { position: relative; } }
 .dk .film { display: flex; align-items: center; gap: .55rem; font-weight: 600; i { width: .72rem; height: .72rem; border-radius: 50%; background: #ff4628; box-shadow: 0 0 0 .1rem #fff, 0 0 .4rem rgb(var(--dark) / .7); } }
 .dk .stats { font-size: 1rem; line-height: 1.2; }
+/* on the title it stands beside the wordmark, not on it */
+@media (orientation: landscape) { .dk[data-view=title] { .top { justify-items: end; padding-right: var(--right); text-align: right; } .news { max-width: min(38rem, 100vw - var(--side) - min(34rem, 100vh) - var(--right) - 1.4rem); } } }
 
 /* ---------- thumbs ---------- */
 

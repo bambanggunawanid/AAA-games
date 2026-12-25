@@ -68,10 +68,18 @@
 }
 @media (max-height: 480px) and (max-width: 700px) {
   .dk .results { grid-template-columns: minmax(0, 1fr) minmax(16.5rem, .86fr); column-gap: 1.6rem; h1 { font-size: 2.1rem; line-height: 1.15; text-wrap: balance; } .time { font-size: 3rem; } &.fought .time { font-size: 2.6rem; } }
+  .dk[data-view=title] .news { font-size: 1.05rem; } .dk[data-view=paused] { .top { justify-items: end; padding-right: var(--right); text-align: right; } .news { max-width: 58vw; } }
   .dk .lobby .menu { column-gap: 1.1rem; .item, .lead .item { font-size: 1.55rem; } .label { width: 3.9rem; } .choice .set label { padding: 0 .5rem; } .choice .set { margin-left: -.5rem; } }
 
   /* a message stands between the clock and the road ahead */
   .dk.thumbs .flash { inset-inline: calc(var(--x) + 15.4rem) calc(var(--xr) + 8.8rem); strong { font-size: 2.3rem; } span { font-size: 1.3rem; } &.long strong { font-size: 1.75rem; } }
+}
+
+/* on the narrowest ones a note goes below its word where it does not fit beside it, and names come before everything that stands beside them */
+@media (max-height: 480px) and (max-width: 600px) {
+  .dk .choose .entry { flex-wrap: wrap; row-gap: 0; .note { line-height: 1.2; } }
+  .dk .riders li { grid-template-columns: auto minmax(0, 1fr) 1rem; .kit { display: none; } }
+  .dk .results { grid-template-columns: minmax(0, 1fr) 18.6rem; column-gap: 1rem; }
 }
 
 /* a little wider, everything of a result fits into one line if the heading takes two */
@@ -85,6 +93,8 @@
   .dk :is(.title, .paused) .help { display: none !important; }
   .dk .paused .small { position: absolute; right: var(--right); bottom: var(--foot); }
   .dk .friends .menu { min-height: 0; max-height: 100%; overflow: hidden auto; scrollbar-width: none; pointer-events: auto; > * { flex: none; } }
+  /* above the speed there is room for two lines: one for what is shown all the time, one for the latest news */
+  .dk[data-view=ride] .top { grid-template-columns: auto auto; justify-content: start; column-gap: 1.2rem; .news { grid-column: 1 / -1; } .news p:not(:last-child) { display: none; } }
 }
 
 /* ---------- a phone held upright in a browser ---------- */
