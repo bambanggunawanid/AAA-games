@@ -57,8 +57,9 @@ jar --create --file "$work/classes.jar" -C "$work/classes" .
 if command -v zip >/dev/null; then (cd "$work/dex" && zip -q -X ../base.apk classes*.dex); else jar --update --file "$work/base.apk" --no-manifest -C "$work/dex" classes.dex; fi
 
 # --- Android's own checks
-if [ -n "$lint" ]; then
-  check="$sdk/cmdline-tools/latest/bin/lint"; [ -x "$check" ] || fail 'The SDK has no lint. Install it: sdkmanager "cmdline-tools;latest"'
+check="$sdk/cmdline-tools/latest/bin/lint"
+if [ -n "$lint" ] && [ ! -x "$check" ]; then echo 'The SDK has no lint, so nothing is checked. It comes with: sdkmanager "cmdline-tools;latest"' >&2
+elif [ -n "$lint" ]; then
   sed "s/<application/<uses-sdk android:minSdkVersion=\"$min\" android:targetSdkVersion=\"$target\" \/> &/" "$work/AndroidManifest.xml" > "$work/checked.xml"
   { echo "<project><sdk dir=\"$sdk\"/><root dir=\"$here/app\"/><module name=\"app\" android=\"true\" library=\"false\" compile-sdk-version=\"$target\"><manifest file=\"$work/checked.xml\"/>"
     while read -r f; do echo "<src file=\"$f\"/>"; done < "$work/sources"; find "$main/res" -type f | while read -r f; do echo "<resource file=\"$f\"/>"; done; echo '</module></project>'; } > "$work/project.xml"

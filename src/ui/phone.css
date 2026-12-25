@@ -64,6 +64,9 @@
   .dk.thumbs .flash { inset-inline: calc(var(--x) + 15.4rem) calc(var(--xr) + 8.8rem); strong { font-size: 2.3rem; } span { font-size: 1.3rem; } &.long strong { font-size: 1.75rem; } }
 }
 
+/* a little wider, everything of a result fits into one line if the heading takes two */
+@media (max-height: 480px) and (min-width: 881px) and (max-width: 1000px) { .dk .results.fought h1 { max-width: 17rem; text-wrap: balance; } }
+
 /* a phone set to the largest display size has only some 300 lines left */
 @media (pointer: coarse) and (max-height: 340px) {
   .dk :is(.title, .paused) .help { display: none !important; }

@@ -489,10 +489,11 @@ html { --safe-l: max(env(safe-area-inset-left, 0px), var(--cut-l, 0px)); --safe-
 }
 
 /* narrow tables: the second line of a rider holds points and gap */
-@media (orientation: portrait), (max-width: 700px), (max-height: 480px) and (max-width: 960px) {
+@media (orientation: portrait), (max-width: 700px), (max-height: 480px) and (max-width: 880px) {
   .dk .order {
     &, tbody { display: block; } line-height: 1.35;
     tr { display: grid; grid-template-columns: 2ch minmax(0, 1fr) auto; column-gap: .75rem; padding: .24rem 0; } td { padding: 0; }
+    tr:has(> .who:first-child) { grid-template-columns: minmax(0, 1fr) auto; }          /* the fastest of all have no rank in front */
     .who { min-width: 0; max-width: none; padding: 0 0 0 .15rem; } .gap, .pts { grid-row: 2; font-size: 1.05rem; } .pts { grid-column: 2; padding-left: 1.72rem; text-align: left; &:not(:empty)::after { content: ' points'; } } .gap { grid-column: 3; }
   }
 }
