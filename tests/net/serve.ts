@@ -28,13 +28,15 @@ function classes(): string {
   } finally { rmSync(work, { recursive: true, force: true }); }
   return dir;
 }
+/** Before the first test begins: on a busy computer this may take longer than a test has time for. */
+const CLASSES = JAVA ? classes() : '';
 
 type Told = Record<string, any>;
 let desk: { child: ChildProcess; ask(m: Told, hear: (t: Told) => boolean): void } | null = null, count = 0;
 /** One Java program serves a whole test file. It ends when its input does. */
 export function phone() {
   if (desk) return desk;
-  const child = spawn('java', ['-cp', classes(), 'id.bambanggunawan.duskline.Desk'], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, LC_ALL: 'C.UTF-8' } }), waiting = new Map<number, (t: Told) => boolean>();
+  const child = spawn('java', ['-cp', CLASSES, 'id.bambanggunawan.duskline.Desk'], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, LC_ALL: 'C.UTF-8' } }), waiting = new Map<number, (t: Told) => boolean>();
   createInterface({ input: child.stderr! }).on('line', (l) => { if (!/^Picked up /.test(l)) console.error(`[java] ${l}`); });
   createInterface({ input: child.stdout! }).on('line', (l) => { const t = JSON.parse(l) as Told, hear = waiting.get(t.id); if (hear && !hear(t)) waiting.delete(t.id); });
   child.on('exit', (code) => { if (code) throw new Error(`The program that plays the phone is gone (${code}), as the app would be on a phone.`); });
