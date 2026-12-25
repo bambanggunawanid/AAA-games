@@ -20,6 +20,8 @@ const MAIN = ['pelvis', 'spine_03', 'head', 'upperarm_l', 'lowerarm_l', 'upperar
 /** Bones that belong to two parts: lower one, upper one, and the share of the upper one. */
 const SHARED: Record<string, readonly [number, number, number]> = { spine_01: [0, 1, 0.22], spine_02: [0, 1, 0.6], neck_01: [1, 2, 0.45] };
 
+/** Bones of a braid from the head down, if there is one. */
+const braidOf = (rig: Rig): number[] => rig.names.flatMap((n, j) => (/^hair_\d+$/.test(n) ? [j] : [])).sort((a, b) => (rig.names[a] < rig.names[b] ? -1 : 1)), clampR = (r: number) => Math.min(0.05, Math.max(0.01, r));
 const rank = (a: number[], f: number, none: number) => (a.length > 5 ? a.sort((x, y) => x - y)[Math.round((a.length - 1) * f)] : none);
 
 /** Measures a character: joints from the rig, thickness slice by slice from the drawn mesh, loose clothes and helmet included. `skates`: height of the wheel frames below the soles, 0 = none. */
@@ -58,6 +60,10 @@ export function planOf(src: Gltf, rig: Rig, skates = 0): Plan {
     const on = `${n}_03_${s}`, a = pos(on), l = of(on), d = v3.norm(v3.sub(a, pos(`${n}_02_${s}`))), far = Math.max(0.012, rank(l.map(p => v3.dot(v3.sub(p, a), d)), 0.98, 0.022)); return { p: v3.mad(a, d, far - 0.01), r: 0.012, on };
   };
   const m: Measures = {
+    tail: braidOf(rig).map(j => rig.names[j]).flatMap((n, i, l) => {
+      const a = pos(n), pts = of(n), r = clampR((rank(pts.map(p => p[0]), 0.98, 0.02) - rank(pts.map(p => p[0]), 0.02, -0.02)) / 2), d = i ? v3.norm(v3.sub(a, pos(l[i - 1]))) : [0, -1, 0] as V3;
+      return i < l.length - 1 ? [{ p: a, r }] : [{ p: a, r }, { p: v3.mad(a, d, Math.max(0.04, rank(pts.map(p => v3.dot(v3.sub(p, a), d)), 0.98, 0.1))), r: r * 0.7 }];
+    }),
     pelvis, waist: v3.mix(has('spine_01') ? pos('spine_01') : pelvis, waist0, 0.5), neck: v3.mix(neck0, head0, 0.5), crown: [0, box[1][1], mid[2]], shoulder: S, elbow: E, wrist: W, hip: H, knee: K, ankle: A,
       knuckle: sides(s => s).map((s, i) => finger(s, i, 'middle_01', 0.09)),
     trunk: [cut(pelvis, v3.sub(waist0, pelvis)), cut(waist0, v3.sub(neck0, pelvis)), cut(v3.mix(waist0, neck0, 0.5), v3.sub(neck0, waist0)), cut(v3.mix(waist0, neck0, 0.86), v3.sub(neck0, waist0))], throat: { p: v3.mix(neck0, head0, 0.4), r: 0.065 },
@@ -92,7 +98,7 @@ export interface Link {
   board(at: Pose, origin: P3, out: Mat4): Mat4;
 }
 export function createLink(rig: Rig, plan: Plan): Link {
-  const main = MAIN.map(n => rig.at.get(n) ?? 0), at = newPose(), balls = new Float64Array(plan.balls.length * 3), rest: World = { p: rig.restP, q: rig.restQ };
+  const main = MAIN.map(n => rig.at.get(n) ?? 0), braid = plan.tail?.length ? braidOf(rig) : [], at = newPose(), balls = new Float64Array(plan.balls.length * 3), rest: World = { p: rig.restP, q: rig.restQ };
   /** For every bone the part it hangs on, a second one it shares, and how much of that. */
   const of = rig.names.map((name, j) => {
     const s = SHARED[name]; if (s) return s;
@@ -108,7 +114,10 @@ export function createLink(rig: Rig, plan: Plan): Link {
       const rq = quat.fromMat(root), bp = rig.names.map((_, j) => m4.point(root, posOf(w, j))), bq = rig.names.map((_, j) => quat.norm(quat.mul(rq, rotOf(w, j))));
       for (let i = 0; i < PARTS; i++) { const j = main[i], q = quat.norm(quat.mul(bq[j], quat.inv(rotOf(rest, j)))); at.q.set(q, i * 4); at.p.set(v3.add(bp[j], quat.rot(q, v3.sub(plan.joint[i] as V3, posOf(rest, j)))), i * 3); }
       for (let j = 0; j < rig.n; j++) for (const [k, p] of [of[j][0], of[j][1]].entries()) { const q = quat.inv(partQ(at, p)); P.set(quat.rot(q, v3.sub(bp[j], partP(at, p))), j * 6 + k * 3); R.set(quat.mul(q, bq[j]), j * 8 + k * 4); }
-      plan.balls.forEach((_, i) => balls.set(v3.add(bp[ride[i]], quat.rot(bq[ride[i]], place[i])), i * 3)); return { at, balls };
+      plan.balls.forEach((_, i) => balls.set(v3.add(bp[ride[i]], quat.rot(bq[ride[i]], place[i])), i * 3));
+      // the tip of a braid has no bone of its own
+      if (braid.length) { at.tail ??= new Float64Array(plan.tail!.length * 3); braid.forEach((j, k) => { at.tail!.set(bp[j], k * 3); }); const j = braid[braid.length - 1], n = braid.length; at.tail.set(v3.add(bp[j], quat.rot(quat.mul(bq[j], quat.inv(rotOf(rest, j))), v3.sub(plan.tail![n].p as V3, posOf(rest, j)))), n * 3); }
+      return { at, balls };
     },
     board: (o, origin, out) => m4.trs(out, v3.sub(partP(o, PARTS), origin as V3), partQ(o, PARTS), 1),
     bones(o, origin, w) {
@@ -118,6 +127,11 @@ export function createLink(rig: Rig, plan: Plan): Link {
         }, [p, q] = get(a, 0);
         if (f > 0) { const [p1, q1] = get(b, 1); w.p.set(v3.mix(p, p1, f), j * 3); w.q.set(quat.nlerp(q, q1, f), j * 4); } else { w.p.set(p, j * 3); w.q.set(quat.norm(q), j * 4); }
       }
+      // a braid points from one of its points to the next one
+      const l = o.tail; if (l) braid.forEach((j, k) => {
+        const a = v3.sub([l[k * 3], l[k * 3 + 1], l[k * 3 + 2]], origin as V3), b = v3.sub([l[k * 3 + 3], l[k * 3 + 4], l[k * 3 + 5]], origin as V3), q = rotOf(w, j), was = quat.rot(quat.mul(q, quat.inv(rotOf(rest, j))), v3.sub(plan.tail![k + 1].p as V3, plan.tail![k].p as V3));
+        w.p.set(a, j * 3); w.q.set(quat.norm(quat.mul(quat.between(v3.norm(was), v3.norm(v3.sub(b, a))), q)), j * 4);
+      });
     },
   };
 }

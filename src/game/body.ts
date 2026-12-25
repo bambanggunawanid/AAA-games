@@ -31,6 +31,8 @@ export interface Plan {
   /** Part and two of its balls: what has to keep out of each other. Trunk low and high, left then right, the skull; then for each side upper arm, forearm, hand, thigh, calf, foot; the neck, both shoulders from the chest up, and the back of the head where there is one. */
   limbs: readonly (readonly [number, number, number])[];
   mass: number;
+  /** A braid on the head: where it is fixed, its joints, its tip, and how thick it is there. */
+  tail?: readonly Slice[];
 }
 /** A round slice of somebody: its middle and its radius. */
 export interface Slice { p: P3; r: number }
@@ -45,6 +47,7 @@ export interface Measures {
   fingers: readonly (Slice & { on: string })[][];
   /** Height of what is strapped under the soles, 0 = nothing. */
   skates?: number;
+  tail?: readonly Slice[];
 }
 
 const add = (a: P3, b: P3): P3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], sub = (a: P3, b: P3): P3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], mul = (a: P3, k: number): P3 => [a[0] * k, a[1] * k, a[2] * k],
@@ -73,7 +76,7 @@ export function makePlan(m: Measures): Plan {
   limbs.push([head, throat, skull[0]], ...tops, ...skull.slice(2).flatMap((back): [number, number, number][] => [[head, skull[1], back], [head, back, skull[0]]]));
   return {
     joint: [m.pelvis, m.waist, m.neck, m.shoulder[0], m.elbow[0], m.shoulder[1], m.elbow[1], m.hip[0], m.knee[0], m.ankle[0], m.hip[1], m.knee[1], m.ankle[1]],
-    end: [m.waist, m.neck, m.crown, m.elbow[0], m.knuckle[0], m.elbow[1], m.knuckle[1], m.knee[0], m.ankle[0], m.foot[0][1].p, m.knee[1], m.ankle[1], m.foot[1][1].p], balls, rods, limbs, mass: 75,
+    end: [m.waist, m.neck, m.crown, m.elbow[0], m.knuckle[0], m.elbow[1], m.knuckle[1], m.knee[0], m.ankle[0], m.foot[0][1].p, m.knee[1], m.ankle[1], m.foot[1][1].p], balls, rods, limbs, mass: 75, tail: m.tail,
   };
 }
 const both = (x: number, y: number, z: number): readonly P3[] => [[x, y, z], [-x, y, z]], pairs = (...l: [number, number, number, number][]): Slice[][] => [1, -1].map(s => l.map(([x, y, z, r]) => ({ p: [x * s, y, z] as const, r })));
@@ -104,8 +107,8 @@ export const DECKS = { board: makeDeck(3.6, 0.122, -0.47, 0.47, 0.094, 0.123, tr
 /** The deck of a rider, null for wheel shoes, which stay on his feet. */
 export const deckOf = (gear: number, who: number): Deck | null => (gear === 1 ? null : gear === 2 ? DECKS.jet : gear === 3 ? (who === 7 ? DECKS.hover_b : DECKS.hover_a) : DECKS.board);
 
-/** Where every part is: the world place of its joint (for the board: of its origin) and its turn from the rest pose. Thirteen parts, then the board. */
-export interface Pose { p: Float64Array; q: Float64Array }
+/** Where every part is: the world place of its joint (for the board: of its origin) and its turn from the rest pose. Thirteen parts, then the board. `tail`: the points of a braid, for those who have one. */
+export interface Pose { p: Float64Array; q: Float64Array; tail?: Float64Array }
 export const newPose = (): Pose => { const q = new Float64Array((PARTS + 1) * 4); for (let i = 3; i < q.length; i += 4) q[i] = 1; return { p: new Float64Array((PARTS + 1) * 3), q }; };
 /** The rest pose of a plan put somewhere with its board below: for tests, for a server without pictures, for riders whom nobody draws. `turn` is the quaternion of the whole figure, `high` how far the
  *  soles are above (x, y, z). */
@@ -148,6 +151,8 @@ const FIRM = 4e4, TIGHT = 600, STIFF = 0.12, GRIP = 0.4;
 const BACK = 5, OUT_CAR = 6, OUT_REST = 3;
 /** Cars keep this much more distance, because here and there clothes and boots stand out from the balls, m. */
 const CLOTH = 0.015;
+/** A braid: how often it is reckoned in a step, what it swallows of its swing, 1/s, and how sharply it bends where it grows out of the head and at its joints (cosines). */
+const LOCKS = 3, LAZY = 7, BENDS = [-0.45, 0.35] as const;
 
 export type Body = ReturnType<typeof createBody>;
 /** `plan` and `deck` say who falls, `place` where, `shapes` what cars are like. Everything is allocated here; stepping allocates nothing. */
@@ -667,10 +672,40 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
     }
   }
 
+  /* ---------- a braid ---------- */
+  const tail = plan.tail ?? [], TN = tail.length, TP = f64(TN * 3), TV = f64(TN * 3), LOCK = Float64Array.from(tail, (t, i) => (i ? Math.hypot(...sub(t.p, tail[i - 1].p)) : 0)), OWN: number[] = [], NEAR = f64(nb * 3), GROWS = TN > 1 ? unit(sub(tail[1].p, tail[0].p)) : [0, -1, 0];
+  if (TN) { was.tail = f64(TN * 3); now.tail = f64(TN * 3); for (const p of [0, 1, 2, 3, 5]) for (let k = FROM[p]; k < FROM[p + 1]; k++) OWN.push(k); }
+  /** Where point i of the braid is while it sits firmly on the head, from the middle of the head. */
+  const rooted = (i: number) => { const r = sub(tail[i].p, middle[PART.head]); rot(PART.head, r[0], r[1], r[2], 0); };
+  /** It hangs on the head and is too light for him to feel. It drags through the air and lies down on the road, on his back or on a car. */
+  function dangle(): void {
+    if (!TN) return; const h = DT / LOCKS, H = PART.head * 3; rooted(0); const x1 = X[H] + T[0], y1 = X[H + 1] + T[1], z1 = X[H + 2] + T[2], x0 = TP[0], y0 = TP[1], z0 = TP[2]; TV[0] = (x1 - x0) / DT; TV[1] = (y1 - y0) / DT; TV[2] = (z1 - z0) / DT;
+    rot(PART.head, GROWS[0], GROWS[1], GROWS[2], 0); const gx = T[0], gy = T[1], gz = T[2];
+    for (const k of OWN) { const b = PB[k], i = b * 3; rot(b, BL[k * 3], BL[k * 3 + 1], BL[k * 3 + 2], 0); NEAR[k * 3] = X[i] + T[0]; NEAR[k * 3 + 1] = X[i + 1] + T[1]; NEAR[k * 3 + 2] = X[i + 2] + T[2]; }
+    for (let t = 1; t <= LOCKS; t++) {
+      const f = t / LOCKS; TP[0] = x0 + (x1 - x0) * f; TP[1] = y0 + (y1 - y0) * f; TP[2] = z0 + (z1 - z0) * f; let ax = gx, ay = gy, az = gz;
+      for (let i = 1; i < TN; i++) {
+        const o = i * 3, r = tail[i].r, px = TP[o], py = TP[o + 1], pz = TP[o + 2], air = Math.max(0, 1 - 0.12 * Math.hypot(TV[o], TV[o + 1], TV[o + 2]) * h), least = BENDS[i > 1 ? 1 : 0]; let lies = false;
+        for (let c = 0; c < 3; c++) TV[o + c] = TV[o + c] * air + (TV[o + c - 3] - TV[o + c]) * LAZY * h; TV[o + 1] -= G * h; let x = px + TV[o] * h, y = py + TV[o + 1] * h, z = pz + TV[o + 2] * h;
+        for (let n = 0; n < 3; n++) {
+          // as long as it is, and bent no sharper than hair bends
+          let dx = x - TP[o - 3], dy = y - TP[o - 2], dz = z - TP[o - 1]; const l = 1 / (Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-9); dx *= l; dy *= l; dz *= l; const c = dx * ax + dy * ay + dz * az;
+          if (c < least) { const ux = dx - c * ax, uy = dy - c * ay, uz = dz - c * az, s = Math.sqrt(1 - least * least) / (Math.sqrt(ux * ux + uy * uy + uz * uz) || 1e-9); dx = ax * least + ux * s; dy = ay * least + uy * s; dz = az * least + uz * s; }
+          x = TP[o - 3] + dx * LOCK[i]; y = TP[o - 2] + dy * LOCK[i]; z = TP[o - 1] + dz * LOCK[i];
+          for (const k of OWN) { const ex = x - NEAR[k * 3], ey = y - NEAR[k * 3 + 1], ez = z - NEAR[k * 3 + 2], q = Math.sqrt(ex * ex + ey * ey + ez * ez) || 1e-9, deep = BR[k] + r * 0.6 - q; if (deep > 0) { x += ex / q * deep; y += ey / q * deep; z += ez / q * deep; } }
+          for (let c = 0; c < C.n; c++) { const d = distanceTo(shapes[C.kind[c]], C.b, c * 12, x, y, z, OUT) - r - CLOTH; if (d < 0) { x -= OUT[0] * d; y -= OUT[1] * d; z -= OUT[2] * d; } }
+          ground(x, z); const w = 1 / Math.sqrt(1 + T[21] * T[21] + T[22] * T[22]), deep = r - (y - T[20]) * w; if (deep > 0) { x -= T[21] * w * deep; y += w * deep; z -= T[22] * w * deep; lies = true; }
+        }
+        TP[o] = x; TP[o + 1] = y; TP[o + 2] = z; const rub = (lies ? 0.75 : 1) / h; TV[o] = (x - px) * rub; TV[o + 1] = (y - py) * rub; TV[o + 2] = (z - pz) * rub;
+        ax = x - TP[o - 3]; ay = y - TP[o - 2]; az = z - TP[o - 1]; const l = 1 / (Math.sqrt(ax * ax + ay * ay + az * az) || 1e-9); ax *= l; ay *= l; az *= l;
+      }
+    }
+  }
+
   /* ---------- one step ---------- */
   const mid = f64(3), vel = f64(3); let loose = 0;
   function measure(): void { mid.fill(0); vel.fill(0); for (let i = 0; i < PARTS; i++) for (let c = 0; c < 3; c++) { mid[c] += X[i * 3 + c] * mass[i] / total; vel[c] += V[i * 3 + c] * mass[i] / total; } }
-  function publish(o: Pose): void { for (let i = 0; i < N; i++) { const h = hang[i]; rot(i, h[0], h[1], h[2], 0); for (let c = 0; c < 3; c++) o.p[i * 3 + c] = X[i * 3 + c] + T[c]; } o.q.set(Q); }
+  function publish(o: Pose): void { for (let i = 0; i < N; i++) { const h = hang[i]; rot(i, h[0], h[1], h[2], 0); for (let c = 0; c < 3; c++) o.p[i * 3 + c] = X[i * 3 + c] + T[c]; } o.q.set(Q); o.tail?.set(TP); }
 
   /** How fast part b has gone and turned since the beginning of this substep. */
   function pace(b: number, h: number, v_: Float64Array, w_: Float64Array): void {
@@ -710,6 +745,8 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
     const moving = energy() - e, k = Math.sqrt(Math.max(0, 1 - more / Math.max(moving, 1e-6))); for (let i = 0; i < PARTS * 3; i++) { V[i] *= k; W[i] *= k; }
   }
 
+  /** The step before this one begins where this one is. */
+  function same(): void { was.p.set(now.p); was.q.set(now.q); if (TN) was.tail!.set(now.tail!); }
   /** Cars that may come near him or the board within the next tenth of a second. */
   function traffic(ms: number): void {
     const t = place.traffic, wide = 24 + (deck ? Math.hypot(X[B * 3] - mid[0], X[B * 3 + 2] - mid[2]) : 0); list.length = 0;
@@ -793,14 +830,15 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
       V.fill(0); W.fill(0); measure(); const s = o.spin ?? [0, 0, 0];
       for (let i = 0; i < PARTS; i++) { const r: P3 = [X[i * 3] - mid[0], X[i * 3 + 1] - mid[1], X[i * 3 + 2] - mid[2]]; V.set(add(o.v, cross(s, r)), i * 3); W.set(s, i * 3); } V.set(o.board?.v ?? o.v, B * 3);
       W.set(o.board?.spin ?? [0, 0, 0], B * 3); measure();
-      place.look(mid[0], mid[2]); traffic(o.ms); if (list.length) { cars(o.ms); outOf(0, PARTS, 0); if (deck) outOf(B, N, B); C.n = 0; measure(); }
+      const from = [X[6], X[7], X[8]]; place.look(mid[0], mid[2]); traffic(o.ms); if (list.length) { cars(o.ms); outOf(0, PARTS, 0); if (deck) outOf(B, N, B); C.n = 0; measure(); }
       for (let p = 0; p < parts; p++) for (let k = FROM[p]; k < FROM[p + 1]; k++) { rot(p, BL[k * 3], BL[k * 3 + 1], BL[k * 3 + 2], 0); const x = X[p * 3] + T[0], y = X[p * 3 + 1] + T[1]; ground(x, X[p * 3 + 2] + T[2]); SUNK[k] = clamp(BR[k] - (y - T[20]) / Math.sqrt(1 + T[21] * T[21] + T[22] * T[22]), 0, 0.12); }
       survey(around[0], mid[0], mid[2], 1.6); shown[0] = shown[1] = false; rails();
-      publish(now); was.p.set(now.p); was.q.set(now.q);
+      for (let i = 0; i < TN; i++) { rooted(i); for (let c = 0; c < 3; c++) { TP[i * 3 + c] = o.at.tail && i ? o.at.tail[i * 3 + c] + X[6 + c] - from[c] : X[6 + c] + T[c]; TV[i * 3 + c] = V[6 + c]; } }
+      publish(now); same();
     },
     /** Goes on by one step of 1/120 s, to the race clock `ms`. */
     step(ms: number): void {
-      was.p.set(now.p); was.q.set(now.q); touches.length = 0; met.length = 0; age += DT; scrape[0].slip = scrape[0].press = scrape[1].slip = scrape[1].press = 0; const i = B * 3;
+      same(); touches.length = 0; met.length = 0; age += DT; scrape[0].slip = scrape[0].press = scrape[1].slip = scrape[1].press = 0; const i = B * 3;
       if (ticks++ % 12 === 0) { place.look(mid[0], mid[2]); traffic(ms); } const fast = cars(ms); loose = 0; if (C.n) asleep = gone = false; if (asleep && (gone || !deck)) { calm += DT; return; }
       first = asleep ? B : 0; if (deck) { survey(around[1], X[i], X[i + 2], 0.8); } if (!first) { survey(around[0], mid[0], mid[2], 1.6); rails(); eased = smooth(0, 0.12, age); rubs = (place.surface === 'grass' ? 1.2 : place.surface === 'gravel' ? 1.05 : 1) * eased; }        // what stood or slid on the road a moment ago is not torn away from under him
       give = 1 - smooth(0, 0.4, age); if (!first) {
@@ -813,7 +851,7 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
       } const had = first ? 0 : energy();
       const k = clamp(Math.ceil(Math.max(fast, brisk) * DT / 0.016), least, fast > 0 ? 24 : 8), h = DT / k; for (let i = 0; i < k; i++) substep(h, (i + 1) / k); loose = k; let pushed = false;
       for (let c = 0; c < C.n; c++) if (C.hit[c] > 0) pushed = true; if (!first && !pushed) temper(had); if (!first) clear();
-      measure(); publish(now); brisk = 0; for (let b = 0; b < PARTS * 3; b += 3) { const x = V[b] - vel[0], y = V[b + 1], z = V[b + 2] - vel[2]; brisk = Math.max(brisk, x * x + y * y + z * z); } brisk = Math.sqrt(brisk);
+      measure(); if (!first) dangle(); publish(now); brisk = 0; for (let b = 0; b < PARTS * 3; b += 3) { const x = V[b] - vel[0], y = V[b + 1], z = V[b + 2] - vel[2]; brisk = Math.max(brisk, x * x + y * y + z * z); } brisk = Math.sqrt(brisk);
       // still is who has not really moved for a while, whatever flickers from one step to the next; and who only creeps in the end may stop
       calm += DT; const lax = 6e-4 + 4e-3 * clamp01(worn);
       for (let b = 0; b < PARTS && calm > 0; b++) {
@@ -825,7 +863,7 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
     },
     /** Every part f of the way (0..1) between the last two steps. */
     pose(f: number, o: Pose): Pose {
-      for (let i = 0; i < o.p.length; i++) o.p[i] = was.p[i] + (now.p[i] - was.p[i]) * f;
+      for (let i = 0; i < o.p.length; i++) o.p[i] = was.p[i] + (now.p[i] - was.p[i]) * f; if (TN) { o.tail ??= f64(TN * 3); for (let i = 0; i < TN * 3; i++) o.tail[i] = was.tail![i] + (now.tail![i] - was.tail![i]) * f; }
       for (let i = 0; i < N * 4; i += 4) {
         const a = was.q, b = now.q, s = a[i] * b[i] + a[i + 1] * b[i + 1] + a[i + 2] * b[i + 2] + a[i + 3] * b[i + 3] < 0 ? -f : f, x = a[i] * (1 - f) + b[i] * s, y = a[i + 1] * (1 - f) + b[i + 1] * s,
           z = a[i + 2] * (1 - f) + b[i + 2] * s, w = a[i + 3] * (1 - f) + b[i + 3] * s, l = 1 / Math.sqrt(x * x + y * y + z * z + w * w);
@@ -866,7 +904,7 @@ export function createBody(plan: Plan, deck: Deck | null, place: Place, shapes: 
     /** Height of the ground under (x, z), from what is remembered. */
     floor(x: number, z: number): number { ground(x, z); return T[20]; },
     /** Moves everything without changing any speed. */
-    carry(x: number, y: number, z: number, board = true): void { for (let i = 0; i < (board ? N : PARTS) * 3; i += 3) { X[i] += x; X[i + 1] += y; X[i + 2] += z; } measure(); publish(now); was.p.set(now.p); was.q.set(now.q); },
+    carry(x: number, y: number, z: number, board = true): void { for (let i = 0; i < (board ? N : PARTS) * 3; i += 3) { X[i] += x; X[i + 1] += y; X[i + 2] += z; } for (let i = 0; i < TN * 3; i += 3) { TP[i] += x; TP[i + 1] += y; TP[i + 2] += z; } measure(); publish(now); same(); },
     /** Balls in the world, x y z r each, in the order of the plan, then those of the board. An array that is large enough for them is used again. */
     balls(given?: Float64Array): Float64Array {
       const o = given && given.length >= nb * 4 ? given : f64(nb * 4);

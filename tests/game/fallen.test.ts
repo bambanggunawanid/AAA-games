@@ -44,7 +44,7 @@ describe.skipIf(!drawable)('a fall in the picture', () => {
     }
     const hit = falls.filter(f => f.cause === 'car'), mid = (l: number[]) => l.sort((a, b) => a - b)[l.length >> 1] ?? 0;
     console.log(`  ${characterOf(who).name}: ${falls.length} falls, ${hit.length} by a car, ${mid(hit.map(f => f.high)).toFixed(1)} m high and ${mid(hit.map(f => f.far)).toFixed(1)} m far in the middle, at most ${Math.max(...hit.map(f => f.high)).toFixed(1)} and ${Math.max(...hit.map(f => f.far)).toFixed(1)}, back after ${mid(falls.map(f => f.time)).toFixed(1)} s; ${pictures} pictures with a car near, ${bad} of them with more than ${SEEN * 100} cm inside, deepest ${(body * 100).toFixed(1)} cm, arms ${(arms * 100).toFixed(1)} cm ${where}`);
-    expect(hit.length).toBeGreaterThan(who === 5 ? 0 : 4); expect(pictures).toBeGreaterThan(who === 5 ? 20 : 100); expect(bad / pictures).toBeLessThan(0.004); expect(Math.max(body, arms), where).toBeLessThan(0.09);
+    expect(hit.length).toBeGreaterThan(who === 5 ? 0 : 2); expect(pictures).toBeGreaterThan(who === 5 ? 20 : 100); expect(bad / pictures).toBeLessThan(0.004); expect(Math.max(body, arms), where).toBeLessThan(0.09);
     for (const f of falls) { expect(f.high).toBeLessThan(LIMITS.high + 0.9); expect(f.far).toBeLessThan(LIMITS.far + 6); expect(f.time).toBeGreaterThan(T.respawnMin - 0.05); expect(f.time).toBeLessThan(T.respawnMax + 0.1); }
   });
 

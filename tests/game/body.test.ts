@@ -113,6 +113,21 @@ describe.skipIf(!ready)('somebody hit by a car', () => {
     const shod = await people(['rider_b', 'rider_e', 'alien_a'], 0.095); for (const c of hitCases(shod, shapes, 18, 51)) { const r = run({ ...c, deck: null }, shapes); sound(r, c.note); expect(r.rest, c.note).toBeLessThan(4.3); }
   }, 60000);
 
+  it('a braid swings after her, lies on the road, on her back and on cars, and hangs down in the end', async () => {
+    const mika = await people(['rider_b']), [{ plan }] = mika, tail = plan.tail!; expect(tail.length).toBe(4); expect((await people(['rider_a']))[0].plan.tail ?? []).toEqual([]);
+    const out = new Float64Array(3), M = new Float64Array(12), car = {} as CarView, long = tail.map((t, i) => (i ? Math.hypot(...t.p.map((x, k) => x - tail[i - 1].p[k])) : 0)); let ground = 0, inCar = 0, inHer = 0, stretch = 0, up = 0, still = 0, swings = 0;
+    for (const c of hitCases(mika, shapes, 24, 71)) run({ ...c, every: (f, ms, i) => {
+      if (i % 2) return; const P = f.pose(1, newPose()), t = P.tail!, B = f.body.balls(), head = B.subarray(4 * plan.balls.findIndex(b => b.part === PART.head && b.on === 'head')); c.place.traffic!.pose(0, ms, car); frameOf(car, M);
+      for (let k = 1; k < 4; k++) {
+        const x = t[k * 3], y = t[k * 3 + 1], z = t[k * 3 + 2], l = Math.hypot(x - t[k * 3 - 3], y - t[k * 3 - 2], z - t[k * 3 - 1]); expect(Number.isFinite(x + y + z)).toBe(true); stretch = Math.max(stretch, Math.abs(l / long[k] - 1));
+        ground = Math.max(ground, tail[k].r - (y - c.ground(x, z)) * 0.99); inCar = Math.max(inCar, -distanceTo(shapes[c.kind], M, 0, x, y, z, out)); plan.balls.forEach((b, n) => { if (b.part < 3) inHer = Math.max(inHer, B[n * 4 + 3] - Math.hypot(x - B[n * 4], y - B[n * 4 + 1], z - B[n * 4 + 2])); });
+      }
+      // how far the tip is from where it would be on a stiff braid
+      const q = [...P.q.subarray(8, 12)], stiff = quat.rot(q as [number, number, number, number], [0, 1, 2].map(k => tail[3].p[k] - tail[0].p[k]) as V3); if (Math.hypot(t[9] - t[0] - stiff[0], t[10] - t[1] - stiff[1], t[11] - t[2] - stiff[2]) > 0.1) swings++;
+      if (f.still > 0.1) { still++; if (t[10] > head[1] + head[3] + 0.05) up++; }
+    } }, shapes);
+    expect(ground).toBeLessThan(0.02); expect(inCar).toBeLessThan(0.02); expect(inHer).toBeLessThan(0.03); expect(stretch).toBeLessThan(0.35); expect(swings).toBeGreaterThan(1000); expect(still).toBeGreaterThan(200); expect(up / still, 'stands up although she lies still').toBeLessThan(0.12);
+  }, 60000);
   it('works without the file of the shapes, with boxes', () => {
     const boxes = boxShapes();
     for (const c of hitCases(crowd, shapes, 9, 31)) { const r = run(c, boxes); expect(r.nan).toBe(false); expect(r.gap, c.note).toBeLessThan(0.02); expect(r.car, c.note).toBeLessThan(0.04); expect(r.rest, c.note).toBeLessThan(4.5); }

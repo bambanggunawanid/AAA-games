@@ -45,8 +45,8 @@ export function createFalls(track: Road, ground: Ground, hazards: Pick<Hazards, 
 
 /** The pose of the last picture, moved to where he is now and turned as he has turned since. */
 function carried(p: Figure, f: Faller): { at: Pose; balls: Float64Array } {
-  const a = wrap(f.yaw - p.yaw), c = Math.cos(a), s = Math.sin(a), h = Math.sin(a / 2), w = Math.cos(a / 2), at: Pose = { p: p.at.p.slice(), q: p.at.q.slice() }, balls = p.balls.slice(), dy = f.y - p.y;
-  for (const l of [at.p, balls]) for (let i = 0; i < l.length; i += 3) { const x = l[i] - p.x, z = l[i + 2] - p.z; l[i] = f.x + c * x + s * z; l[i + 1] += dy; l[i + 2] = f.z - s * x + c * z; }
+  const a = wrap(f.yaw - p.yaw), c = Math.cos(a), s = Math.sin(a), h = Math.sin(a / 2), w = Math.cos(a / 2), at: Pose = { p: p.at.p.slice(), q: p.at.q.slice(), tail: p.at.tail?.slice() }, balls = p.balls.slice(), dy = f.y - p.y;
+  for (const l of at.tail ? [at.p, balls, at.tail] : [at.p, balls]) for (let i = 0; i < l.length; i += 3) { const x = l[i] - p.x, z = l[i + 2] - p.z; l[i] = f.x + c * x + s * z; l[i + 1] += dy; l[i + 2] = f.z - s * x + c * z; }
   for (let i = 0; i < at.q.length; i += 4) { const x = at.q[i], y = at.q[i + 1], z = at.q[i + 2], q = at.q[i + 3]; at.q[i] = w * x + h * z; at.q[i + 1] = w * y + h * q; at.q[i + 2] = w * z - h * x; at.q[i + 3] = w * q - h * y; }
   return { at, balls };
 }
