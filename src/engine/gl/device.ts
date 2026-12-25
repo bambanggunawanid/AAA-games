@@ -295,8 +295,8 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
    *  are given back when nothing has been made for a while. */
   const asides = new Map<string, Tex>(); let tidy: ReturnType<typeof setTimeout> | undefined;
   function aside(t: Tex, mip: number, layer: number): Tex {
-    const w = Math.max(1, t.width >> mip), h = Math.max(1, t.height >> mip), key = `${t.format} ${w} ${h}`, was = frame ?? null; let c = asides.get(key); if (!c) asides.set(key, c = createTexture({ label: 'aside', size: [w, h], format: t.format, usage: 2 }));
-    readFrom(t, mip, layer); work(c); gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, w, h); gl.bindFramebuffer(gl.READ_FRAMEBUFFER, frame = was);
+    const w = Math.max(1, t.width >> mip), h = Math.max(1, t.height >> mip), key = `${t.format} ${w} ${h}`, was = frame; let c = asides.get(key); if (!c) asides.set(key, c = createTexture({ label: 'aside', size: [w, h], format: t.format, usage: 2 }));
+    readFrom(t, mip, layer); work(c); gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, w, h); if (was !== undefined) gl.bindFramebuffer(gl.READ_FRAMEBUFFER, frame = was);
     clearTimeout(tidy); tidy = setTimeout(() => { for (const x of asides.values()) x.destroy(); asides.clear(); }, 3000); return c;
   }
   let small: Tex | null = null, squeeze: Pipe | null = null;
