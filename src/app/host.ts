@@ -4,13 +4,16 @@ import type { UiModel } from '../ui/types.ts';
 
 /** `DusklineApp`: the app puts it into the page before anything of the page runs. */
 export interface Phone {
-  version(): string; ready(): void; edges(): string; screen(name: string): void; frames(aim: number): void; buzz(ms: number, strength: number): void; share(text: string): void; store(): void;
+  version(): string; ready(): void; edges(): string; screen(name: string): void; sound(on: boolean): void; frames(aim: number): void; buzz(ms: number, strength: number): void; share(text: string): void; store(): void;
   clipOpen(name: string, type: string): boolean; clipPart(base64: string): boolean; clipDone(): void;
 }
 export interface Host {
   /** The page runs inside the app. */ readonly app: boolean; readonly version: string;
-  /** Every frame, after the interface has been drawn: the phone hears what is on the screen when that changes. */
-  watch(m: UiModel): void;
+  /** Every frame, after the interface has been drawn: the phone hears what is on the screen, and whether there is music, when that changes. */
+  watch(m: UiModel, silent?: boolean): void;
+  /** How much of the phone's speaker the game may use from now on: 1 all of it, 0 nothing (a call), between them while somebody else says a few words. `other`: the player has started the music
+   *  of another app. The game is silent then until the next ride begins or goes on. */
+  speaker(on: (share: number, other: boolean) => void): void;
   /** A knock in the hand, as a gamepad would shake: 0..1 each. */
   buzz(strong: number, weak: number, ms: number): void;
   /** Puts a filmed clip into the gallery. */
@@ -28,11 +31,12 @@ export const knock = (strong: number, weak: number, ms: number): [ms: number, st
 /** "left,top,right,bottom" in CSS pixels, as the app measures them. */
 export const edges = (t: string): number[] => { const e = t.split(',').map(x => Math.max(0, Math.min(200, Number(x) || 0))); return e.length === 4 ? e : [0, 0, 0, 0]; };
 
-export function createHost(at: typeof globalThis & { DusklineApp?: Phone; dusklineBack?(): boolean; dusklineEdges?(t: string): void; dusklineClip?(saved: boolean): void } = globalThis): Host {
-  const phone = at.DusklineApp; let screen = '', aim = 0, shown = false, filing: ((saved: boolean) => void) | null = null;
+export function createHost(at: typeof globalThis & { DusklineApp?: Phone; dusklineBack?(): boolean; dusklineEdges?(t: string): void; dusklineSound?(share: number): void; dusklineClip?(saved: boolean): void } = globalThis): Host {
+  const phone = at.DusklineApp; let screen = '', aim = 0, shown = false, sings = false, lost = false, heard: (share: number, other: boolean) => void = () => {}, filing: ((saved: boolean) => void) | null = null;
   if (phone) {
     const root = document.documentElement.style, SIDES = ['l', 't', 'r', 'b'];
     at.dusklineEdges = t => { edges(t).forEach((v, i) => root.setProperty(`--cut-${SIDES[i]}`, `${v}px`)); }; at.dusklineEdges(phone.edges());
+    at.dusklineSound = k => { lost = k < 0; heard(Math.max(0, k), lost); };
     at.dusklineClip = saved => { filing?.(saved); filing = null; };
     // the back button is Escape. false: there is nothing to go back to, and the app makes room for whatever was there before
     at.dusklineBack = () => {
@@ -42,11 +46,14 @@ export function createHost(at: typeof globalThis & { DusklineApp?: Phone; duskli
   }
   return {
     app: !!phone, version: phone?.version() ?? '',
-    watch(m) {
+    watch(m, silent = false) {
       if (!phone) return; const now = m.screen === 'ride' && m.paused ? 'paused' : m.screen;
-      if (now !== screen) phone.screen(screen = now); if (m.settings.smooth !== aim) phone.frames(aim = m.settings.smooth);
+      const s = m.settings, on = now !== screen; if (on) phone.screen(screen = now); if (s.smooth !== aim) phone.frames(aim = s.smooth);
+      // the game's own music needs the speaker for itself. Without it other music may go on, and the noises of the ride come on top
+      const music = !silent && s.master > 0 && s.music > 0 && !/^(loading|unsupported)$/.test(m.screen); if (music !== sings || (music && lost && on && now === 'ride')) phone.sound?.(sings = music);
       if (!shown) { shown = true; requestAnimationFrame(() => requestAnimationFrame(() => phone.ready())); }                     // two frames later the letters really stand there
     },
+    speaker(on) { heard = on; },
     buzz(strong, weak, ms) { phone?.buzz(...knock(strong, weak, ms)); },
     async save(name, clip) {
       const no = { ok: false, text: 'The clip was not saved' }; if (!phone || filing || !phone.clipOpen(name, clip.type.split(';')[0])) return no;

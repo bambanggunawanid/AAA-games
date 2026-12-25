@@ -75,10 +75,10 @@ export async function createSound(ctx: BaseAudioContext, o: Options) {
   const seatCars = allocator(CAR_VOICES, 220), seatRiders = allocator(RIDER_VOICES, 75), h: Heard = { dist: 0, pan: 0, back: 0, ratio: 1, closing: 0 }, gap = { time: 0, gap: 0, speed: 0 };
   const horn = new Float64Array(CAR_VOICES), passed = new Uint8Array(CAR_VOICES).fill(1), hand = scrape(), volume = { master: 0.8, effects: 1, music: 0.5 };
   const rolling: AudioFrame['riders'] = [];
-  let slow = 1, gear = 0, riding = false, scraping = false, asked: { x: number; y: number; z: number } | null = null, muted = false, asleep = false, lastFinish = -9;
+  let slow = 1, gear = 0, riding = false, scraping = false, asked: { x: number; y: number; z: number } | null = null, muted = false, asleep = false, part = 1, lastFinish = -9;
   moveV[0] = 1; for (let i = 0; i < CAR_VOICES; i++) moveV[1 + i * CAR + 2] = 1; for (let i = 0; i < RIDER_VOICES; i++) moveV[1 + CAR_VOICES * CAR + i * RIDER + 2] = 1;
 
-  const levels = () => { desk.master(volumeGain('master', volume.master)); desk.effectsVolume(volumeGain('effects', volume.effects)); desk.musicVolume(volumeGain('music', volume.music) * (riding ? MUSIC_RIDE : MUSIC_IDLE)); desk.gate(muted || asleep ? 0 : 1); };
+  const levels = () => { desk.master(volumeGain('master', volume.master) * part); desk.effectsVolume(volumeGain('effects', volume.effects)); desk.musicVolume(volumeGain('music', volume.music) * (riding ? MUSIC_RIDE : MUSIC_IDLE)); desk.gate(muted || asleep ? 0 : 1); };
   levels(); desk.effects(EFFECTS_IDLE);
 
   function traffic(f: AudioFrame, tempo: number): void {
@@ -141,6 +141,8 @@ export async function createSound(ctx: BaseAudioContext, o: Options) {
     mute(on: boolean): void { muted = on; levels(); },
     /** The page is out of sight: everything fades. */
     sleep(on: boolean): void { asleep = on; levels(); },
+    /** Somebody else is heard as well, for a few words: quieter until then. 0..1. */
+    share(k: number): void { part = k; levels(); },
     /** No frames arrive any more: the ride fades, the music stays.  The next update brings it back. */
     idle(): void { desk.effects(0); },
     dispose(): void { gone = true; music?.dispose(); cues?.stop(); things?.stop(); synth.stop(); desk.dispose(); },

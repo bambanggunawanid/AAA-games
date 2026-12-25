@@ -59,6 +59,7 @@ public final class MainActivity extends Activity {
   private WebView web;
   private View emblem;
   private App app;
+  Sound sound;
   private Extra[] extras = {};
   /** Read by App on its own thread. */
   volatile String edges = "0,0,0,0";
@@ -86,7 +87,7 @@ public final class MainActivity extends Activity {
     if (Build.VERSION.SDK_INT < 30) w.getDecorView().setOnSystemUiVisibilityChangeListener(seen -> { if ((seen & View.SYSTEM_UI_FLAG_FULLSCREEN) == 0) immersive(); });
     if (Build.VERSION.SDK_INT >= 33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::back);
     notes = getSharedPreferences("start", MODE_PRIVATE); fell = notes.getBoolean("here", false);
-    app = new App(this); extras = extras(); open(false);
+    app = new App(this); sound = new Sound(this); extras = extras(); open(false);
   }
 
   /* ---------- the web view ---------- */
@@ -128,7 +129,8 @@ public final class MainActivity extends Activity {
 
   private void close() {
     if (web == null) return;
-    WebView old = web; web = null; riding = false; frame.removeView(old); old.destroy();
+    WebView old = web; web = null; frame.removeView(old); old.destroy();
+    screen(""); sound.wanted(false);                   // nobody rides any more: the display may go dark again, and the speaker is free
   }
 
   /** The emblem in front of the page makes room. From then on the page covers everything, and the splash behind it need not be painted in every frame any more. */
@@ -222,9 +224,9 @@ public final class MainActivity extends Activity {
   @Override public void onBackPressed() { back(); }
 
   /** The page hears that nobody looks (visibilitychange): a ride alone waits, the sound goes. */
-  @Override protected void onPause() { look(false); if (web != null) web.onPause(); for (Extra x : extras) x.onPause(); super.onPause(); }
+  @Override protected void onPause() { look(false); sound.here(false); if (web != null) web.onPause(); for (Extra x : extras) x.onPause(); super.onPause(); }
   @Override protected void onResume() {
-    super.onResume(); look(true); immersive(); if (web != null) web.onResume(); for (Extra x : extras) x.onResume();
+    super.onResume(); look(true); immersive(); if (web != null) web.onResume(); sound.here(true); for (Extra x : extras) x.onResume();
     if (web == null && again) open(false);
   }
   @Override protected void onDestroy() { for (Extra x : extras) x.onDestroy(); app.clips.drop(); close(); super.onDestroy(); }

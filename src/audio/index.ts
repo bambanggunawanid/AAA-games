@@ -10,7 +10,7 @@ export interface DuskAudio extends GameAudio { stream(): MediaStream | null }
 export function createAudio(base = './assets/audio/'): DuskAudio {
   const folder = base.endsWith('/') ? base : base + '/', volume: { master?: number; effects?: number; music?: number } = {};
   let ctx: AudioContext | null = null, sound: Sound | null = null, opening: Promise<void> | null = null, tap: MediaStreamAudioDestinationNode | null = null;
-  let mood: Mood = 'off', muted = false, gone = false, last = 0, resting = false, hidden = false, timer = 0;
+  let mood: Mood = 'off', muted = false, gone = false, last = 0, resting = false, hidden = false, share = 1, timer = 0;
 
   const Context = () => globalThis.AudioContext ?? (globalThis as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   async function open(): Promise<void> {
@@ -20,7 +20,7 @@ export function createAudio(base = './assets/audio/'): DuskAudio {
     try {
       const s = await createSound(ctx, { base: folder, track: folder + '../world/track.json' });
       if (gone) { s.dispose(); return; }
-      s.volumes(volume); s.mute(muted); sound = s; last = performance.now(); s.sleep(hidden); s.music(mood);
+      s.volumes(volume); s.mute(muted); s.share(share); sound = s; last = performance.now(); s.sleep(hidden); s.music(mood);
       void s.rest().catch(() => {});
     } catch (e) { console.warn('Sound stays off:', e); }
   }
@@ -28,7 +28,8 @@ export function createAudio(base = './assets/audio/'): DuskAudio {
   // The game stopped calling (paused, stuck, a dialog): the ride must not howl on.
   const watch = () => { if (sound && !resting && performance.now() - last > 500) { resting = true; sound.idle(); } };
   const seen = () => {
-    hidden = document.hidden; sound?.sleep(hidden);
+  /** Out of sight, or without a share of the speaker, nothing runs. */
+    hidden = document.hidden || share <= 0; sound?.sleep(hidden);
     if (!hidden) void ctx?.resume().catch(() => {});
     else setTimeout(() => { if (hidden && ctx?.state === 'running') void ctx.suspend().catch(() => {}); }, 250);
   };
@@ -47,6 +48,7 @@ export function createAudio(base = './assets/audio/'): DuskAudio {
     get muted() { return muted; },
     mute(on) { muted = on; sound?.mute(on); },
     stream() {
+    allow(k) { share = k; if (k > 0) sound?.share(k); seen(); },
       if (!ctx || !sound || !ctx.createMediaStreamDestination) return null;
       if (!tap) { tap = ctx.createMediaStreamDestination(); sound.desk.out.connect(tap); }
       return tap.stream;

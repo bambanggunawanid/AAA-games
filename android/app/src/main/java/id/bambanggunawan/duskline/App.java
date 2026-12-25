@@ -46,6 +46,9 @@ final class App {
   /** Which screen the player looks at: "loading", "title", "lobby", "ride", "paused" and so on. While riding or waiting for friends the phone stays awake. */
   @JavascriptInterface public void screen(String name) { main.runOnUiThread(() -> main.screen(String.valueOf(name))); }
 
+  /** The page plays music, or it has fallen silent. The answer goes to `dusklineSound(how much of the speaker it may use)`. */
+  @JavascriptInterface public void sound(boolean on) { main.runOnUiThread(() -> main.sound.wanted(on)); }
+
   /** Frames a second that the player aims for. */
   @JavascriptInterface public void frames(int aim) { main.runOnUiThread(() -> main.frames(Math.max(30, Math.min(240, aim)))); }
 

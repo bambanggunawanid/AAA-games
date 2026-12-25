@@ -48,5 +48,7 @@ export interface GameAudio {
   volumes(v: { master?: number; effects?: number; music?: number }): void;
   readonly muted: boolean;
   mute(on: boolean): void;
+  /** How much of the speaker the game may use, 0..1, where a phone shares it out: 0 is a call, a little is somebody who says the way. */
+  allow(share: number): void;
   dispose(): void;
 }

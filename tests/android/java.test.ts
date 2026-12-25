@@ -1,8 +1,8 @@
 /** The parts of the Android app that need no phone: run on the JVM of this machine, where there is one. */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const root = join(import.meta.dirname, '../..'), main = join(root, 'android/app/src/main'), java = spawnSync('javac', ['-version']).status === 0, out = mkdtempSync(join(tmpdir(), 'duskline-java-'));
@@ -19,6 +19,23 @@ describe.skipIf(!java)('addresses inside the app', () => {
   it('name every file of the game', () => {
     const walk = (d: string, p = ''): string[] => readdirSync(join(d, p), { withFileTypes: true }).flatMap(e => (e.name.startsWith('.') ? [] : e.isDirectory() ? walk(d, `${p}${e.name}/`) : [p + e.name])), files = walk(join(root, 'public'));
     expect(run('files', ...files.map(f => `https://appassets.androidplatform.net/${f}?v=abc`)).split('\n')).toEqual(files.map(f => `www/${f}`));
+  });
+});
+
+/** As much of Android as Sound.java asks for: every request is written down, and the test decides about the answer. */
+const STAND_IN: Record<string, string> = {
+  'android/media/AudioManager.java': `package android.media; public class AudioManager { public interface OnAudioFocusChangeListener { void onAudioFocusChange(int change); }
+    public static final int AUDIOFOCUS_GAIN = 1, AUDIOFOCUS_LOSS = -1, AUDIOFOCUS_LOSS_TRANSIENT = -2, AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK = -3, AUDIOFOCUS_REQUEST_FAILED = 0, AUDIOFOCUS_REQUEST_GRANTED = 1, AUDIOFOCUS_REQUEST_DELAYED = 2; public static int answer = 1; public static String asked = "";
+    public int requestAudioFocus(AudioFocusRequest r) { asked += " +"; return answer; } public int abandonAudioFocusRequest(AudioFocusRequest r) { asked += " -"; return 1; } }`,
+  'android/media/AudioAttributes.java': 'package android.media; public class AudioAttributes { public static final int USAGE_GAME = 14, CONTENT_TYPE_MUSIC = 2; public static class Builder { public Builder setUsage(int u) { return this; } public Builder setContentType(int t) { return this; } public AudioAttributes build() { return new AudioAttributes(); } } }',
+  'android/media/AudioFocusRequest.java': 'package android.media; public class AudioFocusRequest { public static class Builder { public Builder(int gain) {} public Builder setAudioAttributes(AudioAttributes a) { return this; } public Builder setAcceptsDelayedFocusGain(boolean b) { return this; } public Builder setWillPauseWhenDucked(boolean b) { return this; } public Builder setOnAudioFocusChangeListener(AudioManager.OnAudioFocusChangeListener l) { return this; } public AudioFocusRequest build() { return new AudioFocusRequest(); } } }',
+  'id/bambanggunawan/duskline/MainActivity.java': 'package id.bambanggunawan.duskline; class MainActivity { String told = ""; void tell(String name, String what) { told += " " + (name.equals("dusklineSound") ? what : name); } <T> T getSystemService(Class<T> c) { try { return c.getConstructor().newInstance(); } catch (ReflectiveOperationException e) { throw new RuntimeException(e); } } }',
+};
+describe.skipIf(!java)('the speaker, which all apps share', () => {
+  it('belongs to the game while its music plays, and to calls and other music whenever they want it', () => {
+    const at = join(out, 'sound'), files = Object.entries(STAND_IN).map(([f, code]) => { const p = join(at, f); mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, code); return p; });
+    execFileSync('javac', ['--release', '17', '-encoding', 'UTF-8', '-d', at, ...files, join(main, 'java/id/bambanggunawan/duskline/Sound.java'), join(import.meta.dirname, 'SoundTest.java')], { stdio: 'pipe' });
+    expect(execFileSync('java', ['-cp', at, 'id.bambanggunawan.duskline.SoundTest'], { encoding: 'utf8', stdio: 'pipe' }).trim()).toBe('all right');
   });
 });
 

@@ -36,13 +36,14 @@ const invited = cleanRoomCode(query.get('room') ?? location.hash.slice(1));
 if (mobile) addEventListener('contextmenu', e => { if (!/^(INPUT|TEXTAREA)$/.test((e.target as HTMLElement)?.tagName ?? '')) e.preventDefault(); });          // a thumb that rests is no wish for a menu
 // a mouse counts from the moment it presses, a finger only when it lets go
 for (const e of ['pointerdown', 'pointerup', 'keydown'] as const) addEventListener(e, () => void audio.unlock(), { capture: true, passive: true });
+host.speaker((share, other) => { audio.allow(share); if (!share) game?.hidden(); if (other) ui.toast('Another app plays its music now. To hear both, turn Music off in the settings.'); });          // a ride alone waits meanwhile
 let back = -1e9; document.addEventListener('visibilitychange', () => { if (document.hidden) game?.hidden(); else back = performance.now(); });
 addEventListener('keydown', e => { if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|TEXTAREA)$/.test((e.target as HTMLElement)?.tagName ?? '')) game?.actions.fullscreen(); const n = '1234'.indexOf(e.key); if (n >= 0 && e.key && !/^INPUT$/.test((e.target as HTMLElement)?.tagName ?? '')) game?.actions.emote(n); });
 let still = 0; addEventListener('pointermove', () => { still = 0; document.body.classList.remove('riding'); });
 
 function size(): void { const k = Math.min(devicePixelRatio || 1, 2); engine?.resize(Math.round(innerWidth * k), Math.round(innerHeight * k)); }
 let last = performance.now(), screen = ''; const gaps: number[] = [];
-function show(): void { if (model.screen !== screen) { screen = model.screen; document.body.dataset.screen = screen; } ui.render(model); host.watch(model); }
+function show(): void { if (model.screen !== screen) { screen = model.screen; document.body.dataset.screen = screen; } ui.render(model); host.watch(model, audio.muted); }
 function loop(t: number): void {
   requestAnimationFrame(loop); const dt = Math.max(0, (t - last) / 1000); last = t; if (!game && dt > 0 && gaps.length < 600) gaps.push(dt * 1000);
   if (game && engine && !test) { size(); game.step(t, dt); game.paint(); still += dt; if (still > 1.6 && model.screen === 'ride' && !model.paused) document.body.classList.add('riding'); else if (model.screen !== 'ride' || model.paused) document.body.classList.remove('riding'); }
