@@ -1,7 +1,8 @@
+html { touch-action: none; }                    /* two fingers steer and slide, they never zoom the page; lists still scroll */
 html, body { margin: 0; height: 100%; background: #15121a; overflow: hidden; overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
 #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; opacity: 0; transition: opacity .9s ease-out; }
 #view.on { opacity: 1; }
 body.riding { cursor: none; }
 /* Share and who is here, drawn by the site around the page; empty everywhere else */
-#around { position: fixed; z-index: 20; right: max(1.4rem, env(safe-area-inset-right)); bottom: max(1.2rem, env(safe-area-inset-bottom)); display: none; gap: .6rem; align-items: center; --claude-color: #f7ecd6; --claude-background: rgb(30 22 18 / .55); --claude-radius: 1.2rem; --claude-font-family: Barlow, system-ui, sans-serif; }
+#around { position: fixed; z-index: 20; right: max(1.4rem, var(--safe-r)); bottom: max(1.2rem, var(--safe-b)); display: none; gap: .6rem; align-items: center; --claude-color: #f7ecd6; --claude-background: rgb(30 22 18 / .55); --claude-radius: 1.2rem; --claude-font-family: Barlow, system-ui, sans-serif; }
 body[data-screen=title] #around, body[data-screen=friends] #around, body[data-screen=lobby] #around { display: flex; }

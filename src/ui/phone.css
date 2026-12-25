@@ -1,0 +1,73 @@
+/* Fingers and phones. Loaded after ui.css; nothing in here applies where a mouse is the main pointer. */
+
+/* everything one can press is at least 44 px high and wide */
+@media (pointer: coarse) {
+  .dk .item, .dk .quiet { min-height: 44px; min-width: 44px; }
+  .dk .lead .item { min-height: 46px; }
+  .dk .field { min-height: 46px; }
+  .dk .choice .set {
+    gap: 0; margin-left: -.65rem; flex-wrap: wrap;
+    label { display: flex; align-items: center; min-width: 44px; min-height: 44px; padding: 0 .65rem; }
+    span { padding: .3rem 0; }
+  }
+  .dk .swatches .set { margin-left: -.55rem; flex-wrap: wrap; label { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; } i { width: 28px; height: 28px; } }
+  .dk .pictures .set { flex-wrap: wrap; label { display: grid; place-items: center; min-height: 46px; padding: .3rem .34rem; } }
+  .dk .track { height: 44px; input::-webkit-slider-thumb { height: 44px; width: 2.4rem; } i::after { width: 1.5rem; height: 1.5rem; margin: -.75rem; } }
+  .dk .write input { min-height: 44px; }
+  .dk .cast .set { gap: 0; label { min-width: 44px; min-height: 46px; display: grid; place-items: end center; } }
+  .dk .lobby header .entry .item { min-height: 44px; }
+}
+
+/* ---------- a phone held sideways ---------- */
+
+@media (pointer: coarse) and (max-height: 480px) {
+  /* the portraits need more than the left half, everything below them leaves the right one to the rider */
+  .dk .rider > .scroll { max-width: none; > :not(.cast) { max-width: calc(50vw - var(--side)); } }
+  .dk .rider :is(.swatches, .pictures).field {
+    display: grid; grid-template-columns: 1fr auto; padding: .3rem 0 .1rem;
+    .label { grid-area: 1 / 1; width: auto; } .said { display: block; grid-area: 1 / 2; margin: 0; opacity: .86; } .set { grid-column: 1 / -1; }
+  }
+  .dk .rider .pictures .set { flex-wrap: nowrap; label { flex: 0 1 6rem; padding: .3rem .28rem; } svg { width: 100%; } }
+
+  /* in a room the three words stand side by side, and what the host sets gets their place */
+  .dk .lobby .menu {
+    display: grid; grid-template: minmax(0, 1fr) auto / auto auto 1fr; column-gap: 1.5rem; align-self: stretch; align-content: end; align-items: baseline;
+    > :is(.rules, .plan) { grid-column: 1 / -1; } > .rules { align-self: stretch; } > .plan { align-self: end; }
+    .note { display: none; } .item, .lead .item { font-size: 1.75rem; }
+  }
+  .dk .paused .help.fingers { position: absolute; right: var(--right); bottom: var(--foot); margin: 0; max-width: min(22rem, 40vw); text-align: right; text-wrap: balance; }
+  /* the keyboard covers more than half of such a picture: whoever writes sees the line at the top, whatever it belongs to */
+  .dk .scroll:has(.write input:focus) { mask-image: none; }
+  .dk .field:has(.write input:focus) {
+    position: fixed; z-index: 5; inset: 0 0 auto; display: flex; min-height: 0; padding: calc(var(--safe-t) + .5rem) var(--right) .7rem var(--side); background: linear-gradient(rgb(var(--dark) / .94) 80%, rgb(var(--dark) / .8)); animation: none;
+    .label { width: auto; margin-right: 1.4rem; } .write input { width: min(24rem, 50vw); } &::before { display: none; }
+  }
+}
+
+/* small phones: 640 to 880 px wide */
+@media (max-height: 480px) and (max-width: 880px) {
+  /* the tick alone says who is ready, and the names get the room */
+  .dk .riders li { grid-template-columns: auto minmax(0, 1fr) auto 1rem; .state { min-width: 0; span { display: none; } } .ping { display: none; } }
+  /* the ride: the speed stands above the left thumb, what the coach says between the two, a message below the points */
+  .dk.thumbs {
+    .speed { left: var(--x); bottom: calc(var(--yb) + 7.6rem); } .fuel { left: calc(100% + 1rem); bottom: 0; span { width: 3.6rem; } }
+    :is(.hint, .fights .hint) { left: calc(var(--x) + 9.8rem); right: calc(max(1.4rem, var(--safe-r) + .4rem) + 18.8rem); width: auto; max-width: none; translate: none; text-align: center; text-wrap: balance; font-size: 1.15rem; }
+  }
+  .dk.thumbs .flash { top: 2.7rem; strong { font-size: 2.7rem; } &.long { top: 2.7rem; strong { font-size: 2.1rem; } } }
+}
+@media (max-height: 480px) and (max-width: 700px) {
+  .dk .results { grid-template-columns: minmax(0, 1fr) minmax(16.5rem, .86fr); column-gap: 1.6rem; h1 { font-size: 2.1rem; line-height: 1.15; text-wrap: balance; } .time { font-size: 3rem; } &.fought .time { font-size: 2.6rem; } }
+  .dk .lobby .menu { column-gap: 1.1rem; .item, .lead .item { font-size: 1.55rem; } .label { width: 3.9rem; } .choice .set label { padding: 0 .5rem; } .choice .set { margin-left: -.5rem; } }
+
+  /* a message stands between the clock and the road ahead */
+  .dk.thumbs .flash { inset-inline: calc(var(--x) + 15.4rem) calc(var(--xr) + 8.8rem); strong { font-size: 2.3rem; } span { font-size: 1.3rem; } &.long strong { font-size: 1.75rem; } }
+}
+
+/* ---------- a phone held upright in a browser ---------- */
+
+.dk .turn {
+  position: absolute; inset: 0; z-index: 20; display: grid; place-content: center; justify-items: center; gap: .9rem; padding: 2rem; text-align: center; text-wrap: balance; pointer-events: auto; background: rgb(21 18 26 / .975); text-shadow: none;
+  h1 { font-size: 2.6rem; } p { max-width: 21rem; font-size: 1.2rem; opacity: .92; } .item { margin-top: .8rem; color: var(--line); } .quiet { opacity: .86; }
+  .phone { width: 11rem; height: 11rem; overflow: visible; } .body { animation: turn 2.8s var(--ease) infinite; rect { fill: none; stroke: #fff; stroke-width: 2.6; } .sun { fill: var(--line); } .road { fill: #fff; } }
+}
+@keyframes turn { 0%, 18% { rotate: 0deg; } 52%, 88% { rotate: 90deg; } 94% { rotate: 90deg; opacity: 0; } 95% { rotate: 0deg; opacity: 0; } 100% { rotate: 0deg; } }

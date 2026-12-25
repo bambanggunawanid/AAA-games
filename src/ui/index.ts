@@ -1,5 +1,6 @@
 /** The interface over the 3D picture. `render(model)` runs every frame, the views only touch what changed. */
 import './ui.css';
+import './phone.css';
 import { flag, h } from './dom.ts';
 import { createFocus } from './focus.ts';
 import { createHud } from './hud.ts';
@@ -8,6 +9,7 @@ import { createMessages } from './messages.ts';
 import { friends, lobby, results } from './online.ts';
 import { rider } from './rider.ts';
 import { createTouch } from './touch.ts';
+import { createTurn } from './turn.ts';
 import type { View } from './controls.ts';
 import type { CreateUi, Screen, UiModel } from './types.ts';
 
@@ -23,9 +25,9 @@ export const createUi: CreateUi = (root, act) => {
     settings: settings(act, () => { if (inner) inner = false; else act.open('title'); }),
     paused: paused(act, () => { inner = true; }),
   };
-  const hud = createHud(), touch = createTouch(act), messages = createMessages(), thumbs = flag(layer, 'thumbs');
+  const hud = createHud(), touch = createTouch(act), messages = createMessages(), turn = createTurn(), thumbs = flag(layer, 'thumbs');
   // the messages lie under the numbers and names: the shade behind them must not dim those
-  layer.append(messages.el, hud.el, touch.tap, touch.el, ...Object.values(views).map(v => v.el));
+  layer.append(messages.el, hud.el, touch.tap, touch.el, ...Object.values(views).map(v => v.el), turn.el);
   root.append(layer, shade);
   for (const font of ['400 1em "Young Serif"', '500 1em Barlow', '600 1em Barlow']) void document.fonts.load(font);
 
@@ -58,7 +60,7 @@ export const createUi: CreateUi = (root, act) => {
       views[want]?.update(m);
       hud.update(m, t, focus.input(), messages.spot);
       messages.update(m, focus.input());
-      touch.update(m);
+      touch.update(m); turn.update(m);
       focus.poll(t);
     },
     flash: messages.flash, toast: messages.toast, count: messages.count,
