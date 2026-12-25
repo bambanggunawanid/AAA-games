@@ -79,6 +79,7 @@ public final class MainActivity extends Activity {
     w.setAttributes(p); if (Build.VERSION.SDK_INT >= 30) w.setDecorFitsSystemWindows(false);
     if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) WebView.setWebContentsDebuggingEnabled(true);
     setContentView(frame = new FrameLayout(this)); immersive();
+    if (Build.VERSION.SDK_INT < 30) w.getDecorView().setOnSystemUiVisibilityChangeListener(seen -> { if ((seen & View.SYSTEM_UI_FLAG_FULLSCREEN) == 0) immersive(); });
     if (Build.VERSION.SDK_INT >= 33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::back);
     app = new App(this); extras = extras(); open("");
   }
@@ -145,7 +146,7 @@ public final class MainActivity extends Activity {
       if (view != web) return true;
       long now = SystemClock.elapsedRealtime(); falls = now - fellAt < 120_000 ? falls + 1 : 1; fellAt = now; close();
       if (!here) again = "";                                                        // the phone needed the room for somebody else: that says nothing about the picture
-      else if (falls < 3) open("?light"); else notice(R.string.full, R.string.full_text, R.string.full_go, () -> { falls = 0; open("?light"); });
+      else if (falls < 3) frame.post(() -> open("?light")); else notice(R.string.full, R.string.full_text, R.string.full_go, () -> { falls = 0; open("?light"); });
       return true;
     }
   }
@@ -163,6 +164,8 @@ public final class MainActivity extends Activity {
 
   /** What the camera cutout takes from the edges, and the bars where they stay (windows on a desktop). New web views tell the page themselves, older ones do not. */
   private void measure(WindowInsets in) {
+    // the keyboard has brought the bars along and is gone again
+    if (Build.VERSION.SDK_INT >= 30 && !in.isVisible(WindowInsets.Type.ime()) && in.isVisible(WindowInsets.Type.navigationBars())) frame.post(this::immersive);
     int l = 0, t = 0, r = 0, b = 0;
     if (Build.VERSION.SDK_INT >= 30) { Insets i = in.getInsets(WindowInsets.Type.displayCutout() | WindowInsets.Type.systemBars()); l = i.left; t = i.top; r = i.right; b = i.bottom; }
     else if (Build.VERSION.SDK_INT >= 28 && in.getDisplayCutout() != null) { DisplayCutout c = in.getDisplayCutout(); l = c.getSafeInsetLeft(); t = c.getSafeInsetTop(); r = c.getSafeInsetRight(); b = c.getSafeInsetBottom(); }
@@ -191,7 +194,7 @@ public final class MainActivity extends Activity {
     Display.Mode now = d.getMode(); Display.Mode[] same = Arrays.stream(d.getSupportedModes()).filter(m -> m.getPhysicalWidth() == now.getPhysicalWidth() && m.getPhysicalHeight() == now.getPhysicalHeight()).toArray(Display.Mode[]::new);
     float[] rates = new float[same.length]; for (int i = 0; i < same.length; i++) rates[i] = same[i].getRefreshRate();
     int best = Site.rate(rates, Math.max(60, aim)); if (best < 0) return;
-    WindowManager.LayoutParams p = getWindow().getAttributes(); p.preferredDisplayModeId = same[best].getModeId(); getWindow().setAttributes(p);
+    WindowManager.LayoutParams p = getWindow().getAttributes(); if (p.preferredDisplayModeId != same[best].getModeId()) { p.preferredDisplayModeId = same[best].getModeId(); getWindow().setAttributes(p); }
     if (Build.VERSION.SDK_INT >= 35 && web != null) web.setRequestedFrameRate(rates[best]);
   }
 

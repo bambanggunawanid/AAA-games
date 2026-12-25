@@ -23,6 +23,9 @@ npm run play        # builds the game and starts the room server on http://local
 Open the address in a current Chrome, Edge or Safari, on a computer, tablet or phone. **Ride** starts at sunset or at night, as a race
 against three rivals or against the aliens. **Ride with friends** opens a room, finds an open one or joins by link.
 
+**On Android** there is also an app that holds the whole game and needs neither internet nor a server: [`android/README.md`](android/README.md) says how to install and how to build it. In a phone's browser
+*Add to home screen* gives the page an icon of its own and the full screen.
+
 Tablets and phones get a light way of drawing that follows their speed. On a computer, **Settings** has pictures from Low to Ultra:
 
 | | |
@@ -84,6 +87,7 @@ Rivals, aliens, cars and crates follow from the race's seed and clock, so everyb
 | `src/game` | track, rider physics at 120 steps a second, contact with everything that stands beside the road, gear, skills and fights, rivals, traffic, camera, input; no DOM and no GPU, so it runs in tests |
 | `src/net`, `server` | rooms, clock agreement, smoothing of other riders, and the small WebSocket server |
 | `src/audio`, `src/ui`, `src/app` | synthesised sound and music, the interface, and the game around it all |
+| `android` | the app for phones and tablets: a window around the game, plain Java |
 | `art` | Blender and Python scripts for every model, texture, the land, the sky and the sound, with the `.blend` sources |
 | `docs` | the contracts between the parts, and the art direction |
 
@@ -91,6 +95,9 @@ Rivals, aliens, cars and crates follow from the race's seed and clock, so everyb
 npm run dev          # development server
 npm test             # tests of simulation, networking, sound and interface
 npm run shot         # still pictures from the renderer, headless
+npm run android      # the app for Android, see android/README.md
+node tools/phone.mjs # every screen of the interface in the sizes of phones, and what does not fit
+node tools/app.mjs   # plays the packed app without a phone
 node tools/upscaling.mjs toy out && node tools/upscaling.mjs judge out     # how close the rebuilt picture comes to the truth
 node tools/play.mjs title ride:20 finish results --out shots   # plays the real game headless and takes pictures (--night 1, --mode 1, --q low, --who 3 --gear 1)
 ```

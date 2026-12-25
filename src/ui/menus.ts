@@ -27,14 +27,14 @@ export function loading(): View {
 }
 
 export function unsupported(): View {
-  const title = h('h1'), body = h('p', { class: 'say' }), setTitle = text(title), setBody = text(body);
-  const el = view('unsupported', h('div', { class: 'sunset' }, h('i'), svg(emblem)), title, body);
+  const title = h('h1'), body = h('p', { class: 'say' }), setTitle = text(title), setBody = text(body); let go = () => {};
+  const press = item('', () => go()), el = view('unsupported', h('div', { class: 'sunset' }, h('i'), svg(emblem)), title, body, press.el);
   el.style.setProperty('--p', '1');
   return {
     el,
-    update({ unsupported: u }) {
-      setTitle(u.title || 'This browser cannot draw the ride');
-      setBody(u.text || 'Duskline needs WebGPU. Open it in a current Chrome, Edge or Safari, on a computer or phone from the last few years.');
+    update({ unsupported: u, app }) {
+      press.show(!!u.press); if (u.press) { press.label(u.press[0]); go = u.press[1]; } setTitle(u.title || (app ? 'This phone cannot draw the ride' : 'This browser cannot draw the ride'));
+      setBody(u.text || (app ? 'It is drawn by the web view of this phone, and that is too old or too weak. The store may have a newer one.' : 'Duskline needs WebGPU. Open it in a current Chrome, Edge or Safari, on a computer or phone from the last few years.'));
     },
   };
 }
@@ -89,6 +89,7 @@ export function settings(act: UiActions, back: () => void): View {
     motionBlur: percent('Motion blur', set('motionBlur')),
     fov: slider('Field of view', { min: 50, max: 90, step: 1, say: v => `${Math.round(v)}°` }, set('fov')),
     shake: percent('Camera shake', set('shake')),
+    buzz: choice<boolean>('Vibration', [[true, 'On'], [false, 'Off']], set('buzz')),
     showStats: choice<boolean>('Frame rate', [[false, 'Hide'], [true, 'Show']], set('showStats')),
     units: choice<Settings['units']>('Speed in', [['mph', 'mph'], ['kmh', 'km/h']], set('units')),
     assist: percent('Steering help', set('assist')),
@@ -100,14 +101,14 @@ export function settings(act: UiActions, back: () => void): View {
   const crisp = shown(rows.sharpness.el), full = choice<boolean>('Full screen', [[false, 'Off'], [true, 'On']], () => act.fullscreen());
   full.show(!!document.fullscreenEnabled);
   const el = view('settings', h('h1', null, 'Settings'),
-    h('div', { class: 'scroll' }, rows.quality.el, about, rows.upscaling.el, how, rows.sharpness.el, rows.smooth.el, full.el, rows.motionBlur.el, rows.fov.el, rows.shake.el, rows.showStats.el,
+    h('div', { class: 'scroll' }, rows.quality.el, about, rows.upscaling.el, how, rows.sharpness.el, rows.smooth.el, full.el, rows.motionBlur.el, rows.fov.el, rows.shake.el, rows.buzz.el, rows.showStats.el,
       h('hr'), rows.units.el, rows.assist.el, h('hr'), rows.master.el, rows.effects.el, rows.music.el),
     item('Back', back, { back: true }).el);
   return {
     el, back,
-    update({ settings: s, lite }) {
+    update({ settings: s, lite, app }) {
       rows.quality.update(s.quality); const heavy = !lite && s.quality !== 'low'; rows.upscaling.show(heavy); showHow(heavy); crisp(heavy); tell(PICTURES[s.quality]); tellHow(SCALES[s.upscaling]);          // the light way of drawing has neither
-       rows.upscaling.update(s.upscaling); rows.sharpness.update(s.sharpness); rows.smooth.update(s.smooth); rows.motionBlur.update(s.motionBlur); rows.fov.update(s.fov); rows.shake.update(s.shake); rows.showStats.update(s.showStats);
+       rows.upscaling.update(s.upscaling); rows.sharpness.update(s.sharpness); rows.smooth.update(s.smooth); rows.motionBlur.update(s.motionBlur); rows.fov.update(s.fov); rows.shake.update(s.shake); rows.buzz.update(s.buzz); rows.buzz.show(app); rows.showStats.update(s.showStats);
       rows.units.update(s.units); rows.assist.update(s.assist); rows.master.update(s.master); rows.effects.update(s.effects); rows.music.update(s.music);
       full.update(!!document.fullscreenElement);
     },

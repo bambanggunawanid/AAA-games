@@ -311,7 +311,7 @@ export function createGame(p: Parts): Game {
   }
   const quit = () => { if (ride?.online || inRoom) leaveRoom(); toTitle(); }, mute = () => { audio.mute(!audio.muted); ui.toast(audio.muted ? 'Sound off' : 'Sound on'); };
   const torch = () => { if (ride?.time && !ride.shown) { lamp = !lamp; sound('lamp'); } };
-  const film1 = () => { if (clip.on) clip.stop(); else if (!clip.start(audio.stream?.())) ui.toast('This browser cannot film the picture'); };
+  const film1 = () => { if (clip.on) clip.stop(); else if (!clip.start(audio.stream?.())) ui.toast('The picture cannot be filmed here'); };
   const actions: UiActions = {
     ride: (mode = m.mode, light = m.time) => {
       if (!w) return; wish++; if (mode === 1 && isAlien(saved.look.who)) { ui.toast(`${characterOf(saved.look.who).name} rides for the other side. Choose a human rider to defend the beach`); actions.open('rider'); return; }

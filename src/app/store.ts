@@ -14,7 +14,7 @@ function defaults(): Saved {
   const pick = <T,>(a: readonly T[]) => a[Math.floor(Math.random() * a.length)], lang = globalThis.navigator?.language ?? 'en-US';
   return {
     name: pick(NICKNAMES), look: { ...pick(LOOKS) }, best: { timeMs: null, score: 0 }, learned: {}, rides: 0, unlocks: { rockets: false, aliens: false }, duel: 4, light: false, step: 1,
-    settings: { quality: 'auto', upscaling: 'auto', sharpness: 0.5, smooth: 60, motionBlur: 0.7, fov: 60, units: /-(US|GB|LR)$/.test(lang) || lang === 'en' ? 'mph' : 'kmh', master: 0.8, effects: 1, music: 0.5, assist: 0.35, shake: 0.5, showStats: false },
+    settings: { quality: 'auto', upscaling: 'auto', sharpness: 0.5, smooth: 60, motionBlur: 0.7, fov: 60, units: /-(US|GB|LR)$/.test(lang) || lang === 'en' ? 'mph' : 'kmh', master: 0.8, effects: 1, music: 0.5, assist: 0.35, shake: 0.5, showStats: false, buzz: true },
   };
 }
 /** Takes over what fits the present shape, so a file from an older version never breaks anything. */

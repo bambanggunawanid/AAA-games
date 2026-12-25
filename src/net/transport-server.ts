@@ -20,6 +20,7 @@ const LEAVING = 1000, BACK_SOON = 4100;                  // close codes: the ser
 
 function serverAddress(): string | null {
   if (typeof location === 'undefined' || !/^https?:$/.test(location.protocol)) return null;
+  if ('DusklineApp' in globalThis) return null;          // the page of our Android app comes out of the phone itself, there is nobody at its address
   return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
 }
 const parse = (data: unknown): Record<string, any> | null => {

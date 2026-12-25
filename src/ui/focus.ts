@@ -78,7 +78,7 @@ export function createFocus(layer: HTMLElement, act: Pick<UiActions, 'move' | 'c
     e.preventDefault(); e.stopImmediatePropagation();
     if (!e.repeat) down.add(e.code); else if (!down.has(e.code) || dir === 'ok' || dir === 'back') return;
     if ((dir === 'ok' || dir === 'back') && performance.now() < open) return;
-    used('keys');
+    if (e.isTrusted) used('keys');                // the back button of a phone sends Escape by script
     press(dir);
   }, first);
   // Firefox presses a button when Space is released, even though the key press was already used
