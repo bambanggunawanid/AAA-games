@@ -170,6 +170,7 @@ export type Manners = ReturnType<typeof createManners>;
 /** `cars`: all of them, the same for everybody; `seen`: without those that are kept out of this client's picture. */
 export function createManners(track: Road, cars: Passing, aliens = false, seen: Passing = cars) {
   const road = newSample(), at: RoadPos = { s: 0, d: 0 }, car = newCar(), hit: Hit = { lap: 0, nx: 0, nz: 0, depth: 0 }, move = { x: 0, z: 0 };
+  for (const k of ['wagon', 'van', 'pickup'] as const) widthsOf(k);                                  // now, not in the picture in which the first car comes
 
   /* rivals: how far each has gone aside is worked out anew from where all of them and the cars are at that moment, so that every client sees the same */
 
