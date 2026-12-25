@@ -4,8 +4,8 @@ One file, `duskline.apk`, holds the whole game. It runs without internet and wit
 
 ## Put it on a phone
 
-1. Get the file onto the phone: send it to yourself in a chat, by mail, through a cloud folder or over a cable.
-2. Tap it. Android asks once whether this app (your chat, browser or file manager) may install others: **Settings**, **Allow from this source**, back.
+1. Get the file onto the phone: send it to yourself in a chat, through a cloud folder or over a cable. It has about 70 MB, which is too much for most mails.
+2. Tap it. Android asks once whether this app (your chat, browser or file manager) may install others: **Settings**, **Allow from this source**, back. Newer Samsung devices may refuse all the same: then switch off **Auto Blocker** (Settings, Security and privacy) for the moment of installing.
 3. **Install**. Play Protect may add that it does not know the app. That is true, because it does not come from the store: **More details**, **Install anyway**.
 
 With a cable and a computer: switch on USB debugging on the phone (tap **Build number** in Settings, About phone seven times, then System, Developer options), then
@@ -77,7 +77,7 @@ The app is one window with a web view that shows the game out of the APK, at the
 | `Clips.java` | saves filmed clips in Movies/Duskline |
 | `Extra.java` | the place for more bridges, see `extras()` in `MainActivity.java` |
 | `Nearby.java`, `Bridge.java`, `RoomServer.java` and the small files beside them | rooms on this phone and on others in the same Wi-Fi, the Java twin of `server/`. Tested without a phone: `npm run test:phone` and `node tools/nearby.mjs` |
-| `tools/build-phone.mjs` | the game and its assets as phones need them: smaller pictures, one kind of sound |
+| `tools/build-phone.mjs` | the game and its assets as phones need them: smaller pictures; the sound as Opus, and as MP3 for older iPhones of friends |
 | `tools/icons.mjs` | draws all icons out of `src/ui/icon.svg` |
 | `tools/phone.mjs` | looks at every screen in the sizes of phones and says what does not fit |
 | `tools/app.mjs` | plays the packed game with several fingers, by the rules of the app, without a phone |

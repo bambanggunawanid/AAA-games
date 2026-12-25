@@ -57,7 +57,7 @@ class Nearby implements Bridge.Phone, Extra {
   private final ConnectivityManager net; private NsdManager nsd; private final WifiManager.MulticastLock ears; private final WifiManager.WifiLock pace;
   private Bridge bridge; private WebView web; private WebMessagePort port;
   /** wanted: the page is looking for others. waiting: for the player's answer. open: port of the server on this phone, which others know as `name`. */
-  private boolean away, over, wanted; private volatile boolean waiting; private int open; private String name = "";
+  private boolean away, over, wanted, lively; private volatile boolean waiting; private int open; private String name = "";
   private Announcement announcement; private Search search;
 
   Nearby(Activity activity) {
@@ -76,7 +76,7 @@ class Nearby implements Bridge.Phone, Extra {
   /* ---------- the life of the app ---------- */
 
   /** Shows the page in this web view the way in. Before the page is loaded. */
-  public void attach(WebView web) { this.web = web; if (bridge != null) web.addJavascriptInterface(new Door(), "DusklineNearby"); }
+  public void attach(WebView web) { this.web = web; web.setKeepScreenOn(lively); if (bridge != null) web.addJavascriptInterface(new Door(), "DusklineNearby"); }
   /** Nobody looks any more. A room on this phone goes on for as long as Android lets the app live, and whoever was cut off comes back by himself. */
   public void pause() { away = true; look(); ears(); }
   public void resume() { away = false; if (waiting) { waiting = false; if (allowed()) announce(); } look(); ears(); if (bridge != null) bridge.changed(); }
@@ -130,7 +130,8 @@ class Nearby implements Bridge.Phone, Extra {
   /** Asked for again it begins anew: a search that began before the Wi-Fi was there may have missed something. */
   @Override public void look(boolean on) { main.post(() -> { wanted = on && !over; if (wanted && !allowed()) ask(); if (search != null) { search.end(); search = null; } look(); ears(); }); }
   @Override public void busy(boolean on) { main.post(() -> hurry(on && !over)); }
-  private void hurry(boolean on) { if (pace == null) return; try { if (on) pace.acquire(); else if (pace.isHeld()) pace.release(); } catch (SecurityException e) { /* no WAKE_LOCK in the manifest: slower, but it works */ } }
+  /** Somebody rides over this phone, or it is in a room nearby: the Wi-Fi hurries, and the display stays on, also in the pause and after the finish. In the dark Android sends the app to sleep, and with it the room of all the others. */
+  private void hurry(boolean on) { lively = on; if (web != null) web.setKeepScreenOn(on); if (pace == null) return; try { if (on) pace.acquire(); else if (pace.isHeld()) pace.release(); } catch (SecurityException e) { /* no WAKE_LOCK in the manifest: slower, but it works */ } }
 
   /** Others reach this phone under the address it has in its Wi-Fi, or under the one it gives itself as a hotspot. Android names no network for the latter, so all interfaces are
    *  looked at, without those that lead to a mobile network or through a tunnel. If there is a hotspot it comes first: somebody has switched it on for his friends.
