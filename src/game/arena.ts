@@ -328,6 +328,8 @@ export function createArena({ track, ground, opt, rider, bots, near, lineOf, lea
   /** Something another player did. */
   function hear(from: string, a: RiderAction): void {
     const target = label(a.target);
+    // what is switched off in this race nobody can have done, whatever his client says
+    if (a.kind === ActionKind.Rocket ? !kinds.includes('rocket') : a.kind === ActionKind.Zap ? !aliens : a.kind === ActionKind.Shove ? !(skills || aliens) : a.kind === ActionKind.Skill && !skills) return;
     switch (a.kind) {
       case ActionKind.Rocket: case ActionKind.Zap: {
         const kind = a.kind === ActionKind.Zap ? 'zap' : 'rocket'; if (botOf(target) >= 0 && !(aliens && isAlien(whoOf(from))) || botOf(target) < 0) launch(kind, from, target, a.t, a.a, a.n, a.b);

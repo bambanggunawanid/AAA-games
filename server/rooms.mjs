@@ -25,7 +25,7 @@ export const LIMITS = {
   listed: 50, listFor: 1000, silent: 5000,               // open rooms shown, ms the list is kept, ms without a word until a host does not count
 };
 
-const ROOM = /^[a-z0-9](?:[a-z0-9-]{0,14}[a-z0-9])?$/, ID = /^[a-z0-9]{8}$/, KEY = /^[a-z0-9]{24}$/, FIELD = /^[A-Za-z][A-Za-z0-9_]{0,15}$/;
+const ROOM = /^[a-z0-9](?:[a-z0-9-]{0,14}[a-z0-9])?$/, /* rivals are called bot0, bot1 ... */ ID = /^(?!bot)[a-z0-9]{8}$/, KEY = /^[a-z0-9]{24}$/, FIELD = /^[A-Za-z][A-Za-z0-9_]{0,15}$/;
 const fits = (v, shape) => typeof v === 'string' && shape.test(v);        // test() alone would turn ["abc"] into "abc"
 const LETTERS = 'abcdefghijkmnpqrstuvwxyz23456789';
 const random = (length) => Array.from(randomBytes(length), (b) => LETTERS[b % 32]).join('');

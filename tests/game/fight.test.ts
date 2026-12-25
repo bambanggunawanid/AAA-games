@@ -36,10 +36,17 @@ describe('rockets', () => {
   });
   /** A rocket flies at this rider; `then` happens at its launch. */
   const incoming = (c: (t: number) => Partial<Controls>, before?: (s: SessionPlus) => void, who = 0, flight = 1000) => {
-    const s = open({ who, gear: 0, skills: true }), p = person('p'); let all: GameEvent[] = []; ride(s, 0, 12_000, act({ tuck: true }), [p], () => p.put(Math.max(1, s.rider.s - 40), 1, s.rider.speed)); before?.(s); s.takeActions();
+    const s = open({ who, gear: 0, skills: true, rockets: true }), p = person('p'); let all: GameEvent[] = []; ride(s, 0, 12_000, act({ tuck: true }), [p], () => p.put(Math.max(1, s.rider.s - 40), 1, s.rider.speed)); before?.(s); s.takeActions();
     s.receive('p', deed(ActionKind.Rocket, 12_000, 'me', flight)); all = ride(s, 12_000, 13_600, t => act(c(t - 12_000)), [p]); return { s, all, acts: s.takeActions() };
   };
   it('throw the one they hit', () => { const { all, acts, s } = incoming(() => ({})); expect(has(all, 'fire')).toMatchObject([{ id: 'p', target: 'me' }]); expect(has(all, 'hurt')).toMatchObject([{ how: 'rocket', by: 'p' }]); expect(has(all, 'crash').map(e => e.cause)).toEqual(['rocket']); expect(acts.filter(a => a.kind === ActionKind.Block)).toEqual([]); expect(s.arena.hurt).toBeGreaterThan(0); });
+  it('and everything else that the host has switched off are not to be had by a changed client either', () => {
+    const calm = { who: 0, gear: 0, rockets: false, skills: false } as const, after = (o: Parameters<typeof open>[0]) => {
+      const s = open(o), p = person('p'); ride(s, 0, 12_000, act({ tuck: true }), [p], () => p.put(Math.max(1, s.rider.s - 3), 1, s.rider.speed)); s.takeActions();
+      for (const k of [ActionKind.Rocket, ActionKind.Zap, ActionKind.Shove, ActionKind.Skill]) s.receive('p', deed(k, 12_000, 'me', k === ActionKind.Skill ? 0 : 600)); return ride(s, 12_000, 13_600, act({ tuck: true }), [p]).map(e => e.type).filter(t => /^(fire|hurt|shove|skill|crash|rocket)$/.test(t));
+    };
+    expect(after(calm)).toEqual([]); expect(after({ ...calm, rockets: true })).toContain('fire'); expect(after({ ...calm, skills: true })).toEqual(expect.arrayContaining(['shove', 'skill']));
+  });
   it('come to nothing against a hard swerve, a dash, a leap and whoever just came back, who say so', () => {
     const dash = incoming(t => ({ skill: t > 750, steer: t > 750 && t < 900 ? -1 : 0 }), s => s.charge(1000), 3), leap = incoming(t => ({ skill: t > 300 }), s => s.charge(1000), 5), back = incoming(() => ({}), s => s.respawn()), swerve = incoming(t => ({ steer: t > 300 && t < 1350 ? -1 : 0 }), undefined, 0, 1300);
     expect(incoming(t => ({ steer: t > 700 && t < 1050 ? -1 : 0 })).s.arena.hurt).toBeGreaterThan(0);       // too late

@@ -130,6 +130,8 @@ describe.skipIf(through.app)('the room server', () => {
     await until(() => b.of('peers').length);
     expect(b.of('peers')).toHaveLength(1);
     expect(b.of('peers')[0]).toMatchObject({ p: { [me.id]: { new: 1 } }, x: { [me.id]: ['old'] } });
+    // Rivals are called bot0, bot1 ...: nobody gets such a name, or the others would take him for one of them.
+    { const c = raw(port), sly = await c.join('x', { id: 'bot00077', key: 'b'.repeat(24) }); expect(sly.id).toMatch(/^(?!bot)[a-z0-9]{8}$/); c.ws.close(1000); }
     // Someone who only saw the id cannot take the place.
     for (const fake of [{ id: me.id, key: 'a'.repeat(24) }, { id: me.id }, { id: [me.id], key: [me.key] }, { id: [me.id], key: 'a'.repeat(24) }]) {
       const c = raw(port), thief = await c.join('x', fake);

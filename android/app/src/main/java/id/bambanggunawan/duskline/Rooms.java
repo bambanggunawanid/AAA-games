@@ -27,7 +27,7 @@ final class Rooms {
     int listed = 50; double listFor = 1000, silent = 5000;            // open rooms shown, ms the list is kept, ms without a word until a host does not count
   }
 
-  private static final Pattern ROOM = Pattern.compile("[a-z0-9](?:[a-z0-9-]{0,14}[a-z0-9])?"), ID = Pattern.compile("[a-z0-9]{8}"), KEY = Pattern.compile("[a-z0-9]{24}"), FIELD = Pattern.compile("[A-Za-z][A-Za-z0-9_]{0,15}");
+  private static final Pattern ROOM = Pattern.compile("[a-z0-9](?:[a-z0-9-]{0,14}[a-z0-9])?"), /* rivals are called bot0, bot1 ... */ ID = Pattern.compile("(?!bot)[a-z0-9]{8}"), KEY = Pattern.compile("[a-z0-9]{24}"), FIELD = Pattern.compile("[A-Za-z][A-Za-z0-9_]{0,15}");
   private static boolean fits(Object v, Pattern shape) { return v instanceof String && shape.matcher((String) v).matches(); }
   private static final String LETTERS = "abcdefghijkmnpqrstuvwxyz23456789"; private static final SecureRandom RANDOM = new SecureRandom();
   private static String random(int length) { byte[] b = new byte[length]; RANDOM.nextBytes(b); StringBuilder s = new StringBuilder(); for (byte x : b) s.append(LETTERS.charAt(x & 31)); return s.toString(); }
