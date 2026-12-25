@@ -157,7 +157,10 @@ export function run(c: Case, shapes: Shapes): Report {
       const x = B[b * 4], y = B[b * 4 + 1], z = B[b * 4 + 2], q = B[b * 4 + 3], h = c.ground(x, z), a = (c.ground(x + 0.1, z) - c.ground(x - 0.1, z)) / 0.2, e = (c.ground(x, z + 0.1) - c.ground(x, z - 0.1)) / 0.2,
         d = Math.abs(a) + Math.abs(e) > 2 ? 0 : q - (y - h) / Math.sqrt(1 + a * a + e * e);
       if (b < n) r.ground = Math.max(r.ground, d); else r.board = Math.max(r.board, d);
-      if (b < n) for (const o of c.things?.(x, z) ?? []) { if (o.light && !o.soft || o.car) continue; const p = gap(o, x, z), u = y - o.y - o.h, l = p > 0 && u > 0 ? Math.hypot(p, u) : Math.max(p, u); r.thing = Math.max(r.thing, q - l); }
+      if (b < n) for (const o of c.things?.(x, z) ?? []) {
+        if (o.light && !o.soft) continue; if (o.car) { r.thing = Math.max(r.thing, q - distanceTo(shapes[o.car.kind], o.car.frame, 0, x, y, z, out)); continue; }
+        const p = gap(o, x, z), u = y - o.y - o.h, l = p > 0 && u > 0 ? Math.hypot(p, u) : Math.max(p, u); r.thing = Math.max(r.thing, q - l);
+      }
     }
     if (fall.still > 0.4) { r.rest = t - 0.4; break; }
   } return r;

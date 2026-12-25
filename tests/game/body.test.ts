@@ -3,7 +3,7 @@ import { quat, rng, type V3 } from '../../src/engine/math.ts';
 import { makeWorld } from '../../src/engine/skeleton.ts';
 import { DECKS, PART, PARTS, PLAN, createBody, deckOf, newPose, standing, type Pose } from '../../src/game/body.ts';
 import { LIMITS, createFall } from '../../src/game/fall.ts';
-import type { Solid } from '../../src/game/obstacles.ts';
+import { gap, type Solid } from '../../src/game/obstacles.ts';
 import { boxShapes, distanceTo, frameOf, type Shapes } from '../../src/game/shapes.ts';
 import type { CarView } from '../../src/game/types.ts';
 import { carShapes, evenPlace, hitCases, pastRail, people, ready, realRoad, roadCase, roadReady, run, skinned, trafficCases, type Case, type Even, type Person, type Report, type World3 } from './falls.ts';
@@ -98,6 +98,15 @@ describe.skipIf(!ready)('somebody hit by a car', () => {
       for (let j = 1; j < PARTS; j++) for (let a = 0; a < 3; a++) expect(p.p[j * 3 + a] - p.p[a], 'the whole body together').toBeCloseTo(was[j * 3 + a] - was[a], 2);
     }
   });
+  it('a parked car has its real shape: he hits bonnet and windows, not the air above them', () => {
+    let bonnet = 0; const out = new Float64Array(3); for (const [k, c] of hitCases(crowd, shapes, 36, 61).entries()) {
+      const yaw = k * 0.7, frame = frameOf({ kind: c.kind, x: 0, y: 0, z: 6, yaw, pitch: 0, roll: 0 }, new Float64Array(12)), box = { hx: 0.98, hz: 2.78, ux: Math.cos(yaw), uz: -Math.sin(yaw) };
+      const q: Solid = { x: 0, y: 0, z: 6, r: 3, h: 1.6, kind: 'prop', what: 'a parked car', stuff: 'steel', box, car: { kind: c.kind, frame } }, note = `${c.kind} ${k}`;
+      const r = run({ ...c, place: evenPlace({ grade: 0, things: [q] }), ground: () => 0, things: () => [q], v: [c.off, 1 + (k % 4), 8 + (k % 7) * 2], every: f => {
+        for (const t of f.touches) if (t.thing === q) { expect(Math.abs(distanceTo(shapes[c.kind], frame, 0, t.x, t.y, t.z, out)), note).toBeLessThan(0.08); if (t.y < 1.2 && t.ny > 0.7 && gap(q, t.x, t.z) < -0.1) bonnet++; }
+      } }, shapes); sound({ ...r, ground: 0 }, note);
+    } expect(bonnet).toBeGreaterThan(5);
+  }, 60000);
   it('the same on wheel shoes, which stay on his feet', async () => {
     const shod = await people(['rider_b', 'rider_e', 'alien_a'], 0.095); for (const c of hitCases(shod, shapes, 18, 51)) { const r = run({ ...c, deck: null }, shapes); sound(r, c.note); expect(r.rest, c.note).toBeLessThan(4.3); }
   }, 60000);

@@ -93,6 +93,8 @@ npm test             # tests of simulation, networking, sound and interface
 npm run shot         # still pictures from the renderer, headless
 node tools/upscaling.mjs toy out && node tools/upscaling.mjs judge out     # how close the rebuilt picture comes to the truth
 node tools/play.mjs title ride:20 finish results --out shots   # plays the real game headless and takes pictures (--night 1, --mode 1, --q low, --who 3 --gear 1)
+node tools/falls.ts fall.png --seed 1 --hit 6                  # one hit by a car, moment by moment, drawn without a browser (--road takes the real road)
+node tools/bake-cars.mjs                                       # measures the cars again after a change of their models; whoever falls runs into these shapes
 ```
 
 Rebuilding art needs Blender 5.3 as a Python module (`pip install bpy numpy scipy numba scikit-image pillow`); the header of each script in `art/` says how to run it.
