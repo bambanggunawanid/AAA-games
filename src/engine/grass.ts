@@ -35,6 +35,7 @@ fn put(list: u32, p: Plant) { let n = atomicAdd(&counts[list], 1u); if (n < opt.
   var keep = 1.0; if (!stays) { keep = 1.0 - smoothstep(reach * 0.70, reach * 0.98, d2); } keep *= 1.0 - smoothstep(opt.a.y * 0.72, opt.a.y, d2); if (keep <= 0.02) { return; }
 
   let uv = x / NEAR + 0.5; let e = textureSampleLevel(roadTex, sLinear, uv, 0.0).rg; if (e.x < 0.12) { return; }
+  { let q = vec2i(floor(uv * vec2f(textureDimensions(roadTex)) - 0.5)); for (var k = 0; k < 4; k++) { let r = textureLoad(roadTex, q + vec2i(k & 1, k >> 1u), 0).rg; if (r.x == 7.0 && r.y < 2.5) { return; } } }
   let g = textureSampleLevel(controlTex, sLinear, uv, 0.0); let l = textureSampleLevel(lightTex, sLinear, uv, 0.0); let big = fbm2(x / 90.0); let mid_ = fbm2(x / 13.0 + 40.0); let patch_ = fbm2(x / 3.7 + 11.0);
   let verge = smoothstep(0.1, 2.6, e.x); var density = g.r * (0.55 + 0.75 * smoothstep(0.25, 0.6, patch_)) * (1.0 - 0.85 * g.a) * (1.0 - 0.6 * g.g) * (1.0 - l.b); density *= mix(0.34, 1.0, verge); if (h2.x > density * 1.25) { return; }
   var y = hSmooth(x); if (e.x < ${BLEND.toFixed(1)}) { y += e.y * (1.0 - smoothstep(${SHOULDER.toFixed(1)}, ${BLEND.toFixed(1)}, e.x)); } if (y < 1.6) { return; }

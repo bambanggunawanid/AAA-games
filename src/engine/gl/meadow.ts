@@ -70,7 +70,7 @@ export function createMeadow(f: Fields): Meadow {
     const by = 1 << ring, s = spacing, wide = 1.1 * Math.min(by, 2), reach = s * by * (HALF - 2), grown = 1 + 0.2 * Math.max(ring - 1, 0); let n = 0, lo = 1e9, hi = -1e9;
     for (let q = 0; q < PER; q++) {
       const gx = ti * SIDE + (q & (SIDE - 1)), gz = tj * SIDE + (q >> 3), cx = gx * by, cz = gz * by; R[H0] = cx + 0.5; R[H1] = cz + 0.5; hash22(); const a0 = R[H0], a1 = R[H1], x = (cx + (a0 - 0.5) * wide) * s, z = (cz + (a1 - 0.5) * wide) * s; if (Math.max(Math.abs(x), Math.abs(z)) >= NEAR * 0.5 - 1.5) continue;
-      R[X] = x; R[Z] = z; aim(NEAR_N); const edge = map(f.road, 2, 0); if (edge < 0.12) continue; const lift = map(f.road, 2, 1), verge = step(0.1, 2.6, edge);
+      R[X] = x; R[Z] = z; aim(NEAR_N); const edge = map(f.road, 2, 0); if (edge < 0.12) continue; { const r = f.road, low = (k: number) => r[k * 2] === 7 && r[k * 2 + 1] < 2.5; if (low(j0 + i0) || low(j0 + i1) || low(j1 + i0) || low(j1 + i1)) continue; } const lift = map(f.road, 2, 1), verge = step(0.1, 2.6, edge);
       aim(MAPS); const g0 = map(f.control, 4, 0) / 255, g1 = map(f.control, 4, 1) / 255, g3 = map(f.control, 4, 3) / 255, sand = map(f.light, 4, 2) / 255, damp = map(f.light, 4, 3) / 255; noise(0);
       const density = g0 * (0.55 + 0.75 * step(0.25, 0.6, R[NOISE])) * (1 - 0.85 * g3) * (1 - 0.6 * g1) * (1 - sand) * mix(0.34, 1, verge); R[H0] = F(F(cx * F(1.7)) + F(91.3)); R[H1] = F(F(cz * F(1.7)) + F(91.3)); hash22(); const b0 = R[H0], b1 = R[H1]; if (b0 > density * 1.25) continue;
       height(); let y = R[HEIGHT]; if (edge < BLEND) y += lift * (1 - step(SHOULDER, BLEND, edge)); if (y < 1.6) continue;
