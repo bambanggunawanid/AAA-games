@@ -554,9 +554,11 @@ html { --safe-l: max(env(safe-area-inset-left, 0px), var(--cut-l, 0px)); --safe-
   .dk[data-view=ride] .top { inset: calc(max(3.4vh, var(--safe-t)) + 8.6rem) auto auto 1.2rem; justify-items: start; text-align: left; }
   .dk .message { inset: max(17vh, 12rem) 1.2rem auto; strong { font-size: min(3.6rem, 9.4vw); } }
   .dk .flash.long { top: max(24vh, 13.4rem); strong { font-size: min(3rem, 7.7vw); } }
+  /* whoever falls flies through the upper half and lies in the middle: the words go below him, as on a phone held sideways */
+  .dk .crash { inset: auto 1.2rem max(4rem, var(--safe-b, 0px) + 3rem); } .dk .speed { transition: opacity .25s ease-out; } .dk:has(.crash.on) .speed { opacity: 0; }
   .dk:is([data-view=title], [data-view=rider]) .top { top: 24vh; }
   .dk.thumbs {
-    .speed { left: var(--x); bottom: calc(var(--yb) + 8.8rem + var(--lift, 0rem)); }
+    .speed { left: var(--x); bottom: calc(var(--yb) + 8.8rem + var(--lift, 0rem)); .draft { position: absolute; left: 0; top: 100%; margin: .2rem 0 0; } }
     .score { left: var(--x); top: calc(var(--y) + 4.1rem); font-size: 1.5rem; } .section { margin-top: 2.1rem; }
     .ahead { top: calc(var(--y) + 2.6rem); } .pause { right: calc(var(--xr) - 1rem); }
     .hint, .fights .hint { left: var(--x); right: auto; bottom: calc(var(--yb) + 12.6rem + var(--lift, 0rem)); max-width: 47vw; }

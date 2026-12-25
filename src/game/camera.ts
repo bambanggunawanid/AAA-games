@@ -7,7 +7,7 @@ import { createLens, type Passing } from './manners.ts';
 import { gap, type Hazards } from './obstacles.ts';
 import { TrackFlag } from './types.ts';
 import { clamp, clamp01, ease, lerp, noise, smooth, wrap } from './math.ts';
-import { asRoad, newSample, SHOULDER, type Road } from './track.ts';
+import { asRoad, newSample, PARAPET, SHOULDER, type Road } from './track.ts';
 
 const DEG = Math.PI / 180;
 
@@ -129,6 +129,8 @@ export function createChaseCamera(given: Track, ground: Ground, solid?: Hazards,
     const fx = Math.sin(yaw), fz = Math.cos(yaw), aside = 0.2 * (1 - still) - 0.55 * q.park;              // he rides a little right of the middle
     let ex = q.x - fx * dist + fz * aside, ez = q.z - fz * dist - fx * aside, ey = q.y - q.slope * dist * (1 - still) + high;
     if (lens) { const by = lens.aside(r.t, q.cut ? 9 : dt, r, ex, ey, ez); ex += by.x; ez += by.z; }
+    // on the bridge the lens stays between the walls, as he does: from outside or from within the stone nothing of him would be seen
+    if (lying) { at.s = r.s; track.projectTo(ex, ez, r.s, at); if (track.flagsAt(at.s) & TrackFlag.Bridge) { const over = Math.abs(at.d) - track.halfWidth(at.s, at.d) - PARAPET + 0.35, far = Math.abs(r.d) - track.halfWidth(r.s, r.d) - PARAPET; if (over > 0 && far < 0) { track.at(at.s, road); const l = over * Math.sign(at.d) / Math.hypot(road.tx, road.tz); ex += road.tz * l; ez -= road.tx * l; } } }
     at.s = r.s;
     const floor = floorAt(track, ground, ex, ez, at) + 0.38;
     q.floor = q.cut || floor > q.floor ? floor : q.floor + (floor - q.floor) * k(0.25);
@@ -140,7 +142,7 @@ export function createChaseCamera(given: Track, ground: Ground, solid?: Hazards,
     let tx = lerp(lx * 12, bx * bl, still), ty = lerp(up * 12, by * bl, still), tz = lerp(lz * 12, bz * bl, still);
 
     // beside a car the lens goes far aside. He does not leave the picture for that: the view turns with him
-    { const off = wrap(Math.atan2(q.x - ex, q.z - ez) - Math.atan2(tx, tz)), m = Math.abs(off) - Math.min(MARGIN, 0.55 * Math.atan(Math.tan(pose.fov / 2) * (o.aspect ?? 16 / 9))), over = m <= -0.12 ? 0 : m >= 0.12 ? m : (m + 0.12) ** 2 / 0.48; if (over) { const c = Math.cos(over), n = Math.sin(over) * Math.sign(off), x = tx; tx = x * c + tz * n; tz = tz * c - x * n; } }
+    { const f = lying && !q.cut ? 1 : 0, off = wrap(Math.atan2(lerp(q.x, r.x, f) - ex, lerp(q.z, r.z, f) - ez) - Math.atan2(tx, tz)), m = Math.abs(off) - Math.min(MARGIN, 0.55 * Math.atan(Math.tan(pose.fov / 2) * (o.aspect ?? 16 / 9))), over = m <= -0.12 ? 0 : m >= 0.12 ? m : (m + 0.12) ** 2 / 0.48; if (over) { const c = Math.cos(over), n = Math.sin(over) * Math.sign(off), x = tx; tx = x * c + tz * n; tz = tz * c - x * n; } }
 
     // hands holding the camera: speed, broken ground, wobble, and the blow of a crash
     let roll = q.roll;
