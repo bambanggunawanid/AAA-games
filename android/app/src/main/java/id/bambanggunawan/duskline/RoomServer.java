@@ -54,7 +54,7 @@ public final class RoomServer {
   private final ThreadPoolExecutor worker = new ThreadPoolExecutor(2, 2, 10, TimeUnit.SECONDS, new LinkedBlockingQueue<>(),
     r -> { Thread t = new Thread(r, "duskline-files"); t.setDaemon(true); t.setPriority(Thread.NORM_PRIORITY - 1); return t; }, (r, ended) -> r.run());
   private final HashSet<Visit> visits = new HashSet<>(); private final HashMap<String, Integer> from = new HashMap<>(); private int open;
-  private volatile int roomCount, playerCount; private volatile double guestAt = -1e12; private boolean closing;
+  private volatile int[] inside = {0, 0}; private volatile double guestAt = -1e12; private boolean closing;
 
   /** Takes the port or throws. Everything else happens on threads of its own. */
   RoomServer(Options o) throws IOException {
@@ -63,13 +63,14 @@ public final class RoomServer {
     try { door.socket().setReuseAddress(true); door.socket().bind(at, 128); } catch (IOException | RuntimeException e) { door.close(); throw e; }
     try { loop = new Loop("duskline-rooms"); } catch (IOException e) { door.close(); throw e; }
     times = new Times(o.data == null ? null : new File(o.data, "times.json"), worker);
-    Rooms[] made = {null}; rooms = made[0] = new Rooms(loop, o.limits, () -> { roomCount = made[0].rooms(); playerCount = made[0].players(); });
+    Rooms[] made = {null}; rooms = made[0] = new Rooms(loop, o.limits, () -> inside = new int[] { made[0].rooms(), made[0].players() });
     loop.soon(() -> { try { new Door(); } catch (IOException e) { e.printStackTrace(); } sweep(); });
   }
 
   int port() { return door.socket().getLocalPort(); }
-  int rooms() { return roomCount; }
-  int players() { return playerCount; }
+  /** How many rooms and riders there are, for other threads: always both of the same moment. */
+  int[] stats() { return inside; }
+  int players() { return inside[1]; }
   /** ms since somebody else than this phone itself has asked for anything. */
   double quiet() { return Loop.now() - guestAt; }
 

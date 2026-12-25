@@ -62,6 +62,13 @@ public final class Desk {
     @Override public void route(SocketChannel c, InetAddress to) { wish("route", to.getHostAddress()); }
     @Override public void busy(boolean on) { wish("busy", on); }
   }
+  /** Reads the two numbers of a server for so many ms without a pause. Rooms without riders and riders without a room are the halves of different moments. */
+  private static void pairs(int id, RoomServer s, double ms) {
+    new Thread(() -> {
+      int changes = 0, torn = 0; int[] was = {0, 0}; for (double end = Loop.now() + ms; Loop.now() < end; ) { int[] n = s.stats(); if (n[0] == was[0] && n[1] == was[1]) continue; was = n; changes++; if ((n[0] == 0) != (n[1] == 0)) torn++; }
+      say("{\"id\":" + id + ",\"changes\":" + changes + ",\"torn\":" + torn + "}");
+    }).start();
+  }
   private static List<String> strings(Object o) { ArrayList<String> out = new ArrayList<>(); if (o instanceof List) for (Object x : Json.list(o)) out.add(Json.string(x)); return out; }
 
   private static RoomServer.Options options(Map<String, Object> m) throws ReflectiveOperationException {
@@ -81,7 +88,7 @@ public final class Desk {
     Thread watch = new Thread(() -> {
       HashMap<Integer, String> told = new HashMap<>();
       for (;;) {
-        synchronized (servers) { for (Map.Entry<Integer, RoomServer> e : servers.entrySet()) { String now = e.getValue().rooms() + ",\"players\":" + e.getValue().players();
+        synchronized (servers) { for (Map.Entry<Integer, RoomServer> e : servers.entrySet()) { int[] n = e.getValue().stats(); String now = n[0] + ",\"players\":" + n[1];
           if (!now.equals(told.put(e.getKey(), now))) say("{\"id\":" + e.getKey() + ",\"rooms\":" + now + "}"); } }
         try { Thread.sleep(2); } catch (InterruptedException e) { return; }
       }
@@ -92,6 +99,7 @@ public final class Desk {
       switch (String.valueOf(m.get("do"))) {
         case "start": try { RoomServer s = new RoomServer(options(m));
           synchronized (servers) { servers.put(id, s); } say("{\"id\":" + id + ",\"port\":" + s.port() + "}"); } catch (BindException e) { say("{\"id\":" + id + ",\"error\":\"EADDRINUSE\"}"); } break;
+        case "pairs": { RoomServer s = null; for (RoomServer x : servers.values()) if (x.port() == (int) Json.num(m.get("port"))) s = x; pairs(id, s, Json.num(m.get("ms"))); break; }
         case "close": { RoomServer s; synchronized (servers) { s = servers.remove(id); } if (s == null) say("{\"id\":" + id + ",\"closed\":true}"); else s.close(() -> say("{\"id\":" + id + ",\"closed\":true}")); break; }
         case "bridge": { Dummy d = new Dummy(id); d.addresses = strings(m.get("addresses")); dummies.put(id, d); String dist = Json.string(m.get("dist")), data = Json.string(m.get("data"));
           RoomServer.Files files = dist == null ? name -> null : new Folder(dist, 0); File kept = data == null ? null : new File(data);
