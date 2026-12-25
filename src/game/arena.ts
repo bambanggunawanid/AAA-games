@@ -447,7 +447,7 @@ export function createArena({ track, ground, opt, rider, bots, near, lineOf, lea
       const out: Knock[] = []; for (const k of mine) if (k.own && !k.sent && k.t <= now) { k.sent = true; out.push({ bot: k.bot, t: k.t, hits: k.hits }); } return out;
     },
     setKnocks(list: readonly Knock[]): void {
-      if (list === given) return;
+      if (list === given || !(aliens || skills || kinds.includes('rocket'))) return;                                    // as in hear(): nobody can have hit a rival
       given = list; if ((list.length === room.length && list.every((k, i) => same(k, room[i]) && k.hits === room[i].hits))) return;
       room = list.map(k => ({ ...k }));
       for (let i = mine.length - 1; i >= 0; i--) {
