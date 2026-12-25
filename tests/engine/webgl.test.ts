@@ -1,16 +1,16 @@
 /** Drawing without WebGPU: the stand-in for its device (src/engine/gl), on a context that only writes down what it is told. */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { fromByte, repack, toHalf } from '../../src/engine/gl/device.ts';
 import { openTranslator } from '../../src/engine/gl/naga.ts';
 import { packCode } from '../../src/engine/gl/pack.ts';
 import { patchGl } from '../../src/engine/gl/patch.ts';
-import { FULLSCREEN } from '../../src/engine/gpu.ts';
+import { FULLSCREEN, Unsupported, createGpu } from '../../src/engine/gpu.ts';
 import { patch } from '../../src/engine/surface.ts';
 import { BC, MOBILE } from '../../src/engine/textures.ts';
 import { OBJECTS } from '../../src/engine/wgsl/objects.ts';
-import { type Bench, assets, bench, canServe } from './webgl.ts';
+import { ALL_EXTENSIONS, type Bench, assets, bench, canServe, fakeGl } from './webgl.ts';
 
 describe('numbers on their way back', () => {
   it('fit into half floats', () => { for (const [v, h] of [[0, 0], [1, 0x3c00], [-2, 0xc000], [65504, 0x7bff], [1e9, 0x7bff], [0.5, 0x3800], [6.103515625e-5, 0x0400], [5.960464477539063e-8, 1], [1e-12, 0]]) expect(toHalf(v), String(v)).toBe(h); });
@@ -50,11 +50,21 @@ describe('shaders for WebGL', () => {
   });
 });
 
+describe('the choice of a way to draw', () => {
+  const none = () => { /* nothing goes wrong */ }, page = (gl: unknown) => ({ canvas: { getContext: () => gl, addEventListener: none } as unknown as HTMLCanvasElement }), offer = (gpu: unknown) => vi.stubGlobal('navigator', gpu === undefined ? {} : { gpu }); afterAll(() => { vi.unstubAllGlobals(); });
+  it('is WebGL where there is no WebGPU, or no card for it, or one that does not open', async () => {
+    for (const gpu of [undefined, { requestAdapter: async () => null }, { requestAdapter: async () => ({ features: new Set(), limits: {}, info: {}, requestDevice: async () => { throw new Error('no device'); } }) }]) { offer(gpu); const g = await createGpu(none, undefined, page(fakeGl().gl)); expect(g.gl).toBeDefined(); expect(g.pack).toBeNull(); expect(g.hdr).toBe('rg11b10ufloat'); }
+  });
+  it('does without small bright numbers and without depth from 0 to 1', async () => { offer(undefined); const g = await createGpu(none, undefined, page(fakeGl(ALL_EXTENSIONS.filter(x => x === 'EXT_color_buffer_half_float')).gl)); expect(g.hdr).toBe('rgba16float'); });
+  it('says that nothing works where there is neither, or a card that cannot draw what is brighter than white', async () => { offer(undefined); await expect(createGpu(none, undefined, page(null))).rejects.toThrow(Unsupported); await expect(createGpu(none, undefined, page(fakeGl([]).gl))).rejects.toThrow(Unsupported); });
+});
+
 const MODELS = ['rider_a', 'rider_anim', 'board', 'wagon', 'van', 'pickup', 'grass', 'oak_a', 'oak_b', 'shrubs', 'rocks', 'props'];
 describe.skipIf(!canServe)('the whole light way without WebGPU', () => {
   let b: Bench; beforeAll(async () => { b = await bench(MODELS); for (let i = 0; i < 12; i++) b.frame(300 + i * 0.4, i === 0); }, 60000); afterAll(() => b?.engine.destroy());
   it('runs without a complaint', () => { expect(b.errors).toEqual([]); expect(b.engine.quality.lite).toBe(true); expect(b.fake.calls.get('drawElementsInstanced')).toBeGreaterThan(300); expect(b.fake.calls.get('blitFramebuffer')).toBe(12); });
   it('writes only what GLSL ES 3.00 knows', () => { expect(b.fake.shaders.length).toBeGreaterThan(30); for (const s of b.fake.shaders) { expect(s.code.startsWith('#version 300 es')).toBe(true); expect(s.code).not.toMatch(/gl_SampleMask|textureGather|\bbuffer\b|image2D|loop_init/); } });
+  it('asks for no more than every device has', () => { const n = (c: string, r: RegExp) => (c.match(r) ?? []).length; for (const s of b.fake.shaders) { expect(n(s.code, /^uniform .*sampler.*;$/gm)).toBeLessThanOrEqual(16); expect(n(s.code, /^(smooth|flat) (in|out) /gm)).toBeLessThanOrEqual(15); expect(n(s.code, /^layout\(std140\) uniform /gm)).toBeLessThanOrEqual(12); } });
   it('makes nothing new from picture to picture', async () => {
     for (let i = 0; i < 24; i++) { b.frame(305 + i * 0.4); await new Promise(ok => setTimeout(ok, 4)); } b.fake.reset(); for (let i = 0; i < 7; i++) { b.frame(314.6 + i * 0.01); await new Promise(ok => setTimeout(ok, 4)); } expect(b.fake.made).toBe(0); expect(b.fake.calls.get('readPixels')).toBeGreaterThan(0);
   });
