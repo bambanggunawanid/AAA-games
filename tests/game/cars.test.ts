@@ -191,7 +191,7 @@ describe.skipIf(!drawable)('what is drawn', () => {
       }
     }
     console.log(`  ${characterOf(who).name}: at most ${(short * 100).toFixed(1)} cm too narrow (${what}), more than 3 cm in ${over} of ${n}; ${(wide / n * 100).toFixed(1)} cm too wide on average; ${[...seen].join(', ')}`);
-    expect(n).toBeGreaterThan(2000); expect(seen.size).toBeGreaterThan(gear === 0 ? 3 : 2); expect(over / n).toBeLessThan(0.03); expect(short, what).toBeLessThan(0.15); expect(wide / n).toBeLessThan(0.13);
+    expect(n).toBeGreaterThan(2000); expect(seen.size).toBeGreaterThan(gear === 0 ? 3 : 2); expect(over / n).toBeLessThan(0.03); expect(short, what).toBeLessThan(0.1); expect(wide / n).toBeLessThan(0.12);
   });
 
   it.each([[0, 1], [2, 2], [3, 1], [5, 2], [6, 1]])('nothing of a rowdy rider gets into a car while he rides, dashes, blinks or leaps (who %i, seed %i)', (who, seed) => {

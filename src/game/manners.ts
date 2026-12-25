@@ -61,12 +61,12 @@ function meets(c: CarView, x: number, z: number, s: number, d: number, vx: numbe
 
 export type Pose = Pick<RiderNetState, 'x' | 'y' | 'z' | 'yaw' | 'board' | 'lean' | 'crouch' | 'slide' | 'flags'> & Partial<Pick<RiderState, 'push' | 'brake' | 'wobble'>>;
 /** How a body stands on what it rides, measured on what is drawn. Metres to the right of the middle at full lean to the left and to the right for chest, head and hips,
- *  the same for the front and the rear knee standing and tucked, how far head and hands are ahead of him standing and tucked, how much farther the chest hangs to the left with arms spread for braking,
- *  and how much higher everything is standing, tucked and in a slide than on a board. */
+ *  the same for the front and the rear knee standing and tucked, how far the head is ahead of him standing and tucked, how high and how far ahead the hands are standing and tucked,
+ *  how much farther the chest hangs to the left with arms spread for braking, and how much higher everything is standing, tucked and in a slide than on a board. */
 const BUILD = {
-  board: { chest: [-0.36, 0.44], head: [-0.37, 0.52], hips: [-0.33, 0.4], front: [0.05, -0.25], rear: [0.19, 0.27], ahead: [0.3, 0.52], spread: 0.07, up: [0, 0, 0] },
-  shoes: { chest: [-0.5, 0.48], head: [-0.71, 0.6], hips: [-0.34, 0.34], front: [-0.17, -0.27], rear: [0.16, 0.29], ahead: [0.32, 0.68], spread: 0, up: [-0.09, 0, 0] },
-  hover: { chest: [-0.45, 0.7], head: [-0.47, 0.74], hips: [-0.44, 0.5], front: [0.1, -0.2], rear: [0.2, 0.32], ahead: [0.56, 0.68], spread: 0.2, up: [0.35, 0.22, 0.56] },
+  board: { chest: [-0.36, 0.44], head: [-0.37, 0.52], hips: [-0.33, 0.4], front: [0.05, -0.25], rear: [0.19, 0.27], ahead: [0.3, 0.52], hands: [0.75, 0.4, 0.75, 0.2], spread: 0.07, up: [0, 0, 0] },
+  shoes: { chest: [-0.5, 0.48], head: [-0.71, 0.6], hips: [-0.34, 0.34], front: [-0.17, -0.27], rear: [0.16, 0.29], ahead: [0.32, 0.68], hands: [0.72, 0.38, 0.7, 0.74], spread: 0, up: [-0.09, 0, 0] },
+  hover: { chest: [-0.45, 0.7], head: [-0.47, 0.74], hips: [-0.44, 0.5], front: [0.1, -0.2], rear: [0.2, 0.32], ahead: [0.56, 0.68], hands: [1.2, 0.7, 0.5, 0.78], spread: 0.2, up: [0.35, 0.22, 0.56] },
 } as const;
 /** How he is drawn: a body comes a little after what is said about it, see `update` in engine/riders.ts. `side`: he slides hanging to his left (-1) or right (1). */
 export interface Shape { lean: number; crouch: number; slide: number; side: number; push: number; brake: number; leap: number; down: number }
@@ -79,9 +79,9 @@ export function follow(e: Shape, o: Pose, dt = Infinity): Shape {
   e.push = go(e.push, on(RiderFlags.Pushing), 9); e.brake = go(e.brake, o.brake ?? on(RiderFlags.Braking), 7); e.leap = go(e.leap, on(RiderFlags.Airborne | RiderFlags.Skill), 10); e.down = go(e.down, on(RiderFlags.Crashed), 9); return e;
 }
 const settled = newShape();
-/** Somebody riding as balls, four numbers each: his place in the frame of the car that is looked at, and how thick he is there. Chest, head, hips, both knees, both ends of the board.
- *  Arms are left out, they fold when a car comes too near. */
-const ball = new Float64Array(28);
+/** Somebody riding as balls, four numbers each: his place in the frame of the car that is looked at, and how thick he is there. Chest, head, hips, both knees,
+ *  hands in front of him, both ends of the board. Arms at his sides are left out, they fold when a car comes too near. */
+const N = 32, ball = new Float64Array(N);
 /** Where the middle of the board is in that frame. */
 const mid = { x: 0, y: 0, z: 0 };
 
@@ -90,9 +90,9 @@ export function stand(o: Pose, gear: GearId, e = follow(settled, o)): void {
   // the way he goes and the way his board points, level with the car: a body that hangs into a slide turns with the board
   const axis = (w: number): [number, number] => { const sx = Math.sin(w), cx = Math.cos(w), fx = sx * ax[0] + cx * ax[2], fz = sx * ax[6] + cx * ax[8], l = 1 / (Math.hypot(fx, fz) || 1); return [fx * l, fz * l]; };
   const [ux, uz] = axis(o.yaw), [vx, vz] = shoes ? [ux, uz] : axis(o.yaw + o.board);
-  const lean = e.lean * (shoes ? 1 - e.slide : hover ? 1.4 - 0.4 * Math.abs(e.lean) : 1), left = Math.max(0, -lean), right = Math.max(0, lean), out = ([to, fro]: readonly [number, number]) => to * left + fro * right;
+  const slide = e.slide * (1 - e.leap), lean = e.lean * (shoes ? 1 - slide : hover ? 1.4 - 0.4 * Math.abs(e.lean) : 1), left = Math.max(0, -lean), right = Math.max(0, lean), out = ([to, fro]: readonly [number, number]) => to * left + fro * right;
   // how much of a slide it is, how far out he hangs in it (farther than half when half in it, a body swings round) and to which side; how deep he crouches, how much lower a lean makes him
-  const s = (shoes ? 0.35 : 1) * e.slide, hang = s * (2 - e.slide), dir = 2 * smooth(-0.6, 0.6, e.side) - 1, k = e.crouch * (1 - 0.5 * (left + right)), down = 0.25 * left + 0.14 * right, shake = 0.05 * (o.wobble ?? 0);
+  const s = (shoes ? 0.35 : 1) * slide, hang = s * (2 - slide), dir = 2 * smooth(-0.6, 0.6, e.side) - 1, k = e.crouch * (1 - 0.5 * (left + right)), down = 0.25 * left + 0.14 * right, shake = 0.05 * (o.wobble ?? 0);
   // whoever pushes bends over the leg that does it; on shoes the legs go far out to both sides, by the stride
   const bow = shoes ? 0 : e.push, legs = shoes ? e.push * (o.push! >= 0 ? clamp(Math.max(1 - 3.6 * o.push!, 2.8 * o.push! - 1.1), 0.28, 1) : 1) : 0; let n = 0;
   /** Riding: to his right, up, ahead; the same three in a slide, seen from the board; and how thick, with two fingers to spare. */
@@ -102,17 +102,18 @@ export function stand(o: Pose, gear: GearId, e = follow(settled, o)): void {
   };
   put(0.03 + 0.09 * bow + 0.13 * e.leap + out(B.chest) - B.spread * e.brake * left, lerp(1.18 - down + up0, 0.65 + up1, k), 0.1 + 0.15 * k + 0.25 * bow, 0.49 * dir, 0.54 + up2, 0.12, 0.27 + shake);
   // in a leap he bends far over to look down to his right
-  put(lerp(0.1 + out(B.head), 0.47 + 0.18 * e.lean, e.leap * (2 - e.leap)), lerp(lerp(1.47 - down + up0, 0.79 + up1, k), 0.77, e.leap), lerp(B.ahead[0], B.ahead[1], k), 0.66 * dir, 0.72 + up2, 0.34, 0.17 + shake);
+  put(lerp(0.1 + out(B.head), 0.47 + 0.18 * e.lean, e.leap * (2 - e.leap)), lerp(lerp(1.47 - down + up0, 0.79 + up1, k), 0.77, e.leap), lerp(B.ahead[0], B.ahead[1], k) + 0.35 * bow, 0.66 * dir, 0.72 + up2, 0.34, 0.17 + shake);
   put(out(B.hips), lerp(0.92 - down + up0, 0.61 + up1, k), -0.05 * k, 0.33 * dir, 0.42 + up2, -0.08, 0.25);
   put(lerp(lerp(B.front[0], B.front[1], k), 0.28, bow) + out([-0.24, 0.25]), 0.6 - 0.05 * k + up1, 0.34, 0.38 * dir, 0.44 + 0.7 * up2, 0.38, 0.18);
   put(lerp(B.rear[0], B.rear[1], k) + out([-0.16, 0.18]), 0.52 - 0.1 * k + up1, -0.08, 0.2 + 0.18 * dir, 0.35 + 0.7 * up2, -0.05, 0.18);
+  put(0, lerp(B.hands[0], B.hands[2], e.crouch), lerp(B.hands[1], B.hands[3], e.crouch), 0.3 * dir, 0.45, 0.45, 0.13);
   // the board, or two shoes side by side
   const half = shoes ? 0.1 + 0.36 * legs : gear === Gear.Jet ? 0.43 : 0.36, h = hover ? 0.3 : 0.1 + 0.1 * legs, r = hover ? 0.2 : 0.15, back = -0.28 * legs;
   for (const e of [half, -half]) { ball[n++] = mx + (shoes ? back * vx - e * vz : e * vx); ball[n++] = my + h; ball[n++] = mz + (shoes ? back * vz + e * vx : e * vz); ball[n++] = r; }
 }
 /** How far he reaches from the middle of his board toward one side of the car, `side` 1 = its left. */
 export function reach(side: number): number {
-  let most = 0; for (let i = 0; i < 28; i += 4) most = Math.max(most, side * (ball[i] - mid.x) + ball[i + 3]); return most;
+  let most = 0; for (let i = 0; i < N; i += 4) most = Math.max(most, side * (ball[i] - mid.x) + ball[i + 3]); return most;
 }
 /** Where a ball of radius r stops that comes from the side of the car (1 = its left) at this height and place along it, measured from the middle of the car. */
 function flank(side: number, y: number, z: number, r: number, until: number): number {
@@ -120,12 +121,12 @@ function flank(side: number, y: number, z: number, r: number, until: number): nu
 }
 /** Metres he has to go to that side until nothing of him touches the car; 0 when nothing does. */
 export function apart(side: number): number {
-  let most = 0; for (let i = 0; i < 28; i += 4) { const x = ball[i] * side; most = Math.max(most, flank(side, ball[i + 1], ball[i + 2], ball[i + 3], x) - x); } return most;
+  let most = 0; for (let i = 0; i < N; i += 4) { const x = ball[i] * side; most = Math.max(most, flank(side, ball[i + 1], ball[i + 2], ball[i + 3], x) - x); } return most;
 }
 /** The same toward its nose (1) or its tail (-1). */
 export function before(side: number): number {
   let most = 0;
-  for (let i = 0; i < 28; i += 4) {
+  for (let i = 0; i < N; i += 4) {
     const x = ball[i], y = ball[i + 1], r = ball[i + 3], z = ball[i + 2] * side; let at = 4.2;
     for (let k = 0; k < 24 && at > z; k++) { const d = skin(kind, x, y, at * side) - r; if (d < 0.002) break; at -= d; }
     most = Math.max(most, at - z);
@@ -146,7 +147,7 @@ export function wall(side: number, x: number, y: number, z: number): number {
   const q = into(x, y, z), w = widthsOf(kind)[side > 0 ? 1 : 0], row = clamp(Math.round(q.y * 10), 0, ROWS - 1) * COLS, f = clamp(q.z * 5 + 14, 0, COLS - 1.001), i = f | 0;
   return lerp(w[row + i], w[row + i + 1], f - i) - NARROWS * Math.max(0, Math.abs(q.z) - LONG) - q.x * side;
 }
-const touches = (): boolean => { for (let i = 0; i < 28; i += 4) if (skin(kind, ball[i], ball[i + 1], ball[i + 2]) < ball[i + 3]) return true; return false; };
+const touches = (): boolean => { for (let i = 0; i < N; i += 4) if (skin(kind, ball[i], ball[i + 1], ball[i + 2]) < ball[i + 3]) return true; return false; };
 
 /* ---------- giving way ---------- */
 
