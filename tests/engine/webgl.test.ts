@@ -71,5 +71,9 @@ describe.skipIf(!canServe)('the whole light way without WebGPU', () => {
   it('says nothing twice', () => {
     b.fake.reset(); b.fake.loud = true; b.frame(315); b.fake.loud = false; const now = new Map<string, unknown>(); let twice = 0; for (const [k, a] of b.fake.log) { const key = { useProgram: 'p', bindVertexArray: 'v', depthFunc: 'd', depthMask: 'm', frontFace: 'f', bindSampler: `s${a[0]}`, bindBufferBase: `u${a[1]}` }[k]; if (!key) continue; const v = a[a.length - 1]; if (now.has(key) && now.get(key) === v) twice++; now.set(key, v); } expect(twice).toBe(0);
   });
+  it('goes on without what a driver does not take, unless there is no picture without it', async () => {
+    const x = await bench(MODELS, undefined, 2, /\bglows_t\(/); expect(x.errors.length).toBe(1); expect(x.errors[0]).toMatch(/^WebGL: glows/); const { begin, orb } = x.engine.glows; x.engine.glows.begin = () => { begin(); orb([0, 0, 0], 1, [1, 1, 1]); }; x.fake.loud = true; x.frame(300, true); x.frame(300); expect(x.errors.length).toBe(1); expect(x.fake.calls.get('blitFramebuffer')).toBe(2);
+    expect(x.fake.log.filter(([k, a]) => k === 'useProgram' && (a[0] as { codes: string[] }).codes.some(c => /\bglows_t\(/.test(c)))).toEqual([]); x.engine.destroy(); await expect(bench(MODELS, undefined, 2, /\bhSmooth\(/)).rejects.toThrow(/^terrain/);
+  }, 60000);
   it('draws every picture but the last one upside down', () => { const v = b.fake.shaders.filter(s => s.code.includes('gl_Position = _tmp')); expect(v.filter(s => !s.code.includes('gl_Position.y = -gl_Position.y;')).length).toBe(1); });
 });

@@ -8,17 +8,17 @@ import { createTrack } from '../../src/game/track.ts';
 import type { CameraPose, Track, TrackData } from '../../src/game/types.ts';
 
 export const assets = join(import.meta.dirname, '../../public/assets');
-export interface FakeGl { gl: WebGL2RenderingContext; /** How often each function was called. */ calls: Map<string, number>; /** Everything since `log` was emptied, while `loud`. */ log: [string, unknown[]][]; loud: boolean; shaders: { code: string }[]; made: number; reset(): void; sum(): number }
+export interface FakeGl { gl: WebGL2RenderingContext; /** How often each function was called. */ calls: Map<string, number>; /** Everything since `log` was emptied, while `loud`. */ log: [string, unknown[]][]; loud: boolean; shaders: { code: string }[]; /** The driver refuses programs with such text. */ broken: RegExp | null; made: number; reset(): void; sum(): number }
 export const ALL_EXTENSIONS = ['EXT_color_buffer_float', 'EXT_color_buffer_half_float', 'EXT_clip_control', 'EXT_texture_filter_anisotropic', 'KHR_parallel_shader_compile', 'WEBGL_lose_context'];
 
 export function fakeGl(extensions: readonly string[] = ALL_EXTENSIONS): FakeGl {
   const numbers = new Map<string, number>([['TEXTURE0', 0x84c0], ['COLOR_BUFFER_BIT', 0x4000], ['DEPTH_BUFFER_BIT', 0x100], ['NONE', 0], ['ZERO', 0], ['ONE', 1], ['NO_ERROR', 0]]), functions = new Map<string, unknown>(); let next = 0x10000;
-  const number = (k: string) => { let n = numbers.get(k); if (n === undefined) numbers.set(k, n = next++); return n; }, f: FakeGl = { gl: null!, calls: new Map(), log: [], loud: false, shaders: [], made: 0, reset() { f.calls.clear(); f.log.length = 0; f.made = 0; }, sum: () => [...f.calls.values()].reduce((a, b) => a + b, 0) };
+  const number = (k: string) => { let n = numbers.get(k); if (n === undefined) numbers.set(k, n = next++); return n; }, f: FakeGl = { gl: null!, calls: new Map(), log: [], loud: false, shaders: [], broken: null, made: 0, reset() { f.calls.clear(); f.log.length = 0; f.made = 0; }, sum: () => [...f.calls.values()].reduce((a, b) => a + b, 0) };
   const answer = (k: string, a: unknown[]): unknown => {
     if (k === 'shaderSource') { (a[0] as { code: string }).code = a[1] as string; f.shaders.push(a[0] as { code: string }); return; }
     if (/^create/.test(k)) { f.made++; return { kind: k.slice(6) }; } if (k === 'fenceSync') return { kind: 'Sync' }; if (k === 'getUniformLocation') return { name: a[1] }; if (k === 'getUniformBlockIndex') return 0;
     if (k === 'getExtension') return extensions.includes(a[0] as string) ? wrap(`${a[0]}.`) : null; if (k === 'getParameter') return a[0] === number('RENDERER') ? 'made up' : 16;
-    if (k === 'checkFramebufferStatus') return number('FRAMEBUFFER_COMPLETE'); if (k === 'clientWaitSync') return number('ALREADY_SIGNALED'); if (k === 'getProgramParameter' || k === 'getShaderParameter') return true; if (k === 'isContextLost') return false; if (k === 'getError') return 0; if (/InfoLog$/.test(k)) return '';
+    if (k === 'checkFramebufferStatus') return number('FRAMEBUFFER_COMPLETE'); if (k === 'clientWaitSync') return number('ALREADY_SIGNALED'); if (k === 'attachShader') { ((a[0] as { codes?: string[] }).codes ??= []).push((a[1] as { code: string }).code); return; } if (k === 'getProgramParameter') return a[1] !== number('LINK_STATUS') || !f.broken || !(a[0] as { codes: string[] }).codes.some(c => f.broken!.test(c)); if (k === 'getShaderParameter') return true; if (k === 'isContextLost') return false; if (k === 'getError') return 0; if (/InfoLog$/.test(k)) return '';
   };
   const wrap = (prefix: string) => new Proxy({}, { get(_, k) {
     if (typeof k !== 'string') return undefined; if (/^[A-Z][A-Z0-9_]*$/.test(k)) return number(k); const name = prefix + k; let fn = functions.get(name); if (!fn) functions.set(name, fn = (...a: unknown[]) => { f.calls.set(name, (f.calls.get(name) ?? 0) + 1); if (f.loud) f.log.push([name, a]); return answer(k, a); }); return fn;
@@ -37,8 +37,8 @@ export function serve(models: readonly string[]): () => void {
 export const canServe = existsSync(join(assets, 'gl/naga.wasm')) && ['rider_a', 'rider_anim', 'board', 'wagon', 'van', 'pickup', 'grass', 'oak_a'].every(m => existsSync(join(assets, `models/${m}.glb`)));
 
 export interface Bench { fake: FakeGl; engine: Engine; track: Track; errors: string[]; /** One picture from behind a place on the road. */ frame(s: number, cut?: boolean, dt?: number): void }
-export async function bench(models: readonly string[], extensions?: readonly string[], step = 2): Promise<Bench> {
-  const fake = fakeGl(extensions), errors: string[] = [], canvas = { width: 1, height: 1, clientWidth: 1280, clientHeight: 720, getContext: () => fake.gl, addEventListener() { /* never lost */ } } as unknown as HTMLCanvasElement, done = serve(models); let track!: Track;
+export async function bench(models: readonly string[], extensions?: readonly string[], step = 2, broken: RegExp | null = null): Promise<Bench> {
+  const fake = Object.assign(fakeGl(extensions), { broken }), errors: string[] = [], canvas = { width: 1, height: 1, clientWidth: 1280, clientHeight: 720, getContext: () => fake.gl, addEventListener() { /* never lost */ } } as unknown as HTMLCanvasElement, done = serve(models); let track!: Track;
   try {
     const g = createGl(canvas, m => errors.push(m))!, engine = await createEngine(g, canvas, './assets/', async f => (track = createTrack(await f.json<TrackData>('world/track.json'))), qualityFor('low', '', true), () => { /* no loading screen */ }, false, step); engine.resize(1280, 720); let time = 20;
     const frame = (s: number, cut = false, dt = 1 / 60) => { const a = track.at(s - 5), b = track.at(s + 14), h = track.at(s), camera: CameraPose = { x: a.x, y: a.y + 1.9, z: a.z, tx: b.x, ty: b.y + 0.9, tz: b.z, roll: 0, fov: 0.95, focus: 6, aperture: 0 }; time += dt; engine.shared.scene.begin(); engine.glows.begin(); engine.render({ time, dt, camera, speed: 0.6, hero: [h.x, h.y, h.z], fade: 1, cut, motionBlur: 0 }); };

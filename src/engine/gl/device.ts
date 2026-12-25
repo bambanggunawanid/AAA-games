@@ -27,7 +27,7 @@ interface Attr { loc: number; n: number; type: number; norm: boolean; int: boole
 interface Arrays { slots: { stride: number; each: number; attrs: Attr[] }[]; /** Some of it goes on once for every instance. */ many: boolean; made: Vao[]; last: Vao | null }
 interface Vao { vao: WebGLVertexArrayObject; b: (Buf | null)[]; ib: Buf | null; at: number[] }
 interface Pipe {
-  label: string; program: WebGLProgram; vs: WebGLShader; fs: WebGLShader; stages: [Stage | null, Stage | null]; open: boolean; images: { unit: number; group: number; sb: number }[]; /** By group. */ uses: Use[][]; first: WebGLUniformLocation | null; firstIs: number; arrays: Arrays; mode: number;
+  label: string; program: WebGLProgram; vs: WebGLShader; fs: WebGLShader; stages: [Stage | null, Stage | null]; open: boolean; /** The driver took it. */ works: boolean; images: { unit: number; group: number; sb: number }[]; /** By group. */ uses: Use[][]; first: WebGLUniformLocation | null; firstIs: number; arrays: Arrays; mode: number;
   test: number; mask: boolean; cull: boolean; ccw: boolean; bias: number; slope: number; blend: number[] | null; colour: number; cover: boolean;
 }
 /** What the engine may ask beyond WebGPU. */
@@ -35,8 +35,8 @@ export interface Extra {
   /** Loads the translator; nothing can be compiled before. */
   open(file: ArrayBuffer): Promise<void>;
   /** Rewrites a shader of the light way for WebGL. */ patch(code: string): string;
-  /** Waits until everything asked for so far is compiled, and says what went wrong. */
-  settled(): Promise<void>;
+  /** Waits until everything asked for so far is compiled, and says what went wrong. What `spare` names may be missing: better a ride without it than none. */
+  settled(spare?: RegExp): Promise<void>;
   /** Stands in for the canvas's context of WebGPU. */ readonly context: GPUCanvasContext;
   /** Bytes in buffers, textures and whatever is drawn anew in every picture. */ memory(): { buffers: number; textures: number; targets: number };
   /** Whether textures can have this format. */ knows(format: GPUTextureFormat): boolean;
@@ -196,14 +196,14 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
     const vs = stageOf(v.module as unknown as Module, true, v.entryPoint!, v.constants as Record<string, number>, screen), fs = f ? stageOf(f.module as unknown as Module, false, f.entryPoint!, f.constants as Record<string, number>, false) : null, none = fs ? null : empty ??= compile(gl.FRAGMENT_SHADER, '#version 300 es\nprecision mediump float;\nvoid main() {}'), key = `${vs.key}|${fs?.key ?? ''}`;
     let program = programs.get(key); if (!program) { program = gl.createProgram()!; gl.attachShader(program, vs.gl); gl.attachShader(program, fs?.gl ?? none!); gl.linkProgram(program); programs.set(key, program); }
     const b = to?.blend, p: Pipe = {
-      label: d.label ?? '', program, vs: vs.gl, fs: fs?.gl ?? none!, stages: [vs.stage, fs?.stage ?? null], open: false, images: [], uses: [[], [], [], []], first: null, firstIs: 0, arrays: a, mode: d.primitive?.topology === 'triangle-strip' ? gl.TRIANGLE_STRIP : gl.TRIANGLES, test: z ? COMPARE[z.depthCompare ?? 'always'] : 0, mask: z?.depthWriteEnabled ?? false, cull: d.primitive?.cullMode === 'back', ccw: d.primitive?.frontFace !== 'cw', bias: z?.depthBias ?? 0, slope: z?.depthBiasSlopeScale ?? 0,
+      label: d.label ?? '', program, vs: vs.gl, fs: fs?.gl ?? none!, stages: [vs.stage, fs?.stage ?? null], open: false, works: false, images: [], uses: [[], [], [], []], first: null, firstIs: 0, arrays: a, mode: d.primitive?.topology === 'triangle-strip' ? gl.TRIANGLE_STRIP : gl.TRIANGLES, test: z ? COMPARE[z.depthCompare ?? 'always'] : 0, mask: z?.depthWriteEnabled ?? false, cull: d.primitive?.cullMode === 'back', ccw: d.primitive?.frontFace !== 'cw', bias: z?.depthBias ?? 0, slope: z?.depthBiasSlopeScale ?? 0,
       blend: b ? [BLEND[b.color.srcFactor ?? 'one'], BLEND[b.color.dstFactor ?? 'zero'], BLEND[b.alpha.srcFactor ?? 'one'], BLEND[b.alpha.dstFactor ?? 'zero']] : null, colour: to ? to.writeMask ?? 15 : 0, cover: d.multisample?.alphaToCoverageEnabled ?? false,
     };
     opening.push(p); return p;
   }
   /** Asks the linked program where everything is. The first question waits for the compiler. */
   function openPipe(p: Pipe): boolean {
-    if (p.open) return true; p.open = true;
+    if (p.open) return p.works; p.open = true;
     if (!gl.getProgramParameter(p.program, gl.LINK_STATUS)) { if (gone || gl.isContextLost()) return false; const say = `${p.label}: ${[gl.getShaderInfoLog(p.vs), gl.getShaderInfoLog(p.fs), gl.getProgramInfoLog(p.program)].filter(Boolean).join('\n').slice(0, 1500) || 'did not link'}`; bad.push(say); onError(`WebGL: ${say}`, false); return false; }
     const was = program; if (program !== p.program) gl.useProgram(program = p.program);
     p.stages.forEach(s => { if (!s) return;
@@ -211,7 +211,7 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
       for (const m of s.images) { const u = UNITS[m.group] + m.binding, at = gl.getUniformLocation(p.program, m.name); if (!at) continue; gl.uniform1i(at, u); const had = p.images.find(x => x.unit === u); if (!had) { p.images.push({ unit: u, group: m.sg, sb: m.sb }); p.uses[m.group].push({ at: m.binding, to: u }); } else if (had.group < 0) { had.group = m.sg; had.sb = m.sb; } }
       if (s.first) p.first = gl.getUniformLocation(p.program, 'naga_vs_first_instance');
     });
-    p.stages = [null, null]; if (was && was !== p.program) gl.useProgram(program = was); return true;
+    p.stages = [null, null]; if (was && was !== p.program) gl.useProgram(program = was); return p.works = true;
   }
   const pause = (ms: number) => new Promise<void>(ok => setTimeout(ok, ms)), compiled = (p: Pipe) => p.open || !beside || gone || !!gl.getProgramParameter(p.program, beside.COMPLETION_STATUS_KHR);
   async function createRenderPipelineAsync(d: GPURenderPipelineDescriptor): Promise<Pipe> { await pause(0); const p = createRenderPipeline(d); while (!compiled(p)) await pause(16); if (!openPipe(p)) throw new Error(bad[bad.length - 1] ?? 'lost'); return p; }
@@ -248,7 +248,7 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
   }
   /** Brings everything the next draw needs into the context; false if its program does not work. */
   function ready(indexed: boolean, first: number, base: number): boolean {
-    const p = pipe!; let fresh = stale, other = stale; stale = false; if (p !== live) { if (!p.open && !openPipe(p)) return false; settle(p); live = p; fresh = other = true; }
+    const p = pipe!; if (p !== live && !openPipe(p)) return false; let fresh = stale, other = stale; stale = false; if (p !== live) { settle(p); live = p; fresh = other = true; }
     for (let i = 0; i < 4; i++) { const g = wanted[i]; if (g && (fresh || g !== bound[i])) { bindGroup(g, p.uses[i]); if (i < 2 && g !== bound[i]) other = true; bound[i] = g; } }                 // samplers lie in the first two groups only
     if (other) for (const m of p.images) sampler(m.unit, m.group < 0 ? null : wanted[m.group]!.by[m.sb]!.samp);
     if (p.first && p.firstIs !== first) gl.uniform1ui(p.first, p.firstIs = first); vertices(p.arrays, indexed, base); return true;
@@ -329,7 +329,7 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
   const extra: Extra = {
     gl, names, memory: () => ({ ...memory }), knows: f => f in FORMAT, blocks: ferryBlocks, read(t) { const px = new Uint8Array(t.width * t.height * 4); readFrom(t as unknown as Tex, 0, 0); gl.readPixels(0, 0, t.width, t.height, gl.RGBA, gl.UNSIGNED_BYTE, px); return px; }, context: { configure() { /* nothing to set */ }, getCurrentTexture: () => sheet } as unknown as GPUCanvasContext,
     patch: patchGl, async open(file) { naga ??= await openTranslator(file); },
-    async settled() { while (opening.length) { const p = opening[0]; while (!compiled(p)) await pause(8); openPipe(p); opening.shift(); } const e = gl.getError(); if (e === gl.OUT_OF_MEMORY) onError('out of memory', true); else if (e && e !== gl.CONTEXT_LOST_WEBGL) onError(`WebGL error 0x${e.toString(16)}`, false); if (bad.length) throw new Error(bad.splice(0).join('\n')); },
+    async settled(spare) { while (opening.length) { const p = opening[0]; while (!compiled(p)) await pause(8); openPipe(p); opening.shift(); } const e = gl.getError(); if (e === gl.OUT_OF_MEMORY) onError('out of memory', true); else if (e && e !== gl.CONTEXT_LOST_WEBGL) onError(`WebGL error 0x${e.toString(16)}`, false); const all = bad.splice(0).filter(x => !spare?.test(x)); if (all.length) throw new Error(all.join('\n')); },
   };
   const device = {
     features: new Set<string>(), limits: {}, queue, lost, addEventListener() { /* errors go to onError */ }, createBuffer, createTexture, createSampler, createBindGroup, createShaderModule, createRenderPipeline, createRenderPipelineAsync,
