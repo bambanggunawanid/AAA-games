@@ -7,7 +7,7 @@ import type { Stage } from './stage.ts';
 export interface Trial extends Bench { /** Everything is again as it was. */ end(): void }
 /** From now on pictures are drawn when and as the test wants them. */
 export function createTrial(engine: Engine, stage: Stage): Trial {
-  const card = createCard(engine.g), before = { step: engine.step, scale: engine.scale }, { render } = engine, { draw } = stage, { port1, port2 } = new MessageChannel(), waiting: (() => void)[] = []; let all = false, idle = false; void engine.enrich().then(() => { all = true; });
+  const card = createCard(engine.g), before = { step: engine.step, scale: engine.scale }, { render } = engine, { draw } = stage, { port1, port2 } = new MessageChannel(), waiting: (() => void)[] = []; let all = false, idle = false; const there = () => { all = true; }; void engine.enrich().then(there, there);
   // a message to oneself arrives when the browser is through with this refresh: after interface, layout and painting
   port1.onmessage = () => { for (const f of waiting.splice(0)) f(); };
   const bench = createBench({ now: () => performance.now(), card, after(then) { waiting.push(then); port2.postMessage(0); }, change(s) { engine.without = s.out; engine.fix({ step: STEP, scale: Math.sqrt(s.pixels) }); }, ready: () => all || !engine.quality.whole }), { turn } = bench;

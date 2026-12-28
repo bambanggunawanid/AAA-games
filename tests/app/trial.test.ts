@@ -53,6 +53,7 @@ describe('the speed test in the game', { timeout: 60000 }, () => {
   });
   it('waits until the rest of the land is there, and says so', async () => {
     const { p, w } = await sitter(); let come = () => {}; p.engine.enrich = () => new Promise<void>(ok => { come = ok; }); start(p); await w.run(5); expect(p.model.speed).toMatchObject({ at: 0, says: 'Fetching the land' }); come(); await w.run(2); expect(p.model.speed!.says).toBe(PLAN[0].says); expect(p.model.speed!.at).toBeGreaterThan(0.05); p.game.actions.speedTest(false);
+    p.engine.enrich = () => Promise.reject(new Error('no network')); start(p); await w.run(2); expect(p.model.speed!.says).toBe(PLAN[0].says); p.game.actions.speedTest(false);          // what does not come is not waited for
   });
   it('does not take the road from a ride that is going on', async () => { const { p, w } = await sitter(); p.game.actions.ride(0, 0); await w.run(1); const s = p.game.state.ride; start(p); expect(p.game.state.ride).toBe(s); expect(p.model.speed ?? null).toBeNull(); });
   it('aims for an even 30 on a phone that cannot do more with a good picture, and says so', async () => { for (const [ms, was, now] of [[30, 60, 30], [6, 120, 60], [6, 60, 60], [6, 30, 30]] as const) { card.ms = ms; const { p, through } = await sitter(); p.saved.settings.smooth = was; start(p); await through(); expect(p.saved.settings.smooth, `${ms} ${was}`).toBe(now); }
