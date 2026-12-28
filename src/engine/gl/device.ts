@@ -44,6 +44,7 @@ export interface Extra {
   /** Whether textures can have this format. */ knows(format: GPUTextureFormat): boolean;
   /** Takes a picture of four whole numbers a pixel for the blocks of one level of a compressed texture. */ blocks(from: GPUTexture, to: GPUTexture, level: number): void;
   /** The pixels of an rgba8 picture or a piece of it, at once. The card has to finish everything first, so this is for tests while loading. */ read(t: GPUTexture, x?: number, y?: number, w?: number, h?: number): Uint8Array;
+  /** Whether these two can be drawn at the same time. */ both(a: GPUTextureView, b: GPUTextureView): boolean;
   readonly gl: GL; readonly names: string;
 }
 
@@ -349,6 +350,7 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
   const extra: Extra = {
     gl, names, memory: () => ({ ...memory }), knows: f => f in FORMAT, blocks: ferryBlocks, read(t, x = 0, y = 0, w = t.width, h = t.height) { const px = new Uint8Array(w * h * 4); readFrom(t as unknown as Tex, 0, 0, () => { gl.readPixels(x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px); }); return px; }, context: { configure() { /* nothing to set */ }, getCurrentTexture: () => sheet } as unknown as GPUCanvasContext,
     patch: patchGl,
+    both(a, b) { target(frameOf(a as unknown as View, b as unknown as View)); return gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE; },
     async open(file) {
       if (new DataView(file).getUint32(0) !== 0x0061736d) throw new Error('gl/naga.wasm: this is another file'); try { naga ??= await openTranslator(file); } catch (e) { throw new Error(`WebGL: the translator does not start: ${(e as Error).message}`); }
     },

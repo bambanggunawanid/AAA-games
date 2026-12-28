@@ -1,7 +1,7 @@
 /** Ground that is painted once (src/engine/rings.ts): the right strips at the right time, and what the shaders ask for. */
 import { join } from 'node:path';
 import sharp from 'sharp';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { LEVELS, MIDDLE, STEP, TEXELS, type Field, budget, createField, painter, pieces } from '../../src/engine/rings.ts';
 import { type V3, v3 } from '../../src/engine/math.ts';
 import { GBUFFER, GROUND } from '../../src/engine/wgsl/gbuffer.ts';
@@ -75,7 +75,7 @@ describe.skipIf(!canServe)('the painter on WebGL', () => {
   it('has a frame with both pictures for every ring and level', () => {
     b.fake.loud = true; b.engine.rings!.rush(); b.frame(690, true); b.fake.loud = false; const G = b.fake.gl, frames = new Map<unknown, { at: Map<number, unknown[]>; draws: unknown }>(); let now: unknown = null;
     for (const [k, a] of b.fake.log) { if (k === 'bindFramebuffer' && a[0] === G.FRAMEBUFFER) now = a[1]; if (k === 'framebufferTextureLayer') { let f = frames.get(now); if (!f) frames.set(now, f = { at: new Map(), draws: null }); f.at.set(a[1] as number, a.slice(2)); } if (k === 'drawBuffers' && frames.has(now)) frames.get(now)!.draws = a[0]; }
-    const both = [...frames.values()].filter(f => f.at.has(G.COLOR_ATTACHMENT1)); expect(both.length).toBe(TEXELS.length * LEVELS); const places = new Set<string>(); for (const f of both) { const [t0, m0, l0] = f.at.get(G.COLOR_ATTACHMENT0)!, [t1, m1, l1] = f.at.get(G.COLOR_ATTACHMENT1)!; expect(t0).not.toBe(t1); expect([m0, l0]).toEqual([m1, l1]); expect(f.draws).toEqual([G.COLOR_ATTACHMENT0, G.COLOR_ATTACHMENT1]); places.add(`${m0} ${l0}`); } expect(places.size).toBe(both.length);
+    const both = [...frames.values()].filter(f => f.at.has(G.COLOR_ATTACHMENT1)); expect(both.length).toBe(TEXELS.length * LEVELS - 1); const places = new Set<string>(); for (const f of both) { const [t0, m0, l0] = f.at.get(G.COLOR_ATTACHMENT0)!, [t1, m1, l1] = f.at.get(G.COLOR_ATTACHMENT1)!; expect(t0).not.toBe(t1); expect([m0, l0]).toEqual([m1, l1]); expect(f.draws).toEqual([G.COLOR_ATTACHMENT0, G.COLOR_ATTACHMENT1]); places.add(`${m0} ${l0}`); } expect(places.size).toBe(both.length); expect(places.has('0 0'), 'this one was tried while loading').toBe(false);
   });
   it('fills the rings after a jump over a few pictures, and then paints strips only', () => {
     const r = b.engine.rings!; r.forget(); b.frame(700, true); const first = r.painted; expect(first).toBeGreaterThan(300e3); expect(first).toBeLessThan(budget(1e9, 0) * 1.34); let n = 1; for (; r.missing > 0 && n < 20; n++) { b.frame(700 + n * 0.4); expect(r.painted).toBeLessThan(budget(1e9, 0) * 1.34); } expect(n).toBeLessThan(12);
@@ -94,6 +94,15 @@ describe.skipIf(!canServe)('the painter on WebGL', () => {
     // what the road reads without any question: the first picture of a ring, inside of its loop. All the rest stands two steps in or in another function
     const road = drawn.find(c => c.includes('stripe('))!, main = road.slice(road.indexOf('void main()')); expect(main.match(/^ {4}\S.*\btexture\w*\(/gm)).toBeNull(); expect(road.match(/vnoise\(\(/g)!.length).toBe(2);
   });
+});
+
+describe.skipIf(!canServe)('without a painter', () => {
+  it('the ride goes on over plainer ground, whether the driver refuses its shaders or cannot draw two pictures at once', async () => {
+    const say = vi.spyOn(console, 'warn').mockImplementation(() => { /* said on purpose */ }); try { for (const way of ['shaders', 'pictures']) {
+      const x = await bench(['rider_a', 'rider_anim', 'board', 'wagon', 'van', 'pickup', 'grass', 'oak_a'], undefined, 2, way === 'shaders' ? /out vec4 _fs2p_location1;/ : null, g => { if (way === 'pictures') g.gl!.both = () => false; });
+      x.fake.reset(); x.frame(300, true); for (let i = 0; i < 4; i++) x.frame(300 + i); expect(x.engine.rings!.painted, way).toBe(0); expect(x.fake.calls.get('blitFramebuffer')).toBe(5); expect(x.fake.calls.get('drawElements')).toBeGreaterThan(5); expect(say.mock.calls.some(c => /without its rings/.test(String(c[0])))).toBe(true); expect(x.errors.length).toBe(way === 'shaders' ? 2 : 0); say.mockClear(); x.engine.destroy();
+    } } finally { say.mockRestore(); }
+  }, 60000);
 });
 
 describe('the shaders of the ground', () => {

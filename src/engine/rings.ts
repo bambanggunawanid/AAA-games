@@ -119,7 +119,7 @@ fn ground(x: vec2f, gx: vec2f, gy: vec2f, both: bool) -> Ground {
 }
 fn bright(g: f32) -> f32 { return 3.0 * g; }                        // a third is as bright as all around; not coded as a root, because pictures are averaged when they are read
 struct Stuff { n: vec3f, rough: f32, grass: f32, open: f32 }
-fn stuff(m: vec4f) -> Stuff { let q = (m.xy - 0.50196) / 0.498; return Stuff(vec3f(q.x, sqrt(max(0.02, 1.0 - dot(q, q))), q.y), clamp(1.0 - (0.5 - m.z) / 0.3, 0.15, 0.95), sat(m.z * 2.0 - 1.0), m.w); }
+fn stuff(m: vec4f) -> Stuff { let q = (m.xy - 0.50196) / 0.498; return Stuff(vec3f(q.x, sqrt(max(0.02, 1.0 - dot(q, q))), q.y), select(clamp(1.0 - (0.5 - m.z) / 0.3, 0.15, 0.93), mix(0.93, 0.75, sat(m.z * 5.0 - 2.5)), m.z > 0.5), sat(m.z * 2.0 - 1.0), m.w); }            // thatch is as rough as its tile
 // which grain flat land has, by what grows there and how bright it is, and how much of it: wet sand is smooth
 fn grainOf(grass: f32, col: vec3f) -> i32 { return select(select(1, 4, luma(col) > 0.33), 0, grass > 0.12); }
 fn grainy(rough: f32) -> f32 { return smoothstep(0.3, 0.6, rough); }
@@ -166,6 +166,8 @@ export interface Rings {
   /** Shaders: group 3 with `ground` and `groundLight` for whoever draws, and the rewriting for whoever paints. They come along here because the file they are in needs the land first. */ readonly light: string; readonly painter: typeof painter;
   /** Paints what is missing for this lens. `draw` puts the ground into the open pass: x0, z0, x1, z1 in metres, group 1 is bound. */
   paint(enc: GPUCommandEncoder, eye: V3, ahead: V3, dt: number, draw: (p: GPURenderPassEncoder, x0: number, z0: number, x1: number, z1: number) => void): void;
+  /** Compiles a pipeline of a painter. */ pipe(d: GPURenderPipelineDescriptor): { it: GPURenderPipeline | null };
+  /** Waits for them. Where a card does not take one or cannot draw both pictures at once there are no rings, and all ground is drawn as what no ring holds: plainer, but there. */ ready(): Promise<void>;
   /** The next picture paints everything, however long it takes. For stills. */ rush(): void;
   /** Everything is painted anew: the light has changed. */ forget(): void;
   /** Texels painted for the last picture, all levels together, and how many are missing. */ readonly painted: number; readonly missing: number; readonly field: Field;
@@ -196,11 +198,13 @@ export function createRings(g: Gpu, size: number, big: GroundTiles, bridge: { s0
   const ru = new Float32Array(COUNT * 8 + 8), rb = buffer(g, 'rings', ru.byteLength, U.uniform), own = D.createBindGroupLayout({ label: 'rings', entries: RING_SLOTS.map((s, i) => layoutEntry(s, i, i ? 2 : 3)) }), group = bind(g, own, [rb, road, big.cracks, ...[colours, kinds, land].map(t => t.createView({ dimension: '2d-array' }))], 'rings');
   TEXELS.forEach((t, k) => ru.set([1 / (size * t), 1 / (size * t * 0.055), 1 / (48 * t) ** 2, 0], k * 8 + 4)); if (bridge && bridge.s1 > bridge.s0) ru.set([bridge.x, bridge.z, Math.sin(bridge.yaw), Math.cos(bridge.yaw), bridge.s1 - bridge.s0, 5.5, bridge.y, Math.tan(bridge.pitch)], COUNT * 8);
   const strip = layout(g, 'strip', ['uniform'], 1 | 2), SLOTS = COUNT * 16, /** The first place stays empty, so that all are bound in the same way. */ su = new Float32Array((SLOTS + 1) * SLOT / 4), sb = buffer(g, 'strips', su.byteLength, U.uniform), slots = Array.from({ length: SLOTS }, (_, i) => bind(g, strip, [{ buffer: sb, offset: (i + 1) * SLOT, size: 128 }], 'strip'));
-  let painted = 0, all = false;
+  let painted = 0, all = false, off = ''; const pipes: Promise<unknown>[] = []; if (g.gl && !g.gl.both(views[0][0][0], views[0][0][1])) off = 'two pictures at once cannot be drawn';
   return {
     light: GROUND_LIGHT + RINGS, painter, tiles, layout: own, group, strip, targets: [{ format: 'rgba8unorm-srgb' }, { format: 'rgba8unorm' }], field, get painted() { return painted; }, get missing() { return field.missing; }, rush() { all = true; }, forget() { field.forget(); },
+    pipe(d) { const p = { it: null as GPURenderPipeline | null }; pipes.push(D.createRenderPipelineAsync(d).then(x => { p.it = x; }, e => { off ||= String(e); })); return p; }, async ready() { await Promise.all(pipes); if (off) { console.warn('the ground goes without its rings:', off); field.forget(); } },
     paint(enc, eye, ahead, dt, draw) {
-      field.place(eye, ahead); const strips = field.next(all ? Infinity : budget(field.missing, dt)), list: { ring: number; px: number; pz: number; w: number; h: number; at: [number, number, number, number]; slot: number }[] = []; all = false; painted = 0;
+      painted = 0; if (off) { for (let k = 0; k < COUNT; k++) ru[k * 8 + 2] = -1; write(g, rb, 0, ru); return; }
+      field.place(eye, ahead); const strips = field.next(all ? Infinity : budget(field.missing, dt)), list: { ring: number; px: number; pz: number; w: number; h: number; at: [number, number, number, number]; slot: number }[] = []; all = false;
       for (const s of strips) for (const q of pieces(s, size)) {
         const t = TEXELS[s.ring], x0 = q.x * t, z0 = q.z * t, W = q.w * t, H = q.h * t, i = list.length, o = (i + 1) * SLOT / 4; painted += q.w * q.h * 1.328;
         // from straight above: rows from north to south, as the maps lie

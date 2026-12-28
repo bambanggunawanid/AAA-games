@@ -117,7 +117,9 @@ ${CODE.slice(CODE.indexOf('// a painted stripe'), CODE.indexOf('@fragment'))}
   var bump = vec2f(0.0); var stones = 0.0; let b = cross(n0, i.t);
   if (far < 18.0) {
     let f = smoothstep(18.0, 14.0, far); var q = vec4f(0.0);
-    if (e < 0.0) { q = textureSampleGrad(grainRoad, sAniso, i.at.xy / 3.0, ux / 3.0, uy / 3.0); rough = mix(rough, q.w, f); }
+    if (e < 0.0) { // either of the two copies that the painter mixes, or one would see the tile come again
+      let two = i.age.x > 0.48; let k = select(vec2f(1.0, 1.0), vec2f(-0.871, 0.871), two) / 3.0; q = textureSampleGrad(grainRoad, sAniso, i.at.xy * k + select(vec2f(0.0), vec2f(0.37, 0.21), two), ux * k, uy * k); if (two) { q.x = 1.0039 - q.x; } rough = mix(rough, q.w, f);
+    }
     else if (hard > 0.5) { q = textureSampleGrad(grainLand, sAniso, i.at.xy / 2.0, 3, ux / 2.0, uy / 2.0); } else { q = textureSampleGrad(grainLand, sAniso, i.wp.xz / 3.0, grainOf(grass, col), gx.xz / 3.0, gy.xz / 3.0); }
     let shine = bright(q.z); stones = (shine - 1.0) * f; col *= 1.0 + stones; bump = (q.xy - 0.50196) * 2.0 * f; if (hard <= 0.5) { n = normalize(n + vec3f(bump.x, 0.0, -bump.y) * (1.0 - 0.4 * grass)); bump = vec2f(0.0); }
   }
@@ -203,7 +205,7 @@ export function createRoad(g: Gpu, track: Track, land: Land, tex: { asphaltA: GP
     fragment: { module, entryPoint: 'fs', targets: look.opaque, constants: rings ? {} : { RELIEF: relief } }, primitive: { topology: 'triangle-list', cullMode: 'none' },
     depthStencil: { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: true },
   }); let pipeline = g.device.createRenderPipeline(plan(steps));
-  const above = rings && shader(g, 'ring road', rings.painter(CODE, PAINT)), strip = above && g.device.createRenderPipeline({ label: 'ring road', layout: g.device.createPipelineLayout({ bindGroupLayouts: [look.ground, rings.strip, maps!.painted.layout, own] }), vertex: { module: above, entryPoint: 'vs', buffers: [corners] }, fragment: { module: above, entryPoint: 'fs', targets: rings.targets, constants: { RELIEF: 0 } }, primitive: { topology: 'triangle-list', cullMode: 'none' } });
+  const above = rings && shader(g, 'ring road', rings.painter(CODE, PAINT)), strip = above && rings.pipe({ label: 'ring road', layout: g.device.createPipelineLayout({ bindGroupLayouts: [look.ground, rings.strip, maps!.painted.layout, own] }), vertex: { module: above, entryPoint: 'vs', buffers: [corners] }, fragment: { module: above, entryPoint: 'fs', targets: rings.targets, constants: { RELIEF: 0 } }, primitive: { topology: 'triangle-list', cullMode: 'none' } });
 
   // tyre marks: a ring of quads that darken the albedo
   const MAX = 6000, STRIDE = 24, mdata = new Float32Array(MAX * 6 * 6), mbuf = buffer(g, 'marks', mdata.byteLength, U.vertex), last = new Map<string, { l: V3; r: V3; s: number; at: V3; k: number }>(); let head = 0, full = false, lo = Infinity, hi = -1;
@@ -222,7 +224,7 @@ export function createRoad(g: Gpu, track: Track, land: Land, tex: { asphaltA: GP
       flush();
     },
     paint(p, x0, z0, x1, z1) {
-      let a = -1, b = -1, first = true; const flush = () => { if (a < 0) return; if (first) { p.setPipeline(strip!); p.setBindGroup(2, maps!.painted.group); p.setBindGroup(3, group); p.setVertexBuffer(0, vbuf); p.setIndexBuffer(ibuf, 'uint32'); first = false; } p.drawIndexed(b - a, 1, a); a = -1; };
+      let a = -1, b = -1, first = true; const flush = () => { if (a < 0) return; if (first) { p.setPipeline(strip!.it!); p.setBindGroup(2, maps!.painted.group); p.setBindGroup(3, group); p.setVertexBuffer(0, vbuf); p.setIndexBuffer(ibuf, 'uint32'); first = false; } p.drawIndexed(b - a, 1, a); a = -1; };
       for (const { c, r, first: f, count } of chunks) if (c[0] + r > x0 && c[0] - r < x1 && c[2] + r > z0 && c[2] - r < z1) { if (a < 0) a = f; b = f + count; } else flush();
       flush();
     },

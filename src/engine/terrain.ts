@@ -154,7 +154,7 @@ export function createTerrain(g: Gpu, land: Land, tex: GroundTextures, viewLayou
     fragment: { module, entryPoint: 'fs', targets: look.opaque, constants: rings ? {} : { RELIEF: relief } },
     primitive: { topology: 'triangle-list', cullMode: 'back', frontFace: 'ccw' }, depthStencil: { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: true },
   }); let pipeline = g.device.createRenderPipeline(plan(steps));
-  const above = rings && shader(g, 'ring land', rings.painter(PAINT)), strip = above && g.device.createRenderPipeline({ label: 'ring land', layout: g.device.createPipelineLayout({ bindGroupLayouts: [look.ground, rings.strip, painted!.layout] }), vertex: { module: above, entryPoint: 'vs' }, fragment: { module: above, entryPoint: 'fs', targets: rings.targets }, primitive: { topology: 'triangle-strip' } });
+  const above = rings && shader(g, 'ring land', rings.painter(PAINT)), strip = above && rings.pipe({ label: 'ring land', layout: g.device.createPipelineLayout({ bindGroupLayouts: [look.ground, rings.strip, painted!.layout] }), vertex: { module: above, entryPoint: 'vs' }, fragment: { module: above, entryPoint: 'fs', targets: rings.targets }, primitive: { topology: 'triangle-strip' } });
   const idx = new Uint16Array(QUADS * QUADS * 6), R = QUADS + 1; let k = 0;
   for (let j = 0; j < QUADS; j++) for (let i = 0; i < QUADS; i++) { const a = j * R + i, b = a + 1, c = a + R, d = c + 1; idx.set((i + j) & 1 ? [a, c, b, b, c, d] : [a, c, d, a, d, b], k); k += 6; }
   const ib = buffer(g, 'patch', idx, U.index), nodes = new Float32Array(MAX_NODES * 4), sorted = new Float32Array(MAX_NODES * 4), nb = buffer(g, 'patches', nodes.byteLength, U.vertex);
@@ -182,7 +182,7 @@ export function createTerrain(g: Gpu, land: Land, tex: GroundTextures, viewLayou
   return {
     groundLayout, ground, road, heightTex, farTex, roadTex, get patches() { return count; },
     relief(n) { if (n === steps || rings) return; steps = n; void g.device.createRenderPipelineAsync(plan(n)).then(p => { if (steps === n) pipeline = p; }, e => console.warn('the ground stays as it is:', String(e))); },
-    paint(p) { p.setPipeline(strip!); p.setBindGroup(2, painted!.group); p.draw(4); },
+    paint(p) { p.setPipeline(strip!.it!); p.setBindGroup(2, painted!.group); p.draw(4); },
     select(eye, planes) {
       count = 0;
       const visit = (l: number, i: number, j: number) => {
