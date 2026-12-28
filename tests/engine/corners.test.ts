@@ -6,6 +6,8 @@ import type { Files } from '../../src/engine/files.ts';
 import { FAR, type Land, NEAR, loadLand } from '../../src/engine/land.ts';
 import { rng } from '../../src/engine/math.ts';
 import { GROW, LEAF, type Patches, QUADS, SKIRT, corners, createPatches } from '../../src/engine/patches.ts';
+import { fewWires } from '../../src/engine/extras.ts';
+import { awayFromSea } from '../../src/engine/ocean.ts';
 import { type Piece, levelOf, slimRoad } from '../../src/engine/road.ts';
 import { real } from '../game/world.ts';
 import { onRoad, shot } from './shots.ts';
@@ -35,10 +37,10 @@ describe.skipIf(!onRoad)('the land of the light way', () => {
     const { row } = corners(land), into = new Float32Array(2049), slack = new Float32Array(2049); let worst = 0, low = 0; for (let j = 0; j <= 2048; j += 97) { row(j, into, slack, 0); for (let i = 0; i <= 2048; i += 3) { worst = Math.max(worst, Math.abs(into[i] - ground(i * 2 - 2048, j * 2 - 2048))); if (slack[i] > 0.4) low++; } } expect(worst).toBeLessThan(2e-3); expect(low).toBeGreaterThan(50);
   });
   it('covers all that is seen once, without a hole and without two in one place, and leaves out what lies wholly under the road', () => {
-    const rnd = rng(3); let under = 0, n = 0; for (let s = 60; s < 4400; s += 310) {
+    const rnd = rng(3); let under = 0, n = 0, high = 0; for (let s = 60; s < 4400; s += 210) {
       const o = shot(s, rnd() * 6.28), inside = (x: number, y: number, z: number) => { for (let p = 0; p < 24; p += 4) if (o.planes[p] * x + o.planes[p + 1] * y + o.planes[p + 2] * z + o.planes[p + 3] < 0) return false; return true; }; squares.select(o.eye, o.planes, REACH); const at = over(list());
-      for (let k = 0; k < 4000; k++) { const a = rnd() * 6.283, d = 2 * 4000 ** rnd(), x = o.eye[0] + Math.cos(a) * d, z = o.eye[2] + Math.sin(a) * d, y = land.height(x, z); if (y < -13 || !inside(x, y, z)) continue; const m = at(x, z).length; n++; if (m) { expect(m).toBe(1); continue; } under++; expect(land.edge(x, z), `a hole at ${x.toFixed(1)}, ${z.toFixed(1)}`).toBeLessThan(6.05); }
-    } expect(n).toBeGreaterThan(5000); expect(under).toBeGreaterThan(50);
+      for (let k = 0; k < 6000; k++) { const a = rnd() * 6.283, d = 2 * 7000 ** rnd(), x = o.eye[0] + Math.cos(a) * d, z = o.eye[2] + Math.sin(a) * d; if (Math.max(Math.abs(x), Math.abs(z)) > 16300) continue; const y = land.height(x, z); high = Math.max(high, y); if (y < -13 || !inside(x, y, z)) continue; const m = at(x, z).length; n++; if (m) { expect(m).toBe(1); continue; } under++; expect(land.edge(x, z), `a hole at ${x.toFixed(1)}, ${z.toFixed(1)}`).toBeLessThan(6.05); }
+    } expect(n).toBeGreaterThan(5000); expect(under).toBeGreaterThan(50); expect(high).toBeGreaterThan(1100);
   });
   it('lies within a pixel or so of the finest surface, with a fifth of the triangles', () => {
     const off: number[] = []; let triangles = 0, before = 0; const each = QUADS * QUADS * 2 + QUADS * 4; for (let s = 90; s < 4300; s += 260) {
@@ -59,6 +61,12 @@ describe.skipIf(!onRoad)('the land of the light way', () => {
       }
     } expect(borders).toBeGreaterThan(5000); expect(widest).toBeGreaterThan(0.05); expect(open).toBe(0);
   });
+  it('knows whether there is any sea in the picture, and how far away it begins at least', () => {
+    const rnd = rng(8), away = awayFromSea(land); let wet = 0, dry = 0, close = 0, n = 0; for (let s = 50; s < 4400; s += 90) for (const turn of [0, 1.6, 3.1, 4.7]) {
+      const o = shot(s, turn + rnd() * 0.5), first = away(o.eye[0], o.eye[2]); let near = 1e9; squares.select(o.eye, o.planes, REACH); let any = false; for (let k = 0; k < 180; k++) { const a = k / 180 * 6.283; for (let d = 8; d < 2500; d *= 1.05) { const x = o.eye[0] + Math.cos(a) * d, z = o.eye[2] + Math.sin(a) * d; if (Math.max(Math.abs(x), Math.abs(z)) > 2040) break; if (land.raw(x, z) >= 0) continue; near = Math.min(near, d); let on = true; for (let p = 0; p < 24; p += 4) if (o.planes[p] * x + o.planes[p + 2] * z + o.planes[p + 3] < 0) on = false; if (on) { any = true; break; } } }
+      if (any) { wet++; expect(squares.water(), `sea at ${s}`).toBe(true); } else if (!squares.water()) dry++; if (near < 1e8) { expect(first).toBeLessThanOrEqual(near + 1); n++; if (first > near * 0.35) close++; }
+    } expect(wet).toBeGreaterThan(50); expect(dry).toBeGreaterThan(5); expect(close / n).toBeGreaterThan(0.5);
+  }, 30000);
   it('asks before it goes into a square whether anything of it can be seen', () => {
     const o = shot(900); squares.select(o.eye, o.planes, REACH); const all = squares.count; let asked = 0; squares.seen = (x, z, size) => { asked++; return x + size > o.eye[0]; }; squares.select(o.eye, o.planes, REACH); const half = list(); squares.seen = null; expect(half.length).toBeLessThan(all); expect(half.length).toBeGreaterThan(0); expect(asked).toBeLessThan(all * 2.5); for (const q of half) expect(q.x + q.size).toBeGreaterThan(o.eye[0]); expect(half.every(q => q.size >= LEAF)).toBe(true);
   });
@@ -90,5 +98,18 @@ describe.skipIf(!onRoad)('the road of the light way', () => {
   it('fits together whatever levels two neighbours have: both use every corner of the row between them', () => {
     const edges = (p: Piece, l: number, row: number) => { const out = new Set<string>(); for (let i = p.first[l]; i < p.first[l] + p.count[l]; i += 3) for (let k = 0; k < 3; k++) { const a = road.idx[i + k], b = road.idx[i + (k + 1) % 3]; if (Math.floor(a / WIDE) === row && Math.floor(b / WIDE) === row) out.add([a % WIDE, b % WIDE].sort((x, y) => x - y).join()); } return [...out].sort(); };
     const full = edges(road.chunks[10], 0, 320); expect(full.length).toBe(14); for (const m of [0, 10, 64, road.chunks.length - 1]) { const p = road.chunks[m], last = Math.min(n - 1, m * 32 + 32); for (let l = 0; l < p.miss.length; l++) { expect(edges(p, l, m * 32), `first row, level ${l}`).toEqual(full); expect(edges(p, l, last), `last row, level ${l}`).toEqual(full); } }
+  });
+});
+
+describe('the wires of the light way', () => {
+  const N = 16, SPANS = 60, sag = 1.35, hang = (i: number, w: number, t: number) => [w - 1, 20 - sag * 4 * t * (1 - t), -(i + t) * 46], seg: number[] = []; for (let i = 0; i < SPANS; i++) for (let w = 0; w < 3; w++) for (let k = 0; k < N; k++) seg.push(...hang(i, w, k / N), 0, ...hang(i, w, (k + 1) / N), 0);
+  const few = fewWires(seg, N), all = Float32Array.from({ length: 24 }, (_, i) => (i % 4 === 3 ? 1e6 : 0)), pieces = (runs: number[]) => runs.flatMap((_, i) => (i % 2 ? [] : Array.from({ length: runs[i + 1] }, (_, k) => few.data.slice((runs[i] + k) * 8, (runs[i] + k) * 8 + 8))));
+  it('have as many pieces as one can see, never a gap, and end where a wire is too thin to be seen', () => {
+    const eye = [3, 2, -300], list = pieces([...few.choose(eye, all)]); expect(list.length).toBeLessThan(SPANS * 3 * 3.4); const far = new Map<string, number>(); for (const [x, , z, , , , z1] of list) { const span = Math.floor(-(z + z1) / 2 / 46), key = `${span} ${x}`; far.set(key, (far.get(key) ?? 0) + z - z1); }
+    for (let i = 0; i < SPANS; i++) { const d = Math.abs(-(i + 0.5) * 46 - eye[2]); for (const w of [-1, 0, 1]) { const length = far.get(`${i} ${w}`); if (d < 600) expect(length, `span ${i}`).toBeCloseTo(46, 3); else if (d > 720) expect(length).toBeUndefined(); } }
+    for (const [x, y, z, , x1, y1, z1] of list) { const t = (-(z + z1) / 2 / 46) % 1, d = Math.hypot(x - eye[0], y - eye[1], (z + z1) / 2 - eye[2]); expect(Math.abs((y + y1) / 2 - hang(0, 0, t)[1]) * SHARP / d).toBeLessThan(1.6); expect(x).toBe(x1); }
+  });
+  it('are drawn in a few pieces of the list, and only those in the picture', () => {
+    const runs = few.choose([3, 2, -300], all).length / 2; expect(runs).toBeLessThan(10); const ahead = Float32Array.from([0, 0, -1, -300, ...all.slice(4)]), half = pieces([...few.choose([3, 2, -300], ahead)]); expect(half.length).toBeGreaterThan(20); for (const p of half) expect(p[2]).toBeLessThan(-300 + 60); expect(few.choose([0, 0, 9000], all).length).toBe(0);
   });
 });

@@ -11,11 +11,12 @@ export const GROW = 0.7, GROWN = 0.97;
 /** How far a skirt hangs down, in metres: at the lens, and more for each metre of distance. */
 export const SKIRT = [0.25, 0.015] as const;
 /** Height that nobody can see through the water. */
-const DEEP = -14, UNIT = 32, GONE = -32768, S = NEAR / NEAR_N;
+const DEEP = -14, UNIT = 16, GONE = -32768, S = NEAR / NEAR_N;
 
 export interface Patches {
   /** Four numbers for each square, near ones first: x, z, size, and how far it has already taken the shape of the next larger one. */ readonly list: Float32Array; readonly count: number;
   /** `reach`: metres of distance for each metre by which a square misses the land, that is pixels of a radian over the pixels that are allowed. */ select(eye: ArrayLike<number>, planes: Float32Array, reach: number): void;
+  /** Whether any of the sea can be in the picture that the last call was about. */ water(): boolean;
   /** Says of a square whether anything of it can be seen from where the lens is. */ seen: ((x: number, z: number, size: number) => boolean) | null;
   /** Bytes it keeps. */ readonly bytes: number;
 }
@@ -43,7 +44,7 @@ export function corners(land: Pick<Land, 'near' | 'far' | 'road'>): { row(j: num
 
 export function createPatches(land: Pick<Land, 'near' | 'far' | 'road'>): Patches {
   const wide: number[] = [], half: number[] = [], at: number[] = []; let total = 0; for (let l = 0; l <= LEVELS; l++) { const R = l < INNER ? NEAR : FAR; half.push(R / 2); wide.push(R / (LEAF << l)); at.push(total); total += wide[l] ** 2; }
-  /** Lowest and highest point of a square in steps of 3 cm, and how far it misses the land, in millimetres. */
+  /** Lowest and highest point of a square in steps of 6 cm, and how far it misses the land, in millimetres. */
   const LOW = new Int16Array(total), HIGH = new Int16Array(total), MISS = new Uint16Array(total);
   survey();
 
@@ -58,7 +59,7 @@ export function createPatches(land: Pick<Land, 'near' | 'far' | 'road'>): Patche
   }
   /** One of the smallest squares: how high it lies, and whether the road hides all of it. */
   function level0(C: Float32Array, K: Float32Array, o: number, row: number, q: number): void {
-    let lo = C[o], hi = lo; for (let b = 0; b < 5; b++) { const k = o + b * row; for (let i = k; i < k + 5; i++) { const h = C[i]; if (h < lo) lo = h; else if (h > hi) hi = h; } } LOW[q] = Math.max(-32767, Math.floor((lo - 0.4) * UNIT)); HIGH[q] = Math.min(32767, Math.ceil((hi + 0.4) * UNIT));
+    let lo = C[o], hi = lo; for (let b = 0; b < 5; b++) { const k = o + b * row; for (let i = k; i < k + 5; i++) { const h = C[i]; if (h < lo) lo = h; else if (h > hi) hi = h; } } LOW[q] = Math.floor((lo - 0.4) * UNIT); HIGH[q] = Math.ceil((hi + 0.4) * UNIT);
     if (K[o + 2 * row + 2] < 0.44) return; for (let b = 0; b < 5; b++) for (let i = o + b * row; i <= o + b * row + 4; i++) if (K[i] < 0.44) return;
     // not where the road begins or ends: there the land goes on beside it
     const j = Math.floor(q / wide[0]) * 4, i = q % wide[0] * 4; for (let b = Math.max(0, j - 2); b < Math.min(NEAR_N, j + 6); b++) for (let a = Math.max(0, i - 2); a < Math.min(NEAR_N, i + 6); a++) if (land.road[(b * NEAR_N + a) * 2] >= 9) return; HIGH[q] = GONE;
@@ -69,7 +70,7 @@ export function createPatches(land: Pick<Land, 'near' | 'far' | 'road'>): Patche
   }
   function survey(): void {
     const { row, outer } = corners(land), N = NEAR_N + 1, B = 64, C = new Float32Array((B + 3) * N), K = new Float32Array((B + 3) * N), M = NEAR_N / 4 + 1, mid = new Float32Array(M * M), O = FAR_N + 1, out = new Float32Array(O * O);
-    const put = (l: number, i: number, j: number, m: number) => { MISS[at[l] + j * wide[l] + i] = Math.min(65535, Math.round(m * 1000)); }, span = (q: number, lo: number, hi: number) => { LOW[q] = Math.max(-32767, Math.floor(lo * UNIT)); HIGH[q] = Math.min(32767, Math.ceil(hi * UNIT)); };
+    const put = (l: number, i: number, j: number, m: number) => { MISS[at[l] + j * wide[l] + i] = Math.min(65535, Math.round(m * 1000)); }, span = (q: number, lo: number, hi: number) => { LOW[q] = Math.floor(lo * UNIT); HIGH[q] = Math.ceil(hi * UNIT); };
     /** Which pieces of 128 m lie within half a kilometre of the road. Elsewhere the lens hardly ever comes, and the smallest squares are guessed from the larger ones: half as long misses a quarter. */
     const many = NEAR_N / B, close = new Uint8Array(many * many), R = land.road; for (let j = 4; j < NEAR_N; j += 8) for (let i = 4; i < NEAR_N; i += 8) if (R[(j * NEAR_N + i) * 2] < 20) { const a = i / B | 0, b = j / B | 0; if (!close[b * many + a] || close[b * many + a] === 2) { close[b * many + a] = 1; for (let v = Math.max(0, b - 4); v < Math.min(many, b + 5); v++) for (let u = Math.max(0, a - 4); u < Math.min(many, a + 5); u++) close[v * many + u] ||= 2; } }
     // the inner land in strips of 128 m, one row more on each side
@@ -99,12 +100,12 @@ export function createPatches(land: Pick<Land, 'near' | 'far' | 'road'>): Patche
   function child(l: number, i: number, j: number): number { if (l !== INNER) return at[l - 1] + j * 2 * wide[l - 1] + i * 2; const o = (FAR - NEAR) / 2 / (LEAF << INNER), n = NEAR / (LEAF << INNER); return i < o || j < o || i >= o + n || j >= o + n ? -1 : at[l - 1] + (j - o) * 2 * wide[l - 1] + (i - o) * 2; }
 
   let list = new Float32Array(4096), count = 0, V: Float32Array, ex = 0, ey = 0, ez = 0, reach = 1; const TURN = (FAR - NEAR) / (LEAF << INNER), o: Patches = {
-    get list() { return list; }, get count() { return count; }, seen: null, bytes: LOW.byteLength * 3,
+    get list() { return list; }, get count() { return count; }, water: () => sea(LEVELS, 0, 0), seen: null, bytes: LOW.byteLength * 3,
     select(eye, planes, r) { ex = eye[0]; ey = eye[1]; ez = eye[2]; V = planes; reach = r / 1000; count = 0; visit(LEVELS, 0, 0, 0, 63); },
   };
   /** `m`: how far it has the shape of the square around it; `open`: planes of the picture's edges that may still cut it. */
   function visit(l: number, i: number, j: number, m: number, open: number): void {
-    const q = at[l] + j * wide[l] + i, top = HIGH[q] / UNIT; if (top < DEEP) return; const size = LEAF << l, x = i * size - half[l], z = j * size - half[l], low = LOW[q] / UNIT;
+    const q = at[l] + j * wide[l] + i, top = HIGH[q] / UNIT, low = LOW[q] / UNIT; if (top < DEEP) return; const size = LEAF << l, x = i * size - half[l], z = j * size - half[l];
     for (let p = 0, bit = 1; p < 24; p += 4, bit <<= 1) {
       if (!(open & bit)) continue; const a = V[p], b = V[p + 1], c = V[p + 2], w = V[p + 3]; if (a * (a > 0 ? x + size : x) + b * (b > 0 ? top : low) + c * (c > 0 ? z + size : z) + w < 0) return;
       if (a * (a > 0 ? x : x + size) + b * (b > 0 ? low : top) + c * (c > 0 ? z : z + size) + w >= 0) open &= ~bit;
@@ -116,6 +117,12 @@ export function createPatches(land: Pick<Land, 'near' | 'far' | 'road'>): Patche
       visit(l - 1, a + p, b + r, k, open); visit(l - 1, a + 1 - p, b + r, k, open); visit(l - 1, a + p, b + 1 - r, k, open); visit(l - 1, a + 1 - p, b + 1 - r, k, open); return;
     }
     if (count * 4 + 4 > list.length) { const more = new Float32Array(list.length * 2); more.set(list); list = more; } const n = count++ * 4; list[n] = x; list[n + 1] = z; list[n + 2] = size; list[n + 3] = m;
+  }
+  /** Goes only into squares that reach down to the water, and asks for a flat piece at its height. */
+  function sea(l: number, i: number, j: number): boolean {
+    const q = at[l] + j * wide[l] + i; if (HIGH[q] === GONE || LOW[q] > UNIT / 2) return false; const size = LEAF << l, x = i * size - half[l], z = j * size - half[l];
+    for (let p = 0; p < 24; p += 4) { const a = V[p], b = V[p + 1], c = V[p + 2]; if (a * (a > 0 ? x + size : x) + Math.abs(b) * 0.6 + c * (c > 0 ? z + size : z) + V[p + 3] < 0) return false; } if (o.seen && !o.seen(x, z, size)) return false;
+    if (HIGH[q] < UNIT / 2 || !l || child(l, i, j) < 0) return true; const shift = l === INNER ? TURN : 0, a = i * 2 - shift, b = j * 2 - shift; return sea(l - 1, a, b) || sea(l - 1, a + 1, b) || sea(l - 1, a, b + 1) || sea(l - 1, a + 1, b + 1);
   }
   return o;
 }
