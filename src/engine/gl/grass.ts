@@ -36,9 +36,9 @@ export function softGrass(s: Shared, draw: string, kinds: readonly Model[]): Lay
   return {
     compute(_, c: FrameContext) {
       // the lists hold for two pictures, unless the second one is taken from somewhere else or draws a shadow box that the first one did not
-      const n = c.quality, moved = Math.hypot(c.eye[0] - was[0], c.eye[1] - was[1], c.eye[2] - was[2]), fixed = n.name === 'fixed'; if (c.frame % 2 && moved < 3 && !(c.active[1] && !had[1])) return; was = c.eye; had = [c.active[0], c.active[1]];
-      o.eye = c.eye; o.planes = c.planes; o.boxes[0] = c.active[0] ? c.boxes[0] : null; o.boxes[1] = c.active[1] ? c.boxes[1] : null; o.spacing = 0.33 / Math.sqrt(Math.max(0.25, n.grass)); o.far = n.grassFar; o.lod0 = 7.5 * n.lod; o.lod1 = 24 * n.lod; o.cast = Math.min(24, n.splits[1]);
-      until = performance.now() + (fixed ? 1e9 : moved > 25 ? 25 : meadow.missing ? 5 : 1.2); meadow.update(o, may);                                       // after a cut the picture is still dark, so there is time
+      const n = c.quality, spacing = 0.33 / Math.sqrt(Math.max(0.25, n.grass)), anew = spacing !== o.spacing, moved = Math.hypot(c.eye[0] - was[0], c.eye[1] - was[1], c.eye[2] - was[2]), fixed = n.name === 'fixed'; if (c.frame % 2 && moved < 3 && !anew && !(c.active[1] && !had[1])) return; was = c.eye; had = [c.active[0], c.active[1]];
+      o.eye = c.eye; o.planes = c.planes; o.boxes[0] = c.active[0] ? c.boxes[0] : null; o.boxes[1] = c.active[1] ? c.boxes[1] : null; o.spacing = spacing; o.far = n.grassFar; o.lod0 = 7.5 * n.lod; o.lod1 = 24 * n.lod; o.cast = Math.min(24, n.splits[1]);
+      until = performance.now() + (fixed ? 1e9 : moved > 25 || anew ? 25 : meadow.missing ? 2 : 1.2); meadow.update(o, may);                                       // after a cut the picture is still dark, so there is time
       for (const t of turns) for (const x of meadow.fresh) t.due.push(x); meadow.fresh.length = 0; turn = (turn + 1) % 3; const t = turns[turn];
       for (const x of t.due) g.queue.writeBuffer(t.table, x * bytes, meadow.plants.buffer as ArrayBuffer, x * bytes, bytes); t.due.length = 0;
       const size = meadow.used * 4; if (size) { if (!t.ids || t.room < size) { t.ids?.destroy(); t.ids = buffer(g, `grass lists ${turn}`, t.room = Math.max(65536, size * 1.5 & ~3), U.vertex); } write(g, t.ids, 0, meadow.ids, size); }

@@ -31,7 +31,7 @@ function merge(o: Saved, raw: any): Saved {
   o.unlocks = { rockets: raw.unlocks?.rockets === true, aliens: raw.unlocks?.aliens === true };
   if (Number.isInteger(raw.duel) && raw.duel >= 3 && raw.duel <= 7) o.duel = raw.duel;
   o.light = raw.light === true; if (Number.isInteger(raw.step) && raw.step >= 0 && raw.step <= 3) o.step = raw.step; if (typeof raw.webgl === 'string') o.webgl = raw.webgl.slice(0, 400);
-  for (const way of ['gl', 'gpu'] as const) { const x = raw.pace?.[way]; if (x?.fps >= 20 && x.fps <= 240 && x.pixels >= 0.1 && x.pixels <= 9 && Number.isInteger(x.step) && x.step >= 0 && x.step <= 3) o.pace[way] = { fps: x.fps, pixels: x.pixels, step: x.step }; }
+  for (const way of ['gl', 'gpu'] as const) { const x = raw.pace?.[way]; if (x?.fps >= 20 && x.fps <= 240 && x.pixels >= 0.1 && x.pixels <= 9 && Number.isInteger(x.step) && x.step >= 0 && x.step <= 3) o.pace[way] = { fps: x.fps, pixels: x.pixels, step: x.step, ...(x.rest >= 0.1 && x.rest <= 20 ? { rest: x.rest } : {}) }; }
   if (raw.look?.who === undefined && raw.look?.body === 1) o.look.who = 1;                  // from before there were characters
   if (o.look.who >= CHARACTERS.length || (isAlien(o.look.who) && !o.unlocks.aliens)) o.look.who = 0;
   o.look.gear = gearFor(o.look.who, o.look.gear); o.look.board &= 3;

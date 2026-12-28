@@ -10,7 +10,7 @@ import { createEngine, type Engine } from './engine/engine.ts';
 import { createGpu } from './engine/gpu.ts';
 import { qualityFor } from './engine/quality.ts';
 import { createInput } from './game/input.ts';
-import type { Solid } from './game/obstacles.ts';
+import { type Solid, hazardsInPieces } from './game/obstacles.ts';
 import { createTrack } from './game/track.ts';
 import type { Track, TrackData } from './game/types.ts';
 import { cleanRoomCode } from './net/index.ts';
@@ -81,7 +81,9 @@ async function load(): Promise<void> {
   engine = await createEngine(g, canvas, query.get('base') ?? BASE, async f => (track = createTrack(await f.json<TrackData>('world/track.json'))), quality, (p, label) => { model.loading = { progress: p, label }; }, test, saved.pace[g.gl ? 'gl' : 'gpu'] ?? saved.step);
   const stage = createStage(engine), world = engine, all = world.solids, kindOf = world.placed.flatMap(f => f.type.map(t => f.types[t])), early = world.placed[0].count;
   /** Only what is in the picture is solid. The list is made anew when more of the land has arrived. */
-  let names: readonly string[] = [], solid: Solid[] = []; const obstacles = () => { const now = world.shared.scene.instances.names; if (now !== names) { names = now; const there = new Set(now); solid = all.filter(o => there.has(kindOf[o.id!]) && (world.enriched || o.id! < early)); } return solid; };
+  let names: readonly string[] = [], solid: Solid[] = []; const obstacles = () => { const now = world.shared.scene.instances.names; if (now !== names) { names = now; const there = new Set(now), list = all.filter(o => there.has(kindOf[o.id!]) && (world.enriched || o.id! < early)); if (solid.length) void sorted(list); else solid = list; } return solid; };
+  // where it all stands is sorted beforehand, or whoever rides just then would have to wait for it
+  const sorted = async (list: Solid[]) => { const { chores } = world, it = hazardsInPieces(list); for (let r = it.next(); !r.done; r = it.next()) if (chores.over) await chores.turn(); solid = list; };
   const made = createGame({ canvas, ui, audio, input, model, store, mobile, nearby: await phone }); if (failed) return; size(); made.enter({ engine, stage, track, get obstacles() { return obstacles(); } }, invited);
   gaps.sort((a, b) => a - b); if (gaps.length > 40) engine.tune({ screen: gaps[Math.floor(gaps.length * 0.25)] });                          // while loading the screen showed how fast it is
   game = made; canvas.classList.add('on'); if (query.has('light')) ui.toast('The memory was full: a part of the land is missing. Settings, Picture brings it back.'); if (host.app) void audio.unlock();                          // in the app nobody has to touch the page before it may sound

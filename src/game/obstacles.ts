@@ -147,16 +147,19 @@ const CELL = 8, MARGIN = 0.95, NONE: readonly Solid[] = [];
 const key = (i: number, j: number) => (i + 4096) * 8192 + j + 4096;
 
 /** Uniform grid over the obstacles; every cell lists all that reach into it, so a query looks at one cell only. */
-export function createHazards(list: readonly Solid[]): Hazards {
+export function createHazards(list: readonly Solid[]): Hazards { const it = hazardsInPieces(list); for (;;) { const r = it.next(); if (r.done) return r.value; } }
+/** The same with a stop now and then, for a list that grows while somebody rides. Done once, and then `createHazards` has it at hand. */
+export function* hazardsInPieces(list: readonly Solid[]): Generator<void, Hazards> {
+  const had = made.get(list); if (had) return had; let n = 0;
   const cells = new Map<number, Solid[]>(), all = new Map<number, Solid[]>();
   const put = (m: Map<number, Solid[]>, o: Solid, r: number): void => {
     const b = o.box, rx = (b ? Math.abs(b.ux) * b.hx + Math.abs(b.uz) * b.hz : r) + MARGIN, rz = (b ? Math.abs(b.uz) * b.hx + Math.abs(b.ux) * b.hz : r) + MARGIN;
     for (let i = Math.floor((o.x - rx) / CELL); i <= Math.floor((o.x + rx) / CELL); i++)
       for (let j = Math.floor((o.z - rz) / CELL); j <= Math.floor((o.z + rz) / CELL); j++) { const k = key(i, j), c = m.get(k); if (c) c.push(o); else m.set(k, [o]); }
   };
-  for (const o of list) { put(all, o, Math.max(o.r, o.form?.reach ?? 0)); if (!o.low) put(cells, o, o.r); }
+  for (const o of list) { put(all, o, Math.max(o.r, o.form?.reach ?? 0)); if (!o.low) put(cells, o, o.r); if (++n % 200 === 0) yield; }
   const near = (x: number, z: number) => cells.get(key(Math.floor(x / CELL), Math.floor(z / CELL))) ?? NONE;
-  return {
+  const own: Hazards = {
     near, under: (x, z) => all.get(key(Math.floor(x / CELL), Math.floor(z / CELL))) ?? NONE,
     hit(x, y, z, r) {
       const c = near(x, z);
@@ -169,8 +172,9 @@ export function createHazards(list: readonly Solid[]): Hazards {
       }
       return best;
     },
-  };
+  }; made.set(list, own); return own;
 }
+const made = new WeakMap<readonly Solid[], Hazards>();
 
 /** Metres from (x, z) to the face of o, negative inside. */
 export function gap(o: Solid, x: number, z: number): number {

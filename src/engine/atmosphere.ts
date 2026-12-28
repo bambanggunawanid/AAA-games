@@ -85,7 +85,7 @@ export function* skyInPieces(sun: V3, o: { haze?: number; brightness?: number } 
   };
 
   const lut = new Float32Array(SKY_W * SKY_H * 4), hs = v3.norm([sun[0], 0, sun[2]]), side: V3 = [-hs[2], 0, hs[0]], L = [0, 0, 0];
-  for (let j = 0; j < SKY_H; j++, yield) for (let i = 0; i < SKY_W; i++) {
+  for (let j = 0; j < SKY_H; j++, yield) for (let i = 0; i < SKY_W; i++) { if (i % 16 === 15) yield;
     const az = ((i + 0.5) / SKY_W) ** 2 * Math.PI, w = ((j + 0.5) / SKY_H) * 2 - 1, el = Math.sign(w) * w * w * Math.PI / 2;
     radiance(v3.add(v3.mul(v3.add(v3.mul(hs, Math.cos(az)), v3.mul(side, Math.sin(az))), Math.cos(el)), [0, Math.sin(el), 0]), L);
     const q = (j * SKY_W + i) * 4; lut[q] = L[0]; lut[q + 1] = L[1]; lut[q + 2] = L[2]; lut[q + 3] = 1;
@@ -93,7 +93,7 @@ export function* skyInPieces(sun: V3, o: { haze?: number; brightness?: number } 
 
   // project the upper half of the sky onto spherical harmonics
   const c = new Float32Array(27), zen: V3 = [0, 0, 0], NA = 48, NE = 24;
-  for (let j = 0; j < NE; j++, yield) for (let i = 0; i < NA; i++) {
+  for (let j = 0; j < NE; j++, yield) for (let i = 0; i < NA; i++) { if (i % 16 === 15) yield;
     const y = (j + 0.5) / NE, s = Math.sqrt(1 - y * y), a = (i + 0.5) / NA * 2 * Math.PI, d: V3 = [s * Math.cos(a), y, s * Math.sin(a)]; radiance(d, L);
     const dw = 2 * Math.PI / (NA * NE), [X, Y, Z] = d, b = [0.282095, 0.488603 * Y, 0.488603 * Z, 0.488603 * X, 1.092548 * X * Y, 1.092548 * Y * Z, 0.315392 * (3 * Z * Z - 1), 1.092548 * X * Z, 0.546274 * (X * X - Y * Y)];
     for (let k = 0; k < 9; k++) for (let q = 0; q < 3; q++) c[k * 3 + q] += L[q] * b[k] * dw;

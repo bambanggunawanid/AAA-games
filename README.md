@@ -107,6 +107,7 @@ node tools/nearby.mjs   # two phones and a friend with only a browser ride toget
 node tools/phone.mjs # every screen of the interface in the sizes of phones, and what does not fit
 node tools/app.mjs   # plays the packed app without a phone
 node tools/upscaling.mjs toy out && node tools/upscaling.mjs judge out     # how close the rebuilt picture comes to the truth
+node tools/sharp.mjs out      # the same for the light picture, which draws fewer pixels than the screen has and brings them up along the edges
 node tools/play.mjs title ride:20 finish results --out shots   # plays the real game headless and takes pictures (--night 1, --mode 1, --q low, --who 3 --gear 1, --gl 1 for WebGL)
 node tools/falls.ts fall.png --seed 1 --hit 6                  # one hit by a car, moment by moment, drawn without a browser (--road takes the real road)
 node tools/crash.mjs --car van --speed 16 --out van.png        # the same in the real game as a film strip, from its own camera and from the side (--offset, --cross, --night 1, --who 3; --rail 1, --tree 1, --cause highside)

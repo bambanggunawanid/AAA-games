@@ -21,7 +21,7 @@ import { type Glows, createGlows } from './glow.ts';
 import { createGrass } from './grass.ts';
 import { createAir } from './air.ts';
 import { createLite, type Lite } from './lite.ts';
-import { createChores } from './chores.ts';
+import { type Chores, createChores } from './chores.ts';
 import { type Surface, createSurface, litGroups, noisePicture, patch } from './surface.ts';
 import { type Effects, createEffects, createGlass, createWires } from './extras.ts';
 import { CANVAS, GOOD, LEAST, type Quality, STEPS } from './quality.ts';
@@ -86,6 +86,7 @@ export interface Engine {
   readonly placed: readonly InstanceFile[]; /** What of all that a rider can run into. It is always drawn where its model is there. */ readonly solids: readonly Solid[];
   /** Somebody is riding: what is still being loaded gets little time in every picture, and none of it is noticed. Else as much as there is. */
   riding: boolean;
+  /** For whoever has a lot to do while the game runs. */ readonly chores: Chores;
   /** The later lists are in the picture now. */
   readonly enriched: boolean;
   /** What cars are like for whoever runs into them, or plain boxes when that file did not arrive. */
@@ -342,7 +343,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
 
   /** The size of the canvas in the light way, as a share of what was asked for. It follows the number of drawn pixels, but only when nobody sees it change: in the dark after a cut, and once more when a look has ended there. */
   let wide = 0, wished = '', unseen = false; const canvasFor = (nw: number, nh: number): number => {
-    const all = Math.max(1, nw * nh), now = `${nw} ${nh} ${q.name === 'fixed'}`, best = Math.min(1, CANVAS.rows / Math.min(nw, nh), Math.sqrt(CANVAS.most / all)); if (q.name === 'fixed') { wished = now; return best; }
+    const all = Math.max(1, nw * nh), now = `${nw} ${nh} ${q.name === 'fixed'}`, best = Math.min(1, CANVAS.rows * (quality.whole ? 1 : 2 / 3) / Math.min(nw, nh), Math.sqrt(CANVAS.most / all)); if (q.name === 'fixed') { wished = now; return best; }
     let want = Math.sqrt(CANVAS.per * rhythm.found.pixels * 1e6 / all); if (want > best * 0.88) want = best; if (now === wished && !(unseen && Math.abs(Math.log(want / wide)) > 0.09)) return wide;
     wished = now; wide = want; const most = all * best * best / 1e6, here = all * wide * wide / 1e6; rhythm.limits(STEPS.slice(0, quality.whole ? 4 : 2).map(x => Math.min(x.maxPixels / 1e6, here)), LEAST(most), GOOD(most)); return wide;
   };
@@ -400,15 +401,15 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
       const tex = target(g, 'still', W, H, 'rgba8unorm', T.target | T.copySrc), row = Math.ceil(W * 4 / 256) * 256, b = dev.createBuffer({ size: row * H, usage: U.copyDst | U.mapRead }), e = dev.createCommandEncoder();
       if (light1) light1.show(e, tex.createView(), frameGroup, true); else { const p = e.beginRenderPass({ colorAttachments: [{ view: tex.createView(), loadOp: 'clear', storeOp: 'store' }] }); stillPass.draw(p, frameGroup, t!.groups.still[0]); p.end(); } e.copyTextureToBuffer({ texture: tex }, { buffer: b, bytesPerRow: row }, [W, H]); g.queue.submit([e.finish()]); await b.mapAsync(1); const s = new Uint8Array(b.getMappedRange()), o = new Uint8ClampedArray(W * H * 4); for (let y = 0; y < H; y++) o.set(s.subarray(y * row, y * row + W * 4), y * W * 4); b.unmap(); b.destroy(); tex.destroy(); return { w: W, h: H, data: o };
     },
-    get riding() { return riding; }, set riding(on) { riding = on; },
+    chores, get riding() { return riding; }, set riding(on) { riding = on; },
     late, placed, solids, shapes, get enriched() { return enriched; }, enrich, get night() { return night; }, set night(on) { if (on !== night) { daylight(on); valid = false; } },
     lamps(list, count) { const n = Math.min(count, MAX_LAMPS); if (spots) { burning.set(list.subarray(0, n * 12)); burnt = n; } else { fu.set(list.subarray(0, n * 12), F.lamps); fu[F.night + 1] = n; } },
     project(p) { const c = m4.clip(clean, p); return { x: (c[0] / c[3] * 0.5 + 0.5) * canvas.clientWidth, y: (0.5 - c[1] / c[3] * 0.5) * canvas.clientHeight, visible: c[3] > 0.1 && Math.abs(c[0]) < c[3] * 1.05 && Math.abs(c[1]) < c[3] * 1.05, dist: c[3] }; },
-    stats: () => `${W}x${H} at ${Math.round(scale * 100)} % · gpu ${gpuMs.toFixed(1)} ms · cpu ${cpuMs.toFixed(1)} ms · ${terrain.patches} patches · ${scene.count} objects · textures ${(bank.bytes() / 1048576).toFixed(0)} MB · ${g.adapter}`,
+    stats: () => `${W}x${H} at ${Math.round(scale * 100)} % · gpu ${gpuMs.toFixed(1)} ms · cpu ${cpuMs.toFixed(1)} ms · ${terrain.patches} patches · ${scene.count} objects · ${lite ? `a picture in ${rhythm.every} of ${Math.round(1000 / rhythm.refresh)} refreshes · ` : ''}textures ${(bank.bytes() / 1048576).toFixed(0)} MB · ${g.adapter}`,
     destroy() { dev.destroy(); },
   };
   // over WebGL a program is not done before it has drawn once, and the page waits for it: better now than when the first of its kind comes round a bend
-  const warm = scene.warm(); if (gl) { progress(0.98, 'Waxing the wheels'); await warm; } chores.gentle = true; progress(1, 'Ready'); return engine;
+  const warm = scene.warm(); if (gl) { progress(0.98, 'Waxing the wheels'); await warm; } chores.gentle = files.quiet = true; progress(1, 'Ready'); return engine;
 }
 
 const expand = (d: Uint8Array, ch: number, to: number) => { const n = d.length / ch, o = new Uint8Array(n * to); for (let i = 0; i < n; i++) for (let c = 0; c < to; c++) o[i * to + c] = c < ch ? d[i * ch + c] : c === 3 ? 255 : 0; return o; };

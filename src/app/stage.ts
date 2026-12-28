@@ -162,7 +162,8 @@ export function createStage(engine: Engine): Stage {
   function windy(time: number, eye: V3): void {
     if (!engine.enriched) return; if (scene.instances.names !== placed) {                          // once all of the land is there, and again when a file came late
       placed = scene.instances.names; const f = scene.instances.file; wheels = [];
-      for (let i = 0; i < f.count; i++) { const model = f.types[f.type[i]]; if (!model.endsWith('_rotor') || !lib.models.has(model)) continue; const big = model.startsWith('turbine'); wheels.push({ id: i, model, p: [f.pos[i * 3] / 100, f.pos[i * 3 + 1] / 100, f.pos[i * 3 + 2] / 100], q: quat.norm(f.quat.slice(i * 4, i * 4 + 4)), k: f.scale[i] / 1000, speed: big ? 1.15 : 2.6, reach: big ? 9000 : 1500, at: i * 1.7 }); scene.hide(i, true); }
+      const turns = f.types.map(t => t.endsWith('_rotor') && lib.models.has(t));
+      for (let i = 0; i < f.count; i++) { if (!turns[f.type[i]]) continue; const model = f.types[f.type[i]]; const big = model.startsWith('turbine'); wheels.push({ id: i, model, p: [f.pos[i * 3] / 100, f.pos[i * 3 + 1] / 100, f.pos[i * 3 + 2] / 100], q: quat.norm(f.quat.slice(i * 4, i * 4 + 4)), k: f.scale[i] / 1000, speed: big ? 1.15 : 2.6, reach: big ? 9000 : 1500, at: i * 1.7 }); scene.hide(i, true); }
       for (const i of away) scene.hide(i, true);
     }
     for (const o of wheels) { const d = Math.hypot(o.p[0] - eye[0], o.p[1] - eye[1], o.p[2] - eye[2]); if (d < o.reach) put(`wheel${o.id}`, o.model, m4.trs(m4.make(), o.p, quat.mul(o.q, quat.axis([0, 0, 1], o.at + time * o.speed)), o.k), undefined, undefined, d < o.reach * 0.06 ? 0 : 1, d < 260); }

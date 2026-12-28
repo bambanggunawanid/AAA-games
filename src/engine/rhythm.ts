@@ -7,7 +7,7 @@
  *  Phones hide how fast they are: their clocks go down when there is little to do, and only some of them tell how long the card needs. But whoever has too much to do shows it, in the gaps between his
  *  pictures. So in the dark after a cut a look is taken: for a third of a second more is drawn than there may be time for, and one jump goes from there to the right place. Afterwards little changes:
  *  down at once when pictures come late, up only after a long calm. Fewer pixels help a card that is slow and not a processor that is: which of the two it is shows in what the last step has brought. */
-export interface Found { /** Pictures a second. */ fps: number; /** Drawn pixels in millions, before they are brought up to the size of the screen. */ pixels: number; /** Of STEPS in quality.ts. */ step: number }
+export interface Found { /** Pictures a second. */ fps: number; /** Drawn pixels in millions, before they are brought up to the size of the screen. */ pixels: number; /** Of STEPS in quality.ts. */ step: number; /** What a picture costs beside its pixels, as `rest` below. */ rest?: number }
 export interface Rhythm {
   /** Refreshes of the screen that each picture stays. */ readonly every: number; readonly pixels: number; readonly step: number; /** Milliseconds between two refreshes. */ readonly refresh: number;
   /** Too slow even with the fewest pixels at the lowest rate. */ readonly slow: boolean; /** The first look is over. */ readonly known: boolean; /** One is being taken. */ readonly looking: boolean; /** What to begin with next time. */ readonly found: Found;
@@ -36,7 +36,7 @@ function memory() {
 export function createRhythm(from: Found | number | null = null): Rhythm {
   const start = typeof from === 'object' ? from : null; let most: readonly number[] = [0.85, 1.15, 1.6, 2.3], least = 0.3, good = 0.55, smooth = 60, refresh = RATES[0];
   let step = start?.step ?? (typeof from === 'number' ? from : 1), pixels = start?.pixels ?? 1.15, every = Math.max(1, Math.round((start ? 1000 / start.fps : 0) / refresh)), first = 1, last = 2;
-  /** The time for a picture grows like `rest` + pixels: what does not depend on them, in millions of them. Large when the processor is what is slow. */ let rest = 0.5;
+  /** The time for a picture grows like `rest` + pixels: what does not depend on them, in millions of them. Large when the processor is what is slow. */ let rest = start?.rest ?? 0.5;
   let now = 0, tick = -1e9, drawn = 0, ticked = 0, asked = false, quiet = 3, known = !!start, slow = false;
   /** Gaps between pictures; whether the page itself was too busy for the one before; what the page and the card needed. */
   const ticks = memory(), gaps = memory(), own = memory(), pages = memory(), cards = memory(); let sure = false, busy = 0;
@@ -56,8 +56,8 @@ export function createRhythm(from: Found | number | null = null): Rhythm {
   }
 
   const lateBy = (i: number) => gaps.at(i) > span(every) + refresh * 0.5, late = (m: number) => { let k = 0; m = Math.min(m, gaps.n); for (let i = 0; i < m; i++) if (lateBy(i) && !own.at(i)) k++; return k; };
-  /** What a picture takes when there is too much to do: the mean of the newest gaps. A few that are far longer than the others are something else. */
-  function needs(m: number): number { const top = gaps.low(m, 0.5) * 2.6 + 1; let sum = 0, k = 0; for (let i = 0; i < Math.min(m, gaps.n); i++) if (gaps.at(i) < top) { sum += gaps.at(i); k++; } return sum / Math.max(1, k); }
+  /** What a picture takes when there is too much to do: the mean of the newest gaps. A few that are far longer than the others, and those the page itself has made, are something else. */
+  function needs(m: number): number { const top = gaps.low(m, 0.5) * 2.6 + 1; let sum = 0, k = 0, all = 0; m = Math.min(m, gaps.n); for (let i = 0; i < m; i++) { const g = gaps.at(i); all += g; if (g < top && !own.at(i)) { sum += g; k++; } } return k > 3 ? sum / k : all / m; }
   /** Two times for two numbers of pixels, shortly after each other, tell what the pixels cost. */
   function learn(T: number): void {
     const p = pixels, was = seen; seen = { p, T, at: now }; const c = cards.n > 2 ? cards.low(KEEP, sure ? 0.5 : 0.25) : T; if (c < T * 0.5) { rest = 20; return; }                    // the card is done long before the next picture comes
@@ -102,7 +102,7 @@ export function createRhythm(from: Found | number | null = null): Rhythm {
   if (start) every = Math.max(1, Math.round(1000 / start.fps / refresh)); rates(refresh);
   return {
     get every() { return every; }, get pixels() { return Math.min(pixels, cap()); }, get step() { return step; }, get refresh() { return refresh; }, get slow() { return slow; }, get known() { return known; }, get looking() { return look !== null; },
-    get found() { const f = look ?? { every, pixels, step }; return { fps: Math.round(1000 / span(f.every)), pixels: Math.round(f.pixels * 1000) / 1000, step: f.step }; },
+    get found() { const f = look ?? { every, pixels, step }; return { fps: Math.round(1000 / span(f.every)), pixels: Math.round(f.pixels * 1000) / 1000, step: f.step, rest: Math.round(rest * 100) / 100 }; },
     limits(m, l, g) { most = m; least = l; good = g; pixels = Math.min(cap(), Math.max(l, pixels)); },
     aim(fps) { if (fps === smooth) return; smooth = fps; every = Math.max(1, Math.round(1000 / fps / refresh)); roof.until = -1e9; rates(refresh); forget(); if (known) looked = -1e9; },
     screen(ms) { const r = RATES.find(x => Math.abs(x / ms - 1) < 0.07); if (r) rates(r); },

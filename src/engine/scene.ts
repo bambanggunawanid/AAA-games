@@ -7,7 +7,7 @@ import { DEPTH } from './wgsl/gbuffer.ts';
 import type { Surface } from './surface.ts';
 import { MAX_SPOTS } from './wgsl/common.ts';
 import { type Mat4, type V3, quat, rng } from './math.ts';
-import { LISTS, createCull } from './gl/cull.ts';
+import { LISTS, cullInPieces } from './gl/cull.ts';
 import type { Chores } from './chores.ts';
 
 export const VIEW_SLOTS: Slot[] = ['uniform', 'read', 'read', 'read'];
@@ -69,14 +69,14 @@ export interface Scene {
 export async function loadInstances(files: Files): Promise<InstanceFile> { return files.json<InstanceFile>('world/instances.json'); }
 
 /** Parked cars stand on wheels too: four more objects for each of them, at its hubs. */
-function onWheels(f: InstanceFile, lib: Library): InstanceFile {
-  const out = { types: f.types.slice(), count: f.count, pos: f.pos.slice(), quat: f.quat.slice(), scale: f.scale.slice(), type: f.type.slice(), tint: f.tint.slice() };
+function* onWheels(f: InstanceFile, lib: Library): Generator<void, InstanceFile> {
+  const out = { types: f.types.slice(), count: f.count, pos: [] as number[], quat: [] as number[], scale: [] as number[], type: [] as number[], tint: [] as number[] };
   const hubs = f.types.map(n => ['wheel_fl', 'wheel_fr', 'wheel_rl', 'wheel_rr'].map(w => `${n}/${w}`).filter(w => lib.models.has(w)));
-  for (let i = 0; i < f.count; i++) for (const name of hubs[f.type[i]]) {
+  for (let i = 0; i < f.count; i++) if (hubs[f.type[i]].length) for (const name of hubs[f.type[i]]) {
     const m = lib.models.get(name)!; let t = out.types.indexOf(name); if (t < 0) t = out.types.push(name) - 1;
     const q = f.quat.slice(i * 4, i * 4 + 4), at = quat.rot(quat.norm(q), m.pivot); out.count++; out.type.push(t); out.quat.push(...q); out.scale.push(f.scale[i]); out.tint.push(0xffffff); for (let a = 0; a < 3; a++) out.pos.push(f.pos[i * 3 + a] + at[a] * f.scale[i] / 10);
   }
-  return out;
+  for (const k of ['pos', 'quat', 'scale', 'type', 'tint'] as const) { yield; out[k] = f[k].concat(out[k]); } return out;
 }
 
 /** Sorts the members of a kind into squares of 80 m. */
@@ -98,16 +98,16 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
   interface Fact { members: Uint32Array; /** Squares of 80 m that hold some of them: middle, radius, smallest and largest scale, first and last member. */ cells: Float32Array; reach: number; off: number; lod: number[]; levels: number; casts: boolean; stretch: number; groups: Map<number, Item[]>; bits: number; all: number; center: V3; radius: number; small: boolean }
   /** Lays out everything that stands still. Done once more when the rest of the land has been loaded, while the game goes on: `yield` marks where it can pause. */
   function* place(file: InstanceFile) {
-  file = onWheels(file, lib);
+  file = yield* onWheels(file, lib);
   yield; const used = [...new Set(file.type)].map(t => file.types[t]).filter(n => lib.models.has(n)), index = new Map(used.map((n, i) => [n, i])), models = used.map(n => lib.models.get(n)!), kindOf = file.types.map(n => index.get(n) ?? -1);
   const keep: number[] = []; for (let i = 0; i < file.count; i++) if (kindOf[file.type[i]] >= 0) keep.push(i);
   const n = keep.length, data = new ArrayBuffer(Math.max(1, n) * 48), f = new Float32Array(data), u = new Uint32Array(data), per = new Uint32Array(Math.max(1, used.length)), rnd = rng(11), sways = used.map(n => (/^(oak|cypress|shrub|agave|pine|euca|palm|pampas|ceanothus|manzanita|fern|reeds|weed|bunting|flag)/.test(n) ? 1 : 0)), own: number[][] = used.map(() => []);
   for (let k = 0; k < n; k++) {
-    if (k % 2000 === 1999) yield; const i = keep[k], o = k * 12, t = kindOf[file.type[i]]; per[t]++; own[t].push(k);
+    if (k % 500 === 499) yield; const i = keep[k], o = k * 12, t = kindOf[file.type[i]]; per[t]++; own[t].push(k);
     f[o] = file.pos[i * 3] / 100; f[o + 1] = file.pos[i * 3 + 1] / 100; f[o + 2] = file.pos[i * 3 + 2] / 100; f[o + 3] = file.scale[i] / 1000;
     const q = quat.norm([file.quat[i * 4], file.quat[i * 4 + 1], file.quat[i * 4 + 2], file.quat[i * 4 + 3]]); f.set(q, o + 4); if (soft) { f[o + 8] = file.tint[i] ?? 0xffffff; f[o + 9] = t; } else { u[o + 8] = file.tint[i] ?? 0xffffff; u[o + 9] = t; } const r = rnd(); f[o + 10] = firm.has(i) ? r * 0.34 : r; f[o + 11] = sways[t];           // the seed also decides who is left out where few small things are drawn (Quality.density)
   }
-  yield; const instBuf = buffer(g, 'instances', new Uint8Array(data), U.storage);
+  yield; const instBuf = g.device.createBuffer({ label: 'instances', size: data.byteLength, usage: U.storage | U.copyDst }); for (let at = 0; at < data.byteLength; at += 1 << 18) { write(g, instBuf, at, new Uint8Array(data, at, Math.min(1 << 18, data.byteLength - at))); yield; }          // two megabytes, a little at a time
 
   // lists: kind x (camera + cascades) x lod
   const kinds = new ArrayBuffer(Math.max(1, used.length) * 48), kf = new Float32Array(kinds), ku = new Uint32Array(kinds), slots = Math.max(1, used.length) * 20, base = new Uint32Array(slots); let total = 0;
@@ -126,7 +126,7 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
   const facts_ = { file, used, n, instBuf, items, facts, glass, fresh: true, slot: new Map(keep.map((i, k) => [i, k])), sizes: f, draws: draws.length / 4 };
   // solid before cut-out, then everything of one material: with WebGL a change of material costs more than what a better order would hide
   const looks = new Map<Material, number>(); if (soft) for (const it of items[0]) if (!looks.has(it.prim.mat)) looks.set(it.prim.mat, looks.size); const nth = (it: Item) => it.prim.mat.order * 4096 + (looks.get(it.prim.mat) ?? 0);
-  if (soft) return { ...facts_, cull: createCull(facts, f, n), order: items.slice(0, 3).map(v => v.slice().sort((a, b) => nth(a) - nth(b) || a.list - b.list)), gone: [instBuf], list: null!, counts: null!, args: null!, zero: null!, cg: null!, ag: null! };
+  if (soft) return { ...facts_, cull: yield* cullInPieces(facts, f, n), order: items.slice(0, 3).map(v => v.slice().sort((a, b) => nth(a) - nth(b) || a.list - b.list)), gone: [instBuf], list: null!, counts: null!, args: null!, zero: null!, cg: null!, ag: null! };
   const list = buffer(g, 'visible', Math.max(4, total * 4), U.storage | U.vertex), counts = buffer(g, 'counts', slots * 4, U.storage), args = buffer(g, 'args', Math.max(20, draws.length / 4 * 20), U.storage | U.indirect | U.copySrc), zero = new Uint32Array(slots);
   const cg = cullPass.bind([cub, instBuf, buffer(g, 'kinds', new Uint8Array(kinds), U.storage), buffer(g, 'bases', base, U.storage), counts, list]), ag = argPass.bind([buffer(g, 'draws', new Uint32Array(draws.length ? draws : [0, 0, 0, 0]), U.storage), counts, args]);
   return { ...facts_, cull: null!, order: null!, list, counts, args, zero, cg, ag, gone: [instBuf, list, counts, args] };

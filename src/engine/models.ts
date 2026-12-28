@@ -1,8 +1,8 @@
 /** Models: every GLB goes into one vertex and one index buffer; materials become bind groups; LODs are index ranges. */
 import { type Gpu, type Slot, U, bind, buffer, layout } from './gpu.ts';
-import { type Files, type GMaterial, type GNode, type Gltf, parseGltf, toFloat } from './files.ts';
+import { type Accessor, type Files, type GMaterial, type GNode, type Gltf, parseGltf, toFloat } from './files.ts';
 import type { TextureBank, TexKind } from './textures.ts';
-import { type V3, octahedral } from './math.ts';
+import type { V3 } from './math.ts';
 import { type Chores, createChores } from './chores.ts';
 import { MODEL } from './wgsl/gbuffer.ts';
 
@@ -100,23 +100,17 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank, chores: Ch
         // solid parts first, glass last, all counted from the same vertex: then neighbours can be drawn together
         const parts = src.meshes[node.mesh].prims.map(p => ({ p, mat: p.material >= 0 ? mats[p.material] : (fallback ?? mats[0]) })), rank = (m: Material) => (m.glass ? 3 : m.order); parts.sort((a, b) => rank(a.mat) - rank(b.mat)); const from = nv;
         for (const { p, mat } of parts) {
-          const P = p.attrs.POSITION.data as Float32Array, count = P.length / 3, N = p.attrs.NORMAL && toFloat(p.attrs.NORMAL), Tn = p.attrs.TANGENT && toFloat(p.attrs.TANGENT), UV = p.attrs.TEXCOORD_0 && toFloat(p.attrs.TEXCOORD_0), C = p.attrs.COLOR_0, CF = C && toFloat(C), buf = new ArrayBuffer(count * STRIDE), d = new DataView(buf);
-          for (let i = 0; i < count; i++) {
-            if (i % 256 === 255 && chores.over) await chores.turn(); const q = i * STRIDE; for (let a = 0; a < 3; a++) { const x = P[i * 3 + a]; d.setFloat32(q + a * 4, x, true); if (x < min[a]) min[a] = x; if (x > max[a]) max[a] = x; }
-            const e = N ? octahedral([N[i * 3], N[i * 3 + 1], N[i * 3 + 2]]) : [0, 1]; d.setInt16(q + 12, Math.round(e[0] * 32767), true); d.setInt16(q + 14, Math.round(e[1] * 32767), true);
-            const t = Tn ? [Tn[i * 4], Tn[i * 4 + 1], Tn[i * 4 + 2], Tn[i * 4 + 3]] : [1, 0, 0, 1], u10 = (x: number) => Math.round((Math.min(1, Math.max(-1, x)) * 0.5 + 0.5) * 1023);
-            d.setUint32(q + 16, (u10(t[0]) | (u10(t[1]) << 10) | (u10(t[2]) << 20) | ((t[3] < 0 ? 0 : 3) << 30)) >>> 0, true);
-            if (UV) { d.setFloat32(q + 20, UV[i * 2], true); d.setFloat32(q + 24, UV[i * 2 + 1], true); }
-            for (let a = 0; a < 4; a++) d.setUint8(q + 28 + a, CF ? Math.round((a < C.size ? CF[i * C.size + a] : 1) * 255) : a === 2 || a === 3 ? 255 : 0);
-          }
-          const sk = new Uint8Array(count * 8), J = p.attrs.JOINTS_0?.data, W = p.attrs.WEIGHTS_0 && toFloat(p.attrs.WEIGHTS_0);
-          if (J && W) for (let i = 0; i < count; i++) {
+          const floats = async (a?: Accessor) => { await chores.turn(); return a && toFloat(a); };
+          const P = p.attrs.POSITION.data as Float32Array, count = P.length / 3, N = await floats(p.attrs.NORMAL), Tn = await floats(p.attrs.TANGENT), UV = await floats(p.attrs.TEXCOORD_0), C = p.attrs.COLOR_0, CF = await floats(C), buf = new ArrayBuffer(count * STRIDE), put = corners(buf, P, N, Tn, UV, CF, C?.size ?? 0);
+          for (let i = 0; i < count; i += 1024) { put(i, Math.min(count, i + 1024), min, max); if (chores.over) await chores.turn(); }
+          const sk = new Uint8Array(count * 8), J = p.attrs.JOINTS_0?.data, W = await floats(p.attrs.WEIGHTS_0);
+          if (J && W) for (let i = 0; i < count; i++) { if (i % 256 === 255 && chores.over) await chores.turn();
             let sum = 0; for (let a = 0; a < 4; a++) sum += W[i * 4 + a]; let left = 255, big = 0;
             for (let a = 0; a < 4; a++) { sk[i * 8 + a] = J[i * 4 + a]; const w = Math.round(W[i * 4 + a] / (sum || 1) * 255); sk[i * 8 + 4 + a] = w; left -= w; if (W[i * 4 + a] > W[i * 4 + big]) big = a; }
             sk[i * 8 + 4 + big] += left;
           }
           // WebGL cannot begin to count at another vertex, so there every number counts from the first one of the buffer. But bones are only kept for whoever has some, and then it has to
-          const bones = !!(J && W), zero = g.gl && !bones ? 0 : from; prims.push({ first: ni, count: p.indices.length, base: zero, mat, skin: g.gl && bones ? (nk - nv) * 8 : 0 }); const off = nv - zero, index = off ? p.indices.slice() : p.indices; if (off) for (let i = 0; i < index.length; i++) index[i] += off;
+          const bones = !!(J && W), zero = g.gl && !bones ? 0 : from; prims.push({ first: ni, count: p.indices.length, base: zero, mat, skin: g.gl && bones ? (nk - nv) * 8 : 0 }); const off = nv - zero, index = off ? p.indices.slice() : p.indices; await chores.turn(); if (off) for (let i = 0; i < index.length; i++) index[i] += off;
           V.add.push(new Uint8Array(buf)); if (!g.gl || bones) { K.add.push(sk); nk += count; } I.add.push(new Uint8Array(index.buffer, index.byteOffset, index.byteLength)); nv += count; ni += p.indices.length; tris += p.indices.length / 3; await chores.turn();
         }
         const casts = casters(prims); prims.sort((a, b) => a.mat.order - b.mat.order);
@@ -134,6 +128,21 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank, chores: Ch
     },
   };
 }
+
+/** Writes corners from one number to another as the card wants them (VERTEX_LAYOUT), and widens the box around them. There are nearly a million of them on the way to the first ride and after it, so nothing is made for a single one. */
+export function corners(out: ArrayBuffer, P: ArrayLike<number>, N?: ArrayLike<number> | null, T?: ArrayLike<number> | null, UV?: ArrayLike<number> | null, C?: ArrayLike<number> | null, size = 0): (from: number, to: number, min: V3, max: V3) => void {
+  const f = new Float32Array(out), s = new Int16Array(out), u = new Uint32Array(out), b = new Uint8Array(out), fine = (x: number) => Math.round(((x < -1 ? -1 : x > 1 ? 1 : x) * 0.5 + 0.5) * 1023);
+  return (from, to, min, max) => {
+    let x0 = min[0], y0 = min[1], z0 = min[2], x1 = max[0], y1 = max[1], z1 = max[2]; for (let i = from, q = from * 8; i < to; i++, q += 8) {
+      const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2]; f[q] = x; f[q + 1] = y; f[q + 2] = z; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z;
+      let e = 0, g = 1; if (N) { const a = N[i * 3], c = N[i * 3 + 1], d = N[i * 3 + 2], m = 1 / (Math.abs(a) + Math.abs(c) + Math.abs(d) || 1); e = a * m; g = c * m; if (d < 0) { const h = (1 - Math.abs(g)) * (e >= 0 ? 1 : -1); g = (1 - Math.abs(e)) * (g >= 0 ? 1 : -1); e = h; } } s[q * 2 + 6] = Math.round(e * 32767); s[q * 2 + 7] = Math.round(g * 32767);
+      u[q + 4] = T ? (fine(T[i * 4]) | (fine(T[i * 4 + 1]) << 10) | (fine(T[i * 4 + 2]) << 20) | ((T[i * 4 + 3] < 0 ? 0 : 3) << 30)) >>> 0 : FLAT; if (UV) { f[q + 5] = UV[i * 2]; f[q + 6] = UV[i * 2 + 1]; }
+      const k = q * 4 + 28; if (C) for (let a = 0; a < 4; a++) b[k + a] = a < size ? Math.round(C[i * size + a] * 255) : 255; else { b[k] = b[k + 1] = 0; b[k + 2] = b[k + 3] = 255; }
+    } min[0] = x0; min[1] = y0; min[2] = z0; max[0] = x1; max[1] = y1; max[2] = z1;
+  };
+}
+/** A tangent for what has none: along x. */
+const FLAT = (1023 | (512 << 10) | (512 << 20) | (3 << 30)) >>> 0;
 
 /** The parts as a shadow sees them: neighbours in the index buffer become one as long as neither pictures nor movement tell them apart. */
 export function casters(prims: readonly Prim[]): Prim[] {

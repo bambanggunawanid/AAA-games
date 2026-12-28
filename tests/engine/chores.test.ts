@@ -11,6 +11,8 @@ describe('chores', () => {
   it('take no more of a picture than they are given, and say how much that was', async () => {
     const c = createChores(() => now), done = { ms: 0 }; c.gentle = true; void worker(c, 100, 0.25, done); await all(); expect(done.ms).toBe(0); let last = 0; c.picture(2);
     for (let i = 0; i < 20; i++) { await all(); const spent = done.ms - last; last = done.ms; expect(spent).toBeGreaterThanOrEqual(2); expect(spent).toBeLessThanOrEqual(2.25); now += 14; expect(c.picture(2)).toBeCloseTo(spent, 5); }
+    // what the game takes itself comes out of the same two milliseconds
+    await all(); last = done.ms; now += 14; expect(c.share(2)).toBe(1); c.picture(2); await all(); expect(done.ms - last).toBeLessThanOrEqual(1.25); expect(done.ms).toBeGreaterThan(last);
     await all(); last = done.ms; now += 14; c.picture(0); await all(); expect(done.ms).toBe(last);                                    // nothing to spare in this picture
   });
   it('give a long piece a picture of its own, and everybody a turn', async () => {
