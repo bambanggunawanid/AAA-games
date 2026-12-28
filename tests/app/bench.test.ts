@@ -74,6 +74,9 @@ describe('the picture it chooses', () => {
     expect(choose(report(14), PLACE).rate).toBe(60); const c = choose(report(38), PLACE); expect(c.rate).toBe(30); expect(c.scale * Math.sqrt(PLACE.pixels[c.step] / PLACE.pixels[3])).toBeGreaterThan(0.66); expect(choose(report(26, 9, { hz: 120, wide: 0.5 }), PLACE).rate).toBe(40); expect(choose(report(5), { ...PLACE, aim: 30 }).rate).toBe(30);
     expect(choose(report(9, 22), PLACE).rate).toBe(30);                                              // a slow page cannot be helped with fewer pixels
   });
+  it('promises no more than the driver can do: fewer pixels are of no use to it, a simpler land is', () => {
+    const r = measure({ ...PHONE, clock: true, card: times(PHONE.card, 0.4), driver: 27 }).report, c = choose(r, PLACE); expect(r.holds).toBe('driver'); expect([c.rate, c.scale]).toEqual([30, 1]); expect(c.step).toBeLessThan(2); expect(choose({ ...r, pace: 200 }, PLACE).rate).toBe(0); expect(choose({ ...r, pace: 9 }, PLACE).rate).toBe(60);
+  });
   it('is the least there is for a phone that cannot do it at all, and never more than its memory holds', () => { const least = choose(report(400), PLACE); expect(least).toEqual({ step: 0, scale: 0.5, pixels: PLACE.pixels[0] / 4, rate: 0 }); expect(words(report(900), least, true)).toMatchObject({ title: '1 picture a second', lines: [expect.any(String), expect.stringMatching(/^Even the simplest/)] }); expect(choose(report(3), { ...PLACE, top: 1 }).step).toBe(1); });
   it('counts on the heat', () => { const cool = report(12), c = choose(cool, PLACE), w = choose({ ...cool, last: { card: 16, page: 6 } }, PLACE); expect([c.rate, w.rate]).toEqual([60, 60]); expect(w.scale ** 2 * PLACE.pixels[w.step]).toBeLessThan(c.scale ** 2 * PLACE.pixels[c.step] * 0.9); });
 });

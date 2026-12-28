@@ -166,11 +166,12 @@ export interface Choice { step: number; scale: number; /** So many pixels are dr
 export function choose(r: Report, { pixels, least, top, aim }: Place): Choice {
   // after a while a phone is as slow as it was at the end of the test
   const all = Math.max(r.first.card, r.last.card), page = Math.max(r.first.page, r.last.page), share = r.first.card > 0 ? clamp(2 * (r.first.card - r.half.card) / r.first.card, 0, 1) : 0, wide = all * share, corners = all - wide, most = pixels[top], pick = (step: number, scale: number, rate: number): Choice => ({ step, scale, pixels: Math.round(scale * scale * pixels[step]), rate });
-  let best = pick(0, least, 0);
+  // what the driver needs is there at every number of pixels, and so are the corners that many chips of phones work off before all pixels
+  const driver = r.holds === 'driver' ? r.pace : 0; let best = pick(0, least, 0);
   for (let n = Math.max(1, Math.floor(r.hz / aim + 0.06)); r.hz / n >= SLOWEST; n++) {
     const rate = r.hz / n, room = 1000 / rate * AIR; let good = 0;
     for (let step = top; step >= 0; step--) {
-      const left = room - corners * CORNERS[step], scale = Math.floor(100 * Math.min(1, wide > 0 ? Math.sqrt(Math.max(0, left / wide) * pixels[STEP] / pixels[step]) : left > 0 ? 1 : 0)) / 100; if (page * THOUGHTS[step] > room || scale < least) continue;
+      const left = room - corners * CORNERS[step], scale = Math.floor(100 * Math.min(1, wide > 0 ? Math.sqrt(Math.max(0, left / wide) * pixels[STEP] / pixels[step]) : left > 0 ? 1 : 0)) / 100; if (Math.max(page * THOUGHTS[step], driver * CORNERS[step]) > room || scale < least) continue;
       const worth = Math.min(0.9, scale * Math.sqrt(pixels[step] / most)) + step * DETAIL; if (worth > good) { good = worth; best = pick(step, scale, rate); }
     }
     if (good && Math.sqrt(best.pixels / most) >= COARSE) break;
