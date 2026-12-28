@@ -6,7 +6,7 @@
  *  is made of (`stuff`), and how much of the sky it sees. What stands in it depends on the place and the ring alone, never on where the lens was, or strips of different moments would not
  *  fit together. Whatever changes with the distance is added when it is drawn, so that nobody sees where one ring ends: straw on far fields, and close by the grain of stones and blades,
  *  which is finer than the finest ring (`grain`). What no ring holds, far hills and everything in the first picture after a jump, is worked out in the old way from middle colours (terrain.ts). */
-import { type Gpu, type Res, type ScreenPass, type Slot, T, U, bind, buffer, layout, mipCount, screenPass, write } from './gpu.ts';
+import { type Gpu, type Res, type ScreenPass, type Slot, T, U, bind, buffer, layout, layoutEntry, mipCount, screenPass, write } from './gpu.ts';
 import { GROUND_LIGHT, PAINTED } from './surface.ts';
 import { GBUFFER } from './wgsl/gbuffer.ts';
 import type { V3 } from './math.ts';
@@ -193,7 +193,7 @@ export function createRings(g: Gpu, size: number, big: GroundTiles, bridge: { s0
 
   const colours = tex('ring colours', size, size, COUNT, 'rgba8unorm-srgb', LEVELS, true), kinds = tex('ring stuff', size, size, COUNT, 'rgba8unorm', LEVELS, true), view = (t: GPUTexture, layer: number, level: number) => t.createView({ dimension: '2d', baseMipLevel: level, mipLevelCount: 1, baseArrayLayer: layer, arrayLayerCount: 1 });
   const views = TEXELS.map((_, k) => Array.from({ length: LEVELS }, (_, m) => [view(colours, k, m), view(kinds, k, m)] as const)), field = createField(size);
-  const ru = new Float32Array(COUNT * 8 + 8), rb = buffer(g, 'rings', ru.byteLength, U.uniform), own = layout(g, 'rings', RING_SLOTS, 1 | 2), group = bind(g, own, [rb, road, big.cracks, ...[colours, kinds, land].map(t => t.createView({ dimension: '2d-array' }))], 'rings');
+  const ru = new Float32Array(COUNT * 8 + 8), rb = buffer(g, 'rings', ru.byteLength, U.uniform), own = D.createBindGroupLayout({ label: 'rings', entries: RING_SLOTS.map((s, i) => layoutEntry(s, i, i ? 2 : 3)) }), group = bind(g, own, [rb, road, big.cracks, ...[colours, kinds, land].map(t => t.createView({ dimension: '2d-array' }))], 'rings');
   TEXELS.forEach((t, k) => ru.set([1 / (size * t), 1 / (size * t * 0.055), 1 / (48 * t) ** 2, 0], k * 8 + 4)); if (bridge && bridge.s1 > bridge.s0) ru.set([bridge.x, bridge.z, Math.sin(bridge.yaw), Math.cos(bridge.yaw), bridge.s1 - bridge.s0, 5.5, bridge.y, Math.tan(bridge.pitch)], COUNT * 8);
   const strip = layout(g, 'strip', ['uniform'], 1 | 2), SLOTS = COUNT * 16, /** The first place stays empty, so that all are bound in the same way. */ su = new Float32Array((SLOTS + 1) * SLOT / 4), sb = buffer(g, 'strips', su.byteLength, U.uniform), slots = Array.from({ length: SLOTS }, (_, i) => bind(g, strip, [{ buffer: sb, offset: (i + 1) * SLOT, size: 128 }], 'strip'));
   let painted = 0, all = false;

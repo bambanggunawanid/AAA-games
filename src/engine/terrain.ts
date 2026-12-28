@@ -1,5 +1,5 @@
 /** Terrain: a quadtree of grid patches that morph between levels, heights read in the vertex shader. */
-import { type Gpu, type Slot, U, T, buffer, dataTexture, generateMips, layout, mipCount, shader, write } from './gpu.ts';
+import { type Gpu, type Slot, U, T, buffer, dataTexture, generateMips, layout, layoutEntry, mipCount, shader, write } from './gpu.ts';
 import { FRAME, MATHS } from './wgsl/common.ts';
 import { DEPTH, DEPTHS, GBUFFER, GROUND } from './wgsl/gbuffer.ts';
 import type { Surface } from './surface.ts';
@@ -121,8 +121,9 @@ fn bare(wp: vec3f, gx: vec2f, gy: vec2f, big: f32, mid: f32) -> Ground {
 }`;
 };
 
+export interface Part { layout: GPUBindGroupLayout; group: GPUBindGroup }
 export interface Terrain {
-  groundLayout: GPUBindGroupLayout; ground: GPUBindGroup; heightTex: GPUTexture; farTex: GPUTexture; roadTex: GPUTexture;
+  groundLayout: GPUBindGroupLayout; ground: GPUBindGroup; /** Light way: those of the pictures that the road needs, to draw it and to paint it. */ readonly road: { drawn: Part; painted: Part } | null; heightTex: GPUTexture; farTex: GPUTexture; roadTex: GPUTexture;
   /** Picks the patches for this eye and view; call once per frame before drawing. */
   select(eye: V3, planes: Float32Array): void;
   draw(p: GPURenderPassEncoder): void;
@@ -141,16 +142,19 @@ export function createTerrain(g: Gpu, land: Land, tex: GroundTextures, viewLayou
   // without compute nobody asks the card how high the road lies over the land, only how far away it is
   const away = new Float32Array(g.gl ? NEAR_N * NEAR_N : 0); for (let i = 0; i < away.length; i++) away[i] = land.road[i * 2]; const roadTex = g.gl ? dataTexture(g, 'road corridor', NEAR_N, NEAR_N, 'r16float', halves(away), 2) : dataTexture(g, 'road corridor', NEAR_N, NEAR_N, 'rg16float', halves(land.road), 4);
   const groundLayout = layout(g, 'ground', GROUND_SLOTS, 1 | 2 | 4);
-  const ground = g.device.createBindGroup({ label: 'ground', layout: groundLayout, entries: [heightTex, farTex, normalTex, farNormal, tex.control, tex.light, roadTex, tex.tilesA, tex.tilesN].map((t, i) => ({ binding: i, resource: t.createView(i > 6 ? { dimension: '2d-array' } : {}) })) });
+  const pictures = [heightTex, farTex, normalTex, farNormal, tex.control, tex.light, roadTex, tex.tilesA, tex.tilesN].map((t, i) => ({ binding: i, resource: t.createView(i > 6 ? { dimension: '2d-array' } : {}) })), ground = g.device.createBindGroup({ label: 'ground', layout: groundLayout, entries: pictures });
+  /** Some of them, for corners (1) or pixels (2) only: WebGPU lets a stage have sixteen pictures and no more, and in the light way there are others besides these. */
+  const part = (label: string, which: [number, number][]): Part => { const l = g.device.createBindGroupLayout({ label, entries: which.map(([i, stage]) => layoutEntry(GROUND_SLOTS[i], i, stage)) }); return { layout: l, group: g.device.createBindGroup({ label, layout: l, entries: which.map(([i]) => pictures[i]) }) }; };
+  const drawn = rings && part('ground drawn', [[0, 1], [1, 1], [2, 2], [3, 2], [4, 2], [5, 3], [6, 1]]), painted = rings && part('ground painted', GROUND_SLOTS.map((_, i) => [i, 2])), road = rings && { drawn: part('road drawn', [[5, 1]]), painted: part('road painted', [[4, 2], [5, 2], [7, 2], [8, 2]]) };
 
   const module = shader(g, 'terrain', (rings ? DRAW(rings.light) : CODE).replaceAll('SPLIT', split.toFixed(3)));
   const plan = (relief: number): GPURenderPipelineDescriptor => ({
-    label: 'terrain', layout: g.device.createPipelineLayout({ bindGroupLayouts: [look.ground, viewLayout, groundLayout, ...(rings ? [rings.layout] : [])] }), ...look.samples(),
+    label: 'terrain', layout: g.device.createPipelineLayout({ bindGroupLayouts: [look.ground, viewLayout, drawn?.layout ?? groundLayout, ...(rings ? [rings.layout] : [])] }), ...look.samples(),
     vertex: { module, entryPoint: 'vs', buffers: [{ arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }] }] },
     fragment: { module, entryPoint: 'fs', targets: look.opaque, constants: rings ? {} : { RELIEF: relief } },
     primitive: { topology: 'triangle-list', cullMode: 'back', frontFace: 'ccw' }, depthStencil: { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: true },
   }); let pipeline = g.device.createRenderPipeline(plan(steps));
-  const above = rings && shader(g, 'ring land', rings.painter(PAINT)), strip = above && g.device.createRenderPipeline({ label: 'ring land', layout: g.device.createPipelineLayout({ bindGroupLayouts: [look.ground, rings.strip, groundLayout] }), vertex: { module: above, entryPoint: 'vs' }, fragment: { module: above, entryPoint: 'fs', targets: rings.targets }, primitive: { topology: 'triangle-strip' } });
+  const above = rings && shader(g, 'ring land', rings.painter(PAINT)), strip = above && g.device.createRenderPipeline({ label: 'ring land', layout: g.device.createPipelineLayout({ bindGroupLayouts: [look.ground, rings.strip, painted!.layout] }), vertex: { module: above, entryPoint: 'vs' }, fragment: { module: above, entryPoint: 'fs', targets: rings.targets }, primitive: { topology: 'triangle-strip' } });
   const idx = new Uint16Array(QUADS * QUADS * 6), R = QUADS + 1; let k = 0;
   for (let j = 0; j < QUADS; j++) for (let i = 0; i < QUADS; i++) { const a = j * R + i, b = a + 1, c = a + R, d = c + 1; idx.set((i + j) & 1 ? [a, c, b, b, c, d] : [a, c, d, a, d, b], k); k += 6; }
   const ib = buffer(g, 'patch', idx, U.index), nodes = new Float32Array(MAX_NODES * 4), sorted = new Float32Array(MAX_NODES * 4), nb = buffer(g, 'patches', nodes.byteLength, U.vertex);
@@ -176,9 +180,9 @@ export function createTerrain(g: Gpu, land: Land, tex: GroundTextures, viewLayou
 
   let count = 0;
   return {
-    groundLayout, ground, heightTex, farTex, roadTex, get patches() { return count; },
+    groundLayout, ground, road, heightTex, farTex, roadTex, get patches() { return count; },
     relief(n) { if (n === steps || rings) return; steps = n; void g.device.createRenderPipelineAsync(plan(n)).then(p => { if (steps === n) pipeline = p; }, e => console.warn('the ground stays as it is:', String(e))); },
-    paint(p) { p.setPipeline(strip!); p.setBindGroup(2, ground); p.draw(4); },
+    paint(p) { p.setPipeline(strip!); p.setBindGroup(2, painted!.group); p.draw(4); },
     select(eye, planes) {
       count = 0;
       const visit = (l: number, i: number, j: number) => {
@@ -196,7 +200,7 @@ export function createTerrain(g: Gpu, land: Land, tex: GroundTextures, viewLayou
       // near patches first, for early depth rejection
       let n = 0; for (let l = 0; l <= LEVELS; l++) for (let i = 0; i < count; i++) if (nodes[i * 4 + 3] === l) for (let k = 0; k < 4; k++) sorted[n++] = nodes[i * 4 + k]; if (count) write(g, nb, 0, sorted, count * 16);
     },
-    draw(p) { p.setPipeline(pipeline); p.setBindGroup(2, ground); if (rings) p.setBindGroup(3, rings.group); p.setVertexBuffer(0, nb); p.setIndexBuffer(ib, 'uint16'); p.drawIndexed(idx.length, count); },
+    draw(p) { p.setPipeline(pipeline); p.setBindGroup(2, drawn?.group ?? ground); if (rings) p.setBindGroup(3, rings.group); p.setVertexBuffer(0, nb); p.setIndexBuffer(ib, 'uint16'); p.drawIndexed(idx.length, count); },
   };
 }
 

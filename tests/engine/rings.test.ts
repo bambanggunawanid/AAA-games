@@ -66,8 +66,12 @@ describe('rings of painted ground', () => {
 });
 
 describe.skipIf(!canServe)('the painter on WebGL', () => {
-  let b: Bench; const ride = (from: number, to: number, step: number, cut = false) => { for (let s = from, i = 0; s < to; s += step, i++) b.frame(s, cut && !i); };
-  beforeAll(async () => { b = await bench(['rider_a', 'rider_anim', 'board', 'wagon', 'van', 'pickup', 'grass', 'oak_a', 'rocks', 'props']); }, 60000); afterAll(() => b?.engine.destroy());
+  let b: Bench; const layouts: { bindGroupLayouts: { label: string; entries: GPUBindGroupLayoutEntry[] }[] }[] = [], ride = (from: number, to: number, step: number, cut = false) => { for (let s = from, i = 0; s < to; s += step, i++) b.frame(s, cut && !i); };
+  beforeAll(async () => { b = await bench(['rider_a', 'rider_anim', 'board', 'wagon', 'van', 'pickup', 'grass', 'oak_a', 'rocks', 'props'], undefined, 2, null, g => { const make = g.device.createPipelineLayout; g.device.createPipelineLayout = d => { layouts.push(d as never); return make(d); }; }); }, 60000); afterAll(() => b?.engine.destroy());
+  it('asks for no more pictures in a stage than WebGPU allows, which the stand-in for it would not notice', () => {
+    expect(layouts.length).toBeGreaterThan(20); const count = (l: (typeof layouts)[0], stage: number) => l.bindGroupLayouts.flatMap(g => [...g.entries]).filter(e => e.texture && e.visibility & stage).length, names = (l: (typeof layouts)[0]) => l.bindGroupLayouts.map(g => g.label).join(', ');
+    for (const l of layouts) for (const stage of [1, 2]) expect(count(l, stage), names(l)).toBeLessThanOrEqual(16); const own = layouts.filter(l => l.bindGroupLayouts.some(g => /^(rings|strip)$/.test(g.label))); expect(own.length).toBe(4); for (const l of own) for (const stage of [1, 2]) expect(count(l, stage), `${names(l)}: two places are for the pages of baked shadows`).toBeLessThanOrEqual(14);
+  });
   it('has a frame with both pictures for every ring and level', () => {
     b.fake.loud = true; b.engine.rings!.rush(); b.frame(690, true); b.fake.loud = false; const G = b.fake.gl, frames = new Map<unknown, { at: Map<number, unknown[]>; draws: unknown }>(); let now: unknown = null;
     for (const [k, a] of b.fake.log) { if (k === 'bindFramebuffer' && a[0] === G.FRAMEBUFFER) now = a[1]; if (k === 'framebufferTextureLayer') { let f = frames.get(now); if (!f) frames.set(now, f = { at: new Map(), draws: null }); f.at.set(a[1] as number, a.slice(2)); } if (k === 'drawBuffers' && frames.has(now)) frames.get(now)!.draws = a[0]; }

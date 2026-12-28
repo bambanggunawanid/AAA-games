@@ -152,7 +152,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const scene = createScene(g, lib, instances, frameLayout, SHADOW_FORMAT, surface, firm);
   const rings = lite ? createRings(g, q.whole ? 768 : 512, { tilesA: tA, tilesN: tN, asphaltA: aA, asphaltN: aN, cracks: cr }, tr.data.bridge) : null, own = rings?.tiles ?? { tilesA: tA, tilesN: tN, asphaltA: aA, asphaltN: aN, cracks: cr };
   const terrain = createTerrain(g, land, { control, light, tilesA: own.tilesA, tilesN: own.tilesN }, scene.viewLayout, surface, q.terrain, q.relief, rings);
-  const road = createRoad(g, tr, land, own, surface, scene.viewLayout, terrain.groundLayout, q.relief, rings);
+  const road = createRoad(g, tr, land, own, surface, scene.viewLayout, terrain.groundLayout, q.relief, rings, terrain.road);
   const skyLut = dataTexture(g, 'sky', SKY_W, SKY_H, 'rgba16float', halves(sky.lut), 8), pano = target(g, 'sky panorama', 1024, 512, 'rgba16float', T.sampled | T.target, 9);
   /** Shadow boxes around the camera, and one more layer that the lamps share. */
   const layers_ = () => (lite ? 2 : CASCADES + (q.lampShadows ? 1 : 0));

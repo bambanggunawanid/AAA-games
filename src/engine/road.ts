@@ -4,6 +4,7 @@ import { FRAME, MATHS } from './wgsl/common.ts';
 import { DEPTH, DEPTHS, GBUFFER, GROUND } from './wgsl/gbuffer.ts';
 import type { Surface } from './surface.ts';
 import type { Rings } from './rings.ts';
+import type { Terrain } from './terrain.ts';
 import type { Land } from './land.ts';
 import type { Track } from '../game/types.ts';
 import { type V3, clamp, octahedral, v3 } from './math.ts';
@@ -163,7 +164,7 @@ export interface Road {
   relief(steps: number): void;
 }
 
-export function createRoad(g: Gpu, track: Track, land: Land, tex: { asphaltA: GPUTexture; asphaltN: GPUTexture; cracks: GPUTexture }, look: Surface, viewLayout: GPUBindGroupLayout, groundLayout: GPUBindGroupLayout, steps = 0, rings: Rings | null = null): Road {
+export function createRoad(g: Gpu, track: Track, land: Land, tex: { asphaltA: GPUTexture; asphaltN: GPUTexture; cracks: GPUTexture }, look: Surface, viewLayout: GPUBindGroupLayout, groundLayout: GPUBindGroupLayout, steps = 0, rings: Rings | null = null, maps: Terrain['road'] = null): Road {
   const n = track.data.count, c = track.data.cols, pos = new Float32Array(n * ACROSS * 3), meta = new Float32Array(n * ACROSS * 4), yaw = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1), dx = c.x[b] - c.x[a], dz = c.z[b] - c.z[a], l = Math.hypot(dx, dz) || 1, tx = dx / l, tz = dz / l, bridge = (c.flags[i] & 4) !== 0; yaw[i] = Math.atan2(tx, tz);
@@ -198,11 +199,11 @@ export function createRoad(g: Gpu, track: Track, land: Land, tex: { asphaltA: GP
   const own = layout(g, 'road', ['tex', 'tex', 'tex'] as Slot[]), group = g.device.createBindGroup({ label: 'road', layout: own, entries: [tex.asphaltA, tex.asphaltN, tex.cracks].map((t, i) => ({ binding: i, resource: t.createView() })) });
   const corners: GPUVertexBufferLayout = { arrayStride: VS, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'snorm16x4' }, { shaderLocation: 2, offset: 20, format: 'float32x2' }, { shaderLocation: 3, offset: 28, format: 'float32x2' }] };
   const module = shader(g, 'road', rings ? DRAW(rings.light, GROUND.slice(0, GROUND.indexOf('struct Cover'))) : CODE), plan = (relief: number): GPURenderPipelineDescriptor => ({
-    label: 'road', layout: g.device.createPipelineLayout({ bindGroupLayouts: [look.ground, viewLayout, groundLayout, rings?.layout ?? own] }), ...look.samples(), vertex: { module, entryPoint: 'vs', buffers: [corners] },
+    label: 'road', layout: g.device.createPipelineLayout({ bindGroupLayouts: [look.ground, viewLayout, maps?.drawn.layout ?? groundLayout, rings?.layout ?? own] }), ...look.samples(), vertex: { module, entryPoint: 'vs', buffers: [corners] },
     fragment: { module, entryPoint: 'fs', targets: look.opaque, constants: rings ? {} : { RELIEF: relief } }, primitive: { topology: 'triangle-list', cullMode: 'none' },
     depthStencil: { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: true },
   }); let pipeline = g.device.createRenderPipeline(plan(steps));
-  const above = rings && shader(g, 'ring road', rings.painter(CODE, PAINT)), strip = above && g.device.createRenderPipeline({ label: 'ring road', layout: g.device.createPipelineLayout({ bindGroupLayouts: [look.ground, rings.strip, groundLayout, own] }), vertex: { module: above, entryPoint: 'vs', buffers: [corners] }, fragment: { module: above, entryPoint: 'fs', targets: rings.targets, constants: { RELIEF: 0 } }, primitive: { topology: 'triangle-list', cullMode: 'none' } });
+  const above = rings && shader(g, 'ring road', rings.painter(CODE, PAINT)), strip = above && g.device.createRenderPipeline({ label: 'ring road', layout: g.device.createPipelineLayout({ bindGroupLayouts: [look.ground, rings.strip, maps!.painted.layout, own] }), vertex: { module: above, entryPoint: 'vs', buffers: [corners] }, fragment: { module: above, entryPoint: 'fs', targets: rings.targets, constants: { RELIEF: 0 } }, primitive: { topology: 'triangle-list', cullMode: 'none' } });
 
   // tyre marks: a ring of quads that darken the albedo
   const MAX = 6000, STRIDE = 24, mdata = new Float32Array(MAX * 6 * 6), mbuf = buffer(g, 'marks', mdata.byteLength, U.vertex), last = new Map<string, { l: V3; r: V3; s: number; at: V3; k: number }>(); let head = 0, full = false, lo = Infinity, hi = -1;
@@ -215,13 +216,13 @@ export function createRoad(g: Gpu, track: Track, land: Land, tex: { asphaltA: GP
   const inside = (ch: { c: V3; r: number }, pl: Float32Array) => { for (let p = 0; p < 24; p += 4) if (pl[p] * ch.c[0] + pl[p + 1] * ch.c[1] + pl[p + 2] * ch.c[2] + pl[p + 3] < -ch.r) return false; return true; };
   return {
     draw(p, planes) {
-      p.setPipeline(pipeline); p.setBindGroup(3, rings?.group ?? group); p.setVertexBuffer(0, vbuf); p.setIndexBuffer(ibuf, 'uint32');
+      p.setPipeline(pipeline); if (maps) p.setBindGroup(2, maps.drawn.group); p.setBindGroup(3, rings?.group ?? group); p.setVertexBuffer(0, vbuf); p.setIndexBuffer(ibuf, 'uint32');
       let a = -1, b = -1; const flush = () => { if (a >= 0) p.drawIndexed(b - a, 1, a); a = -1; };
       for (const ch of chunks) if (inside(ch, planes)) { if (a < 0) a = ch.first; b = ch.first + ch.count; } else flush();
       flush();
     },
     paint(p, x0, z0, x1, z1) {
-      let a = -1, b = -1, first = true; const flush = () => { if (a < 0) return; if (first) { p.setPipeline(strip!); p.setBindGroup(3, group); p.setVertexBuffer(0, vbuf); p.setIndexBuffer(ibuf, 'uint32'); first = false; } p.drawIndexed(b - a, 1, a); a = -1; };
+      let a = -1, b = -1, first = true; const flush = () => { if (a < 0) return; if (first) { p.setPipeline(strip!); p.setBindGroup(2, maps!.painted.group); p.setBindGroup(3, group); p.setVertexBuffer(0, vbuf); p.setIndexBuffer(ibuf, 'uint32'); first = false; } p.drawIndexed(b - a, 1, a); a = -1; };
       for (const { c, r, first: f, count } of chunks) if (c[0] + r > x0 && c[0] - r < x1 && c[2] + r > z0 && c[2] - r < z1) { if (a < 0) a = f; b = f + count; } else flush();
       flush();
     },
