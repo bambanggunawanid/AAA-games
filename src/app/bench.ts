@@ -27,7 +27,7 @@ export const STEP = 1;
 /** A straight piece of road with everything in the picture: village, trees, grass, hills. Seed and race clock (ms) put a rival, another one farther off and a car ahead of the rider. Metres along and across the road, m/s. */
 export const COURSE = { seed: 9, clock: 116200, s: 1835, d: 1.6, v: 17 };
 /** ms: until things have settled after a change, and before the very first stage; what the first one needs beyond the others; rows; the longest that a slow phone may take for either way of measuring; and the ride to the end of that piece of road. */
-const SETTLE = 300, LEAD = 1000, FIRST = 700, ROWS = 850, MOST = 4000, ROAD = 2300;
+const SETTLE = 300, LEAD = 1000, FIRST = 700, ROWS = 850, MOST = 4000, ROAD = 2300, /** Longest wait for the rest of the land. */ LAND = 40000;
 /** What the card chews before a row, in ms: at least this, at most that, and otherwise so many times what the page needs for telling one picture. */
 const CHEW = [36, 90, 2.6], MOUTHFULS = 4000;
 const length = (i: number): number => (i ? SETTLE : LEAD + FIRST) + PLAN[i].ride + ROWS;
@@ -43,9 +43,10 @@ export interface Hands {
   now(): number; card: Card;
   /** Calls back once the browser has finished this refresh, with the interface, its layout and its painting. */ after(then: () => void): void;
   /** From now on it is drawn like this. */ change(s: Stage): void;
+  /** All of the land has arrived. What still comes in would cost time of its own, and what is missing none. */ ready?(): boolean;
 }
 export interface Bench {
-  readonly stage: Stage; /** 0..1 */ readonly progress: number; readonly over: boolean; readonly taken: Readonly<Record<StageId, Taken>>;
+  readonly stage: Stage; /** It has not begun yet, because a part of the land is still on its way. */ readonly waits: boolean; /** 0..1 */ readonly progress: number; readonly over: boolean; readonly taken: Readonly<Record<StageId, Taken>>;
   /** Once a refresh, before anything else: how many seconds to ride on, and whether to go back to the beginning of the road first. null: the card is still busy, nothing moves and nothing is drawn. */
   turn(): { dt: number; fresh: boolean } | null;
   /** The ride has moved on; and once more when all figures stand where they belong. */ mark(): void;
@@ -54,9 +55,9 @@ export interface Bench {
 /** The one in the middle: a hitch among them changes nothing. */
 const middle = (a: readonly number[]): number => { const s = [...a].sort((x, y) => x - y), i = s.length >> 1; return s.length ? s.length % 2 ? s[i] : (s[i - 1] + s[i]) / 2 : 0; };
 
-export function createBench({ now, card, after, change }: Hands): Bench {
+export function createBench({ now, card, after, change, ready }: Hands): Bench {
   const taken = Object.fromEntries(PLAN.map(s => [s.id, { gaps: [], page: [], ride: [], figures: [], tell: [], rows: [] }])) as unknown as Record<StageId, Taken>, marks: number[] = [];
-  let k = -1, how: 'settle' | 'ride' | 'rows' = 'settle', since = 0, began = 0, left = 0, last = 0, rode = 0, seen = 0, ago = 0, past = 0, busy = false, over = false, chew = 4, tries = 0, wanted: { n: number; chew: number } | null = null;
+  let k = -1, how: 'settle' | 'ride' | 'rows' = 'settle', since = 0, began = 0, left = 0, last = 0, rode = 0, seen = 0, ago = 0, past = 0, busy = false, over = false, chew = 4, tries = 0, waits = !!ready, wanted: { n: number; chew: number } | null = null;
   const go = (to: typeof how, t: number) => { how = to; since = t; seen = 0; }, count = (rows: readonly Row[], n: number, chewed: boolean) => rows.reduce((a, r) => a + (r.n === n && r.chew > 0 === chewed ? 1 : 0), 0);
   const row = (w: { n: number; chew: number }, draw: (next: () => void) => void, then: (r: Row) => void) => { busy = true; card.time(w.chew, draw, r => { busy = false; then({ ...w, ...r }); }); };
   /** The next row, or null when there are enough of them. */
@@ -71,8 +72,8 @@ export function createBench({ now, card, after, change }: Hands): Bench {
   };
   const scale = (r: Row) => { const [least, most, times] = CHEW, want = Math.min(most, Math.max(least, times * middle(taken.all.tell))); tries = Math.abs(r.total / want - 1) < 0.15 || (chew === 1 && r.total > want) || chew === MOUTHFULS ? 7 : tries + 1; if (tries < 7) chew = Math.round(Math.min(MOUTHFULS, Math.max(1, chew * Math.min(12, want / Math.max(1, r.total))))); };
   return {
-    get stage() { return PLAN[Math.max(0, Math.min(k, PLAN.length - 1))]; }, get over() { return over; }, taken,
-    get progress() { return over ? 1 : k < 0 ? 0 : (past + Math.min(length(k), now() - began)) / SECONDS / 1000; },
+    get stage() { return PLAN[Math.max(0, Math.min(k, PLAN.length - 1))]; }, get over() { return over; }, get waits() { return waits; }, taken,
+    get progress() { return over ? 1 : k < 0 || waits ? 0 : (past + Math.min(length(k), now() - began)) / SECONDS / 1000; },
     turn() {
       if (busy || over) return null; const t = now(), gap = t - last, s = PLAN[k], ms = t - since; last = t; marks.length = 0; marks.push(t); wanted = null;
       if (how === 'rows') {
@@ -80,10 +81,11 @@ export function createBench({ now, card, after, change }: Hands): Bench {
       }
       if (!s || (how === 'rows' && !wanted)) {
         if (s) past += length(k); if (++k === PLAN.length) { over = true; return null; }
-        change(PLAN[k]); began = left = last = rode = now(); ago = 0; go('settle', began); return { dt: 0, fresh: true };
+        change(PLAN[k]); began = left = last = rode = now(); ago = 0; waits &&= !ready!(); go('settle', began); return { dt: 0, fresh: true };
       }
+      if (waits) { waits = !ready!() && ms < LAND; if (!waits) { began = t; go('settle', t); } }
       const fresh = t - left > ROAD; ago = fresh ? 0 : ago + 1; if (fresh) left = t;
-      if (how === 'settle') { if (ms >= (k ? SETTLE : LEAD) && seen >= (ms > 1500 ? 2 : 3)) go('ride', t); }
+      if (how === 'settle') { if (!waits && t - since >= (k ? SETTLE : LEAD) && seen >= (t - since > 1500 ? 2 : 3)) go('ride', t); }
       else if (how === 'ride') {
         if (ago > 1 && seen) taken[s.id].gaps.push(gap);                               // the way back to the beginning is no part of a ride
         // before the first row the card has to finish what it was told so far
@@ -106,12 +108,12 @@ export function createBench({ now, card, after, change }: Hands): Bench {
 const sum = (a: readonly number[]): number => a.reduce((x, y) => x + y, 0), clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 /** One stage. ms for one picture, if nothing else is said. */
 export interface Found {
-  /** Pictures a second. */ rate: number; /** Between two of them, usually and at most, and the share of those that came late. */ gap: number; longest: number; late: number; page: number; ride: number; figures: number; tell: number;
+  /** Pictures a second. */ rate: number; /** Between two of them, usually and at most, and the share of those that came late. */ gap: number; longest: number; late: number; ride: number; figures: number; tell: number; /** What is left of the page's time: interface, layout, painting, and where the card is slow also waiting for it. */ words: number;
   /** The card, by the rows and by its own clock. */ card: number; clock: number | null; /** One more picture where nobody waits for anything: the slowest of page, driver and card. 0: not measured. */ pace: number;
 }
 export function reduce({ gaps, page, ride, figures, tell, rows }: Taken): Found {
   const gap = middle(gaps), full = rows.filter(r => r.chew && r.n), known = full.filter(r => r.card !== null), more = (a: readonly Row[], b: readonly Row[]) => middle(a.flatMap(x => b.map(y => (y.total - x.total) / (y.n - x.n)))), plain = (n: number) => rows.filter(r => !r.chew && r.n === n);
-  return { rate: gaps.length ? 1000 * gaps.length / sum(gaps) : 0, gap, longest: Math.max(0, ...gaps), late: gaps.length ? gaps.filter(g => g > gap * 1.5).length / gaps.length : 0, page: middle(page), ride: middle(ride), figures: middle(figures), tell: middle(tell),
+  return { rate: gaps.length ? 1000 * gaps.length / sum(gaps) : 0, gap, longest: Math.max(0, ...gaps), late: gaps.length ? gaps.filter(g => g > gap * 1.5).length / gaps.length : 0, ride: middle(ride), figures: middle(figures), tell: middle(tell), words: Math.max(0, middle(page.map((p, i) => p - ride[i] - figures[i] - tell[i]))),
     card: more(rows.filter(r => r.chew && !r.n), full), clock: known.length * 2 > full.length ? middle(known.map(r => r.card! / r.n)) : null, pace: more(plain(2), plain(4)) };
 }
 
@@ -134,11 +136,13 @@ const RATES = [60, 72, 75, 90, 100, 120, 144, 165, 180, 240], refresh = (ms: num
 export function judge(taken: Readonly<Record<StageId, Taken>>): Report {
   const F = Object.fromEntries(PLAN.map(s => [s.id, reduce(taken[s.id])])) as Record<StageId, Found>;
   // some clocks of cards count the time in which nothing happens, or only a part of the work: then the rows know better
-  const clock = PLAN.every(s => s.id === 'still' || F[s.id].clock !== null) && Math.abs(Math.log(F.all.clock! / F.all.card)) < 0.4, card = (f: Found): number => (clock ? f.clock ?? 0 : f.card), tell = (f: Found) => f.tell, both = (f: Found): Both => ({ card: card(f), page: f.page });
+  const clock = PLAN.every(s => s.id === 'still' || F[s.id].clock !== null) && Math.abs(Math.log(F.all.clock! / F.all.card)) < 0.4, card = (f: Found): number => (clock ? f.clock ?? 0 : f.card), tell = (f: Found) => f.tell;
+  // a page that hands over a picture may have to wait until the card has taken it. Where nothing is drawn nobody waits, so only there one sees what the interface really costs
+  const page = (f: Found) => f.ride + f.figures + f.tell + (f === F.bare ? 0 : F.still.words), both = (f: Found): Both => ({ card: card(f), page: page(f) });
   const at = new Map(PLAN.map((s, i) => [s.id, i / (PLAN.length - 1)])), less = (id: StageId, of: (f: Found) => number): number => { const k = at.get(id)!; return of(F.all) * (1 - k) + of(F.again) * k - of(F[id]); }, mean = (of: (f: Found) => number) => (of(F.all) + of(F.again)) / 2, apart = ['ground', 'shadows', 'things', 'grass', 'riders'] as const;
   const costs = Object.fromEntries([...apart, 'leaves' as const].map(id => [id, { card: less(id, card), page: less(id, tell) }])) as Record<CostId, Both>, rest = (all: number, of: 'card' | 'page') => all - costs.empty[of] - sum(apart.map(id => costs[id][of]));
   costs.empty = { card: card(F.empty), page: F.empty.tell - F.still.tell }; costs.rest = { card: rest(mean(card), 'card'), page: rest(mean(tell) - F.still.tell, 'page') };
-  const deeds: Record<DeedId, number> = { ride: mean(f => f.ride), figures: mean(f => f.figures), choose: F.still.tell, tell: mean(tell) - F.still.tell, words: Math.max(0, mean(f => f.page - f.ride - f.figures - f.tell)) };
+  const deeds: Record<DeedId, number> = { ride: mean(f => f.ride), figures: mean(f => f.figures), choose: F.still.tell, tell: mean(tell) - F.still.tell, words: F.still.words };
   const first = both(F.all), last = both(F.again), { rate, pace } = F.all, hz = refresh(Math.min(...PLAN.map(s => F[s.id].gap || Infinity))), shown = 1000 / hz, work = Math.max(first.card, first.page), took = 1000 / (rate || hz);
   // a picture that misses a refresh by a little waits for the next one
   const meant = Math.ceil(work / shown - 0.05) * shown * 1.25, holds = rate > hz * 0.95 ? 'screen' : pace > work * 1.15 + 0.5 ? 'driver' : took > meant ? 'other' : first.card >= first.page ? 'card' : 'page';
@@ -149,10 +153,11 @@ export function judge(taken: Readonly<Record<StageId, Taken>>): Report {
 
 /* ---------- the best picture for this phone ---------- */
 
-/** What a picture costs at each step of the light way against the one that was measured: the part that has nothing to do with the number of pixels, and the work of the page. A rough scale; the controller goes on from there. */
-const CORNERS = [0.8, 1, 1.25, 1.6], THOUGHTS = [0.85, 1, 1.15, 1.35];
+/** What a picture costs at each step of the light way against the one that was measured: the part that has nothing to do with the number of pixels, and the work of the page. A rough scale, from the triangles and calls
+ *  that tools/cost.mjs counts on this road (0.83, 1, 1.16, 1.44 and 0.90, 1, 1.02, 1.13) and a little more, because the corners of the land, now the same at every step, are to become fewer. The controller goes on from there. */
+const CORNERS = [0.8, 1, 1.2, 1.5], THOUGHTS = [0.9, 1, 1.1, 1.25];
 /** Share of a refresh that the work may fill; the slowest even pace; how much coarser than possible a picture may be (each side) before a slower pace is the better choice; and what a step more of detail is worth against that. */
-const AIR = 0.85, SLOWEST = 28, COARSE = 0.6, DETAIL = 0.05;
+const AIR = 0.85, SLOWEST = 28, COARSE = 0.6, DETAIL = 0.04;
 export interface Place { /** Pixels of a whole picture on this screen, for each step. */ pixels: readonly number[]; /** The smallest share of each side, and the highest step that this phone has the memory for. */ least: number; top: number; /** Pictures a second that the player aims for. */ aim: number }
 export interface Choice { step: number; scale: number; /** The pace for which it is made; 0: it is the least there is, and still too slow. */ rate: number }
 

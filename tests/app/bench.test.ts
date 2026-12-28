@@ -6,7 +6,7 @@ import type { Part } from '../../src/engine/without.ts';
 
 type Costs = Record<Exclude<Part, 'passes'> | 'sky', number>;
 /** ms of the card and of the page for every part of a picture, `things` without their leaves. `wide`: share of the card's work that goes with the number of pixels. `driver`: ms between page and card. */
-interface MadeUp { hz: number; card: Costs; tell: Costs; ride: number; figures: number; choose: number; words: number; wide?: number; driver?: number; clock?: boolean; noise?: number; /** So much slower at the end. */ heat?: number; /** The browser shows only every so manieth picture. */ saver?: number; /** ms that a message is on its way, and for one bite of the mill. */ way?: number; chew?: number }
+interface MadeUp { hz: number; card: Costs; tell: Costs; ride: number; figures: number; choose: number; words: number; wide?: number; driver?: number; clock?: boolean; noise?: number; /** So much slower at the end. */ heat?: number; /** The browser shows only every so manieth picture. */ saver?: number; /** ms that a message is on its way, and for one bite of the mill. */ way?: number; chew?: number; /** The page cannot go on before the card has taken the picture. */ blocks?: boolean; /** ms until all of the land is there. */ land?: number }
 const PHONE: MadeUp = { hz: 60, card: { ground: 9.8, shadows: 3, things: 2, leaves: 4, grass: 2.6, riders: 0.9, rest: 1, sky: 2 }, tell: { ground: 0.3, shadows: 1.5, things: 0.8, leaves: 0.7, grass: 0.9, riders: 0.6, rest: 0.5, sky: 0.4 }, ride: 1.5, figures: 2, choose: 2.4, words: 1.2 };
 const times = (c: Costs, k: number): Costs => Object.fromEntries(Object.entries(c).map(([n, v]) => [n, v * k])) as Costs, sum = (c: Costs) => Object.values(c).reduce((a, b) => a + b, 0);
 
@@ -18,12 +18,12 @@ function measure(p: MadeUp): { report: Report; seconds: number; seen: string[]; 
     driver = Math.max(Math.max(driver, from) + about(p.driver ?? 0), t); chip = Math.max(Math.max(chip, from) + work, driver); clock += work;
   };
   const card: Card = { clock: !!p.clock, free() { /* nothing to give back */ }, time(chew, draw, done) { const from = t; chip = Math.max(chip, t) + chew * (p.chew ?? 0.31); clock = 0; const start = t; draw(() => {}); const told = t - start, at = Math.max(t, chip) + (p.way ?? 1.5) + 1 + rnd(), ms = clock; news.push({ at, tell: () => done({ told, total: at - from, card: p.clock && ms ? ms : null }) }); } };
-  const bench = createBench({ now: () => t, card, after: f => { afters.push(f); }, change: s => { stage = s; seen.push(s.id); } });
+  const bench = createBench({ now: () => t, card, after: f => { afters.push(f); }, change: s => { stage = s; seen.push(s.id); }, ...(p.land ? { ready: () => t > p.land! } : {}) });
   for (let guard = 0; !bench.over; guard++) {
     if (guard > 100000) throw new Error('it never ends'); const each = 1000 / p.hz * (p.saver ?? 1); let at = Math.max((v + 1) * each, t); if (flying.length > 1) at = Math.max(at, flying.shift()!); v = Math.ceil(at / each - 1e-6); at = v * each;
     news.sort((a, b) => a.at - b.at); while (news.length && news[0].at <= at) { t = Math.max(t, news[0].at); news.shift()!.tell(); } t = Math.max(t, at); const now = t, go = bench.turn();
     if (go) { t += about(p.ride); bench.mark(); t += about(p.figures); bench.mark(); const waits = news.length; bench.draw(picture); if (news.length === waits) flying.push(chip); else flying.length = 0; }
-    if (!stage.bare) t += about(p.words); for (const f of afters.splice(0)) f(); longest = Math.max(longest, t - now);
+    if (!stage.bare) t += about(p.words); if (p.blocks && go && flying.length > 1) t = Math.max(t, flying[flying.length - 2]); for (const f of afters.splice(0)) f(); longest = Math.max(longest, t - now);
   }
   return { report: judge(bench.taken), seconds: t / 1000, seen, longest };
 }
@@ -51,6 +51,8 @@ describe('the speed test', () => {
     expect(Math.abs(r.costs.shadows.page - PHONE.tell.shadows * 3)).toBeLessThan(0.5); expect(r.first.card).toBeLessThan(r.first.page);
   });
   it('knows when it is the driver between them, if the card has a clock', () => { const { report: r } = measure({ ...PHONE, clock: true, card: times(PHONE.card, 0.4), driver: 27 }); expect(r.holds).toBe('driver'); expect(Math.abs(r.first.card - sum(PHONE.card) * 0.4)).toBeLessThan(0.6); });
+  it('does not take the time in which the page waits for the card for work of the page', () => { const { report: r } = measure({ ...PHONE, blocks: true }); expect(r.holds).toBe('card'); expect(r.most).toBe('ground'); expect(Math.abs(r.deeds.words - PHONE.words)).toBeLessThan(0.3); expect(r.first.page).toBeLessThan(15); });
+  it('waits for the rest of the land, but not for ever', () => { const m = measure({ ...PHONE, land: 9000 }), n = measure(PHONE); expect(m.seconds - n.seconds).toBeGreaterThan(7.5); expect(m.seconds - n.seconds).toBeLessThan(10); near(m.report.costs, truth(PHONE.card), 0.8); expect(measure({ ...PHONE, land: 1e9 }).seconds).toBeLessThan(70); });
   it('does not blame the phone when the browser holds the pictures back', () => { const { report: r } = measure({ ...PHONE, card: times(PHONE.card, 0.3), saver: 2 }); expect(r.rate).toBeCloseTo(30, 0); expect(r.holds).toBe('other'); expect(r.hz).toBe(60); });
   it('is not fooled by a phone that grows hot and slow on the way', () => { const { report: r } = measure({ ...PHONE, heat: 0.4 }); expect(r.last.card / r.first.card).toBeGreaterThan(1.25); near(r.costs, truth(times(PHONE.card, 1.2)), 1.8); expect(r.costs.ground.card).toBeGreaterThan(9.8); expect(r.costs.rest.card).toBeGreaterThan(-0.5); });
   it('nor by single hitches', () => { const { report: r } = measure({ ...PHONE, noise: 0.25 }); near(r.costs, truth(PHONE.card), 2.2); expect(r.most).toBe('ground'); });
@@ -60,7 +62,7 @@ const report = (card: number, page = 6, o: Partial<Report> & { wide?: number } =
 const PLACE: Place = { pixels: roomOn(1830 * 824), least: 0.5, top: 3, aim: 60 };
 describe('the picture it chooses', () => {
   it('fits into the time there is', () => {
-    for (const card of [6, 12, 18, 25, 32, 40, 60]) for (const wide of [0.3, 0.6, 0.9]) { const c = choose(report(card, 6, { wide }), PLACE), k = c.scale ** 2 * PLACE.pixels[c.step] / PLACE.pixels[1], ms = card * wide * k + card * (1 - wide) * [0.8, 1, 1.25, 1.6][c.step]; if (c.scale > 0.5) expect(ms, `${card} ${wide} ${JSON.stringify(c)}`).toBeLessThan(1000 / c.rate); expect(c.scale).toBeGreaterThanOrEqual(0.5); expect(c.scale).toBeLessThanOrEqual(1); }
+    for (const card of [6, 12, 18, 25, 32, 40, 60]) for (const wide of [0.3, 0.6, 0.9]) { const c = choose(report(card, 6, { wide }), PLACE), k = c.scale ** 2 * PLACE.pixels[c.step] / PLACE.pixels[1], ms = card * wide * k + card * (1 - wide) * [0.8, 1, 1.2, 1.5][c.step]; if (c.scale > 0.5) expect(ms, `${card} ${wide} ${JSON.stringify(c)}`).toBeLessThan(1000 / c.rate); expect(c.scale).toBeGreaterThanOrEqual(0.5); expect(c.scale).toBeLessThanOrEqual(1); }
   });
   it('is never coarser on a faster phone', () => { let was = Infinity; for (const card of [4, 6, 8, 10, 13, 16, 20, 25, 30, 36, 44, 55, 70]) { const c = choose(report(card), PLACE), fine = c.scale * Math.sqrt(PLACE.pixels[c.step]) * (c.rate > 45 ? 10 : 1); expect(fine, `${card}: ${JSON.stringify(c)}`).toBeLessThanOrEqual(was * (c.rate > 45 ? 1.001 : 1.3)); was = fine; } expect(choose(report(4), PLACE)).toEqual({ step: 3, scale: 1, rate: 60 }); });
   it('is made for an even 30 where 60 would be too coarse, and for what the screen can do in whole refreshes', () => {

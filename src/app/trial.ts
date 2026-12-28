@@ -7,10 +7,10 @@ import type { Stage } from './stage.ts';
 export interface Trial extends Bench { /** The card is busy: this time nothing is painted. */ idle: boolean; /** Everything is again as it was. */ end(): void }
 /** From now on pictures are drawn when and as the test wants them. */
 export function createTrial(engine: Engine, stage: Stage): Trial {
-  const card = createCard(engine.g), { render } = engine, { draw } = stage, { port1, port2 } = new MessageChannel(), waiting: (() => void)[] = [];
+  const card = createCard(engine.g), { render } = engine, { draw } = stage, { port1, port2 } = new MessageChannel(), waiting: (() => void)[] = []; let all = false; void engine.enrich().then(() => { all = true; });
   // a message to oneself arrives when the browser is through with this refresh: after interface, layout and painting
   port1.onmessage = () => { for (const f of waiting.splice(0)) f(); };
-  const bench = createBench({ now: () => performance.now(), card, after(then) { waiting.push(then); port2.postMessage(0); }, change(s) { engine.without = s.out; engine.fix({ step: STEP, scale: Math.sqrt(s.pixels) }); } });
+  const bench = createBench({ now: () => performance.now(), card, after(then) { waiting.push(then); port2.postMessage(0); }, change(s) { engine.without = s.out; engine.fix({ step: STEP, scale: Math.sqrt(s.pixels) }); }, ready: () => all || !engine.quality.whole });
   stage.draw = c => { bench.mark(); draw(c); bench.mark(); }; engine.render = f => bench.draw(() => render(f));
   const trial = Object.assign(bench, { idle: false, end() { stage.draw = draw; engine.render = render; engine.without = null; engine.fix(null); card.free(); port1.close(); waiting.length = 0; } });
   Object.assign((globalThis as { duskline?: object }).duskline ?? {}, { trial }); return trial;                 // tools/speed.mjs looks at the single times (?test, main.ts)
