@@ -17,7 +17,7 @@ export interface Draws {
   /** Sorts what stands still, by view, and its glass. */ settle(views: readonly (readonly Still[])[], glass: readonly Still[]): void;
   begin(): void;
   /** Something that moves: the level that the eye sees and the one that throws the shadow (null: none), its row in the table of what moves (of somebody with bones: the first of them), and a sphere around it. */ add(shown: Lod | null, casts: Lod | null, row: number, bones: boolean, c: ArrayLike<number>, r: number): void;
-  /** Makes the lists of all views and sends them. `planes`: borders of what the camera sees, `boxes`: the shadow boxes. True if the table is another one now. */ prepare(cull: Cull, planes: Float32Array, boxes: readonly Float32Array[], active: readonly boolean[]): boolean;
+  /** Makes the lists of all views and sends them. `planes`: borders of what the camera sees, `boxes`: the shadow boxes, also of those that are not drawn this time. True if the table is another one now. */ prepare(cull: Cull, planes: Float32Array, boxes: readonly Float32Array[]): boolean;
   /** Returns how many pieces that were. */ draw(p: GPURenderPassEncoder, view: number): number;
   glass(p: GPURenderPassEncoder, pipes: Record<Kind, GPURenderPipeline>): void;
   /** Triangles of what moved in a view, for tests and tuning. */ moved(view: number): { n: number; tris: number };
@@ -68,9 +68,9 @@ export function createDraws(g: Gpu, lib: Library, views: number, most: number, p
     },
     begin() { n = 0; },
     add(shown, casts, row, bones, c, r) { if (n >= most) return; const o = n * 4, m = movers[n++] ??= { shown: null, casts: null, row, bones }; m.shown = shown && shown.prims; m.casts = casts && casts.casts; m.row = row; m.bones = bones; balls[o] = c[0]; balls[o + 1] = c[1]; balls[o + 2] = c[2]; balls[o + 3] = r; },
-    prepare(cull, planes, boxes, active) {
+    prepare(cull, planes, boxes) {
       lists.begin(); for (let v = 0; v < views; v++) {
-        if (v && !active[v - 1]) continue; const b = boxes[v - 1], wide = v ? Math.hypot(b[0], b[4], b[8]) : 0, high = v ? Math.hypot(b[1], b[5], b[9]) : 0;
+        const b = boxes[v - 1], wide = v ? Math.hypot(b[0], b[4], b[8]) : 0, high = v ? Math.hypot(b[1], b[5], b[9]) : 0;
         for (let i = 0; i < n; i++) {
           const m = movers[i], own = v ? m.casts : m.shown; if (!own?.length) continue; const x = balls[i * 4], y = balls[i * 4 + 1], z = balls[i * 4 + 2], r = balls[i * 4 + 3]; let seen = true;
           if (v) seen = Math.abs(b[0] * x + b[4] * y + b[8] * z + b[12]) <= 1 + r * wide && Math.abs(b[1] * x + b[5] * y + b[9] * z + b[13]) <= 1 + r * high; else for (let p = 0; p < 24; p += 4) if (planes[p] * x + planes[p + 1] * y + planes[p + 2] * z + planes[p + 3] < -r) { seen = false; break; }
