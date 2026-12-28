@@ -312,8 +312,9 @@ html { --safe-l: max(env(safe-area-inset-left, 0px), var(--cut-l, 0px)); --safe-
 /* ---------- the ride ---------- */
 
 /* What lies over the moving picture is cut into small pieces, each a surface of its own and as large as what is seen of it. Left alone the browser makes one or two surfaces of the whole screen out of
-   them, and a phone blends every pixel of those over the picture again, sixty times a second. What moves with a thumb moves without being painted anew */
-.dk :is(.race, .speed, .score, .hint, .arms, .skillring, .lampsign, .warn, .rings, .line, .line i, .energy, .pause, .lampkey) { will-change: transform; }
+   them, and a phone blends every pixel of those over the picture again, sixty times a second. (`opacity` and not `transform` where nothing moves: that one forgets fractions of a pixel, and thin lines
+   become thick.) What moves with a thumb moves without being painted anew */
+.dk :is(.race, .speed, .score, .hint, .arms, .skillring, .lampsign, .warn, .rings, .energy, .pause, .lampkey) { will-change: opacity; } .dk :is(.line, .line i) { will-change: transform; }
 
 .dk .hud {
   position: absolute; inset: 0; opacity: 0; visibility: hidden; transition: opacity .25s ease-out, visibility 0s .25s;

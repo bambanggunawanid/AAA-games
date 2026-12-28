@@ -7,6 +7,7 @@
  *    ui       the interface's own JavaScript    page   what the browser makes of it: style, layout, paint, layers, commit    raster   painting itself, on another thread
  *    over     how often the whole screen is blended with something of the interface    writes   changes of the document in a picture
  *  --slow 5: the same with a processor that is five times slower by order of the browser, in time as it passes; then it is counted how many pictures come too late for 60 a second.
+ *  Below each line: what the page column consists of, and which pictures took longest because of what.
  *  --profile n, --garbage n: the n functions that take most time, or leave most behind for the collector. --of: another work copy, to compare with. */
 import { createReadStream, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -74,8 +75,9 @@ await page.evaluate(({ hide }) => {
     part('tool', () => { P.drive(); each?.(n - left); P.now += 1000 * DT; left--; if (gl) { gl.clearColor(left % 2, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); } if (left <= 0) { D.audio.update = hear; setTimeout(done, 60); } });
     part('ui', () => P.thumbs()); part('step', () => D.game.step(P.now, DT)); part('sound', () => { if (frame) hear(frame); frame = null; }); part('stage', () => D.game.paint()); part('render', () => { if (scene) render(scene); scene = null; });
   });
-  /** What leads up to each scene, and what happens in it. */
-  const begin = (mode = 0, night = 0) => { D.game.actions.ride(mode, night); P.off = false; }, clock = s => () => D.game.state.clock > s * 1000, L = D.track;
+  /** What leads up to each scene, and what happens in it. Chance is the same every time: the same rivals, cars and crates. */
+  const chance = seed => () => { seed = (seed + 0x6d2b79f5) >>> 0; let t = Math.imul(seed ^ (seed >>> 15), seed | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const begin = (mode = 0, night = 0) => { Math.random = chance(11); D.game.actions.ride(mode, night); P.off = false; }, clock = s => () => D.game.state.clock > s * 1000, L = D.track;
   P.scenes = {
     ride: [() => { begin(); P.until(clock(20)); }], night: [() => { begin(0, 1); P.until(clock(20)); }],
     fight: [() => { begin(1); P.until(clock(38)); }], start: [() => { begin(); P.go(1.2); }],
@@ -106,7 +108,7 @@ function split(events, ids) {
     while (i + 1 < starts.length && e.ts >= starts[i + 1]) i++; if (i < 0) continue; while (stack.length && stack.at(-1).e.ts + stack.at(-1).e.dur <= e.ts) stack.pop();
     const name = e.name === 'FireAnimationFrame' ? ids[id(e)] ?? 'ui' : PAGE[e.name] ?? (e.name === 'RunTask' ? 'rest' : ''); if (!name) continue; const t = (e[key] ?? 0) / 1000, up = stack.at(-1); rows[i][name] = (rows[i][name] ?? 0) + t; if (up) rows[up.i][up.name] -= t; stack.push({ e, name, i });
   }
-  const out = {}; for (const e of events) if (e.name === 'RasterTask' && e.ph === 'X') out.raster = (out.raster ?? 0) + (e.tdur ?? 0) / 1000; return { rows: rows.slice(0, -1), raster: (out.raster ?? 0) / (rows.length || 1), late: starts.slice(1).map((t, k) => (t - starts[k]) / 1000) };
+  const out = {}; for (const e of events) if (e.name === 'RasterTask' && e.ph === 'X') out.raster = (out.raster ?? 0) + (e.tdur ?? 0) / 1000; return { rows: rows.slice(0, -1), starts, raster: (out.raster ?? 0) / (rows.length || 1), late: starts.slice(1).map((t, k) => (t - starts[k]) / 1000) };
 }
 /** What of the interface the compositor blends over the picture: layers, pieces, and their area in screens. */
 function overlay(events) {
@@ -123,16 +125,20 @@ for (const name of scenes) {
   if (profile) await send('Profiler.start'); if (garbage) await send('HeapProfiler.startSampling', { samplingInterval: 4096, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true });
   const { events, kb } = await allocated(() => trace(['devtools.timeline', 'disabled-by-default-devtools.timeline', 'disabled-by-default-v8.gc'], () => run(pictures))), { writes, ids } = await page.evaluate(() => ({ writes: P.writes / P.count, ids: P.part }));
   const nodes = profile ? (await send('Profiler.stop')).profile : null, left = garbage ? (await send('HeapProfiler.stopSampling')).profile : null; if (slow > 1) await send('Emulation.setCPUThrottlingRate', { rate: 1 }); if (keep) writeFileSync(`${keep}-${name}.json`, JSON.stringify({ events, ids }));
-  const { rows, raster, late } = split(events, ids), layers = overlay(await trace(['disabled-by-default-viz.quads', 'disabled-by-default-cc.debug'], () => run(3))), of = k => rows.map(r => r[k] ?? 0), some = k => mean(of(k)), looks = ['style', 'layout', 'prepaint', 'paint', 'layers', 'commit'], total = rows.map(r => sum(r) - (r.tool ?? 0) - (r.render ?? 0));
+  const { rows, starts, raster, late } = split(events, ids), layers = overlay(await trace(['disabled-by-default-viz.quads', 'disabled-by-default-cc.debug'], () => run(3))), of = k => rows.map(r => r[k] ?? 0), some = k => mean(of(k)), looks = ['style', 'layout', 'prepaint', 'paint', 'layers', 'commit'], total = rows.map(r => sum(r) - (r.tool ?? 0) - (r.render ?? 0));
   const L = layers.at(-1), o = result[name] = { all: mean(total), p95: rank(total, 0.95), most: Math.max(...total), step: some('step'), sound: some('sound'), stage: some('stage'), ui: some('ui'), page: looks.reduce((a, k) => a + some(k), 0), garbage: some('garbage'), rest: some('rest'), render: some('render'), raster, kb: kb / pictures, writes, over: mean(layers.map(l => l.area)), layers: L?.layers.length ?? 0, looks: Object.fromEntries(looks.map(k => [k, some(k)])), late: late.filter(t => t > 17.5).length / late.length };
   console.log(`${name.padEnd(17)}${[o.all, o.p95, o.most, o.step, o.sound, o.stage, o.ui, o.page, o.garbage, o.rest, o.render, o.raster].map(v => pad(n2(v), 9)).join('')}${pad(o.kb.toFixed(1), 9)}${pad(o.writes.toFixed(1), 9)}${pad(n2(o.over), 9)}${pad(o.layers, 9)}${slow > 1 ? `   late: ${Math.round(o.late * 100)} %` : ''}`);
   if (args.length < 3 || json) console.log(`${''.padEnd(17)}  page: ${looks.map(k => `${k} ${n2(o.looks[k])}`).join(', ')}`);
+  const longest = total.map((t, i) => [t, i]).sort((x, y) => y[0] - x[0]).slice(0, 3); console.log(`${''.padEnd(17)}  longest: ${longest.map(([t, i]) => `picture ${i} with ${n2(t)} (${Object.entries(rows[i]).filter(([k, v]) => !/tool|render/.test(k) && v > 0.1).sort((x, y) => y[1] - x[1]).slice(0, 4).map(([k, v]) => `${k} ${n2(v)}`).join(', ')})`).join('; ')}`);
   if (process.env.LAYERS && L) for (const l of L.layers) console.log(`     ${l.layer_name} ${l.bounds.width}x${l.bounds.height}`);
   if (nodes) {                                                  // own time of every function, and of every file
     const by = new Map(nodes.nodes.map(n => [n.id, n])), up = new Map(), called = n => { const c = n.callFrame, h = home(c); return `${`${h.file}${h.line ? `:${h.line}` : ''}`.padEnd(26)} ${c.functionName || '(nameless)'}`; }; for (const n of nodes.nodes) for (const c of n.children ?? []) up.set(c, n.id);
     const own = new Map(), list = new Map(), whole = new Map(), files = new Map(), add = (m, k, t) => m.set(k, (m.get(k) ?? 0) + t), names = new Map(nodes.nodes.map(n => [n.id, called(n)])); nodes.samples.forEach((s, i) => add(own, s, nodes.timeDeltas[i]));
     for (const [id, t] of own) { if (/^\((idle|program|root)/.test(by.get(id).callFrame.functionName)) continue; const seen = new Set(); add(list, names.get(id), t); add(files, home(by.get(id).callFrame).file, t); for (let k = id; k !== undefined; k = up.get(k)) if (!seen.has(names.get(k))) { seen.add(names.get(k)); add(whole, names.get(k), t); } }
     const top = m => [...m].sort((a, b) => b[1] - a[1]), us = t => pad((t / pictures).toFixed(1), 9); console.log(`  µs in a picture by file: ${top(files).slice(0, 24).map(([f, t]) => `${f} ${(t / pictures).toFixed(0)}`).join(', ')}\n  ${'own, and with everything it calls'.padEnd(60)}`); for (const [f, t] of top(list).slice(0, profile)) console.log(`    ${f.padEnd(56)}${us(t)}${us(whole.get(f))}`);
+    // the same for the longest picture alone, everything it calls included; both records use one clock
+    const [t1, i1] = longest[0], inside = new Map(); let now = nodes.startTime; nodes.samples.forEach((s, i) => { now += nodes.timeDeltas[i]; if (now < starts[i1] || now >= starts[i1 + 1] || /^\((idle|program|root)/.test(by.get(s).callFrame.functionName)) return; const seen = new Set(); for (let k = s; k !== undefined; k = up.get(k)) if (!seen.has(names.get(k))) { seen.add(names.get(k)); add(inside, names.get(k), nodes.timeDeltas[i]); } });
+    console.log(`  ms in picture ${i1}, the longest with ${n2(t1)}`); for (const [f, t] of top(inside).filter(([f]) => !/^the (tool|browser)/.test(f)).slice(0, Math.min(40, profile))) console.log(`    ${f.padEnd(56)}${pad(n2(t / 1000), 9)}`);
   }
   if (left) { const list = new Map(), files = new Map(); (function walk(n) { const c = n.callFrame, h = home(c), f = `${`${h.file}${h.line ? `:${h.line}` : ''}`.padEnd(26)} ${c.functionName || '(nameless)'}`; list.set(f, (list.get(f) ?? 0) + n.selfSize); files.set(h.file, (files.get(h.file) ?? 0) + n.selfSize); for (const k of n.children) walk(k); })(left.head);
     const top = m => [...m].sort((a, b) => b[1] - a[1]); console.log(`  KB made in a picture by file: ${top(files).slice(0, 24).map(([f, b]) => `${f} ${(b / 1024 / pictures).toFixed(1)}`).join(', ')}`); for (const [f, b] of top(list).slice(0, garbage)) console.log(`    ${f.padEnd(56)}${pad((b / pictures).toFixed(0), 9)}`); }

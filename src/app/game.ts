@@ -57,6 +57,8 @@ const view = { w: 16, h: 9 }, measure = () => { view.w = globalThis.innerWidth |
 const shape = () => view.w / view.h;
 const FEET = 3.2808, IDLE: Controls = { steer: 0, tuck: false, brake: false, slide: false }, EMOTES = ['waves', 'cheers', 'points down the road', 'laughs'];
 const RIVALS = 3, LATE = 60000, LAST_CALL = 150000, FULL = 16;
+/** The sound is told what happens at most forty times a second, s. It eases over from one word to the next by itself, and each one costs a hundred calls to the browser. */
+const HEAR = 0.024;
 
 export function createGame(p: Parts): Game {
   const { ui, audio, input, model: m, store, nearby } = p, saved = store.data, net = createMultiplayer({ lead: true, stragglersMs: LAST_CALL, transport: nearby?.transport }), coach = createCoach(saved.learned, store.save), times = createTimes(() => { m.fastest = times.top; }, nearby ? c => served(c, nearby.times, true) : undefined), calm = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
@@ -399,7 +401,7 @@ export function createGame(p: Parts): Game {
       if (w.engine.quality.lite && w.engine.step !== saved.step && ride && ride.clock > 25000) { saved.step = w.engine.step; store.save(); }
       const busy = w.stage.riders?.prepare(ride ? 2 : 4, !ride) || practise(ride ? 2 : 4);                    // characters that have just arrived are measured in small pieces
       if (ride) rideStep(ride, dt, input.controls, commands); else { time += dt; if (!busy && (idle += dt) > 1.2) { idle = 0; firm(); } if (m.screen === 'rider') studio(dt); else if (m.screen === 'lobby') waiting(dt); else filmStep(dt); }
-      fade = Math.min(1, fade + dt / (cut ? 0.6 : 0.45)); if ((soundT += dt) > 0) { hear(soundT); soundT = 0; }
+      fade = Math.min(1, fade + dt / (cut ? 0.6 : 0.45)); if ((soundT += dt) > HEAR) { hear(soundT); soundT = 0; }
       edging(dt); m.touch = input.device === 'touch' || (p.mobile && input.device !== 'pad');
       if (dt) last = last ? last * 0.95 + dt * 0.05 : dt; if (!m.settings.showStats) m.stats = ''; else if (!m.stats || at - told > 400 || at < told) { told = at; m.stats = `${last ? Math.round(1 / last) : 0} fps, ${w.engine.stats()}`; }          // nobody reads faster
     },
