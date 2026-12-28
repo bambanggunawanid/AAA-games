@@ -228,7 +228,6 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
       p.setBindGroup(2, it.prim.mat.group); p.drawIndexed(it.prim.count, 1, it.prim.first, it.prim.base, it.at);
     }
   };
-  const seen = (view: number, c: V3, r: number) => inside(c, r, view ? views[view].d : undefined);
   const putMatrix = (o: number, m: ArrayLike<number>) => { for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) dyn[o + r * 4 + c] = m[c * 4 + r]; };
   let frameGroup: GPUBindGroup | null = null, litGroup: GPUBindGroup | null = null;
   /** For tests: the arguments of all draws as they were for the last picture. */
@@ -264,7 +263,7 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
     prepare(enc, planes, cascades, active, eye, lodScale, density = 1, ahead = [0, 0, 1]) {
       look.set(planes.subarray(0, 24)); if (!soft) survey(eye, ahead, lodScale, cascades.slice(0, look_.lite ? 2 : CASCADES));
       if (nd) write(g, dynBuf, 0, dyn, nd * ROW * 4); if (nj) write(g, jointBuf, 0, jt, nj * 16);
-      if (draws) { calls = 0; S.cull.run(planes, cascades, active, eye, lodScale, density); if (draws.prepare(S.cull, active, seen)) regroup(); return; }
+      if (draws) { calls = 0; S.cull.run(planes, cascades, active, eye, lodScale, density); if (draws.prepare(S.cull, planes, cascades, active)) regroup(); return; }
       cu.set(planes.subarray(0, 24)); cascades.forEach((c, i) => cu.set(c, 24 + i * 16)); cu.set([...eye, lodScale], 88); cu.set(active.map(a => (a ? 1 : 0)), 92); cu[96] = density; cu[97] = look_.lite ? 1 : 0; write(g, cub, 0, cu); write(g, S.counts, 0, S.zero);
       if (!S.n) return; const p = enc.beginComputePass({ label: 'cull' }); p.setPipeline(cullPass.pipeline); p.setBindGroup(0, S.cg); p.dispatchWorkgroups(Math.ceil(S.n / 64)); p.setPipeline(argPass.pipeline); p.setBindGroup(0, S.ag); p.dispatchWorkgroups(Math.ceil(S.draws / 64)); p.end();
     },

@@ -11,13 +11,17 @@ import { TABLE_WIDTH } from './patch.ts';
 
 /** The table of plants looks like the land: each of the four rings is a square of 16 x 16 tiles, a tile is 8 x 8 plants of two texels. Whoever rides on plants a row or a column of tiles, and that is one rectangle then. */
 const WIDE = SIDE * PLANT / 4, ACROSS = GRID * WIDE, ROWS = RINGS / (TABLE_WIDTH / ACROSS) * GRID * SIDE;
-/** Rectangles around these tiles (numbers as in gl/meadow.ts), as ring, column, row, columns, rows. Two become one where that takes no more than `spare` tiles besides, which costs less than another call. */
+/** Rectangles around these tiles (numbers as in gl/meadow.ts), as ring, column, row, columns, rows. Two become one where that takes no more than `spare` tiles besides, which costs less than another call; and a ring full of
+ *  scattered tiles goes as a whole. */
 export function blocks(tiles: readonly number[], spare = 12): number[][] {
-  const out: number[][] = [], sorted = [...new Set(tiles)].sort((a, b) => a - b); for (const t of sorted) { const r = Math.floor(t / (GRID * GRID)), x = t % GRID, y = Math.floor(t / GRID) % GRID, l = out[out.length - 1]; if (l && l[0] === r && l[2] === y && l[1] + l[3] === x) l[3]++; else out.push([r, x, y, 1, 1]); }
-  for (;;) {
-    let best = spare + 1, a = 0, b = 0; for (let i = 0; i < out.length; i++) for (let j = i + 1; j < out.length && out[j][0] === out[i][0]; j++) { const p = out[i], q = out[j], w = Math.max(p[1] + p[3], q[1] + q[3]) - Math.min(p[1], q[1]), h = Math.max(p[2] + p[4], q[2] + q[4]) - Math.min(p[2], q[2]), more = w * h - p[3] * p[4] - q[3] * q[4]; if (more < best) { best = more; a = i; b = j; } }
-    if (best > spare) return out; const p = out[a], [q] = out.splice(b, 1), x = Math.min(p[1], q[1]), y = Math.min(p[2], q[2]); p[3] = Math.max(p[1] + p[3], q[1] + q[3]) - x; p[4] = Math.max(p[2] + p[4], q[2] + q[4]) - y; p[1] = x; p[2] = y;
-  }
+  const out: number[][] = [], runs: number[][] = []; for (const t of [...new Set(tiles)].sort((a, b) => a - b)) { const r = Math.floor(t / (GRID * GRID)), x = t % GRID, y = Math.floor(t / GRID) % GRID, l = runs[runs.length - 1]; if (l && l[0] === r && l[2] === y && l[1] + l[3] === x) l[3]++; else runs.push([r, x, y, 1, 1]); }
+  for (let r = 0; r < RINGS; r++) {
+    const own: number[][] = []; for (const q of runs) if (q[0] === r) { const p = own.find(p => p[1] === q[1] && p[3] === q[3] && p[2] + p[4] === q[2]); if (p) p[4]++; else own.push(q); }
+    for (const all = own.length > GRID;;) {
+      let best = all ? 1e9 : spare + 1, a = 0, b = 0; for (let i = 0; i < (all ? 1 : own.length); i++) for (let j = i + 1; j < own.length; j++) { const p = own[i], q = own[j], w = Math.max(p[1] + p[3], q[1] + q[3]) - Math.min(p[1], q[1]), h = Math.max(p[2] + p[4], q[2] + q[4]) - Math.min(p[2], q[2]), more = w * h - p[3] * p[4] - q[3] * q[4]; if (more < best) { best = more; a = i; b = j; } }
+      if (a === b) break; const p = own[a], [q] = own.splice(b, 1), x = Math.min(p[1], q[1]), y = Math.min(p[2], q[2]); p[3] = Math.max(p[1] + p[3], q[1] + q[3]) - x; p[4] = Math.max(p[2] + p[4], q[2] + q[4]) - y; p[1] = x; p[2] = y;
+    } out.push(...own);
+  } return out;
 }
 
 /** What a tuft gets from the table instead of from its own piece of a vertex buffer. */
@@ -67,8 +71,8 @@ export function softGrass(s: Shared, draw: string, kinds: readonly Model[]): Lay
   };
   /** Puts the lists of every mesh one behind the other, and says where they begin. */
   const list = (t: typeof turns[number]) => {
-    if (out.length < HEAD + meadow.used) out = new Uint32Array((HEAD + Math.ceil(meadow.used * 1.4) + 1023) & ~1023); let at = HEAD;
-    views.forEach(({ beds }, v) => { for (const b of beds) { const from = at; for (const l of b.lists) { const n = meadow.count[l], s = meadow.start[l]; for (let i = 0; i < n; i++) out[at + i] = meadow.ids[s + i]; at += n; } b.times = at - from; out[MOVED + v * MESHES + b.mesh] = from; } });
+    if (out.length < HEAD + meadow.used) out = new Uint32Array((HEAD + Math.ceil(meadow.used * 1.4) + 1023) & ~1023); const { ids, count, start } = meadow; let at = HEAD;
+    for (let v = 0; v < 3; v++) for (const b of views[v].beds) { const from = at; for (const l of b.lists) for (let i = start[l], end = i + count[l]; i < end; i++) out[at++] = ids[i]; b.times = at - from; out[MOVED + v * MESHES + b.mesh] = from; }
     if (t.room < out.length) { t.lists.destroy(); t.lists = numbers(g, `grass lists ${turn}`, t.room = out.length, false); t.group = group(t.table, t.lists); } g.queue.writeBuffer(t.lists, MOVED * 4, out.buffer, MOVED * 4, (((at + 1023) & ~1023) - MOVED) * 4);
   };
   return {

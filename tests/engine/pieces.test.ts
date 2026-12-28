@@ -55,7 +55,7 @@ describe('pictures on shelves', () => {
 describe('grass on its way to the card', () => {
   it('goes in few rectangles that hold every tile, whatever has been planted', () => {
     const tile = (r: number, x: number, y: number) => r * 256 + y * 16 + x, line = (r: number, x: number) => Array.from({ length: 16 }, (_, y) => tile(r, x, y)); expect(blocks([])).toEqual([]); expect(blocks(line(2, 5))).toEqual([[2, 5, 0, 1, 16]]); expect(blocks(Array.from({ length: 16 }, (_, x) => tile(1, x, 9)))).toEqual([[1, 0, 9, 16, 1]]); expect(blocks([...line(0, 3), ...line(0, 4), ...line(1, 3)])).toEqual([[0, 3, 0, 2, 16], [1, 3, 0, 1, 16]]);
-    const rnd = rng(3); for (let k = 0; k < 60; k++) { const due = Array.from({ length: Math.floor(rnd() * 120) }, () => Math.floor(rnd() * 1024)), got = blocks(due), inside = new Set(got.flatMap(([r, x, y, w, h]) => { expect(x + w <= 16 && y + h <= 16 && r < 4).toBe(true); return Array.from({ length: w * h }, (_, i) => tile(r, x + i % w, y + Math.floor(i / w))); })); expect(due.filter(t => !inside.has(t))).toEqual([]); expect(got.length).toBeLessThan(45); }
+    const rnd = rng(3); for (let k = 0; k < 60; k++) { const due = Array.from({ length: Math.floor(rnd() * 120) }, () => Math.floor(rnd() * 1024)), got = blocks(due), inside = new Set(got.flatMap(([r, x, y, w, h]) => { expect(x + w <= 16 && y + h <= 16 && r < 4).toBe(true); return Array.from({ length: w * h }, (_, i) => tile(r, x + i % w, y + Math.floor(i / w))); })); expect(due.filter(t => !inside.has(t))).toEqual([]); expect(got.length).toBeLessThan(45); } expect(blocks(Array.from({ length: 300 }, () => Math.floor(rnd() * 1024))).length).toBe(4);
   });
 });
 

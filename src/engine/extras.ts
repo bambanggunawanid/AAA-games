@@ -148,6 +148,8 @@ export function createEffects(s: Shared, motes = 700): Effects {
     if (!spare) return 1; const { eye: e, at: p } = spare, dx = p[0] - e[0], dy = p[1] - e[1], dz = p[2] - e[2], l = Math.hypot(dx, dy, dz) || 1, ax = x - e[0], ay = y - e[1], az = z - e[2], t = (ax * dx + ay * dy + az * dz) / l, off = Math.sqrt(Math.max(0, ax * ax + ay * ay + az * az - t * t));
     const s = Math.min(1, Math.max(0, (off - 0.45 - wide * 0.45) / 0.6)), b = Math.min(1, Math.max(0, (t - l - 0.5) / 0.7)); return Math.max(0.12, s * s * (3 - 2 * s), b);
   };
+  /** Without a list in between: there are hundreds of them in every picture, and all of it would be garbage. */
+  const row = (o: number, a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, p: number, q: number) => { data[o] = a; data[o + 1] = b; data[o + 2] = c; data[o + 3] = d; data[o + 4] = e; data[o + 5] = f; data[o + 6] = g; data[o + 7] = h; data[o + 8] = i; data[o + 9] = j; data[o + 10] = k; data[o + 11] = l; data[o + 12] = m; data[o + 13] = n; data[o + 14] = p; data[o + 15] = q; };
   const bits: Bit[] = []; let seed = 1; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
   return {
     emit(kind, at, vel, count, spread = 1, size = 1) {
@@ -157,12 +159,12 @@ export function createEffects(s: Shared, motes = 700): Effects {
     get spare() { return spare; }, set spare(o) { spare = o; },
     update(dt, ground) {
       // below everything else, and a little above the ground
-      n = 0; for (let i = 0; i < spots; i++) { const o = i * 8, r = dark[o + 3], h = dark[o + 7], size = Math.min(1, 2.6 * h); data.set([dark[o] + dark[o + 4] * 0.012, dark[o + 1] + dark[o + 5] * 0.012, dark[o + 2] + dark[o + 6] * 0.012, size, 0, 0, 0, 0, r, h, 0, 1, 4, dark[o + 4], dark[o + 5], dark[o + 6]], n++ * 16); } spots = 0;
+      n = 0; for (let i = 0; i < spots; i++) { const o = i * 8, r = dark[o + 3], h = dark[o + 7], size = Math.min(1, 2.6 * h); row(n++ * 16, dark[o] + dark[o + 4] * 0.012, dark[o + 1] + dark[o + 5] * 0.012, dark[o + 2] + dark[o + 6] * 0.012, size, 0, 0, 0, 0, r, h, 0, 1, 4, dark[o + 4], dark[o + 5], dark[o + 6]); } spots = 0;
       if (dt > 0) for (let i = bits.length - 1; i >= 0; i--) {
         const b = bits[i]; b.age += dt; if (b.age >= b.life) { bits.splice(i, 1); continue; } const d = Math.exp(-b.k.drag * dt), wx = b.k.look < 2 ? 1.1 : 0.4; b.vx = b.vx * d + wx * (1 - d); b.vz = b.vz * d + 0.45 * (1 - d); b.vy = b.vy * d - b.k.fall * dt; b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt; b.turn += b.spin * dt;
         if (b.k.fall > 1) { const y = ground(b.x, b.z) + 0.01; if (b.y < y) { b.y = y; b.vy = Math.abs(b.vy) * 0.35; b.vx *= 0.55; b.vz *= 0.55; } }
       }
-      for (const b of bits) { if (n >= MOST) break; const t = b.age / b.life, k = b.k, o = n++ * 16, wide = (k.size[0] + (k.size[1] - k.size[0]) * Math.sqrt(t)) * b.size, a = k.look < 2 ? Math.min(1, b.age * 14) * (1 - t) ** 1.3 * left(b.x, b.y, b.z, wide) : Math.min(1, (1 - t) * 5); data.set([b.x, b.y, b.z, wide, b.vx, b.vy, b.vz, b.turn, k.color[0], k.color[1], k.color[2], k.alpha * a, k.look, b.seed, t, k.stretch], o); }
+      for (const b of bits) { if (n >= MOST) break; const t = b.age / b.life, k = b.k, o = n++ * 16, wide = (k.size[0] + (k.size[1] - k.size[0]) * Math.sqrt(t)) * b.size, a = k.look < 2 ? Math.min(1, b.age * 14) * (1 - t) ** 1.3 * left(b.x, b.y, b.z, wide) : Math.min(1, (1 - t) * 5); row(o, b.x, b.y, b.z, wide, b.vx, b.vy, b.vz, b.turn, k.color[0], k.color[1], k.color[2], k.alpha * a, k.look, b.seed, t, k.stretch); }
     },
     clear() { bits.length = 0; n = spots = 0; spare = null; },
     resize(c) { group = bind(g, l, [c.tex.shadow, c.tex.shadowSampler, c.tex.skyLut, buf, ...(lite ? [] : [c.targets.depth])], 'puffs'); },

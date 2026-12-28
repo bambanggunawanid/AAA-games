@@ -267,9 +267,10 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
       taken.add(u); asked[u] = pictures; m.use.to = u; for (const w of m.where) gl.uniform1i(w, u);
     }
   }
+  /** Begins at the end where the last unit was: when one set of pictures follows on another, that saves a call each time. */
   function bindGroup(g: Group, uses: readonly Use[]): void {
-    for (const { at, to } of uses) {
-      const s = g.by[at]!;
+    const n = uses.length, back = n > 1 && uses[n - 1].to === unit; for (let i = 0; i < n; i++) {
+      const { at, to } = uses[back ? n - 1 - i : i], s = g.by[at]!;
       if (s.k) asked[to] = pictures;
       if (s.k === 0) { const b = s.buf!.gl; if (blocks[to] !== b || blockAt[to] !== s.offset) { if (s.offset) gl.bindBufferRange(gl.UNIFORM_BUFFER, to, b, s.offset, s.bytes); else gl.bindBufferBase(gl.UNIFORM_BUFFER, to, b); blocks[to] = b; blockAt[to] = s.offset; } }
       else if (s.k === 1) { const v = s.view!, t = v.tex; if (t === drawn || v.mip) texture(to, gl.TEXTURE_2D, aside(t, v.mip, v.layer).gl); else texture(to, t.target, t.gl); }

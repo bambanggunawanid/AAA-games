@@ -24,10 +24,12 @@ export interface Book {
   /** These corners are part number `part` of a mesh. */ mark(first: number, count: number, boned: boolean, mesh: number, material: number, part: number): void;
   /** Sends what has been marked since the last time. */ flush(): void;
   /** Takes on a material; where a picture is missing any other one is bound, and the shader does not look at it. Materials whose pictures lie in the same textures have the same group. */
-  material(numbers: Float32Array, base: Place, normal: Place | null, orm: Place | null): { group: GPUBindGroup; number: number };
+  material(numbers: Float32Array, base: Place, normal: Place | null, orm: Place | null): Owned;
 }
+/** What a material gets: `tex` are the textures of its group. */
+export interface Owned { group: GPUBindGroup; number: number; tex: readonly GPUTexture[] }
 export function createBook(g: Gpu, slots: Slot[]): Book {
-  const page = new Uint32Array(PAGES), pages = numbers(g, 'pages', PAGES, false), own = layout(g, 'material', slots), sheets: GPUBuffer[] = [], groups: { sheet: number; tex: (GPUTexture | null)[]; group: GPUBindGroup }[] = []; let meshes = 0, lo = PAGES, hi = 0, count = 0;
+  const page = new Uint32Array(PAGES), pages = numbers(g, 'pages', PAGES, false), own = layout(g, 'material', slots), sheets: GPUBuffer[] = [], groups: { sheet: number; tex: GPUTexture[]; group: GPUBindGroup }[] = []; let meshes = 0, lo = PAGES, hi = 0, count = 0;
   return {
     pages, layout: own, next: n => (n + (1 << PAGE) - 1) >> PAGE << PAGE,
     mesh() { if (meshes >= MESHES) throw new Error(`more than ${MESHES} meshes, see gl/pieces.ts`); return meshes++; },
@@ -42,8 +44,8 @@ export function createBook(g: Gpu, slots: Slot[]): Book {
       const number = count++, sheet = Math.floor(number / MATERIALS), at = number % MATERIALS, want = [base, normal, orm].map(p => p?.tex ?? null); if (at === 0) sheets.push(g.device.createBuffer({ label: `materials ${sheet}`, size: MATERIALS * MATERIAL * 4, usage: U.uniform | U.copyDst }));
       m[12] = base.layer + (normal?.layer ?? 0) * 256 + (orm?.layer ?? 0) * 65536; m[13] = orm ? 0 : 1; g.queue.writeBuffer(sheets[sheet], at * MATERIAL * 4, m.buffer as ArrayBuffer, m.byteOffset, MATERIAL * 4);
       // a group fits if it has the pictures that are there; what it lacks or has besides does not matter
-      let found = groups.find(x => x.sheet === sheet && x.tex.every((t, i) => !want[i] || t === want[i])); if (!found) { const fill = want.map((t, i) => t ?? groups.findLast(x => x.sheet === sheet && x.tex[i] && (i !== 1 || x.tex[0] === want[0]))?.tex[i] ?? base.tex); groups.push(found = { sheet, tex: fill, group: bind(g, own, [sheets[sheet], ...fill], `materials ${groups.length}`) }); }
-      return { group: found.group, number };
+      let found = groups.find(x => x.sheet === sheet && x.tex.every((t, i) => !want[i] || t === want[i])); if (!found) { const fill = want.map((t, i) => t ?? groups.findLast(x => x.sheet === sheet)?.tex[i] ?? base.tex); groups.push(found = { sheet, tex: fill, group: bind(g, own, [sheets[sheet], ...fill], `materials ${groups.length}`) }); }
+      return { group: found.group, number, tex: found.tex };
     },
   };
 }

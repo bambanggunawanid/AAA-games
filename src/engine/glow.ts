@@ -52,12 +52,12 @@ export function createGlows(s: Shared): Glows {
     label: 'glows', layout: D.createPipelineLayout({ bindGroupLayouts: [s.surface.layout, l] }), ...s.surface.samples(), vertex: { module, entryPoint: 'vs' }, fragment: { module, entryPoint: 'fs', targets: s.surface.last(add) }, primitive: { topology: 'triangle-strip' },
     ...(lite ? { depthStencil: { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: false } as const } : {}),
   });
-  let n = 0, group: GPUBindGroup; const put = (a: V3, size: number, b: readonly number[], kind: number, c: readonly number[], k: number, end: number) => { if (n >= MAX || k <= 0) return; data.set([a[0], a[1], a[2], size, b[0], b[1], b[2], kind, c[0] * k, c[1] * k, c[2] * k, end], n++ * 12); };
+  let n = 0, group: GPUBindGroup; const NOWHERE = [0, 0, 0]; const put = (a: V3, size: number, b: readonly number[], kind: number, c: readonly number[], k: number, end: number) => { if (n >= MAX || k <= 0) return; const o = n++ * 12; data[o] = a[0]; data[o + 1] = a[1]; data[o + 2] = a[2]; data[o + 3] = size; data[o + 4] = b[0]; data[o + 5] = b[1]; data[o + 6] = b[2]; data[o + 7] = kind; data[o + 8] = c[0] * k; data[o + 9] = c[1] * k; data[o + 10] = c[2] * k; data[o + 11] = end; };
   const from = (a: V3, d: V3, L: number): V3 => [a[0] + d[0] * L, a[1] + d[1] * L, a[2] + d[2] * L];
   return {
     begin() { n = 0; },
-    orb: (at, size, rgb, k = 1) => put(at, size, [0, 0, 0], 0, rgb, k, 0), streak: (a, b, w, rgb, k = 1, w2 = w) => put(a, w, b, 1, rgb, k, w2),
-    cone: (at, d, L, w, rgb, k = 1, w0 = 0.06) => put(at, w0, from(at, d, L), 2, rgb, k, w), flame: (at, d, L, w, rgb, k = 1) => put(at, w, from(at, d, L), 3, rgb, k, w * 0.35), ring: (at, size, rgb, k = 1) => put(at, size, [0, 0, 0], 4, rgb, k, 0),
+    orb: (at, size, rgb, k = 1) => put(at, size, NOWHERE, 0, rgb, k, 0), streak: (a, b, w, rgb, k = 1, w2 = w) => put(a, w, b, 1, rgb, k, w2),
+    cone: (at, d, L, w, rgb, k = 1, w0 = 0.06) => put(at, w0, from(at, d, L), 2, rgb, k, w), flame: (at, d, L, w, rgb, k = 1) => put(at, w, from(at, d, L), 3, rgb, k, w * 0.35), ring: (at, size, rgb, k = 1) => put(at, size, NOWHERE, 4, rgb, k, 0),
     resize(c) { group = bind(g, l, [buf, ...(lite ? [] : [c.targets.depth])], 'glows'); },
     over(p: GPURenderPassEncoder, c: FrameContext) { if (!n) return; write(g, buf, 0, data, n * 48); p.setBindGroup(0, c.litGroup); p.setBindGroup(1, group); p.setPipeline(pipe); p.draw(4, n); },
   };

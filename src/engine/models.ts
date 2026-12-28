@@ -8,7 +8,7 @@ import { createBook } from './gl/pieces.ts';
 import type { Place } from './gl/shelf.ts';
 
 export const MATERIAL_SLOTS: Slot[] = ['uniform', 'tex', 'tex', 'tex'];
-export interface Material { name: string; group: GPUBindGroup; cutout: boolean; twoSided: boolean; glass: boolean; rock: boolean; foliage: boolean; /** Neither leaves in the wind nor cheering people: its vertices need nothing of the material. */ still: boolean; order: number; /** Its number in gl/pieces.ts, with WebGL. */ number?: number }
+export interface Material { name: string; group: GPUBindGroup; cutout: boolean; twoSided: boolean; glass: boolean; rock: boolean; foliage: boolean; /** Neither leaves in the wind nor cheering people: its vertices need nothing of the material. */ still: boolean; order: number; /** With WebGL its number in gl/pieces.ts, and the textures that hold its pictures. */ number?: number; tex?: readonly GPUTexture[] }
 /** `mesh`, `part`: with WebGL the number of its level of its model, and which part of it this is, see gl/pieces.ts. */
 export interface Prim { first: number; count: number; base: number; mat: Material; mesh?: number; part?: number }
 /** `casts`: what throws the shadow. Parts that need no picture for that are one draw, whatever they are made of. */
