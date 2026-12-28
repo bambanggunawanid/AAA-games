@@ -129,7 +129,8 @@ export interface Report {
   /** Pictures a second in the ride, those that the screen shows at most, and those there would be if it showed all. */ rate: number; hz: number; could: number; late: number; longest: number;
   /** A whole picture, before and after all the rest. */ first: Both; last: Both; half: Both; costs: Record<CostId, Both>; deeds: Record<DeedId, number>; rates: Record<StageId, number>;
   /** The card has told the times itself. */ clock: boolean; /** The slowest of page, driver and card for one picture. */ pace: number;
-  /** What holds the picture back: nothing but the screen, the card, the page, the driver between them, or something else, as a phone that saves its battery. */ holds: 'screen' | 'card' | 'page' | 'driver' | 'other';
+  /** What holds the picture back: nothing but the screen, the card, the page, what lies between them, or something else, as a phone that saves its battery. Between them is the driver, and with many chips of phones the half
+   *  of the card that works off the corners: it is done with them while the other half still chews, so the rows do not see it, only the pace does. */ holds: 'screen' | 'card' | 'page' | 'driver' | 'other';
   /** What takes the most time where it matters. */ most: CostId | DeedId;
 }
 const RATES = [60, 72, 75, 90, 100, 120, 144, 165, 180, 240], refresh = (ms: number): number => RATES.find(r => Math.abs(1000 / ms / r - 1) < 0.06) ?? (ms > 15 || !ms ? 60 : Math.round(1000 / ms));
@@ -148,8 +149,10 @@ export function judge(taken: Readonly<Record<StageId, Taken>>): Report {
   // a picture that misses a refresh by a little waits for the next one
   const meant = Math.ceil(work / shown - 0.05) * shown * 1.25, holds = rate > hz * 0.95 ? 'screen' : pace > work * 1.15 + 0.5 ? 'driver' : took > meant ? 'other' : first.card >= first.page ? 'card' : 'page';
   const largest = <K extends string>(ids: readonly K[], of: (k: K) => number): K => ids.reduce((a, b) => (of(b) > of(a) ? b : a)), byCard = holds === 'card' || (holds !== 'page' && first.card >= first.page);
+  // nobody can look in between, but one sees without which part the ride is really faster; two that both reach what the screen can show differ in what they cost
+  const gain = largest(apart, c => F[c].rate + 0.02 * (costs[c].card + costs[c].page));
   return { rate, hz, could: 1000 / Math.max(work, pace), late: F.all.late, longest: F.all.longest, first, last, half: both(F.half), costs, deeds, rates: Object.fromEntries(PLAN.map(s => [s.id, F[s.id].rate])) as Record<StageId, number>, clock, pace, holds,
-    most: holds === 'driver' ? 'tell' : byCard ? largest(COSTS.filter(c => c !== 'leaves'), c => costs[c].card) : largest(DEEDS, d => deeds[d]) };
+    most: holds === 'driver' ? (F[gain].rate > rate * 1.05 ? gain : 'tell') : byCard ? largest(COSTS.filter(c => c !== 'leaves'), c => costs[c].card) : largest(DEEDS, d => deeds[d]) };
 }
 
 /* ---------- the best picture for this phone ---------- */
@@ -193,7 +196,7 @@ export function words(r: Report, c: Choice | null, phone: boolean): { title: str
   return { title: n ? `${n} picture${n === 1 ? '' : 's'} a second` : 'Less than one picture a second', lines: [
     r.holds === 'screen' ? `That is all that the screen of your ${it} can show.${could > r.hz * 1.15 ? ` There would be time for ${could}.` : ''} ${most}`
       : r.holds === 'other' ? `Your ${it} has time for more, but something holds the pictures back. Often that is a battery saver, or the ${it} is hot.`
-      : `The screen of your ${it} could show ${r.hz}. ${r.holds === 'card' ? 'It is the graphics chip that needs longer.' : r.holds === 'page' ? 'It is the processor that needs longer, not the graphics chip.' : 'It is the driver of the graphics chip that needs longer.'} ${most}`,
+      : `The screen of your ${it} could show ${r.hz}. ${r.holds === 'card' ? 'It is the graphics chip that needs longer.' : r.holds === 'page' ? 'It is the processor that needs longer, not the graphics chip.' : 'It is the work between the processor and the graphics chip that takes longer.'} ${most}`,
     ...(c ? [c.rate ? `The picture is set to that now: detail ${c.step + 1} of ${STEPS.length}, ${Math.round(c.scale * 100)} % of the width and height, for an even ${Math.round(c.rate)}.` : 'Even the simplest picture takes too long here. That is the one that is set now.'] : []),
   ] };
 }
@@ -202,7 +205,7 @@ export interface Facts {
   version: string; chip: string; /** WebGL 2 or WebGPU, and what of its extras is there and what is not. */ way: string; has: readonly string[]; lacks: readonly string[]; system: string; cores: number; /** GB */ memory: number;
   /** Pixels of the whole screen, and of the picture as it was measured. */ screen: readonly [number, number]; drawn: readonly [number, number]; /** Name of the picture in the settings, and what the controller had made of it until then. */ quality: string; was: string;
 }
-const NAMES: Record<CostId, string> = { ground: 'road and land', shadows: 'shadows', things: 'trees and houses', leaves: '- leaves of that', grass: 'grass', riders: 'riders and cars', rest: 'sea, glass, sparks', empty: 'sky and passes' }, HELD = { screen: 'only the screen', card: 'the graphics chip', page: 'the processor', driver: 'the driver', other: 'something else' } as const;
+const NAMES: Record<CostId, string> = { ground: 'road and land', shadows: 'shadows', things: 'trees and houses', leaves: '- leaves of that', grass: 'grass', riders: 'riders and cars', rest: 'sea, glass, sparks', empty: 'sky and passes' }, HELD = { screen: 'only the screen', card: 'the graphics chip', page: 'the processor', driver: 'the driver or by corners', other: 'something else' } as const;
 /** Android's share sheet takes no more (App.java). */
 export const LETTER = 2000;
 /** For whoever works on the game: all that was measured, and nothing about the person. */
@@ -213,7 +216,7 @@ export function letter(r: Report, f: Facts, c: Choice | null): string {
     some([f.system, ...(f.cores ? [`${f.cores} cores`] : []), ...(f.memory ? [`${f.memory} GB`] : [])]), `Screen ${f.screen.join(' x ')}, ${r.hz} a second. Drawn ${f.drawn.join(' x ')}, picture ${f.quality}${c ? `, detail ${STEP + 1} of ${STEPS.length}` : ''}`, '',
     `${n1(r.rate)} pictures a second, ${Math.round(r.late * 100)} % late, longest wait ${Math.round(r.longest)} ms. Held back by ${HELD[r.holds]}.`, '',
     'ms for a picture, graphics chip / processor', `everything ${two(r.first)}, at the end ${two(r.last)}`, `half of the pixels ${two(r.half)}`, ...COSTS.map(k => `${NAMES[k]} ${two(r.costs[k])}`),
-    `processor: ride ${n1(r.deeds.ride)}, figures ${n1(r.deeds.figures)}, choosing ${n1(r.deeds.choose)}, telling the chip ${n1(r.deeds.tell)}, interface ${n1(r.deeds.words)}`, `(chip by ${r.clock ? 'its own clock' : 'fences'}, slowest of all with the driver ${n1(r.pace)}; processor for the parts: only telling the chip)`, '',
+    `processor: ride ${n1(r.deeds.ride)}, figures ${n1(r.deeds.figures)}, choosing ${n1(r.deeds.choose)}, telling the chip ${n1(r.deeds.tell)}, interface ${n1(r.deeds.words)}`, `(chip by ${r.clock ? 'its own clock' : 'fences'}, slowest of all with driver and corners ${n1(r.pace)}; processor for the parts: only telling the chip)`, '',
     `Pictures a second without: ${PLAN.filter(s => s.out.size && s.id !== 'empty' && s.id !== 'still').map(s => `${s.id} ${Math.round(r.rates[s.id])}`).join(', ')}, interface ${Math.round(r.rates.bare)}; half of the pixels ${Math.round(r.rates.half)}, only sky ${Math.round(r.rates.empty)}, nothing drawn ${Math.round(r.rates.still)}`,
     ...(c ? [`Set to detail ${c.step + 1} of ${STEPS.length}, ${Math.round(c.scale * 100)} %, ${(c.pixels / 1e6).toFixed(2)} million pixels, ${c.rate ? `${Math.round(c.rate)} a second` : 'and too slow all the same'}${f.was ? `. It was ${f.was}` : ''}`] : []),
   ].join('\n').slice(0, LETTER);
