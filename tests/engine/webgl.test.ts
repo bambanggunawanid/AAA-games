@@ -85,6 +85,7 @@ describe('shaders for WebGL', () => {
   const c = patchGl(patch(OBJECTS));
   it('read tables from textures', () => { expect(c).not.toContain('var<storage'); expect(c).toContain('let o = insts_at(id & 0xfffffu);'); expect(c).toContain('fn insts_at(i: u32) -> Inst'); expect(c).not.toMatch(/\b(insts|dyns|joints)\[/); });
   it('leave out how things move', () => { expect(c).not.toContain('prevViewProj *'); expect(c).not.toContain('let pq ='); });
+  it('do not ask a material for numbers that have made room for others', () => { expect(() => patchGl(`${patch(OBJECTS)}\nfn odd() -> f32 { return mat.rock; }`)).toThrow(/mat\.rock/); });
   it('say how many samples are covered, not which', () => { expect(c).not.toContain('sample_mask'); expect(c).toContain('return Shared(vec4f(out.c.rgb, mask));'); expect(() => patchGl(patch(OBJECTS).replace('var mask = 15u;', 'var mask = 7u;'))).toThrow(); });
   it('cut the leaves as if their pictures were not smaller than with WebGPU', () => {
     const line = 'let s = a * (1.0 + mip * keen);', now = 'let s = a * (1.0 + (mip + 1.0) * keen);'; expect(c).toContain(line); const small = patchGl(patch(OBJECTS), 1); expect(small).toContain(now); expect(small.replace(now, line)).toBe(c); expect(patchGl('fn other() {}', 1)).toBe('fn other() {}'); expect(() => patchGl(patch(OBJECTS).replace(line, 'let s = a;'), 1)).toThrow(/cut/);

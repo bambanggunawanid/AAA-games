@@ -66,6 +66,7 @@ fn moving(corner: u32, n: u32) -> u32 { return lists[(listOf(pages[corner >> ${P
 `;
 function pieces(code: string): string {
   let c = code; const swap = (what: string, a: string | RegExp, b: string) => { const n = c.replace(a, b); if (n === c) throw new Error(`${what} is not where it was, see gl/patch.ts`); c = n; }, mat = '@group(2) @binding(0) var<uniform> mat: Mat;'; if (!c.includes(mat)) return c;
+  if (/\bmat\.(cut|rock)\b/.test(c)) throw new Error('mat.cut and mat.rock say something else with WebGL, see `material` in gl/pieces.ts');
   swap('the material', mat, `@group(2) @binding(0) var<uniform> mats: array<vec4f, ${MATERIALS * MATERIAL / 4}>;\nvar<private> mat: Mat;\n@group(1) @binding(4) var<storage, read> pages: array<u32>;\n${c.includes('lists: array<u32>') ? '' : '@group(1) @binding(5) var<storage, read> lists: array<u32>;\n'}${PIECES}`);
   for (const t of ['tBase', 'tNormal', 'tOrm']) swap(t, `var ${t}: texture_2d<f32>;`, `var ${t}: texture_2d_array<f32>;`); swap('the colour', /textureSample\(tBase, sAniso, i\.uv\)/g, 'textureSample(tBase, sAniso, i.uv, layers.x)');
   // where a surface has no picture for its roughness all of it is 1, whatever is read; and it knows by itself when there is none for its normals
