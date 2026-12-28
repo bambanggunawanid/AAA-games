@@ -1,7 +1,7 @@
 /** Runs the speed test of the settings in the real game, in a browser without a graphics card, and says whether its numbers fit together:
  *    node tools/speed.mjs [--w 320] [--h 144] [--gl 1] [--out shots/speed] [--port 5955] [--limit 280] [--real 1 [--dpr 0.5] [--stages 4]]
  *  It prints the text that a player would send, single times of every stage and what does not add up. Software draws a hundred times slower than a phone, so the picture is small and a stage lasts longer than it says.
- *  --gl 0 draws with WebGPU. --real 1 plays it as a player does, with taps on the buttons of the settings, and takes pictures on the way (--dpr 0.5: a picture with fewer pixels below an interface of the full size;
+ *  --gl 0 draws with WebGPU: only where there is a card, software takes ten seconds for a picture that way. --real 1 plays it as a player does, with taps on the buttons of the settings, and takes pictures on the way (--dpr 0.5: a picture with fewer pixels below an interface of the full size;
  *  --stages 4: stops after so many). Without it the tool has a look at the single times. */
 import { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
