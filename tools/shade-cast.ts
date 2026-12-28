@@ -113,7 +113,7 @@ export async function createCast(assets: string): Promise<Cast> {
       } if (nt > nt0) nv += c;
     }
     work.things = who.length; work.looked = looked; work.drawn = nt; const nSoil = PAGE_U * PAGE_V, nAir = airy ? AIR_U * AIR_V * AIR.length : 0; if (!nt) return { soil: new Uint8Array(nSoil).fill(255), air: airy ? new Uint8Array(nAir).fill(255) : null };
-    wasm.reset(start); const atV = wasm.room(nv * 12), atT = wasm.room(nv * 8), atI = wasm.room(nt * 12), atO = wasm.room(nt), atS = wasm.room(nv * 12), atZ = wasm.room(W * H * 4), atH = wasm.room(GRID * GRID * 4), atSoil = wasm.room(nSoil * 4), atAir = wasm.room(nAir * 4 + 4), atM = wasm.room(48), atQ = wasm.room(48);
+    wasm.reset(start); const atV = wasm.room(nv * 12), atT = wasm.room(nv * 8), atI = wasm.room(nt * 12), atO = wasm.room(nt), atS = wasm.room(nv * 12), atZ = wasm.room((W + 4) * (H + 4) * 4), atH = wasm.room(GRID * GRID * 4), atSoil = wasm.room(nSoil * 4), atAir = wasm.room(nAir * 4 + 4), atM = wasm.room(48), atQ = wasm.room(48);
     floats(atV, nv * 3).set(V.subarray(0, nv * 3)); floats(atT, nv * 2).set(T.subarray(0, nv * 2)); whole(atI, nt * 3).set(I.subarray(0, nt * 3)); bytes(atO, nt).set(O.subarray(0, nt)); floats(atH, GRID * GRID).set(heights); floats(atSoil, nSoil).fill(0); floats(atAir, nAir).fill(0);
 
     for (let k = 0; k < L.views; k++) {
