@@ -156,8 +156,9 @@ export function createRoad(g: Gpu, track: Track, land: Land, tex: { asphaltA: GP
   return {
     draw(p, planes, sight) {
       p.setPipeline(pipeline); p.setBindGroup(3, group); p.setVertexBuffer(0, vbuf); p.setIndexBuffer(ibuf, 'uint32');
-      let a = -1, b = -1; const flush = () => { if (a >= 0) p.drawIndexed(b - a, 1, a); a = -1; };
-      for (const ch of chunks) if (inside(ch, planes) && (!sight || sight.road(ch.from, ch.to))) { if (a < 0) a = ch.first; b = ch.first + ch.count; } else flush();
+      let a = -1, b = -1, gap = 0; const flush = () => { if (a >= 0) p.drawIndexed(b - a, 1, a); a = -1; };
+      // one or two pieces that nobody sees between others cost less than another draw
+      for (const ch of chunks) if (inside(ch, planes) && (!sight || sight.road(ch.from, ch.to))) { if (a < 0) a = ch.first; b = ch.first + ch.count; gap = 0; } else if (++gap > 2) flush();
       flush();
     },
     mark(id, at, right, strength) {
