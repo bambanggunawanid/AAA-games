@@ -157,11 +157,12 @@ describe.skipIf(!canServe)('the whole light way without WebGPU', () => {
   it('draws with every piece exactly the things that were chosen for it, in the camera and in both shadow boxes', async () => {
     for (const how of [ALL_EXTENSIONS, ONE_BY_ONE]) {
       const x = await bench(MODELS, how), { scene, lib } = x.engine.shared, names = scene.instances.names; expect(x.engine.g.gl!.many).toBe(how === ALL_EXTENSIONS); for (let i = 0; i < 5; i++) x.frame(300 + i, i === 0); x.fake.reset(); x.fake.loud = true; x.frame(305, true); x.fake.loud = false;
-      const want = new Map((await scene.tally()).map(o => [`${o.view} ${lib.models.get(o.model)?.lods[o.lod].prims[0].mesh}`, o])), got = new Map<string, number>(), all = x.fake.drew.filter(d => d.kind === 'still'); expect(want.size).toBeGreaterThan(60);
+      // levels of a model may share what is drawn
+      const want = new Map<string, { view: number; model: string; lod: number; n: number; tris: number }>(), got = new Map<string, number>(), all = x.fake.drew.filter(d => d.kind === 'still'); for (const o of await scene.tally()) { const l = lib.models.get(o.model)?.lods[o.lod]; if (!l) continue; const k = `${o.view} ${(o.view ? l.casts : l.prims)[0].mesh}`, w = want.get(k); if (w) { w.n += o.n; w.tris += o.tris; } else want.set(k, { ...o }); } expect(want.size).toBeGreaterThan(60);
       for (const d of all) {
         const o = want.get(`${d.view} ${d.mesh}`)!; expect(o, `mesh ${d.mesh} in view ${d.view}`).toBeDefined(); expect(d.ids.length).toBe(o.n); expect(new Set(d.ids).size).toBe(o.n); for (const r of d.rows) expect(names[r[9]]).toBe(o.model);
         const prim = lib.models.get(o.model)!.lods[o.lod][d.view ? 'casts' : 'prims'].find(p => p.first === d.first)!; expect(prim.count).toBe(d.count); if (!d.view) expect(d.material).toBe(prim.mat.number); if (!prim.mat.glass) got.set(`${d.view} ${d.mesh}`, (got.get(`${d.view} ${d.mesh}`) ?? 0) + d.count / 3 * d.ids.length);
-      } for (const [k, o] of want) if (o.model !== 'moving') expect(got.get(k), k).toBe(o.tris); expect(x.fake.drew.filter(d => d.kind === 'grass' && !d.view).length).toBeGreaterThan(10); x.engine.destroy();
+      } for (const [k, o] of want) expect(got.get(k), k).toBe(o.tris); expect(x.fake.drew.filter(d => d.kind === 'grass' && !d.view).length).toBeGreaterThan(10); x.engine.destroy();
     }
   }, 60000);
   it('puts everything that moves at its own place and gives it its own colours, however many there are of a kind and whatever is drawn before it', async () => {

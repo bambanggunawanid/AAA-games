@@ -2,7 +2,7 @@
  *  between two draws, if only the shader knows what it draws; and it asks the corner itself. Every level of every model has pages of 32 corners of its own, and a table that stays says for each page which mesh it belongs to, of which
  *  material it is and which part of the mesh. A second table is made anew for every picture: for each view the place where the list of a mesh begins, then the lists, one number of a thing for each time that its mesh is drawn.
  *  A draw is then only a piece of the index buffer and how often it is wanted, and `drawIndexedIndirect` of gl/device.ts hands over as many as one likes at a time.
- *  What follows from it: a corner may belong to one level of one model only. `PIECES` in gl/patch.ts is the other half of this. */
+ *  What follows from it: a corner belongs to one mesh. Levels of a model may share a mesh, and several of them may throw the same shadow. `PIECES` in gl/patch.ts is the other half of this. */
 import { type Gpu, type Slot, U, bind, layout } from '../gpu.ts';
 import type { Place } from './shelf.ts';
 
@@ -56,8 +56,8 @@ export interface Lists {
   begin(): void;
   /** One more of a mesh that moves, in a view. */ move(view: number, mesh: number, id: number): void;
   /** How often each mesh that moves is drawn in a view, and which of them there are. */ times(view: number, mesh: number): number; meshes(view: number): number; mesh(view: number, i: number): number;
-  /** After the last `move`: numbers of all things that stand still, list after list. */ stand(ids: Uint32Array, used: number): void;
-  /** The list of a mesh in a view begins at this one of `ids`. */ start(view: number, mesh: number, at: number): void;
+  /** After the last `move`: so many things that stand still are to come. */ rest(count: number): void;
+  /** A mesh that stands still, in a view: these of `ids` are drawn with it. When several levels share a mesh they come one right after the other. */ stand(view: number, mesh: number, ids: Uint32Array, from: number, count: number): void;
   /** Sends everything; true if the table is another one now. */ send(): boolean;
 }
 export function createLists(g: Gpu, views: number, most: number): Lists {
@@ -66,11 +66,11 @@ export function createLists(g: Gpu, views: number, most: number): Lists {
     get table() { return table; }, times: (view, mesh) => often[view * MESHES + mesh], meshes: view => many[view], mesh: (view, i) => who[view * MESHES + i],
     begin() { often.fill(0); many.fill(0); out.fill(0, MOVED, HEAD); n = used = 0; },
     move(view, mesh, id) { const q = view * MESHES + mesh; if (n * 2 >= pairs.length) return; if (!often[q]++) who[view * MESHES + many[view]++] = mesh; pairs[n * 2] = q; pairs[n * 2 + 1] = id; n++; },
-    stand(ids, count) {
+    rest(count) {
       let to = 0; for (let v = 0; v < views; v++) for (let i = 0; i < many[v]; i++) { const q = v * MESHES + who[v * MESHES + i]; at[q] = to; out[MOVED + q] = to << 20; to += often[q]; } for (let i = 0; i < n; i++) out[at[pairs[i * 2]]++] = pairs[i * 2 + 1];
-      if (HEAD + count > out.length) { const more = new Uint32Array((HEAD + Math.ceil(count * 1.4) + 1023) & ~1023); more.set(out.subarray(0, HEAD)); out = more; } out.set(count === ids.length ? ids : ids.subarray(0, count), HEAD); used = count;
+      if (HEAD + count > out.length) { const more = new Uint32Array((HEAD + Math.ceil(count * 1.4) + 1023) & ~1023); more.set(out.subarray(0, HEAD)); out = more; }
     },
-    start(view, mesh, from) { out[MOVED + view * MESHES + mesh] |= HEAD + from; },
+    stand(view, mesh, ids, from, count) { const q = MOVED + view * MESHES + mesh; if (!(out[q] & 0xfffff)) out[q] |= HEAD + used; for (let i = 0; i < count; i++) out[HEAD + used++] = ids[from + i]; },
     send() { const grown = out.length > room; if (grown) { table.destroy(); table = numbers(g, 'lists', room = out.length, true); } g.queue.writeBuffer(table, 0, out.buffer, 0, (HEAD + used) * 4); return grown; },
   };
 }

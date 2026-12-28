@@ -1,10 +1,13 @@
-/** Many draws with one call: who owns which corner, the lists of a picture, pictures in layers, grass in rectangles (src/engine/gl/pieces.ts, shelf.ts, grass.ts). */
+/** Many draws with one call: who owns which corner, the lists of a picture, pictures in layers, grass in rectangles (src/engine/gl/pieces.ts, draws.ts, shelf.ts, grass.ts). */
 import { describe, expect, it, vi } from 'vitest';
+import type { Cull } from '../../src/engine/gl/cull.ts';
 import { createGl } from '../../src/engine/gl/device.ts';
+import { createDraws } from '../../src/engine/gl/draws.ts';
 import { blocks } from '../../src/engine/gl/grass.ts';
-import { BONED, MATERIALS, MESHES, MOVED, PAGE, batch, createBook, createLists, piece } from '../../src/engine/gl/pieces.ts';
+import { type Batch, BONED, MATERIALS, MESHES, MOVED, PAGE, batch, createBook, createLists, piece } from '../../src/engine/gl/pieces.ts';
 import { layersFor, shelvesOf } from '../../src/engine/gl/shelf.ts';
 import { rng } from '../../src/engine/math.ts';
+import type { Library, Lod, Material, Prim } from '../../src/engine/models.ts';
 import { ALL_EXTENSIONS, fakeGl } from './webgl.ts';
 
 const open = (extensions?: readonly string[]) => { const f = fakeGl(extensions), g = createGl({ getContext: () => f.gl, addEventListener() { /* never lost */ } } as unknown as HTMLCanvasElement, m => { throw new Error(m); })!; return { f, g }; };
@@ -32,13 +35,32 @@ describe('the lists of a picture', () => {
     for (const still of [300, 5000, 90000, 40, 200000]) {
       const want = new Map<string, number[]>(); lists.begin(); for (let i = 0; i < 400; i++) for (let v = 0; v < 3; v++) if (rnd() < 0.7) { const mesh = Math.floor(rnd() ** 2 * 60), k = `m ${v} ${mesh}`; lists.move(v, mesh, i); want.set(k, [...want.get(k) ?? [], i]); }
       const ids = Uint32Array.from({ length: still + 77 }, () => Math.floor(rnd() * 2 ** 29)), starts: [number, number, number, number][] = []; for (let at = 0; at < still;) { const v = Math.floor(rnd() * 3), mesh = Math.floor(rnd() * MESHES); if (starts.some(s => s[0] === v && s[1] === mesh)) break; const n = Math.min(still - at, 1 + Math.floor(rnd() * still / 9)); starts.push([v, mesh, at, n]); at += n; }
-      lists.stand(ids, still); for (const [v, mesh, at] of starts) lists.start(v, mesh, at); const was = lists.table; if (lists.send()) grown++; else expect(lists.table).toBe(was); const px = held(lists.table), place = (v: number, mesh: number) => px[MOVED + v * MESHES + mesh];
+      lists.rest(still); for (const [v, mesh, at, n] of starts) { lists.stand(v, mesh, ids, at, n >> 1); lists.stand(v, mesh, ids, at + (n >> 1), n - (n >> 1)); } const was = lists.table; if (lists.send()) grown++; else expect(lists.table).toBe(was); const px = held(lists.table), place = (v: number, mesh: number) => px[MOVED + v * MESHES + mesh];
       for (const [k, list] of want) { const [, v, mesh] = k.split(' ').map(Number); expect(lists.times(v, mesh)).toBe(list.length); expect([...px.subarray(place(v, mesh) >>> 20, (place(v, mesh) >>> 20) + list.length)]).toEqual(list); } expect([0, 1, 2].map(v => lists.meshes(v))).toEqual([0, 1, 2].map(v => [...want.keys()].filter(k => k.startsWith(`m ${v} `)).length));
-      for (const [v, mesh, at, n] of starts) { const from = place(v, mesh) & 0xfffff; expect(px[from]).toBe(ids[at]); expect(px[from + n - 1]).toBe(ids[at + n - 1]); }
+      for (const [v, mesh, at, n] of starts) { const from = place(v, mesh) & 0xfffff; for (const i of [0, n >> 1, n - 1]) expect(px[from + i]).toBe(ids[at + i]); }
     } expect(grown).toBe(2);
   });
-  it('go over in one piece', () => { const { f, g } = open(), lists = createLists(g, 3, 512); f.reset(); lists.begin(); lists.move(1, 7, 3); lists.stand(new Uint32Array(8000), 6100); lists.send(); expect(f.calls.get('texSubImage2D')).toBe(1); });
+  it('go over in one piece', () => { const { f, g } = open(), lists = createLists(g, 3, 512); f.reset(); lists.begin(); lists.move(1, 7, 3); lists.rest(6100); lists.stand(0, 5, new Uint32Array(8000), 70, 6100); lists.send(); expect(f.calls.get('texSubImage2D')).toBe(1); });
   it('make room for more pieces than they thought of', () => { const b = batch(2); for (let i = 0; i < 9; i++) piece(b, i * 3, i * 100, i); expect(b.n).toBe(9); expect([...b.corners.subarray(0, 9)]).toEqual([0, 3, 6, 9, 12, 15, 18, 21, 24]); expect(b.bytes[8]).toBe(3200); expect(b.times[8]).toBe(8); });
+});
+
+describe('what is drawn', () => {
+  it('may be shared by several levels, and a level may throw the shadow of another one', () => {
+    const { g } = open(), mat = (name: string) => ({ name, group: { name }, cutout: false, twoSided: false, glass: false, rock: false, order: 1, number: 1, tex: [{}, {}, {}] }) as unknown as Material, skin = mat('skin'), wood = mat('wood'), part = (mesh: number, first: number, m = wood): Prim => ({ first, count: 30 + mesh, base: 0, mat: m, mesh, part: 0 }), none = {} as GPUBuffer;
+    const draws = createDraws(g, { vertices: () => none, skins: () => none, indices: () => none } as unknown as Library, 3, 16, (kind, _, shadow) => `${kind} ${shadow}` as unknown as GPURenderPipeline);
+    // two kinds that stand still: one whose three levels throw the shadow of one body, one whose far level is the near one once more
+    const [a0, a1, a2, body, b0] = [0, 1, 2, 3, 4].map(m => part(m, m * 300)), view = (v: number, own: Prim[][]) => own.flatMap((l, kind) => l.map((prim, i) => ({ prim, list: kind * 12 + v * 4 + i }))), shadow = [[body, body, body], [b0, b0]];
+    draws.settle([view(0, [[a0, a1, a2], [b0, b0]]), view(1, shadow), view(2, shadow)], []); const count = new Uint32Array(24), start = new Uint32Array(24), ids: number[] = [], fill = (l: number, ...own: number[]) => { start[l] = ids.length; count[l] = own.length; ids.push(...own); };
+    fill(0, 1, 2, 3); fill(2, 4); fill(4, 1, 2); fill(5, 7); fill(6, 4, 5, 6); fill(12, 20, 21); fill(13, 21 | 1 << 28, 22); fill(17, 20); const cull = { ids: Uint32Array.from(ids), used: ids.length, start, count, run() {}, hide() {} } as Cull;
+    // somebody with bones at two levels, of which the near one throws the shadow of the far one, all parts of it in one, and that one the shadow of a third
+    const s0 = part(5, 0, skin), s1 = part(6, 300, skin), shirt = { ...part(6, 336), count: 12, part: 1 }, both = { ...s1, count: 48 }, s2 = part(7, 600, skin), near: Lod = { prims: [s0], casts: [both], tris: 0 }, far: Lod = { prims: [s1, shirt], casts: [s2], tris: 0 }, planes = new Float32Array(24).fill(0).map((_, i) => (i % 4 === 3 ? 1 : 0)), box = Float32Array.of(0.01, 0, 0, 0, 0, 0.01, 0, 0, 0, 0, 0.01, 0, 0, 0, 0, 1);
+    draws.begin(); draws.add(near, near, 40, true, [0, 0, 0], 1); draws.add(far, far, 50, true, [0, 0, 0], 1); draws.add(near, null, 60, true, [0, 0, 0], 1); draws.add(null, near, 70, true, [0, 0, 0], 1); draws.add(near, near, 80, true, [900, 0, 0], 1); draws.prepare(cull, planes, [box, box], [true, false]);
+    const px = held(draws.table), drawn = (v: number) => { let how = ''; const out: Record<string, number[]> = {}, all = [s0, s1, shirt, both, s2, a0, a1, a2, body, b0]; draws.draw({ setPipeline(x: string) { how = x; }, setBindGroup() {}, setVertexBuffer() {}, setIndexBuffer() {}, drawIndexedIndirect(b: Batch) {
+      for (let i = 0; i < b.n; i++) { const p = all.find(x => x.count === b.corners[i])!, at = px[MOVED + v * MESHES + p.mesh!], from = how.startsWith('inst') ? at & 0xfffff : at >>> 20; expect(b.bytes[i]).toBe(p.first * 4); expect(out[`${how} ${p.count}`]).toBeUndefined(); out[`${how} ${p.count}`] = [...px.subarray(from, from + b.times[i])]; }
+    } } as unknown as GPURenderPassEncoder, v); return out; };
+    expect(drawn(0)).toEqual({ 'skin false 35': [40, 60, 80], 'skin false 36': [50], 'skin false 12': [50], 'inst false 30': [1, 2, 3], 'inst false 32': [4], 'inst false 34': [20, 21, 21 | 1 << 28, 22] });
+    expect(drawn(1)).toEqual({ 'skin true 48': [40, 70], 'skin true 37': [50], 'inst true 33': [1, 2, 7, 4, 5, 6], 'inst true 34': [20] });
+  });
 });
 
 describe('pictures on shelves', () => {

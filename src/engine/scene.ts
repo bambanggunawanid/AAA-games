@@ -141,7 +141,7 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
     if (draws) { draws.add(shown, casts, at, skin, c, r); return; } const own: V3 = [c[0], c[1], c[2]]; if (casts) for (const prim of casts.casts) dynItems.push({ prim, at, cast: true, skin, c: own, r }); if (shown) for (const [i, prim] of shown.prims.entries()) dynItems.push({ prim, at: skin ? at + (prim.part ?? i) : at, cast: false, skin, c: own, r });
   };
   /** With WebGL everything is drawn in a few calls (gl/draws.ts): the camera and two shadow boxes. */
-  const draws = soft ? createDraws(g, lib, 3, MAX_DYN, (kind, m, shadow) => pipe(kind, m, shadow)) : null, settle = () => draws?.settle(S.order, S.glass, S.used.map(n => lib.models.get(n)!.lods)); settle();
+  const draws = soft ? createDraws(g, lib, 3, MAX_DYN, (kind, m, shadow) => pipe(kind, m, shadow)) : null, settle = () => draws?.settle(S.order, S.glass); settle();
   const viewLayout = layout(g, 'view', VIEW_SLOTS, 1 | 2), groupOf = (b: GPUBuffer, i: number) => bind(g, viewLayout, [b, S.instBuf, dynBuf, jointBuf, ...(draws ? [lib.pages!, draws.table] : [])], `view ${i}`), views = Array.from({ length: CASCADES + 1 + (look_.lite ? 0 : MAX_SPOTS) }, (_, i) => { const b = buffer(g, `view ${i}`, 80, U.uniform), d = new Float32Array(20); if (soft) d[17] = i; return { b, d, group: groupOf(b, i) }; }), regroup = () => views.forEach((v, i) => { v.group = groupOf(v.b, i); });
 
   // a lamp has nothing to flatten: what is behind it throws no shadow

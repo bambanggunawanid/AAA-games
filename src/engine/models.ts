@@ -100,8 +100,9 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
       const seen = new Map<string, Promise<GPUTexture | Place>>(), one = (m: GMaterial) => material(m, src, file, o.maxTexture ?? 4096, seen, o.fine, o.shrink, o.cut), mats: Material[] = []; if (o.shrink || gentle) for (const m of src.materials) mats.push(await one(m)); else mats.push(...await Promise.all(src.materials.map(one))); const fallback = src.materials.length ? null : await material(undefined, src, file, 64, seen);
       // nobody sees a model before all of it is there
       const made = new Map<string, Model>(); since = performance.now();
-      const level = async (at: number, node: GNode, name: string, lod: number) => {
-        const prims: Prim[] = [], min: V3 = [1e9, 1e9, 1e9], max: V3 = [-1e9, -1e9, -1e9]; let tris = 0;
+      for (const [at, node] of src.nodes.entries()) {
+        if (node.mesh < 0) continue;
+        const m = /^(.+?)_LOD(\d)$/.exec(node.name), name = m ? m[1] : `${file}/${node.name}`, lod = m ? +m[2] : 0, prims: Prim[] = [], min: V3 = [1e9, 1e9, 1e9], max: V3 = [-1e9, -1e9, -1e9]; let tris = 0;
         // solid parts first, glass last, all counted from the same vertex: then neighbours can be drawn together
         const parts = src.meshes[node.mesh].prims.map(p => ({ p, mat: p.material >= 0 ? mats[p.material] : (fallback ?? mats[0]) })), rank = (m: Material) => (m.glass ? 3 : m.order); parts.sort((a, b) => rank(a.mat) - rank(b.mat)); const from = nv, mesh = book?.mesh();
         for (const [part, { p, mat }] of parts.entries()) {
@@ -130,10 +131,8 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
         if (!model) made.set(name, model = { name, file, lods: [], center: [0, 0, 0], radius: 0, min, max, pivot: pivotOf(src.nodes, at), node: at });
         model.lods[lod] = { prims, casts, tris };
         if (lod === 0 || !model.radius) { model.min = min; model.max = max; model.center = [0, 1, 2].map(a => (min[a] + max[a]) / 2) as V3; model.radius = Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2; }
-      };
-      for (const [at, node] of src.nodes.entries()) if (node.mesh >= 0) { const m = /^(.+?)_LOD(\d)$/.exec(node.name); await level(at, node, m ? m[1] : `${file}/${node.name}`, m ? +m[2] : 0); }
-      // a level that is missing is the same as another one; only WebGL has to tell their corners apart
-      for (const m of made.values()) for (let l = 0; l < m.lods.length; l++) if (!m.lods[l]) { if (book) await level(m.node, src.nodes[m.node], m.name, l); else m.lods[l] = m.lods.find(Boolean)!; } for (const m of made.values()) models.set(m.name, m);
+      }
+      for (const m of made.values()) models.set(m.name, m); for (const m of made.values()) for (let l = 0; l < m.lods.length; l++) m.lods[l] ??= m.lods.find(Boolean)!;
       dirty = true; if (o.keep) gltf.set(file, src.skins.length || src.animations.length ? src : { ...src, meshes: [], images: [] }); return src;          // of things without bones only the names and places are asked for later
     },
     flush() {
