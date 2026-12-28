@@ -113,7 +113,8 @@ export function createOcean(s: Shared): Layer {
     forward(p, c: FrameContext) {
       // only the part of the circle in view
       const v = c.viewProj, fx = v[3], fy = v[7], fz = v[11], flat = Math.hypot(fx, fz), steep = Math.abs(fy) / Math.max(flat, 1e-4), half = steep > 1.1 ? Math.PI : Math.min(Math.PI, Math.atan(Math.hypot(1.25 / Math.hypot(v[0], v[4], v[8]), steep * 0.9) * (1 + steep)) + 0.12);
-      fan[0] = Math.atan2(fx, -fz); fan[1] = half; write(g, fb, 0, fan); p.setPipeline(pipe); p.setBindGroup(2, group[c.last]); p.setIndexBuffer(ib, 'uint32'); p.drawIndexed(idx.length);
+      fan[0] = Math.atan2(fx, -fz); fan[1] = half; if (s.sight && !s.sight.sea(fan[0], half)) return;
+      write(g, fb, 0, fan); p.setPipeline(pipe); p.setBindGroup(2, group[c.last]); p.setIndexBuffer(ib, 'uint32'); p.drawIndexed(idx.length);
     },
   };
 }

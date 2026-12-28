@@ -8,6 +8,7 @@ import { halves } from './atmosphere.ts';
 import { packerOf } from './gl/pack.ts';
 import { DEEP, RISE } from './gl/patch.ts';
 import type { V3 } from './math.ts';
+import type { Sight } from './sight.ts';
 
 export const GROUND_SLOTS: Slot[] = ['tex-uf', 'tex-uf', 'tex', 'tex', 'tex', 'tex', 'tex', 'array', 'array'];
 const LEAF = 32, QUADS = 32, LEVELS = 10, MAX_NODES = 700;
@@ -68,8 +69,8 @@ fn heightAt(x: vec2f, level: i32) -> f32 {
 
 export interface Terrain {
   groundLayout: GPUBindGroupLayout; ground: GPUBindGroup; heightTex: GPUTexture; farTex: GPUTexture; roadTex: GPUTexture;
-  /** Picks the patches for this eye and view; call once per frame before drawing. */
-  select(eye: V3, planes: Float32Array): void;
+  /** Picks the patches for this eye and view; call once per frame before drawing. `sight`: which of them no hill hides. */
+  select(eye: V3, planes: Float32Array, sight?: Sight | null): void;
   draw(p: GPURenderPassEncoder): void;
   /** Steps of depth in the ground; the shader for it is compiled beside the running frames. */
   relief(steps: number): void;
@@ -120,9 +121,10 @@ export function createTerrain(g: Gpu, land: Land, tex: GroundTextures, viewLayou
   return {
     groundLayout, ground, heightTex, farTex, roadTex, get patches() { return count; },
     relief(n) { if (n === steps) return; steps = n; void g.device.createRenderPipelineAsync(plan(n)).then(p => { if (steps === n) pipeline = p; }, e => console.warn('the ground stays as it is:', String(e))); },
-    select(eye, planes) {
+    select(eye, planes, sight) {
       count = 0;
       const visit = (l: number, i: number, j: number) => {
+        if (sight && !sight.land(l, i, j)) return;
         const size = LEAF << l, x = i * size - FAR / 2, z = j * size - FAR / 2, n = n0 >> l, q = (j * n + i) * 2, lo = bounds[l][q], hi = bounds[l][q + 1];
         if (hi < -14) return;                                     // sea floor nobody can see
         for (let p = 0; p < 24; p += 4) {

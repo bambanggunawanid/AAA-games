@@ -23,6 +23,7 @@ struct Opt { planes: array<vec4f, 6>, a: vec4f, b: vec4f, start: array<vec4u, ${
 @group(1) @binding(0) var<uniform> opt: Opt;
 @group(1) @binding(1) var<storage, read_write> plants: array<Plant>;
 @group(1) @binding(2) var<storage, read_write> counts: array<atomic<u32>>;
+@group(1) @binding(3) var<uniform> clear: array<vec4u, 512>;             // one bit for each square of 16 m: 0 = a hill stands before all grass in it (sight.ts). Its shadow may still be seen
 ${GROUND}${HEIGHT}
 fn put(list: u32, p: Plant) { let n = atomicAdd(&counts[list], 1u); if (n < opt.room[list / 4u][list % 4u]) { plants[opt.start[list / 4u][list % 4u] + n] = p; } }
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
@@ -32,6 +33,7 @@ fn put(list: u32, p: Plant) { let n = atomicAdd(&counts[list], 1u); if (n < opt.
   let x = (vec2f(c) + (h - 0.5) * 1.1 * min(f32(step), 2.0)) * s; let d2 = distance(x, frame.cam.xz); let reach = s * f32(step) * f32(half - 2);
   // each ring starts where the finer one stops
   let inner = select(reach * 0.5, 0.0, ring == 0); if (d2 >= reach || d2 < inner || d2 > opt.a.y || !isNear(x)) { return; }
+  let sq = vec2u((x + NEAR * 0.5) / 16.0); let nth = sq.y * 256u + sq.x; let hidden = ((clear[nth >> 7u][(nth >> 5u) & 3u] >> (nth & 31u)) & 1u) == 0u; if (hidden && d2 > opt.b.x) { return; }
   var keep = 1.0; if (!stays) { keep = 1.0 - smoothstep(reach * 0.70, reach * 0.98, d2); } keep *= 1.0 - smoothstep(opt.a.y * 0.72, opt.a.y, d2); if (keep <= 0.02) { return; }
 
   let uv = x / NEAR + 0.5; let e = textureSampleLevel(roadTex, sLinear, uv, 0.0).rg; if (e.x < 0.12) { return; }
@@ -51,6 +53,7 @@ fn put(list: u32, p: Plant) { let n = atomicAdd(&counts[list], 1u); if (n < opt.
   let tint = sat3(straw * warm * green * 0.5); let turn = h.x * 6.2832; let o = octEncode(n);
   let out = Plant(p, size, vec2f(cos(turn), sin(turn)), pack4x8unorm(vec4f(tint, keep)), pack2x16snorm(o));
   if (dist < opt.b.x && kind != 3u) { put(kind * 4u + 3u, out); }
+  if (hidden) { return; }
   for (var k = 0; k < 6; k++) { if (dot(opt.planes[k].xyz, p + vec3f(0.0, 0.4, 0.0)) + opt.planes[k].w < -r - opt.b.z) { return; } }
   let j = dist * mix(0.9, 1.1, h2.x); put(kind * 4u + select(select(2u, 1u, j < opt.a.w), 0u, j < opt.a.z), out);
 }`;
@@ -111,10 +114,11 @@ export function createGrass(s: Shared): Layer {
   ou.set(start, 32); ou.set(room, 32 + LISTS); interface Item { mat: Material; list: number; index: number }
   const seen: Item[] = [], cast: Item[] = [];
   kinds.forEach((m, k) => { for (let l = 0; l <= LODS; l++) for (const p of m!.lods[Math.min(l === LODS ? 2 : l, m!.lods.length - 1)].prims) { (l === LODS ? cast : seen).push({ mat: p.mat, list: k * 4 + l, index: draws.length / 4 }); draws.push(p.count, p.first, p.base, k * 4 + l); } });
-  const args = buffer(g, 'grass args', draws.length / 4 * 20, U.storage | U.indirect), plantLayout = layout(g, 'plant', ['uniform', 'write', 'write'], 4), tally = computePass(g, 'grass count', COUNT, ['uniform', 'read', 'read', 'write']);
+  const args = buffer(g, 'grass args', draws.length / 4 * 20, U.storage | U.indirect), plantLayout = layout(g, 'plant', ['uniform', 'write', 'write', 'uniform'], 4), tally = computePass(g, 'grass count', COUNT, ['uniform', 'read', 'read', 'write']);
   // the planting shader also reads the ground maps, as group 2
   const module = shader(g, 'plant', PLANT(lite ? '48' : 'i32(opt.b.y)')), planting = D.createComputePipeline({ label: 'plant', layout: D.createPipelineLayout({ bindGroupLayouts: [s.frameLayout, plantLayout, s.terrain.groundLayout] }), compute: { module, entryPoint: 'main' } });
-  const pg = bind(g, plantLayout, [ob, plants, counts], 'plant'), tg = tally.bind([ob, buffer(g, 'grass draws', new Uint32Array(draws), U.storage), counts, args]);
+  const all = new Uint32Array(2048).fill(0xffffffff), clear = buffer(g, 'grass in sight', all, U.uniform); let told = -1;
+  const pg = bind(g, plantLayout, [ob, plants, counts, clear], 'plant'), tg = tally.bind([ob, buffer(g, 'grass draws', new Uint32Array(draws), U.storage), counts, args]);
   const draw = shader(g, 'grass', lite ? DRAW : DRAW.replace('c.z = max(c.z, 0.0);', 'if (view.opts.x == 0.0) { c.z = max(c.z, 0.0); }')), inst: GPUVertexBufferLayout = { arrayStride: 32, stepMode: 'instance', attributes: [{ shaderLocation: 5, offset: 0, format: 'float32x4' }, { shaderLocation: 6, offset: 16, format: 'float32x2' }, { shaderLocation: 7, offset: 24, format: 'unorm8x4' }, { shaderLocation: 8, offset: 28, format: 'snorm16x2' }] };
   const make = (sh: boolean) => D.createRenderPipeline({
     label: sh ? 'grass shadow' : 'grass', layout: D.createPipelineLayout({ bindGroupLayouts: [sh ? s.frameLayout : s.surface.layout, s.viewLayout, lib.layout] }), ...(sh ? {} : s.surface.samples(true)), vertex: { module: draw, entryPoint: sh ? 'vs_s' : 'vs', buffers: [VERTEX_LAYOUT, inst] },
@@ -125,7 +129,8 @@ export function createGrass(s: Shared): Layer {
   const paint = (p: GPURenderPassEncoder, items: Item[]) => { p.setVertexBuffer(0, lib.vertices()); p.setIndexBuffer(lib.indices(), 'uint32'); let last: Material | null = null; for (const it of items) { if (it.mat !== last) { p.setBindGroup(2, it.mat.group); last = it.mat; } p.setVertexBuffer(1, plants, start[it.list] * 32, room[it.list] * 32); p.drawIndexedIndirect(args, it.index * 20); } };
   return {
     compute(enc, c: FrameContext) {
-      const n = c.quality; of.set(c.planes.subarray(0, 24)); of.set([0.33 / Math.sqrt(Math.max(0.25, n.grass)), n.grassFar, 7.5 * n.lod, 24 * n.lod, Math.min(24, c.quality.splits[1]), side(n.grass) / 2, lite ? 1.6 : 0], 24); if (lite && c.frame % 2 && Math.hypot(c.eye[0] - was[0], c.eye[1] - was[1], c.eye[2] - was[2]) < 3) return; was = c.eye; write(g, ob, 0, of); write(g, counts, 0, zero);
+      const n = c.quality; of.set(c.planes.subarray(0, 24)); of.set([0.33 / Math.sqrt(Math.max(0.25, n.grass)), n.grassFar, 7.5 * n.lod, 24 * n.lod, Math.min(24, c.quality.splits[1]), side(n.grass) / 2, lite ? 1.6 : 0], 24); const news = !!s.sight && s.sight.version !== told; if (lite && c.frame % 2 && !news && Math.hypot(c.eye[0] - was[0], c.eye[1] - was[1], c.eye[2] - was[2]) < 3) return; was = c.eye; write(g, ob, 0, of);
+      if (news) { told = s.sight!.version; write(g, clear, 0, s.sight!.blades ?? all); } write(g, counts, 0, zero);
       const p = enc.beginComputePass({ label: 'grass' }); p.setPipeline(planting); p.setBindGroup(0, c.frameGroup); p.setBindGroup(1, pg); p.setBindGroup(2, s.terrain.ground); p.dispatchWorkgroups(side(n.grass) / 8, side(n.grass) / 8, RINGS); p.setPipeline(tally.pipeline); p.setBindGroup(0, tg); p.dispatchWorkgroups(Math.ceil(draws.length / 256)); p.end();
     },
     opaque(p) { p.setPipeline(pipe); paint(p, seen); },

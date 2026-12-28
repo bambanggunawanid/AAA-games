@@ -6,6 +6,7 @@ import type { Surface } from './surface.ts';
 import type { Land } from './land.ts';
 import type { Track } from '../game/types.ts';
 import { type V3, clamp, octahedral, v3 } from './math.ts';
+import type { Sight } from './sight.ts';
 
 const OUT = [0, 0.12, 0.45, 1.1, 2.2, 3.2, 4.2, 5.2, 6.05, 6.7];      // metres beyond the asphalt edge
 const INNER = 4, CHUNK = 32;                                             // strips across each lane, samples per culling chunk
@@ -94,7 +95,7 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) 
 }`;
 
 export interface Road {
-  draw(p: GPURenderPassEncoder, planes: Float32Array): void;
+  draw(p: GPURenderPassEncoder, planes: Float32Array, sight?: Sight | null): void;
   /** Dark urethane trail under a sliding wheel; `id` keeps the strip of one wheel together. Call with strength 0 to end a strip. */
   mark(id: string, at: V3, right: V3, strength: number): void;
   drawMarks(p: GPURenderPassEncoder): void;
@@ -128,11 +129,11 @@ export function createRoad(g: Gpu, track: Track, land: Land, tex: { asphaltA: GP
     [...octahedral(nn), yaw[i] / Math.PI, 0].forEach((x, a) => dst.setInt16(q + 12 + a * 2, Math.round(x * 32767), true));
     for (let a = 0; a < 4; a++) dst.setFloat32(q + 20 + a * 4, meta[(i * ACROSS + k) * 4 + a], true);
   }
-  const idx: number[] = [], chunks: { first: number; count: number; c: V3; r: number }[] = [];
+  const idx: number[] = [], chunks: { first: number; count: number; c: V3; r: number; /** Metres of the road. */ from: number; to: number }[] = [];
   for (let i0 = 0; i0 < n - 1; i0 += CHUNK) {
     const first = idx.length, i1 = Math.min(n - 1, i0 + CHUNK);
     for (let i = i0; i < i1; i++) for (let k = 0; k < ACROSS - 1; k++) { const a = i * ACROSS + k, b = a + 1, d = a + ACROSS, e = d + 1; idx.push(a, b, d, b, e, d); }
-    const mid = P((i0 + i1) >> 1, ACROSS >> 1); chunks.push({ first, count: idx.length - first, c: mid, r: CHUNK / 2 + 14 });
+    const mid = P((i0 + i1) >> 1, ACROSS >> 1); chunks.push({ first, count: idx.length - first, c: mid, r: CHUNK / 2 + 14, from: i0 * track.data.step, to: i1 * track.data.step });
   }
   const vbuf = buffer(g, 'road', new Uint8Array(out), U.vertex), ibuf = buffer(g, 'road index', new Uint32Array(idx), U.index);
   const own = layout(g, 'road', ['tex', 'tex', 'tex'] as Slot[]), group = g.device.createBindGroup({ label: 'road', layout: own, entries: [tex.asphaltA, tex.asphaltN, tex.cracks].map((t, i) => ({ binding: i, resource: t.createView() })) });
@@ -153,10 +154,10 @@ export function createRoad(g: Gpu, track: Track, land: Land, tex: { asphaltA: GP
   });
   const inside = (ch: { c: V3; r: number }, pl: Float32Array) => { for (let p = 0; p < 24; p += 4) if (pl[p] * ch.c[0] + pl[p + 1] * ch.c[1] + pl[p + 2] * ch.c[2] + pl[p + 3] < -ch.r) return false; return true; };
   return {
-    draw(p, planes) {
+    draw(p, planes, sight) {
       p.setPipeline(pipeline); p.setBindGroup(3, group); p.setVertexBuffer(0, vbuf); p.setIndexBuffer(ibuf, 'uint32');
       let a = -1, b = -1; const flush = () => { if (a >= 0) p.drawIndexed(b - a, 1, a); a = -1; };
-      for (const ch of chunks) if (inside(ch, planes)) { if (a < 0) a = ch.first; b = ch.first + ch.count; } else flush();
+      for (const ch of chunks) if (inside(ch, planes) && (!sight || sight.road(ch.from, ch.to))) { if (a < 0) a = ch.first; b = ch.first + ch.count; } else flush();
       flush();
     },
     mark(id, at, right, strength) {

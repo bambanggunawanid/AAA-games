@@ -141,6 +141,7 @@ struct Cull { planes: array<vec4f, 6>, cascades: array<mat4x4f, 4>, eye: vec4f, 
 @group(0) @binding(3) var<storage, read> base: array<u32>;               // start of each list: kind * 20 + view * 4 + lod
 @group(0) @binding(4) var<storage, read_write> counts: array<atomic<u32>>;
 @group(0) @binding(5) var<storage, read_write> list: array<u32>;
+@group(0) @binding(6) var<storage, read> clear: array<u32>;             // one bit for each thing: 0 = a hill stands before it (sight.ts). Only the camera asks, a shadow can fall over a hill
 fn qrot(q: vec4f, v: vec3f) -> vec3f { let t = 2.0 * cross(q.xyz, v); return v + q.w * t + cross(q.xyz, t); }
 fn push(slot: u32, v: u32) { let n = atomicAdd(&counts[slot], 1u); list[base[slot] + n] = v; }
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
@@ -148,7 +149,7 @@ fn push(slot: u32, v: u32) { let n = atomicAdd(&counts[slot], 1u); list[base[slo
   let o = insts[i]; let k = kinds[o.kind]; if ((k.flags & 2u) != 0u && o.seed > cull.opts.x) { return; } let c = o.pos + qrot(o.q, k.sphere.xyz * o.scale); let r = k.sphere.w * o.scale; let slot = o.kind * 20u;
   let d = max(distance(c, cull.eye.xyz) - r * 0.5, 0.0) / (cull.eye.w * o.scale); if (d > k.lod.w) { return; }
   var l = 0u; if (d > k.lod.x) { l = 1u; } if (d > k.lod.y) { l = 2u; } if (d > k.lod.z) { l = 3u; } l = min(l, k.n - 1u);
-  var seen = true; for (var p = 0u; p < 6u; p++) { if (dot(cull.planes[p].xyz, c) + cull.planes[p].w < -r) { seen = false; } }
+  var seen = ((clear[i >> 5u] >> (i & 31u)) & 1u) == 1u; for (var p = 0u; p < 6u; p++) { if (dot(cull.planes[p].xyz, c) + cull.planes[p].w < -r) { seen = false; } }
   if (seen) {
     // fade between levels over the last tenth of each range
     let end = select(k.lod.w, k.lod[l], l + 1u < k.n); let f = clamp((d / end - 0.9) * 10.0, 0.0, 1.0); let q = u32(f * 255.0) << 20u;

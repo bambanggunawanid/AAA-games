@@ -6,7 +6,7 @@
 import { BLEND, NEAR, NEAR_N, SHOULDER } from '../land.ts';
 
 export interface Fields { /** Heights and the road, see land.ts. */ near: Float32Array; road: Float32Array; /** control.png and light.png, RGBA. */ control: Uint8Array; light: Uint8Array; /** Smooth noise, see surface.ts. */ noise: Uint8Array }
-export interface Look { eye: ArrayLike<number>; planes: Float32Array; /** Shadow boxes, null where none is drawn now. */ boxes: readonly (Float32Array | null)[]; /** Metres between the places of the finest ring, reach of all grass, distances where the first two levels end, reach of the shadows. */ spacing: number; far: number; lod0: number; lod1: number; cast: number }
+export interface Look { eye: ArrayLike<number>; planes: Float32Array; /** Shadow boxes, null where none is drawn now. */ boxes: readonly (Float32Array | null)[]; /** Metres between the places of the finest ring, reach of all grass, distances where the first two levels end, reach of the shadows. */ spacing: number; far: number; lod0: number; lod1: number; cast: number; /** Whether any grass within these borders can be seen, see sight.ts. */ sight?: { grass(x0: number, z0: number, x1: number, z1: number): boolean } | null }
 
 export const RINGS = 4, SIDE = 8, KINDS = 8;
 const GRID = 16, HALF = 48, PER = SIDE * SIDE, TILES = RINGS * GRID * GRID, MAPS = 1024, F = Math.fround;
@@ -121,7 +121,7 @@ export function createMeadow(f: Fields): Meadow {
         const t = ring * GRID * GRID + (tj & (GRID - 1)) * GRID + (ti & (GRID - 1)), there = tx[t] === ti && tz[t] === tj; if (rest) { if (!there) { if (!may()) return; plant(t, ring, ti, tj); } continue; }
         // how high a tile lies is not known before it is planted: the land under its middle, and some room
         let lo = 0, hi = 0; if (there) { if (!first[t * (KINDS + 1) + KINDS]) continue; lo = low[t] - 0.3; hi = high[t] + 1.6; } else { const h = f.near[cell((z0 + z1) / 2) * NEAR_N + cell((x0 + x1) / 2)]; lo = h - tile; hi = h + tile; }
-        const seen = within(o.planes, x0, lo, z0, x1, hi, z1); if (!seen && near >= o.cast) continue;
+        let seen = within(o.planes, x0, lo, z0, x1, hi, z1); if (seen && o.sight && !o.sight.grass(x0, z0, x1, z1)) seen = 0; if (!seen && near >= o.cast) continue;
         if (!there) { if (!may()) { missing++; continue; } plant(t, ring, ti, tj); if (!first[t * (KINDS + 1) + KINDS]) continue; }
         D[0] = inner; D[1] = reach; D[2] = near; D[3] = wide; D[4] = (x0 + x1) / 2; D[5] = (z0 + z1) / 2; D[6] = (x1 - x0) * 0.7072; choose(o, t, seen === 2, seen > 0);
       }
