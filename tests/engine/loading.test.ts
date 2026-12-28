@@ -7,6 +7,7 @@ import { program } from '../../src/engine/files.ts';
 import { casters, modelPath, type Material, type Prim } from '../../src/engine/models.ts';
 import { joinInstances, type InstanceFile } from '../../src/engine/scene.ts';
 import { patch } from '../../src/engine/surface.ts';
+import { MATHS } from '../../src/engine/wgsl/common.ts';
 import { GROUND } from '../../src/engine/wgsl/gbuffer.ts';
 import { OBJECTS } from '../../src/engine/wgsl/objects.ts';
 import { CHARACTERS } from '../../src/game/roster.ts';
@@ -46,10 +47,9 @@ describe('what throws a shadow', () => {
   });
 });
 describe('the light way', () => {
-  it('leaves thin kinds of ground out, but never all of them', () => {
-    const c = patch(GROUND); expect(GROUND).toContain('w[k] < 0.03'); expect(c).not.toContain('w[k] < 0.03'); expect(c.match(/w\[k\] < 0\.11/g)!.length).toBe(GROUND.match(/w\[k\] < 0\.03/g)!.length);
-    expect(c.indexOf('{ w[0] = 0.11; }')).toBeGreaterThan(0); expect(c.indexOf('{ w[0] = 0.11; }')).toBeLessThan(c.indexOf('w[k] < 0.11'));
+  it('knows as much of the ground as the full one, because it is painted only once; noise comes out of a picture, and finer levels are left alone', () => {
+    const c = patch(GROUND); expect(GROUND).toContain(' * exp2(frame.wind.w)'); expect(c).toBe(GROUND.replaceAll(' * exp2(frame.wind.w)', '')); const m = patch(MATHS); expect(m).toMatch(/fn vnoise\(p: vec2f\) -> f32 \{ return textureSampleLevel\(blueNoise/); expect(m).toMatch(/fn fbm2\(p: vec2f\) -> f32 \{ return textureSampleLevel\(blueNoise/);
     const o = patch(OBJECTS); expect(o).toContain('@builtin(sample_mask)'); expect(o).toContain('return Shared('); expect(o).not.toContain('fadeOut(i.tint.a');                  // detail levels share the samples of a pixel
-    expect(() => patch(GROUND.replace('if (w[3] > 0.5)', 'if (w[3] > 0.6)'))).toThrow();
+    expect(() => patch(OBJECTS.replace('return covered(gOut(', 'return gOut('))).toThrow();
   });
 });

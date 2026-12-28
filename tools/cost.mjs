@@ -1,7 +1,8 @@
 /** What one picture of the ride costs a phone, counted at places along the road, in a browser without a graphics card. Numbers, no pictures:
- *    node tools/cost.mjs [--at 200,600,1000] [--every 300] [--w 915] [--h 412] [--step 1] [--night 1] [--bots 3] [--only calls,area,time,hidden,cpu] [--json out.json] [--port 5850] [--limit 280]
+ *    node tools/cost.mjs [--at 200,600,1000] [--every 300] [--w 915] [--h 412] [--step 1] [--night 1] [--bots 3] [--only calls,area,reads,time,hidden,cpu] [--kinds road,terrain] [--json out.json] [--port 5850] [--limit 280]
  *  calls   what is asked of the driver, draws, corners and triangles, bytes sent
  *  area    how much of the screen each kind of surface works on, and how much of that is still seen in the end (1.00 = the whole screen once)
+ *  reads   how many looks into textures a pixel of each kind takes, as they happen: what lies behind an `if` counts only where it is done (with area). A slanted look counts once
  *  time    how long the software rasteriser needs for each kind alone: a rough scale for how heavy its shader is, no time of a phone
  *  hidden  what was drawn although a hill stands before it: things, land, by rays over the heights
  *  cpu     JavaScript for one picture, by part; nothing is drawn meanwhile
@@ -14,7 +15,7 @@ import { createServer } from 'vite';
 process.on('unhandledRejection', e => { console.error(String(e).slice(0, 400)); process.exit(1); });
 const { chromium } = createRequire(import.meta.url)('playwright'), args = process.argv.slice(2), opt = (n, d) => { const i = args.lastIndexOf(`--${n}`); return i < 0 ? d : args.splice(i, 2)[1]; };
 const root = resolve(import.meta.dirname, '..'), every = +opt('every', 0), places = every ? Array.from({ length: Math.floor(4000 / every) }, (_, i) => 80 + i * every) : opt('at', '300,900,1500,2100,2600,3100,3700').split(',').map(Number), w = +opt('w', 915), h = +opt('h', 412), step = +opt('step', 1), night = opt('night', '') === '1', bots = +opt('bots', 3);
-const only = new Set(opt('only', 'calls,area,time,hidden,cpu').split(',')), json = opt('json', ''), port = +opt('port', 5850), limit = +opt('limit', 280), gl = opt('gl', '1'), t0 = Date.now(), at = () => `${((Date.now() - t0) / 1000).toFixed(0)} s`;
+const only = new Set(opt('only', 'calls,area,time,hidden,cpu').split(',')), json = opt('json', ''), kinds_ = opt('kinds', '').split(',').filter(Boolean), port = +opt('port', 5850), limit = +opt('limit', 280), gl = opt('gl', '1'), t0 = Date.now(), at = () => `${((Date.now() - t0) / 1000).toFixed(0)} s`;
 
 /** The engine tells this tool what it draws. Only here: the game itself knows nothing of it. */
 const TAPS = [
@@ -29,7 +30,7 @@ const plugins = [{ name: 'taps', enforce: 'pre',
 const server = await createServer({ root, server: { port, strictPort: false, hmr: false, watch: null }, logLevel: 'silent', plugins }); await server.listen(); const base = server.resolvedUrls.local[0];
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--js-flags=--max-old-space-size=4096'] }), killer = setTimeout(async () => { console.error(`gave up after ${limit} s`); await browser.close().catch(() => {}); process.exit(3); }, limit * 1000);
 const page = await browser.newPage({ viewport: { width: w, height: h } }); page.on('pageerror', e => console.log('[page]', String(e.stack ?? e).slice(0, 600)));
-await page.addInitScript(({ step, night }) => {
+await page.addInitScript(({ step, night, reads }) => {
   localStorage.setItem('duskline.1', JSON.stringify({ settings: { quality: 'low' }, step, unlocks: { rockets: true, aliens: true } }));
   const kind = l => /^objects (inst|dyn|skin)(s|g)(c?)/.test(l) ? l.replace(/^objects (inst|dyn|skin)(s|g)(c?).*$/, (_, k, s, c) => `${s === 's' ? 'shadow ' : ''}${k === 'inst' ? 'things' : k === 'dyn' ? 'moving' : 'people'}${c ? ' leaves' : ''}`) : l;
   const C = window.COST = { mode: '', pick: '', where: '', rows: {}, passes: {}, calls: {}, bytes: 0, sum: 0, size: 0, things: null, nodes: null, kind, now: { blend: false, f: null },
@@ -37,25 +38,27 @@ await page.addInitScript(({ step, night }) => {
     draw(gl, label, n, many) {
       const k = kind(label); if (C.mode === 'count') { const r = C.rows[k] ??= { draws: 0, many: 0, corners: 0 }; r.draws++; r.many += many; r.corners += n * many; return true; }
       if (C.mode === 'none') return false; if (C.mode === 'only') return C.where !== 'picture' || k === C.pick;
-      if (C.mode === 'worked' || C.mode === 'seen') {
+      if (C.mode === 'worked' || C.mode === 'seen' || C.mode === 'reads') {
         if (C.where !== 'picture') return true; const own = k === C.pick; if (C.mode === 'seen' && C.now.blend) return false;
-        const p = gl.getParameter(gl.CURRENT_PROGRAM), at = C.where_.get(p) ?? (C.where_.set(p, gl.getUniformLocation(p, 'cost_k')), C.where_.get(p)); if (at) C.raw.uniform1f.call(gl, at, own ? (C.mode === 'seen' ? 1 : 4 / 255) : -1);
-        if (C.mode === 'worked') { C.raw.enable.call(gl, gl.BLEND); C.raw.blendFuncSeparate.call(gl, gl.ONE, gl.ONE, gl.ONE, gl.ONE); }
+        const p = gl.getParameter(gl.CURRENT_PROGRAM), at = C.where_.get(p) ?? (C.where_.set(p, gl.getUniformLocation(p, 'cost_k')), C.where_.get(p)); if (at) C.raw.uniform1f.call(gl, at, own ? (C.mode === 'seen' ? 1 : C.mode === 'reads' ? 1000 : 4 / 255) : -1);
+        if (C.mode !== 'seen') { C.raw.enable.call(gl, gl.BLEND); C.raw.blendFuncSeparate.call(gl, gl.ONE, gl.ONE, gl.ONE, gl.ONE); }
       } return true;
     },
-    resolved(gl, to, w, h) { if (C.mode !== 'worked' && C.mode !== 'seen') return; const px = new Uint8Array(w * h * 4); gl.bindFramebuffer(gl.READ_FRAMEBUFFER, to); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px); let s = 0; for (let i = 0; i < px.length; i += 4) s += px[i]; C.sum = s / (C.mode === 'seen' ? 255 : 4); C.size = w * h; },
+    resolved(gl, to, w, h) { if (C.mode !== 'worked' && C.mode !== 'seen' && C.mode !== 'reads') return; const px = new Uint8Array(w * h * 4); gl.bindFramebuffer(gl.READ_FRAMEBUFFER, to); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px); let s = 0; for (let i = 0; i < px.length; i += 4) s += px[i]; C.sum = s / (C.mode === 'seen' ? 255 : C.mode === 'reads' ? 1 : 4); C.size = w * h; },
     where_: new Map(), raw: {},
+    /** Every look into a texture adds one before it is taken. */
+    tally(code) { let o = '', at = 0; for (const m of code.matchAll(/\b(?:texture|textureGrad|textureLod|texelFetch)\(/g)) { if (m.index < at) continue; let j = m.index + m[0].length; for (let open = 1; open; j++) open += code[j] === '(' ? 1 : code[j] === ')' ? -1 : 0; o += `${code.slice(at, m.index)}(cost_r += 1.0, ${code.slice(m.index, j)})`; at = j; } return (o + code.slice(at)).replace('precision highp int;\n', 'precision highp int;\nfloat cost_r = 0.0;\n'); },
   };
   const G = WebGL2RenderingContext.prototype; for (const n of Object.getOwnPropertyNames(G)) { const d = Object.getOwnPropertyDescriptor(G, n); if (typeof d.value !== 'function' || n === 'constructor') continue; const f = C.raw[n] = d.value; G[n] = function (...a) {
     if (C.mode === 'count') { C.calls[n] = (C.calls[n] ?? 0) + 1; if (/^(bufferSubData|texSubImage2D|texSubImage3D|bufferData)$/.test(n)) { const v = a.find(x => ArrayBuffer.isView(x)), wide = { [this.RGBA32F]: 16, [this.RGBA]: 4, [this.RED]: 1 }; C.bytes += n === 'texSubImage2D' && a.length > 7 ? a[4] * a[5] * (a[7] === this.FLOAT ? 16 : wide[a[6]] ?? 4) : n === 'bufferSubData' && a[4] ? a[4] * (v?.BYTES_PER_ELEMENT ?? 1) : v?.byteLength ?? 0; } }
     if (n === 'enable' && a[0] === this.BLEND) C.now.blend = true; if (n === 'disable' && a[0] === this.BLEND) C.now.blend = false; if (n === 'blendFuncSeparate') C.now.f = a;
-    if (n === 'shaderSource' && /\bout vec4 (\w+);/.test(a[1]) && a[1].includes('void main()')) { const o = /\bout vec4 (\w+);/.exec(a[1])[1]; a[1] = `${a[1].replace('void main()', 'uniform float cost_k;\nvoid inner_()')}\nvoid main() { inner_(); if (cost_k != 0.0) ${o}.rgb = vec3(max(cost_k, 0.0)); }\n`; }
+    if (n === 'shaderSource' && /\bout vec4 (\w+);/.test(a[1]) && a[1].includes('void main()')) { const o = /\bout vec4 (\w+);/.exec(a[1])[1]; const counted = reads && a[1].includes('precision highp int;\n'); a[1] = `${(counted ? C.tally(a[1]) : a[1]).replace('void main()', 'uniform float cost_k;\nvoid inner_()')}\nvoid main() { inner_(); if (cost_k > 100.0) ${o}.rgb = vec3(${counted ? 'cost_r' : '0.0'} / 255.0); else if (cost_k != 0.0) ${o}.rgb = vec3(max(cost_k, 0.0)); }\n`; }
     return f.apply(this, a); }; }
   C.clean = gl => { for (const at of C.where_.entries()) { const [p, l] = at; if (l) { const was = gl.getParameter(gl.CURRENT_PROGRAM); C.raw.useProgram.call(gl, p); C.raw.uniform1f.call(gl, l, 0); C.raw.useProgram.call(gl, was); } } C.raw[C.now.blend ? 'enable' : 'disable'].call(gl, gl.BLEND); if (C.now.f) C.raw.blendFuncSeparate.apply(gl, C.now.f); C.mode = ''; };
-}, { step, night });
+}, { step, night, reads: only.has('reads') });
 await page.goto(`${base}?test&gl=${gl}&shadow=1024`); await page.waitForFunction(() => window.duskline || window.dusklineFailed, null, { timeout: limit * 1000 }); const failed = await page.evaluate(() => window.dusklineFailed); if (failed) { console.log(failed); process.exit(1); }
 await page.evaluate(() => window.duskline.engine.enrich()); console.error(`loaded at ${at()}`);
-const out = await page.evaluate(async ({ places, only, night, bots, step }) => {
+const out = await page.evaluate(async ({ places, only, night, bots, step, kinds_ }) => {
   const D = window.duskline, C = window.COST, gl = D.engine.g.gl.gl, sleep = () => new Promise(ok => setTimeout(ok)), done = [], DT = 1 / 60; let now = performance.now(); D.engine.setQuality({ ...D.engine.quality, name: 'fixed' });
   const render = D.engine.render; D.engine.render = f => { window.COST_EYE = [f.camera.x, f.camera.y, f.camera.z]; render(f); }; D.size(); D.game.actions.ride(0, night ? 1 : 0); const go = (sec, paint = false) => { for (let i = 0; i < Math.round(sec / DT); i++) { now += DT * 1000; D.game.step(now, DT); if (paint) D.game.paint(); } }; go(6); D.ui.render(D.model); D.size(); void bots;
   const land = D.engine.shared.land, height = (x, z) => land.height(x, z), clear = (e, x, y, z) => { const dx = x - e[0], dy = y - e[1], dz = z - e[2], l = Math.hypot(dx, dz); for (let t = 3; t < l - 6; t += Math.max(2, t * 0.02)) { const k = t / l; if (height(e[0] + dx * k, e[2] + dz * k) > e[1] + dy * k + 0.15) return false; } return true; };
@@ -64,8 +67,8 @@ const out = await page.evaluate(async ({ places, only, night, bots, step }) => {
     const ride = D.game.state.ride, r = { s }; ride.put(s, 0.6, 15); go(0.7); D.engine.rings?.rush(); for (let i = 0; i < 3; i++) { go(DT); paint(''); } r.size = D.engine.stats().split(' at ')[0];
     // two pictures, because the second shadow box is drawn in every other one
     if (only.includes('calls') || only.includes('area') || only.includes('time')) { C.rows = {}; C.passes = {}; C.calls = {}; C.bytes = 0; for (let i = 0; i < 2; i++) { go(DT); paint('count'); } C.mode = ''; const half = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === 'number' ? v / 2 : Object.fromEntries(Object.entries(v).map(([a, b]) => [a, a === 'w' || a === 'h' ? b : b / 2]))])); r.rows = half(C.rows); r.passes = half(C.passes); r.calls = half(C.calls); r.bytes = C.bytes / 2; }
-    const kinds = Object.keys(r.rows ?? {}).filter(k => !/shadow|glow|to the screen|^ring /.test(k));
-    if (only.includes('area')) { r.area = {}; for (const k of kinds) { C.pick = k; paint('worked'); const worked = C.sum / C.size; C.clean(gl); let seen = null; if (!/^(marks|glass|vs_|glows|puff|cone|shade)/.test(k)) { C.pick = k; paint('seen'); seen = C.sum / C.size; C.clean(gl); } r.area[k] = [worked, seen]; } paint(''); }
+    const kinds = Object.keys(r.rows ?? {}).filter(k => !/shadow|glow|to the screen|^ring /.test(k) && (!kinds_.length || kinds_.includes(k)));
+    if (only.includes('area')) { r.area = {}; for (const k of kinds) { C.pick = k; paint('worked'); const worked = C.sum / C.size; C.clean(gl); let seen = null; if (!/^(marks|glass|vs_|glows|puff|cone|shade)/.test(k)) { C.pick = k; paint('seen'); seen = C.sum / C.size; C.clean(gl); } r.area[k] = [worked, seen]; if (only.includes('reads') && worked) { C.pick = k; paint('reads'); (r.reads ??= {})[k] = C.sum / C.size / worked; C.clean(gl); } } paint(''); }
     if (only.includes('time')) { r.time = {}; const run = () => { let best = 1e9; for (let i = 0; i < 3; i++) { const t = performance.now(); paint(C.mode); best = Math.min(best, performance.now() - t); } return best; }; C.mode = 'only'; C.pick = '-'; const empty = run(); for (const k of kinds) { C.mode = 'only'; C.pick = k; r.time[k] = Math.max(0, run() - empty); } C.mode = ''; r.time['all of it'] = run(); r.time['passes, shadows, glow'] = empty; }
     if (only.includes('hidden')) {
       const p = D.engine.shared, T = C.things, e = window.COST_EYE; const list = {}; let n = 0, gone = 0;
@@ -78,7 +81,7 @@ const out = await page.evaluate(async ({ places, only, night, bots, step }) => {
     if (D.engine.rings) { let sum = 0, most = 0; for (let i = 0; i < 24; i++) { go(DT); paint('none'); sum += D.engine.rings.painted; most = Math.max(most, D.engine.rings.painted); } C.mode = ''; D.engine.rings.forget(); r.ground = { mean: sum / 24, most, speed: D.game.state.ride.rider.speed }; }
     done.push(r); await sleep();
   } return { step: D.engine.step, quality: D.engine.quality, places: done };
-}, { places, only: [...only], night, bots, step });
+}, { places, only: [...only], night, bots, step, kinds_ });
 clearTimeout(killer); await browser.close(); await server.close(); if (json) writeFileSync(json, JSON.stringify(out));
 
 /* ---------- tables ---------- */
@@ -88,8 +91,8 @@ if (P[0].rows) {
   const total = p => Object.values(p.rows).reduce((a, r) => ({ draws: a.draws + r.draws, corners: a.corners + r.corners }), { draws: 0, corners: 0 }), calls = p => Object.values(p.calls).reduce((a, b) => a + b, 0);
   console.log(`\ndriver: ${n0(mean(calls))} (${n0(most(calls))}) calls, ${n0(mean(p => total(p).draws))} (${n0(most(p => total(p).draws))}) draws, ${n0(mean(p => total(p).corners / 3))} (${n0(most(p => total(p).corners / 3))}) triangles, ${n0(mean(p => p.bytes / 1024))} KB sent`);
   console.log(`  ${all('calls').map(k => [k, mean(p => p.calls[k] ?? 0)]).sort((a, b) => b[1] - a[1]).slice(0, 14).map(([k, v]) => `${k} ${v.toFixed(v < 10 ? 1 : 0)}`).join(', ')}`);
-  console.log(`\n${'drawn'.padEnd(24)}${pad('draws', 8)}${pad('many', 9)}${pad('triangles', 11)}${only.has('area') ? pad('worked', 9) + pad('seen', 7) + pad('wasted', 8) : ''}${only.has('time') ? pad('software ms', 13) : ''}`);
-  for (const k of all('rows').sort((a, b) => mean(p => p.rows[b]?.corners ?? 0) - mean(p => p.rows[a]?.corners ?? 0))) { const A = mean(p => p.area?.[k]?.[0] ?? 0), S = mean(p => p.area?.[k]?.[1] ?? 0), T = mean(p => p.time?.[k] ?? 0); console.log(`${k.padEnd(24)}${pad(mean(p => p.rows[k]?.draws ?? 0).toFixed(1), 8)}${pad(n0(mean(p => p.rows[k]?.many ?? 0)), 9)}${pad(n0(mean(p => (p.rows[k]?.corners ?? 0) / 3)), 11)}${only.has('area') ? (A ? pad(A.toFixed(2), 9) + pad(S ? S.toFixed(2) : '-', 7) + pad(S ? `${Math.round((1 - Math.min(1, S / A)) * 100)} %` : '-', 8) : pad('', 24)) : ''}${only.has('time') && T ? pad(T.toFixed(0), 13) : ''}`); }
+  console.log(`\n${'drawn'.padEnd(24)}${pad('draws', 8)}${pad('many', 9)}${pad('triangles', 11)}${only.has('area') ? pad('worked', 9) + pad('seen', 7) + pad('wasted', 8) : ''}${only.has('reads') ? pad('reads', 7) : ''}${only.has('time') ? pad('software ms', 13) : ''}`);
+  for (const k of all('rows').sort((a, b) => mean(p => p.rows[b]?.corners ?? 0) - mean(p => p.rows[a]?.corners ?? 0))) { const A = mean(p => p.area?.[k]?.[0] ?? 0), S = mean(p => p.area?.[k]?.[1] ?? 0), T = mean(p => p.time?.[k] ?? 0); console.log(`${k.padEnd(24)}${pad(mean(p => p.rows[k]?.draws ?? 0).toFixed(1), 8)}${pad(n0(mean(p => p.rows[k]?.many ?? 0)), 9)}${pad(n0(mean(p => (p.rows[k]?.corners ?? 0) / 3)), 11)}${only.has('area') ? (A ? pad(A.toFixed(2), 9) + pad(S ? S.toFixed(2) : '-', 7) + pad(S ? `${Math.round((1 - Math.min(1, S / A)) * 100)} %` : '-', 8)  : pad('', 24)) : ''}${only.has('reads') ? pad(P.some(p => p.reads?.[k]) ? (P.reduce((a, p) => a + (p.reads?.[k] ?? 0), 0) / P.filter(p => p.reads?.[k]).length).toFixed(1) : '', 7) : ''}${only.has('time') && T ? pad(T.toFixed(0), 13) : ''}`); }
   if (only.has('time')) console.log(`${'passes, shadows, glow'.padEnd(52)}${pad('', only.has('area') ? 24 : 0)}${pad(mean(p => p.time['passes, shadows, glow']).toFixed(0), 13)}\n${'all of it'.padEnd(52)}${pad('', only.has('area') ? 24 : 0)}${pad(mean(p => p.time['all of it']).toFixed(0), 13)}`);
 }
 if (P[0].ground) console.log(`\nground painted for a picture at ${mean(p => p.ground.speed).toFixed(0)} m/s: ${n0(mean(p => p.ground.mean))} texels (most ${n0(most(p => p.ground.most))})`);
