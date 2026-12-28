@@ -63,6 +63,11 @@ describe('brightness squeezed into bytes', () => {
 
 describe.skipIf(!canServe)('the translator', async () => {
   const naga = canServe ? await openTranslator(readFileSync(join(assets, 'gl/naga.wasm'))) : null!;
+  it('takes the shaders of models, also when the way of their place of a picture ago carries something else', () => {
+    let c = patch(OBJECTS); const all = (code: string) => { const s = naga.read(code); for (const kind of ['inst', 'dyn', 'skin']) for (const e of [`vs_${kind}`, `vs_${kind}_s`]) naga.stage(s, true, e); for (const e of ['fs', 'fs_s']) naga.stage(s, false, e); naga.forget(s); }, one = patchGl(c); all(one); expect(one).toContain('prev: u32'); expect(one).toContain('own(i.prev);');
+    for (const at of ['placed(i, id, frame.sunE.w), 1.0)', 'row3(o.p0, o.p1, o.p2, vec4f(lq, 1.0)), 1.0)', 'pq, 1.0)']) { const n = c.replace(`frame.prevViewProj * vec4f(${at}`, 'vec4f(p, 4.0)'); expect(n).not.toBe(c); c = n; }
+    const two = patchGl(c); all(two); expect(two).toContain('prev: vec4f'); expect(two).toContain('own(i.stuff);'); expect(two.match(/, which\);/g)!.length).toBe(two.match(/return VO\(/g)!.length);
+  });
   it('says what has to be bound, and to what', () => {
     const s = naga.read(`struct U { k: vec4f } @group(1) @binding(0) var<uniform> u: U; @group(0) @binding(2) var s: sampler; @group(2) @binding(3) var t: texture_2d<f32>; @group(2) @binding(4) var h: texture_2d<f32>; override N = 2;
       @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f { return u.k * textureSampleLevel(t, s, p.xy, 0.0) + textureLoad(h, vec2i(p.xy), 0) * f32(N); } @vertex fn vs(@builtin(instance_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i)); }`);

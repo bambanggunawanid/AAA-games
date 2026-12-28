@@ -28,11 +28,15 @@ function heights(code: string): string {
   for (const key of ['textureLoad(heightTex, ', 'textureLoad(farTex, ']) for (let i = 0; (i = c.indexOf(key, i)) >= 0;) { let j = i + key.length; for (let open = 1; open; j++) open += c[j] === '(' ? 1 : c[j] === ')' ? -1 : 0; if (!c.startsWith('.r', j)) throw new Error('heights are read in another way, see gl/patch.ts'); const now = `metres(${c.slice(i, j)}.r)`; c = c.slice(0, i) + now + c.slice(j + 2); i += now.length; }
   return `${c}\nfn metres(v: u32) -> f32 { return f32(v) * ${RISE} - ${(-DEEP).toFixed(1)}; }\n`;
 }
+/** Rewrites every piece of a shader that begins like this and ends where its bracket is closed. */
+function calls(code: string, key: string, to: (all: string) => string): string {
+  let out = '', at = 0; for (let i; (i = code.indexOf(key, at)) >= 0;) { let j = i + key.length; for (let open = 1; open; j++) open += code[j] === '(' ? 1 : code[j] === ')' ? -1 : 0; out += code.slice(at, i) + to(code.slice(i, j)); at = j; } return out + code.slice(at);
+}
+/** Where a corner works out its place of a picture ago. */
+const BEFORE = 'frame.prevViewProj * vec4f(';
 /** The light way never asks how a surface moves, and here the vertices do not work it out either. */
 function still(code: string): string {
-  const key = 'frame.prevViewProj * vec4f(', none = code.includes('var<private> which: u32;') ? 'which' : 'vec4f(0.0, 0.0, 0.0, 1.0)'; let out = '', at = 0;
-  for (let i; (i = code.indexOf(key, at)) >= 0;) { let j = i + key.length; for (let open = 1; open; j++) open += code[j] === '(' ? 1 : code[j] === ')' ? -1 : 0; out += code.slice(at, i) + none; at = j; }
-  return (out + code.slice(at)).replace(/ let q = skin\(j, w, at \+ half\);/, '').replace(/ let pq = row3\(q\.a[^;]*;/, '').replace(/ let q = [^;]*swell\(x, frame\.sunE\.w[^;]*;/, '');
+  const none = code.includes('var<private> which: u32;') ? 'which' : 'vec4f(0.0, 0.0, 0.0, 1.0)'; return calls(code, BEFORE, () => none).replace(/ let q = skin\(j, w, at \+ half\);/, '').replace(/ let pq = row3\(q\.a[^;]*;/, '').replace(/ let q = [^;]*swell\(x, frame\.sunE\.w[^;]*;/, '');
 }
 /** Which samples of a pixel are covered cannot be said here, only how many. So two detail levels that change places do not share the samples: the new one
  *  comes up over the old one, which stays whole until then, and nothing shines through. */
@@ -57,7 +61,7 @@ function cut(code: string, coarser: number): string {
   const line = 'let s = a * (1.0 + mip * keen);'; if (!coarser || !code.includes('fn cutAlpha(')) return code; if (!code.includes(line)) throw new Error('the cut of leaves has changed, see gl/patch.ts'); return code.replace(line, `let s = a * (1.0 + (mip + ${coarser.toFixed(1)}) * keen);`);
 }
 /** Things are told apart by their corners (gl/pieces.ts), so that many of them can be drawn with one call: a corner knows its page, the page its mesh and material, and the lists say which thing it is this time.
- *  The number of the material goes on to the pixels where otherwise the place of a picture ago would go, and there it finds its numbers and pictures. */
+ *  The number of the material goes on to the pixels, and there it finds its numbers and pictures. */
 const PIECES = `var<private> which: u32; var<private> layers: vec3u;
 fn own(n: u32) { let a = mats[n * 4u + 1u]; let b = mats[n * 4u + 2u]; let c = mats[n * 4u + 3u]; let l = u32(c.x); which = n; layers = vec3u(l & 255u, (l >> 8u) & 255u, l >> 16u); mat = Mat(mats[n * 4u], a.x, a.y, a.z, a.w, b.xyz, b.w, c.x, c.y, c.z, c.w); }
 fn listOf(p: u32) -> u32 { own((p >> 16u) & 1023u); return lists[${MOVED}u + u32(view.opts.y) * ${MESHES}u + (p & 0xffffu)]; }
@@ -75,7 +79,12 @@ function pieces(code: string): string {
   // every part of somebody with bones has a row of its own, because each has another colour. In his shadow all parts are one and have the numbers of the first, which is skin: so a shirt that flutters throws the shadow of one that does not
   if (c.includes('fn vs_skin(')) swap('the shadow of a shirt', 'let s = skin(j, w, u32(o.extra.y)); return caster(row3(s.a, s.b, s.c, vec4f(flap(i.p, octDecode(i.n), i.c, o, frame.sun.w), 1.0)), i.uv);', 'let s = skin(j, w, u32(o.extra.y)); return caster(row3(s.a, s.b, s.c, vec4f(i.p, 1.0)), i.uv);');
   if (c.includes('fn vs_skin(')) swap('the parts', `n: u32) -> VO { let id = moving(corner + ${BONED << PAGE}u, n);`, `n: u32) -> VO { let id = moving(corner + ${BONED << PAGE}u, n) + (pages[(corner >> ${PAGE}u) + ${BONED}u] >> 26u);`);
-  swap('the way to the pixels', /@location\((\d)\) prev: vec4f/, '@location($1) @interpolate(flat) prev: u32'); swap('the place before', /\bi\.prev\)/g, 'vec4f(0.0))'); swap('the surface', /(@fragment fn \w+\(i: VO[^{]*\{)/g, '$1 own(i.prev);');
+  // it takes the way on which the place of a picture ago would go; where that carries something else already (shade.ts) there is one more
+  const free = c.includes(BEFORE), pixels = /(@fragment fn \w+\(i: VO[^{]*\{)/g; if (free) { swap('the way to the pixels', /@location\((\d)\) prev: vec4f/, '@location($1) @interpolate(flat) prev: u32'); swap('the place before', /\bi\.prev\)/g, 'vec4f(0.0))'); swap('the surface', pixels, '$1 own(i.prev);'); }
+  else {
+    const vo = /struct VO \{[^}]*/.exec(c)?.[0] ?? '?', next = 1 + Math.max(...[...vo.matchAll(/@location\((\d+)\)/g)].map(m => +m[1])); swap('the way to the pixels', vo, `${vo.replace(/,?\s*$/, '')}, @location(${next}) @interpolate(flat) stuff: u32 `); swap('the surface', pixels, '$1 own(i.stuff);');
+    c = calls(c, 'return VO(', all => `${all.slice(0, -1)}, which)`);
+  }
   swap('the shadow', 'struct SO { @builtin(position) pos: vec4f, @location(0) uv: vec2f }', 'struct SO { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) @interpolate(flat) layer: u32 }'); swap('the shadow of a corner', /return SO\(c, ([\w.]+)\);/g, 'return SO(c, $1, layers.x);'); swap('the shadow of a leaf', /(@fragment fn fs_s\(i: SO\) \{)/, '$1 layers.x = i.layer;');
   return c;
 }
