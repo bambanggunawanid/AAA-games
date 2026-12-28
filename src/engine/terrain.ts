@@ -3,6 +3,7 @@ import { type Gpu, type Slot, U, T, buffer, dataTexture, generateMips, layout, m
 import { FRAME, MATHS } from './wgsl/common.ts';
 import { DEPTH, DEPTHS, GBUFFER, GROUND } from './wgsl/gbuffer.ts';
 import type { Surface } from './surface.ts';
+import type { Rings } from './rings.ts';
 import { FAR, FAR_N, NEAR, NEAR_N, type Land } from './land.ts';
 import { halves } from './atmosphere.ts';
 import { packerOf } from './gl/pack.ts';
@@ -66,11 +67,67 @@ fn heightAt(x: vec2f, level: i32) -> f32 {
   return gOut(c.albedo, c.ao, c.n, c.rough, vec4f(dark, c.trans, M_FIELD, 0.0), i.pos, prev);
 }`;
 
+/** A strip of a ring: the land from straight above, whatever stands on it. The road is painted over it afterwards. */
+const PAINT = /* wgsl */`${FRAME}${MATHS}
+struct View { viewProj: mat4x4f, opts: vec4f }
+@group(1) @binding(0) var<uniform> view: View;
+${GBUFFER}${GROUND}${HEIGHT}
+struct VO { @builtin(position) pos: vec4f, @location(0) x: vec2f }
+@vertex fn vs(@builtin(vertex_index) i: u32) -> VO { let q = vec2f(f32(i & 1u), f32(i >> 1u)); return VO(vec4f(q.x * 2.0 - 1.0, 1.0 - q.y * 2.0, 0.5, 1.0), mix(view.rect.xy, view.rect.zw, q)); }
+@fragment fn fs(i: VO) -> GOut {
+  let near = isNear(i.x); var h: f32; if (near) { h = hNear(i.x, i32(view.more.z)); } else { h = hFar(i.x, 0); } let wp = vec3f(i.x.x, h, i.x.y); here = wp; let gx = dpdx(wp); let gy = dpdy(wp);
+  let a = textureSample(normalTex, sAniso, wp.xz / NEAR + 0.5).xy; let b = textureSample(farNormalTex, sAniso, wp.xz / FAR + 0.5).xy; let xy = select(b, a, near) * 2.0 - 1.0; let base = vec3f(xy.x, sqrt(max(0.0, 1.0 - dot(xy, xy))), xy.y);
+  var edge = 60.0; if (near) { edge = textureSampleLevel(roadTex, sLinear, wp.xz / NEAR + 0.5, 0.0).x; }
+  let c = cover(wp, base, 0.0, edge, gx, gy); return gOut(c.albedo, c.ao, c.n, c.rough, vec4f(0.0, c.trans, M_FIELD, 0.0), i.pos, i.pos);
+}`;
+
+/** The land in the light way. The corners are those of the full one, and they bring along what changes slowly. */
+const DRAW = (light: string): string => {
+  const [a, b] = [CODE.indexOf('fn heightAt('), CODE.indexOf('@fragment fn fs(')], end = 'return VO(view.viewProj * vec4f(p, 1.0), p, frame.prevViewProj * vec4f(p, 1.0));', corners = CODE.slice(a, b); if (a < 0 || !corners.includes(end)) throw new Error('the corners of the land have changed, see terrain.ts');
+  return /* wgsl */`${FRAME}${MATHS}
+struct View { viewProj: mat4x4f, opts: vec4f }
+@group(1) @binding(0) var<uniform> view: View;
+${GROUND.slice(0, GROUND.indexOf('struct Cover'))}${HEIGHT}${light}
+struct VO { @builtin(position) pos: vec4f, @location(0) wp: vec3f, @location(1) air: vec4f, @location(2) soft: vec2f }        // air: its light in this direction; 1 below the bridge. soft: the wide noises of cover()
+${corners.replace(end, `let q = p.xz - rings.bridge.xy; let along = dot(q, rings.bridge.zw); let under = abs(q.x * rings.bridge.w - q.y * rings.bridge.z) < rings.deck.y && along > -1.0 && along < rings.deck.x + 1.0 && p.y < rings.deck.z + rings.deck.w * along - 1.5;
+  return VO(view.viewProj * vec4f(p, 1.0), p, vec4f(airOf(p), select(0.0, 1.0, under)), vec2f(fbm2(p.xz / 90.0), fbm2(p.xz / 13.0 + 40.0)));`)}
+// Ground that no ring holds: far hills, what lies below the bridge, and all of it in the first picture after a jump. As cover(), but out of the middle colours of the tiles
+fn bare(wp: vec3f, gx: vec2f, gy: vec2f, big: f32, mid: f32) -> Ground {
+  let near = max(abs(wp.x), abs(wp.z)) < NEAR * 0.5 - 2.0; let size = select(FAR, NEAR, near); let uv = wp.xz / size + 0.5; var xy: vec2f; var c: vec4f; var l: vec4f; var sun = 1.0;
+  if (near) { xy = textureSampleGrad(normalTex, sAniso, uv, gx / size, gy / size).xy; } else { xy = textureSampleGrad(farNormalTex, sAniso, uv, gx / size, gy / size).xy; }
+  xy = xy * 2.0 - 1.0; let base = vec3f(xy.x, sqrt(max(0.0, 1.0 - dot(xy, xy))), xy.y); let slope = 1.0 - base.y;
+  if (near) { c = textureSampleLevel(controlTex, sLinear, uv, 0.0); l = textureSampleLevel(lightTex, sLinear, uv, 0.0); sun = textureSampleLevel(zSunvis, sLinear, uv, 0.0).r * (1.0 - 0.8 * l.g); }
+  else { let shade = sat(0.5 - 0.9 * dot(base.xz, vec2f(0.6, 0.8)) + (big - 0.5) * 1.6); c = vec4f(sat(1.0 - shade), shade * 0.9, 0.12, smoothstep(0.34, 0.55, slope)); l = vec4f(1.0, 0.0, smoothstep(9.0, 3.0, wp.y) * step(slope, 0.2), 0.2); }
+  let rock = max(c.a, smoothstep(0.30, 0.46, slope + (mid - 0.5) * 0.12)); let sand = l.b * 1.3; var w = vec4f(c.r * 0.95 + 0.06, c.g * 0.95, c.b, rock); if (rock > 0.5) { w.x *= 0.6; w.y *= 0.6; }
+  let top = max(max(max(w.x, w.y), max(w.z, w.w)), sand); let q = max(w - top + 0.18, vec4f(0.0)); let r = max(sand - top + 0.18, 0.0); let sum = q.x + q.y + q.z + q.w + r; let grass = q.x / sum;
+  var col = (vec3f(0.3039, 0.1883, 0.0780) * q.x + vec3f(0.2147, 0.1332, 0.0661) * q.y + vec3f(0.2877, 0.1684, 0.0805) * q.z + vec3f(0.4331, 0.2887, 0.1500) * q.w + vec3f(0.5510, 0.4139, 0.2459) * r) / sum;
+  col = mix(col * vec3f(0.93, 1.10, 1.15), col, sat(rock + l.b)); col = mix(col, vec3f(0.105, 0.11, 0.055), w.y / (w.x + w.y + 0.3) * 0.45); col *= mix(0.80, 1.18, big) * mix(0.9, 1.1, mid); col = mix(vec3f(luma(col)), col, 0.86);
+  col = mix(col, col * vec3f(0.72, 0.95, 0.55), l.a * 0.6 * (1.0 - rock)); let wet = smoothstep(1.7, 0.35, wp.y + (mid - 0.5) * 0.7) * step(0.02, l.b + step(wp.y, 0.5)); col *= mix(1.0, 0.42, wet);
+  let stand = grass * c.r * (1.0 - wet); return Ground(vec4f(col, sun), vec4f(base.xz * 0.498 + 0.50196, select(mix(0.40, 0.02, wet * 0.8), 0.5 + 0.5 * stand, stand > 0.02), mix(0.25, 1.0, l.r) * mix(1.0, 0.62, l.g)), 0.0, 0.0);
+}
+@fragment fn fs(i: VO) -> GOut {
+  let gx = dpdx(i.wp); let gy = dpdy(i.wp); let to = frame.cam.xyz - i.wp; let d = length(to); var g = Ground(vec4f(0.0), vec4f(0.0), 0.0, 1.0); if (i.air.w <= 0.0) { g = ground(i.wp.xz, gx.xz, gy.xz, true); }
+  if (g.left > 0.0) { let f = bare(i.wp, gx.xz, gy.xz, i.soft.x, i.soft.y); g.c += f.c * g.left; g.m += f.m * g.left; }
+  let q = stuff(g.m); var col = g.c.rgb * mix(vec3f(1.0), strawy(i.soft.x, i.soft.y), sat(q.grass * 2.2) * smoothstep(25.0, 130.0, d) * 0.85); var n = q.n;
+  // rock on walls, from the side; blades and crumbs close by
+  let steep = wall(n.y) * smoothstep(110.0, 80.0, d); var e = vec4f(0.0);
+  if (steep > 0.0) {
+    let k = smoothstep(-0.12, 0.12, abs(n.x) - abs(n.z)); if (k > 0.0) { e += textureSampleGrad(grainLand, sAniso, i.wp.zy / 6.0, 2, gx.zy / 6.0, gy.zy / 6.0) * k; } if (k < 1.0) { e += textureSampleGrad(grainLand, sAniso, i.wp.xy / 6.0, 2, gx.xy / 6.0, gy.xy / 6.0) * (1.0 - k); }
+    col *= mix(1.0, bright(e.z), steep); n = normalize(n + vec3f(e.x - 0.50196, 0.0, 0.50196 - e.y) * 2.0 * steep);
+  } else if (g.fine > 0.0 && d < 18.0) {
+    e = textureSampleGrad(grainLand, sAniso, i.wp.xz / 3.0, select(1, 0, q.grass > 0.12), gx.xz / 3.0, gy.xz / 3.0); let f = g.fine * smoothstep(18.0, 14.0, d); col *= mix(1.0, bright(e.z), f); n = normalize(n + vec3f(e.x - 0.50196, 0.0, 0.50196 - e.y) * 2.0 * f * (1.0 - 0.4 * q.grass));
+  }
+  return groundLight(i.wp, to / d, d, n, col, g.c.a, q.open, q.rough, q.grass, 0.0, vec3f(0.0), i.air.xyz, i.pos);
+}`;
+};
+
 export interface Terrain {
   groundLayout: GPUBindGroupLayout; ground: GPUBindGroup; heightTex: GPUTexture; farTex: GPUTexture; roadTex: GPUTexture;
   /** Picks the patches for this eye and view; call once per frame before drawing. */
   select(eye: V3, planes: Float32Array): void;
   draw(p: GPURenderPassEncoder): void;
+  /** Light way: a strip of a ring, whose place is bound (rings.ts). */
+  paint(p: GPURenderPassEncoder): void;
   /** Steps of depth in the ground; the shader for it is compiled beside the running frames. */
   relief(steps: number): void;
   readonly patches: number;
@@ -78,7 +135,7 @@ export interface Terrain {
 
 export interface GroundTextures { control: GPUTexture; light: GPUTexture; tilesA: GPUTexture; tilesN: GPUTexture }
 
-export function createTerrain(g: Gpu, land: Land, tex: GroundTextures, viewLayout: GPUBindGroupLayout, look: Surface, split = 2.1, steps = 0): Terrain {
+export function createTerrain(g: Gpu, land: Land, tex: GroundTextures, viewLayout: GPUBindGroupLayout, look: Surface, split = 2.1, steps = 0, rings: Rings | null = null): Terrain {
   const heightTex = heightPyramid(g, 'height', land.near, NEAR_N), farTex = heightPyramid(g, 'far height', land.far, FAR_N);
   const normalTex = normalMap(g, 'terrain normal', land.near, NEAR_N, NEAR / NEAR_N), farNormal = normalMap(g, 'far normal', land.far, FAR_N, FAR / FAR_N);
   // without compute nobody asks the card how high the road lies over the land, only how far away it is
@@ -86,13 +143,14 @@ export function createTerrain(g: Gpu, land: Land, tex: GroundTextures, viewLayou
   const groundLayout = layout(g, 'ground', GROUND_SLOTS, 1 | 2 | 4);
   const ground = g.device.createBindGroup({ label: 'ground', layout: groundLayout, entries: [heightTex, farTex, normalTex, farNormal, tex.control, tex.light, roadTex, tex.tilesA, tex.tilesN].map((t, i) => ({ binding: i, resource: t.createView(i > 6 ? { dimension: '2d-array' } : {}) })) });
 
-  const module = shader(g, 'terrain', CODE.replaceAll('SPLIT', split.toFixed(3)));
+  const module = shader(g, 'terrain', (rings ? DRAW(rings.light) : CODE).replaceAll('SPLIT', split.toFixed(3)));
   const plan = (relief: number): GPURenderPipelineDescriptor => ({
-    label: 'terrain', layout: g.device.createPipelineLayout({ bindGroupLayouts: [look.ground, viewLayout, groundLayout] }), ...look.samples(),
+    label: 'terrain', layout: g.device.createPipelineLayout({ bindGroupLayouts: [look.ground, viewLayout, groundLayout, ...(rings ? [rings.layout] : [])] }), ...look.samples(),
     vertex: { module, entryPoint: 'vs', buffers: [{ arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }] }] },
-    fragment: { module, entryPoint: 'fs', targets: look.opaque, constants: { RELIEF: relief } },
+    fragment: { module, entryPoint: 'fs', targets: look.opaque, constants: rings ? {} : { RELIEF: relief } },
     primitive: { topology: 'triangle-list', cullMode: 'back', frontFace: 'ccw' }, depthStencil: { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: true },
   }); let pipeline = g.device.createRenderPipeline(plan(steps));
+  const above = rings && shader(g, 'ring land', rings.painter(PAINT)), strip = above && g.device.createRenderPipeline({ label: 'ring land', layout: g.device.createPipelineLayout({ bindGroupLayouts: [look.ground, rings.strip, groundLayout] }), vertex: { module: above, entryPoint: 'vs' }, fragment: { module: above, entryPoint: 'fs', targets: rings.targets }, primitive: { topology: 'triangle-strip' } });
   const idx = new Uint16Array(QUADS * QUADS * 6), R = QUADS + 1; let k = 0;
   for (let j = 0; j < QUADS; j++) for (let i = 0; i < QUADS; i++) { const a = j * R + i, b = a + 1, c = a + R, d = c + 1; idx.set((i + j) & 1 ? [a, c, b, b, c, d] : [a, c, d, a, d, b], k); k += 6; }
   const ib = buffer(g, 'patch', idx, U.index), nodes = new Float32Array(MAX_NODES * 4), sorted = new Float32Array(MAX_NODES * 4), nb = buffer(g, 'patches', nodes.byteLength, U.vertex);
@@ -119,7 +177,8 @@ export function createTerrain(g: Gpu, land: Land, tex: GroundTextures, viewLayou
   let count = 0;
   return {
     groundLayout, ground, heightTex, farTex, roadTex, get patches() { return count; },
-    relief(n) { if (n === steps) return; steps = n; void g.device.createRenderPipelineAsync(plan(n)).then(p => { if (steps === n) pipeline = p; }, e => console.warn('the ground stays as it is:', String(e))); },
+    relief(n) { if (n === steps || rings) return; steps = n; void g.device.createRenderPipelineAsync(plan(n)).then(p => { if (steps === n) pipeline = p; }, e => console.warn('the ground stays as it is:', String(e))); },
+    paint(p) { p.setPipeline(strip!); p.setBindGroup(2, ground); p.draw(4); },
     select(eye, planes) {
       count = 0;
       const visit = (l: number, i: number, j: number) => {
@@ -137,7 +196,7 @@ export function createTerrain(g: Gpu, land: Land, tex: GroundTextures, viewLayou
       // near patches first, for early depth rejection
       let n = 0; for (let l = 0; l <= LEVELS; l++) for (let i = 0; i < count; i++) if (nodes[i * 4 + 3] === l) for (let k = 0; k < 4; k++) sorted[n++] = nodes[i * 4 + k]; if (count) write(g, nb, 0, sorted, count * 16);
     },
-    draw(p) { p.setPipeline(pipeline); p.setBindGroup(2, ground); p.setVertexBuffer(0, nb); p.setIndexBuffer(ib, 'uint16'); p.drawIndexed(idx.length, count); },
+    draw(p) { p.setPipeline(pipeline); p.setBindGroup(2, ground); if (rings) p.setBindGroup(3, rings.group); p.setVertexBuffer(0, nb); p.setIndexBuffer(ib, 'uint16'); p.drawIndexed(idx.length, count); },
   };
 }
 

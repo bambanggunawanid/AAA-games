@@ -15,7 +15,7 @@ const UNITS = [0, 10, 15, 24], RING = 3;
 
 export interface Buf { label: string; size: number; gl: WebGLBuffer | null; target: number; /** A table: one texture, or a few in turn for those that are written every frame. */ table: WebGLTexture[] | null; now: number; rows: number; stream: boolean; /** Read back: pixels on their way, then their bytes. */ pbo: WebGLBuffer | null; way: Way | null; bytes: ArrayBuffer | null; dead: boolean; destroy(): void; mapAsync(): Promise<void>; getMappedRange(): ArrayBuffer; unmap(): void }
 interface Way { w: number; h: number; row: number; /** Brighter than white: squeezed into bytes on the way. */ bright: boolean; format: string }
-interface Tex { label: string; width: number; height: number; depthOrArrayLayers: number; mipLevelCount: number; format: GPUTextureFormat; sampleCount: number; gl: WebGLTexture | null; rb: WebGLRenderbuffer | null; target: number; whole: View | null; frames: WebGLFramebuffer[]; bytes: number; createView(d?: GPUTextureViewDescriptor): View; destroy(): void }
+interface Tex { label: string; width: number; height: number; depthOrArrayLayers: number; mipLevelCount: number; format: GPUTextureFormat; sampleCount: number; gl: WebGLTexture | null; rb: WebGLRenderbuffer | null; target: number; whole: View | null; frames: WebGLFramebuffer[]; bytes: number; /** Its levels are drawn into again and again, so their frames stay (rings.ts). */ kept?: boolean; createView(d?: GPUTextureViewDescriptor): View; destroy(): void }
 interface View { tex: Tex; mip: number; mips: number; layer: number; fbos: Map<View | null, WebGLFramebuffer> | null; screen: boolean }
 interface Samp { sampler: WebGLSampler }
 /** What lies behind a number of a group: `k` 0 uniform block, 1 texture, 2 table, 3 sampler. */
@@ -140,6 +140,7 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
       destroy() { if (!t.bytes) return; memory[seen] -= t.bytes; t.bytes = 0; for (const f of t.frames) { if (frame === f) frame = undefined; gl.deleteFramebuffer(f); } if (t.rb) gl.deleteRenderbuffer(t.rb); if (t.gl) { for (const list of [flat, deep]) list.forEach((x, i) => { if (x === t.gl) list[i] = null; }); gl.deleteTexture(t.gl); } },
     };
     memory[seen] += bytes;
+    t.kept = (arguments[0] as { kept?: boolean }).kept;
     if (sampleCount > 1) { t.rb = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, t.rb); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, sampleCount, internal, w, h); return t; }
     t.gl = gl.createTexture(); work(t); if (n > 1) gl.texStorage3D(kind, mips, internal, w, h, n); else gl.texStorage2D(kind, mips, internal, w, h);
     gl.texParameteri(kind, gl.TEXTURE_MIN_FILTER, mips > 1 ? gl.NEAREST_MIPMAP_NEAREST : gl.NEAREST); gl.texParameteri(kind, gl.TEXTURE_MAG_FILTER, gl.NEAREST); gl.texParameteri(kind, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(kind, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); return t;
@@ -272,14 +273,17 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
   function frameOf(v: View, depth: View | null): WebGLFramebuffer {
     const home = v.mips === v.tex.mipLevelCount && v.layer === 0 ? v.tex.createView() : v; home.fbos ??= new Map(); let f = home.fbos.get(depth); if (f) return f; f = gl.createFramebuffer()!; home.fbos.set(depth, f); target(f); if (!brief(v)) v.tex.frames.push(f);
     const put = (at: number, x: View) => { const t = x.tex; if (t.rb) gl.framebufferRenderbuffer(gl.FRAMEBUFFER, at, gl.RENDERBUFFER, t.rb); else if (t.target === gl.TEXTURE_2D) gl.framebufferTexture2D(gl.FRAMEBUFFER, at, gl.TEXTURE_2D, t.gl, x.mip); else gl.framebufferTextureLayer(gl.FRAMEBUFFER, at, t.gl, x.mip, x.layer); }, deepOnly = v.tex.format.startsWith('depth');
-    put(deepOnly ? gl.DEPTH_ATTACHMENT : gl.COLOR_ATTACHMENT0, v); if (depth) put(gl.DEPTH_ATTACHMENT, depth); if (deepOnly) { gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE); }
+    // in the place of the depth there may be a second picture that is drawn at the same time
+    const two = !!depth && !depth.tex.format.startsWith('depth'); if (two) { put(gl.COLOR_ATTACHMENT1, depth!); gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]); }
+    put(deepOnly ? gl.DEPTH_ATTACHMENT : gl.COLOR_ATTACHMENT0, v); if (depth && !two) put(gl.DEPTH_ATTACHMENT, depth); if (deepOnly) { gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE); }
     const s = gl.checkFramebufferStatus(gl.FRAMEBUFFER); if (s !== gl.FRAMEBUFFER_COMPLETE && !gl.isContextLost()) onError(`WebGL cannot draw into ${v.tex.label} (${v.tex.format}, 0x${s.toString(16)})`, false); return f;
   }
   /** Levels of a picture are drawn into once, while it is made. */
-  const once: View[] = [], brief = (v: View) => v.tex.mipLevelCount > 1;
+  const once: View[] = [], brief = (v: View) => v.tex.mipLevelCount > 1 && !v.tex.kept;
   function beginRenderPass(d: GPURenderPassDescriptor): typeof pass {
     const c = [...d.colorAttachments][0] as unknown as { view: View; resolveTarget?: View; loadOp: string; clearValue?: number[] } | undefined, z = d.depthStencilAttachment as unknown as { view: View; depthClearValue: number; depthLoadOp: string; depthStoreOp: string } | undefined, v = c?.view ?? z!.view, t = v.tex, w = v.screen ? canvas.width : Math.max(1, t.width >> v.mip), h = v.screen ? canvas.height : Math.max(1, t.height >> v.mip);
-    target(v.screen ? null : frameOf(v, c && z ? z.view : null)); if (!v.screen && brief(v)) once.push(v); upside = !v.screen; drawn = v.screen ? null : t; gl.viewport(0, 0, w, h); let bits = 0;
+    const second = ([...d.colorAttachments][1] as unknown as { view: View } | undefined)?.view ?? null;
+    target(v.screen ? null : frameOf(v, c && z ? z.view : second)); if (!v.screen && brief(v)) once.push(v); upside = !v.screen; drawn = v.screen ? null : t; gl.viewport(0, 0, w, h); let bits = 0;
     if (c?.loadOp === 'clear') { const q = c.clearValue ?? [0, 0, 0, 0]; gl.clearColor(q[0], q[1], q[2], q[3]); bits |= gl.COLOR_BUFFER_BIT; if (colour !== 15) { gl.colorMask(true, true, true, true); colour = 15; } } if (z?.depthLoadOp === 'clear') { gl.clearDepth(z.depthClearValue); bits |= gl.DEPTH_BUFFER_BIT; if (!maskOn) gl.depthMask(maskOn = true); }
     if (bits) gl.clear(bits); open = { into: c?.resolveTarget ?? null, depth: !!z, keep: z?.depthStoreOp === 'store' }; pipe = live = null; stale = true; wanted.fill(null); return pass;
   }

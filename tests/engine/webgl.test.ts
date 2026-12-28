@@ -133,7 +133,7 @@ describe.skipIf(!canServe)('the whole light way without WebGPU', () => {
     const f = fakeGl(), g = f.gl, t = g.createTexture()!, w = g.createFramebuffer()!; g.bindFramebuffer(g.READ_FRAMEBUFFER, w); g.framebufferTexture2D(g.READ_FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, t, 0); g.deleteTexture(t); expect(f.left).toBe(1);
   });
   it('gives back what it has copied aside while loading', async () => { const g = b.engine.g.gl!, before = g.memory().textures; await new Promise(ok => setTimeout(ok, 3300)); expect(g.memory().textures).toBeLessThanOrEqual(before); });
-  it('takes textures of half the size where nothing packs them', () => { const m = b.engine.g.gl!.memory(), mb = (n: number) => n / 1048576; expect(mb(m.textures)).toBeLessThan(160); expect(mb(m.buffers)).toBeLessThan(85); expect(mb(m.targets)).toBeLessThan(50); });
+  it('takes textures of half the size where nothing packs them', () => { const m = b.engine.g.gl!.memory(), mb = (n: number) => n / 1048576; expect(mb(m.textures)).toBeLessThan(160); expect(mb(m.buffers)).toBeLessThan(85); expect(mb(m.targets)).toBeLessThan(90); });          // 31 of them are the ground around the lens and 11 its grain (rings.ts), which stand in for 31 of tiles
   it('leaves thin trunks and blades enough pixels: as many as with WebGPU, and where nothing packs textures half of them, cut by the same rule', async () => {
     const look = async (able: boolean) => {
       const wide = new Map<string, number>(), x = await bench([...MODELS, 'gull'], undefined, 2, null, g => { if (able) packerOf(g).able = () => true; const make = g.device.createTexture; g.device.createTexture = d => { wide.set(d.label!, (d.size as number[])[0]); return make(d); }; });
