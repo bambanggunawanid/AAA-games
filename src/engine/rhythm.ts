@@ -10,7 +10,7 @@
 export interface Found { /** Pictures a second. */ fps: number; /** Drawn pixels in millions, before they are brought up to the size of the screen. */ pixels: number; /** Of STEPS in quality.ts. */ step: number }
 export interface Rhythm {
   /** Refreshes of the screen that each picture stays. */ readonly every: number; readonly pixels: number; readonly step: number; /** Milliseconds between two refreshes. */ readonly refresh: number;
-  /** Too slow even with the fewest pixels at the lowest rate. */ readonly slow: boolean; /** The first look is over. */ readonly known: boolean; /** What to begin with next time. */ readonly found: Found;
+  /** Too slow even with the fewest pixels at the lowest rate. */ readonly slow: boolean; /** The first look is over. */ readonly known: boolean; /** One is being taken. */ readonly looking: boolean; /** What to begin with next time. */ readonly found: Found;
   /** The screen refreshes, `t` in ms: is it time for the next picture? Whoever never asks draws whenever he likes, and nothing changes. */
   due(t: number): boolean;
   /** That picture was drawn. `page`: ms it kept the page busy, with everything else that was done since the one before; `card`: a new measurement of the card's time, 0 = none; `sure`: by the card's own clock and not only from when it was done. */
@@ -32,9 +32,10 @@ function memory() {
   };
 }
 
-export function createRhythm(start: Found | null = null): Rhythm {
-  let most: readonly number[] = [0.85, 1.15, 1.6, 2.3], least = 0.3, good = 0.55, smooth = 60, refresh = RATES[0];
-  let step = start?.step ?? 1, pixels = start?.pixels ?? 1.15, every = Math.max(1, Math.round((start ? 1000 / start.fps : 0) / refresh)), first = 1, last = 2;
+/** `start`: what was found last time, or only the step to begin with. */
+export function createRhythm(from: Found | number | null = null): Rhythm {
+  const start = typeof from === 'object' ? from : null; let most: readonly number[] = [0.85, 1.15, 1.6, 2.3], least = 0.3, good = 0.55, smooth = 60, refresh = RATES[0];
+  let step = start?.step ?? (typeof from === 'number' ? from : 1), pixels = start?.pixels ?? 1.15, every = Math.max(1, Math.round((start ? 1000 / start.fps : 0) / refresh)), first = 1, last = 2;
   /** The time for a picture grows like `rest` + pixels: what does not depend on them, in millions of them. Large when the processor is what is slow. */ let rest = 0.5;
   let now = 0, tick = -1e9, drawn = 0, ticked = 0, asked = false, quiet = 3, known = !!start, slow = false;
   /** Gaps between pictures; whether the page itself was too busy for the one before; what the page and the card needed. */
@@ -100,7 +101,7 @@ export function createRhythm(start: Found | null = null): Rhythm {
 
   if (start) every = Math.max(1, Math.round(1000 / start.fps / refresh)); rates(refresh);
   return {
-    get every() { return every; }, get pixels() { return Math.min(pixels, cap()); }, get step() { return step; }, get refresh() { return refresh; }, get slow() { return slow; }, get known() { return known; },
+    get every() { return every; }, get pixels() { return Math.min(pixels, cap()); }, get step() { return step; }, get refresh() { return refresh; }, get slow() { return slow; }, get known() { return known; }, get looking() { return look !== null; },
     get found() { const f = look ?? { every, pixels, step }; return { fps: Math.round(1000 / span(f.every)), pixels: Math.round(f.pixels * 1000) / 1000, step: f.step }; },
     limits(m, l, g) { most = m; least = l; good = g; pixels = Math.min(cap(), Math.max(l, pixels)); },
     aim(fps) { if (fps === smooth) return; smooth = fps; every = Math.max(1, Math.round(1000 / fps / refresh)); roof.until = -1e9; rates(refresh); forget(); if (known) looked = -1e9; },

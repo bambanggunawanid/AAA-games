@@ -255,18 +255,24 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
     if (other) for (const m of o.images) sampler(m.unit, m.group < 0 ? null : wanted[m.group]!.by[m.sb]!.samp);
     if (o.first && o.from !== first) gl.uniform1ui(o.first, o.from = first); vertices(p.arrays, indexed, base); return true;
   }
+  /** Only this much of the picture is drawn in the open pass, from its first corner (lite.ts). The rest is neither cleared nor kept nor copied: the scissor stands before the pass clears, because chips that draw in tiles then leave the others alone,
+   *  and the samples are put together while the tiles are still at hand only if exactly that rectangle is copied. */
+  let part: readonly [number, number] | null = null; const BOTH = [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT];
   const DEPTH_ONLY = [gl.DEPTH_ATTACHMENT], COLOUR_ONLY = [gl.COLOR_ATTACHMENT0]; let upside = true, /** What the pass draws into. */ drawn: Tex | null = null, open: { into: View | null; depth: boolean; keep: boolean } | null = null;
   const pass = {
     setPipeline(p: Pipe) { pipe = p; }, setBindGroup(i: number, g: Group) { wanted[i] = g; }, setVertexBuffer(i: number, b: Buf, at = 0) { vb[i] = b; vbAt[i] = at; }, setIndexBuffer(b: Buf, f: string) { ib = b; ibType = f === 'uint16' ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT; ibSize = f === 'uint16' ? 2 : 4; },
     setViewport(x: number, y: number, w: number, h: number) { gl.viewport(x, y, w, h); },
+    setScissorRect() { /* done when the pass began, see `part` */ },
     draw(n: number, many = 1, first = 0, from = 0) { if (n && many && ready(false, from, 0)) { if (many === 1 && !pipe!.arrays.many) gl.drawArrays(pipe!.mode, first, n); else gl.drawArraysInstanced(pipe!.mode, first, n, many); } },
     drawIndexed(n: number, many = 1, first = 0, base = 0, from = 0) { if (n && many && ready(true, from, base)) { if (many === 1 && !pipe!.arrays.many) gl.drawElements(pipe!.mode, n, ibType, first * ibSize); else gl.drawElementsInstanced(pipe!.mode, n, ibType, first * ibSize, many); } },
     end() {
       if (open?.depth && !open.keep) gl.invalidateFramebuffer(gl.FRAMEBUFFER, DEPTH_ONLY);
       if (open?.into) {                                                                                 // the four samples of every pixel become one
         const from = frame!, t = open.into.tex, to = frameOf(open.into, null); gl.bindFramebuffer(gl.READ_FRAMEBUFFER, from); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, to); frame = undefined;
-        gl.blitFramebuffer(0, 0, t.width, t.height, 0, 0, t.width, t.height, gl.COLOR_BUFFER_BIT, gl.NEAREST); gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, COLOUR_ONLY);
+        const [w, h] = part ?? [t.width, t.height];
+        gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST); gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, COLOUR_ONLY);
       } open = null;
+      if (part) { gl.disable(gl.SCISSOR_TEST); part = null; }
     },
   };
   function frameOf(v: View, depth: View | null): WebGLFramebuffer {
@@ -280,6 +286,7 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
   function beginRenderPass(d: GPURenderPassDescriptor): typeof pass {
     const c = [...d.colorAttachments][0] as unknown as { view: View; resolveTarget?: View; loadOp: string; clearValue?: number[] } | undefined, z = d.depthStencilAttachment as unknown as { view: View; depthClearValue: number; depthLoadOp: string; depthStoreOp: string } | undefined, v = c?.view ?? z!.view, t = v.tex, w = v.screen ? canvas.width : Math.max(1, t.width >> v.mip), h = v.screen ? canvas.height : Math.max(1, t.height >> v.mip);
     target(v.screen ? null : frameOf(v, c && z ? z.view : null)); if (!v.screen && brief(v)) once.push(v); upside = !v.screen; drawn = v.screen ? null : t; gl.viewport(0, 0, w, h); let bits = 0;
+    if ((part = (d as { part?: readonly [number, number] }).part ?? null)) { gl.invalidateFramebuffer(gl.FRAMEBUFFER, z ? BOTH : COLOUR_ONLY); gl.viewport(0, 0, part[0], part[1]); gl.enable(gl.SCISSOR_TEST); gl.scissor(0, 0, part[0], part[1]); }
     if (c?.loadOp === 'clear') { const q = c.clearValue ?? [0, 0, 0, 0]; gl.clearColor(q[0], q[1], q[2], q[3]); bits |= gl.COLOR_BUFFER_BIT; if (colour !== 15) { gl.colorMask(true, true, true, true); colour = 15; } } if (z?.depthLoadOp === 'clear') { gl.clearDepth(z.depthClearValue); bits |= gl.DEPTH_BUFFER_BIT; if (!maskOn) gl.depthMask(maskOn = true); }
     if (bits) gl.clear(bits); open = { into: c?.resolveTarget ?? null, depth: !!z, keep: z?.depthStoreOp === 'store' }; pipe = live = null; stale = true; wanted.fill(null); return pass;
   }

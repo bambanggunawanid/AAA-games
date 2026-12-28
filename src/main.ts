@@ -21,7 +21,7 @@ import type { UiActions, UiModel } from './ui/types.ts';
 
 const BASE = './assets/', query = new URLSearchParams(location.search), test = query.has('test');
 const canvas = document.getElementById('view') as HTMLCanvasElement, store = openStore(), saved = store.data;
-if (query.has('light')) { Object.assign(saved, { light: true, step: 0 }); saved.settings.quality = 'least'; store.save(); const rest = new URLSearchParams(query); rest.delete('light'); try { history.replaceState(null, '', location.pathname + (rest.size ? `?${rest}` : '')); } catch { /* it is said again next time */ } }          // the app had to start the page again because the phone ran out of memory
+if (query.has('light')) { Object.assign(saved, { light: true, step: 0, pace: {} }); saved.settings.quality = 'least'; store.save(); const rest = new URLSearchParams(query); rest.delete('light'); try { history.replaceState(null, '', location.pathname + (rest.size ? `?${rest}` : '')); } catch { /* it is said again next time */ } }          // the app had to start the page again because the phone ran out of memory
 const mobile = /android|iphone|ipad|mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && matchMedia('(pointer: coarse)').matches);
 const none = new Float32Array(0);
 const model: UiModel = {
@@ -45,13 +45,24 @@ addEventListener('keydown', e => { if (e.key.toLowerCase() === 'f' && !e.ctrlKey
 const phone = openNative().then(n => n && createNearby(n));                     // only the Android app has one
 let still = 0; addEventListener('pointermove', () => { still = 0; document.body.classList.remove('riding'); });
 
-function size(): void { const k = Math.min(devicePixelRatio || 1, 2); engine?.resize(Math.round(innerWidth * k), Math.round(innerHeight * k)); }
+/** How many pixels of the screen lie under the canvas. Worked out from the size of the window it can be one off, and then the browser smears the whole picture to make it fit. Safari does not tell. */
+let exact: ResizeObserverSize | undefined; try { new ResizeObserver(e => { exact = e[0].devicePixelContentBoxSize?.[0]; }).observe(canvas, { box: 'device-pixel-content-box' }); } catch { /* then as well as it goes */ }
+function size(): void {
+  if (!engine) return; const { lite } = engine.quality, k = Math.min(devicePixelRatio || 1, lite ? 4 : 2), w = Math.round(innerWidth * k), h = Math.round(innerHeight * k);
+  if (lite && exact && Math.abs(exact.inlineSize - w) < 9 && Math.abs(exact.blockSize - h) < 9) engine.resize(exact.inlineSize, exact.blockSize); else engine.resize(w, h);
+}
 let last = performance.now(), screen = ''; const gaps: number[] = [];
 function show(): void { if (model.screen !== screen) { screen = model.screen; document.body.dataset.screen = screen; } ui.render(model); host.watch(model, audio.muted); }
 function loop(t: number): void {
-  requestAnimationFrame(loop); const dt = Math.max(0, (t - last) / 1000); last = t; if (!game && dt > 0 && gaps.length < 600) gaps.push(dt * 1000);
-  if (game && engine && !test) { size(); game.step(t, dt); game.paint(); still += dt; if (still > 1.6 && model.screen === 'ride' && !model.paused) document.body.classList.add('riding'); else if (model.screen !== 'ride' || model.paused) document.body.classList.remove('riding'); }
+  requestAnimationFrame(loop); if (game && engine && !test && !engine.due(t)) return;                    // the light way leaves refreshes out, evenly
+  const dt = Math.max(0, (t - last) / 1000); last = t; if (!game && dt > 0 && gaps.length < 600) gaps.push(dt * 1000);
+  if (game && engine && !test) { size(); game.step(t, dt); game.paint(); still += dt; if (still > 1.6 && model.screen === 'ride' && !model.paused) document.body.classList.add('riding'); else if (model.screen !== 'ride' || model.paused) document.body.classList.remove('riding'); keep(t); }
   show();
+}
+/** The pace that has proven right for this device, for the next visit; WebGL and WebGPU each have one. Only a ride tells, the title has less to draw. */
+let rode = 0; function keep(t: number): void {
+  const now = game!.state.ride && !model.paused ? engine!.found : null; if (!now) { rode = t; return; } if (t - rode < 25000) return; rode = t - 20000;
+  const way = engine!.g.gl ? 'gl' : 'gpu', was = saved.pace[way]; if (was?.fps === now.fps && was.step === now.step && Math.abs(was.pixels - now.pixels) < 0.02) return; saved.pace[way] = now; saved.step = now.step; store.save();
 }
 requestAnimationFrame(loop);
 
@@ -67,7 +78,7 @@ async function load(): Promise<void> {
   light = !!g.gl;                                // WebGL draws the light picture already
   rescue.watch(g, () => stop('The picture is gone', 'The graphics card stopped answering.', restart));
   let track!: Track; const quality = g.gl ? qualityFor(saved.settings.quality === 'least' ? 'least' : 'low', '', mobile) : qualityFor(saved.settings.quality === 'auto' && saved.light ? 'low' : saved.settings.quality, g.adapter, mobile); if (test) { quality.name = 'fixed'; quality.shadow = Number(query.get('shadow') ?? 1024); quality.scale = Number(query.get('scale') ?? 1); }
-  engine = await createEngine(g, canvas, query.get('base') ?? BASE, async f => (track = createTrack(await f.json<TrackData>('world/track.json'))), quality, (p, label) => { model.loading = { progress: p, label }; }, test, saved.step);
+  engine = await createEngine(g, canvas, query.get('base') ?? BASE, async f => (track = createTrack(await f.json<TrackData>('world/track.json'))), quality, (p, label) => { model.loading = { progress: p, label }; }, test, saved.pace[g.gl ? 'gl' : 'gpu'] ?? saved.step);
   const stage = createStage(engine), world = engine, all = world.solids, kindOf = world.placed.flatMap(f => f.type.map(t => f.types[t])), early = world.placed[0].count;
   /** Only what is in the picture is solid. The list is made anew when more of the land has arrived. */
   let names: readonly string[] = [], solid: Solid[] = []; const obstacles = () => { const now = world.shared.scene.instances.names; if (now !== names) { names = now; const there = new Set(now); solid = all.filter(o => there.has(kindOf[o.id!]) && (world.enriched || o.id! < early)); } return solid; };
