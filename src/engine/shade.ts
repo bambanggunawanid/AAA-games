@@ -79,6 +79,7 @@ export interface Shade {
   /** Once for every picture, before anything is drawn: writes a page at most, more after a leap, and tells the shaders in `frame` what they can read. */
   update(frame: Float32Array, eye: V3, ahead: V3, dt: number, leap: boolean): void;
   /** Pieces of ground, first and last metre across and along the shadows, that are better known than when this was last asked: whoever has painted the light onto something has to do it again there. */ news(): number[][];
+  /** For whoever paints: what has arrived counts at once, instead of coming up slowly. */ sudden: boolean;
   /** Pages that are wanted and not there yet. */ readonly missing: number; /** For stills and tests: everything around the place of the last picture, at once. */ fill(): Promise<void>;
 }
 
@@ -108,7 +109,7 @@ export function createShade(g: Gpu, files: Pick<Files, 'bytes'>, sun: Pages, clo
     }
     if (t.soil) for (let q = 0; q < PAGE_V; q++) t.soil.set(s.subarray(q * PAGE_U, (q + 1) * PAGE_U), (y * PAGE_V + q) * WIDE + x * PAGE_U);
     if (t.air) for (let e = 0, w = AIR_U * 4; e < 2; e++) { for (let q = 0; q < AIR_V; q++) t.air[e].set(above[e].subarray(q * w, (q + 1) * w), ((y * AIR_V + q) * SIDE + x) * w); g.queue.writeTexture({ texture: air, origin: [x * AIR_U, y * AIR_V, (layer - 1) * 2 + e] }, above[e].buffer as ArrayBuffer, { offset: 0, bytesPerRow: w, rowsPerImage: AIR_V }, [AIR_U, AIR_V, 1]); }
-    t.held[y * SIDE + x] = keyOf(layer, i, j); fresh.push([i * t.size, j * t.size, (i + 1) * t.size, (j + 1) * t.size]); if (fresh.length > 200) fresh.shift();
+    t.held[y * SIDE + x] = keyOf(layer, i, j); const e = SPAN[layer] * SEAM; fresh.push([i * t.size - e, j * t.size - e, (i + 1) * t.size + e, (j + 1) * t.size + e]); if (fresh.length > 200) fresh.shift();
   }
   /** Pages of the coarser layer that one made of it needs: all around it, a texel beyond its edge. */
   const below = (i: number, j: number): [number, number][] => { const o: [number, number][] = []; for (let a = Math.floor(i / 4 - 0.01); a <= Math.floor((i + 1) / 4 + 0.01); a++) for (let b = Math.floor(j / 4 - 0.01); b <= Math.floor((j + 1) / 4 + 0.01); b++) o.push([a, b]); return o; };
@@ -125,7 +126,7 @@ export function createShade(g: Gpu, files: Pick<Files, 'bytes'>, sun: Pages, clo
     for (let more = true; more;) { more = false; if (all(c + 1, c + 1, b, d)) { c++; more = true; } if (all(a - 1, a - 1, b, d)) { a--; more = true; } if (all(a, c, d + 1, d + 1)) { d++; more = true; } if (all(a, c, b - 1, b - 1)) { b--; more = true; } } t.good = [a * t.size, b * t.size, (c + 1) * t.size, (d + 1) * t.size];
   }
   return {
-    soil, air, get missing() { return missing; }, news() { const n = fresh; fresh = []; return n; },
+    soil, air, sudden: false, get missing() { return missing; }, news() { const n = fresh; fresh = []; return n; },
     async light(name) {
       if (now === name) return; now = name; book = null; ready.clear(); missing = 0; for (const t of tiers) { t.held.fill(-1); t.good = NOWHERE; t.shown = NOWHERE.slice(); }
       const got = name === 'sun' ? sun : await this.fetch(name); if (now === name) { book = got; if (!got) now = ''; }
@@ -147,7 +148,7 @@ export function createShade(g: Gpu, files: Pick<Files, 'bytes'>, sun: Pages, clo
         }
       }
       for (const t of tiers) {
-        const { good, shown, size } = t, go = leap || shown[0] > shown[2] ? 1e9 : size * 3 * dt; if (good === NOWHERE) shown.splice(0, 4, ...NOWHERE); else for (let k = 0; k < 4; k++) shown[k] = k < 2 ? Math.max(good[k], shown[k] - go) : Math.min(good[k], shown[k] + go); frame.set(shown, F.shade + t.level * 4);
+        const { good, shown, size } = t, go = leap || this.sudden || shown[0] > shown[2] ? 1e9 : size * 3 * dt; if (good === NOWHERE) shown.splice(0, 4, ...NOWHERE); else for (let k = 0; k < 4; k++) shown[k] = k < 2 ? Math.max(good[k], shown[k] - go) : Math.min(good[k], shown[k] + go); frame.set(shown, F.shade + t.level * 4);
       }
     },
   };

@@ -35,6 +35,14 @@ export function finish(hills, level, i, j, soil, air) {
   const w = PAGE_U, a = soil.map((x, k) => { const up = k >= w ? soil[k - w] : x, down = k + w < soil.length ? soil[k + w] : x; return Math.round(x * 0.5 + (up + down) * 0.25); }), b = air?.slice() ?? null; hills(level, i, j, a, b); return { level, i, j, soil: a, air: b };
 }
 
+/** Wherever a finer page is known the coarser one takes over what it says: then nothing changes on the ground where one layer ends and the next one begins. */
+export function mend(list) {
+  const at = new Map(list.map(p => [`${p.level} ${p.i} ${p.j}`, p])); for (let level = 0; level < LEVELS.length - 1; level++) for (const p of list) {
+    const up = p.level === level && at.get(`${level + 1} ${Math.floor(p.i / 4)} ${Math.floor(p.j / 4)}`); if (!up) continue; const w = PAGE_U / 4, h = PAGE_V / 4, to = (p.j & 3) * h * PAGE_U + (p.i & 3) * w;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let sum = 0; for (let b = 0; b < 4; b++) for (let a = 0; a < 4; a++) sum += p.soil[(y * 4 + b) * PAGE_U + x * 4 + a]; up.soil[to + y * PAGE_U + x] = Math.round(sum / 16); }
+  } return list;
+}
+
 async function main() {
   const args = process.argv.slice(2), opt = (n, d) => { const i = args.lastIndexOf(`--${n}`); return i < 0 ? d : args.splice(i, 2)[1]; }, seconds = +opt('seconds', 50), near = opt('near', '').split(',').filter(Boolean).map(Number), only = opt('light', ''), t0 = Date.now(), at = () => `${((Date.now() - t0) / 1000).toFixed(0)} s`;
   const work = join(resolve(opt('work', join(root, '.cache/shade'))), fit()); mkdirSync(work, { recursive: true }); const name = ([light, level, i, j]) => join(work, `${light} ${level} ${i} ${j}`);
@@ -46,7 +54,7 @@ async function main() {
   if (left.length) return;
   const cast = await createCast(assets), hills = await createHills(assets, cast.surface), out = resolve(opt('out', join(assets, 'world'))); mkdirSync(out, { recursive: true });
   for (const l of ['sun', 'moon']) {
-    const list = todo.filter(p => p[0] === l).map(([, level, i, j]) => { const b = readFileSync(name([l, level, i, j])), n = PAGE_U * PAGE_V; return finish(hills, level, i, j, new Uint8Array(b.subarray(0, n)), LEVELS[level].air ? new Uint8Array(b.subarray(n)) : null); }); if (!list.length) continue;
+    const list = mend(todo.filter(p => p[0] === l).map(([, level, i, j]) => { const b = readFileSync(name([l, level, i, j])), n = PAGE_U * PAGE_V; return finish(hills, level, i, j, new Uint8Array(b.subarray(0, n)), LEVELS[level].air ? new Uint8Array(b.subarray(n)) : null); })); if (!list.length) continue;
     const file = packPages(fit(), list, b => deflateSync(b, { level: 9, memLevel: 9 })); writeFileSync(join(out, `shade-${l}.bin`), file); console.log(`shade-${l}.bin: ${list.length} pages, ${(file.length / 1048576).toFixed(2)} MB, ${at()}`);
   }
 }

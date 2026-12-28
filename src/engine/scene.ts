@@ -120,7 +120,7 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
     kf.set([...m.center, m.radius, ...lod], k * 12); ku[k * 12 + 8] = L; ku[k * 12 + 9] = (flat ? 0 : 1) | (few ? 2 : 0); kf[k * 12 + 10] = sh;
     for (let v = 0; v < 5; v++) for (let l = 0; l < 4; l++) {
       const s = k * 20 + v * 4 + l; base[s] = total; if (l >= L) continue; total += per[k];
-      for (const prim of v ? m.lods[l].casts : m.lods[l].prims) { const it = { slot: s, prim, at: base[s] * 4, index: draws.length / 4, list: k * LISTS + v * 4 + l }; if (prim.mat.glass) glass.push(it); else { items[v].push(it); const key = s % 20 + 20 * prim.mat.order, at = groups.get(key); if (at) at.push(it); else groups.set(key, [it]); } draws.push(prim.count, prim.first, prim.base, s); }
+      for (const prim of v ? (look_.baked && flat ? [] : m.lods[l].casts) : m.lods[l].prims) { const it = { slot: s, prim, at: base[s] * 4, index: draws.length / 4, list: k * LISTS + v * 4 + l }; if (prim.mat.glass) glass.push(it); else { items[v].push(it); const key = s % 20 + 20 * prim.mat.order, at = groups.get(key); if (at) at.push(it); else groups.set(key, [it]); } draws.push(prim.count, prim.first, prim.base, s); }
       if (!v || !flat) all |= 1 << (v * 4 + l);
     }
     facts.push({ ...squares(own[k], f, m.radius + Math.hypot(m.center[0], m.center[1], m.center[2])), reach: m.radius, off: Math.hypot(m.center[0], m.center[1], m.center[2]), lod, levels: L, casts: !flat, stretch: sh, groups, bits: 0, all, center: m.center, radius: m.radius, small: few });
@@ -275,6 +275,8 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
     prepare(enc, planes, cascades, active, eye, lodScale, density = 1, ahead = [0, 0, 1]) {
       look.set(planes.subarray(0, 24)); if (!soft) survey(eye, ahead, lodScale, cascades.slice(0, look_.lite ? 2 : CASCADES));
       if (nd) write(g, dynBuf, 0, dyn, nd * 128); if (nj) write(g, jointBuf, 0, jt, nj * 16);
+      // with baked shadows only the few light things that stand around go into the maps: most of the time there is nothing to look for
+      if (look_.baked && !S.loose.some(o => Math.abs(o.c[0] - eye[0]) + Math.abs(o.c[2] - eye[2]) < 130)) active = [false, false, false, false];
       if (soft) { calls = 0; S.cull.run(planes, cascades, active, eye, lodScale, density); send(); return; }
       cu.set(planes.subarray(0, 24)); cascades.forEach((c, i) => cu.set(c, 24 + i * 16)); cu.set([...eye, lodScale], 88); cu.set(active.map(a => (a ? 1 : 0)), 92); cu[96] = density; cu[97] = look_.lite ? 1 : 0; write(g, cub, 0, cu); write(g, S.counts, 0, S.zero);
       if (!S.n) return; const p = enc.beginComputePass({ label: 'cull' }); p.setPipeline(cullPass.pipeline); p.setBindGroup(0, S.cg); p.dispatchWorkgroups(Math.ceil(S.n / 64)); p.setPipeline(argPass.pipeline); p.setBindGroup(0, S.ag); p.dispatchWorkgroups(Math.ceil(S.draws / 64)); p.end();

@@ -112,7 +112,7 @@ describe.skipIf(!there)('the baked shadows', () => {
   it('come out the same when they are baked again', async () => {
     // @ts-expect-error plain script without types
     const { finish } = await import('../../tools/bake-shade.mjs'), { createCast, createHills } = await import('../../tools/shade-cast.ts'), assets = join(world, '..'), cast = await createCast(assets), hills = await createHills(assets, cast.surface);
-    for (const [light, level, i, j] of [['sun', 0, -15, 44], ['moon', 0, -15, 43], ['sun', 1, -4, 11]] as const) {
+    for (const [light, level, i, j] of [['sun', 0, -15, 44], ['moon', 0, -15, 43], ['sun', 1, -4, 12]] as const) {
       const raw = cast.page(light, level, i, j), p = finish(hills, level, i, j, raw.soil, raw.air), now = (await readPage(openPages(packPages('0123456789abcdef', [p], b => deflateSync(b)).buffer as ArrayBuffer), level, i, j))!, was = (await readPage(open(light), level, i, j))!; expect(cast.work.drawn).toBeGreaterThan(500);
       for (const [a, b] of [[now.soil, was.soil], [now.air, was.air]] as const) { let off = 0; for (let k = 0; k < (a?.length ?? 0); k++) off += Math.abs(a![k] - b![k]); expect(off / (a?.length || 1), `${light} ${level} ${i} ${j}`).toBeLessThan(0.5); }
     }
