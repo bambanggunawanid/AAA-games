@@ -1221,24 +1221,22 @@ const H = (function kernels(sr        , cars        , riders        , ratio = 1)
   return { ride, movers, place, limiter };
 })(sampleRate / 2, 4, 4, 0.5);
 const seed = o => (o.processorOptions && o.processorOptions.seed) || 1;
-const voice = (from, kind, params, channels) => registerProcessor('dk-' + kind, class extends AudioWorkletProcessor {
-  static get parameterDescriptors() { return params.map(name => ({ name, automationRate: 'k-rate', defaultValue: name === 'rate' ? 1 : 0 })); }
+const voice = (from, kind, channels) => registerProcessor('dk-' + kind, class extends AudioWorkletProcessor {
   constructor(o) {
     super();
-    this.run = from[kind](seed(o)); this.p = new Float32Array(params.length); this.o = []; this.live = true;
-    this.port.onmessage = () => { this.live = false; };
+    this.run = from[kind](seed(o)); this.p = o.processorOptions.values; this.o = []; this.live = true;
+    this.port.onmessage = e => { if (e.data) this.p = e.data; else this.live = false; };
   }
-  process(_, outputs, values) {
+  process(_, outputs) {
     const { p, o } = this;
-    for (let i = 0; i < params.length; i++) p[i] = values[params[i]][0];
     for (let c = 0; c < channels; c++) o[c] = outputs[c >> 1][c & 1];
     this.run(o, o[0].length, p);
     return this.live;
   }
 });
-voice(K, 'ride', ["rate","speed","asphalt","gravel","grass","concrete","rough","contact","slide","angle","lean","glove","wind","windHz","buffet","windPan","flap","skate"], 4);
-voice(H, 'movers', ["rate","c0gain","c0pan","c0doppler","c0dist","c0speed","c0kind","c0horn","c1gain","c1pan","c1doppler","c1dist","c1speed","c1kind","c1horn","c2gain","c2pan","c2doppler","c2dist","c2speed","c2kind","c2horn","c3gain","c3pan","c3doppler","c3dist","c3speed","c3kind","c3horn","r0gain","r0pan","r0doppler","r0dist","r0speed","r0slide","r1gain","r1pan","r1doppler","r1dist","r1speed","r1slide","r2gain","r2pan","r2doppler","r2dist","r2speed","r2slide","r3gain","r3pan","r3doppler","r3dist","r3speed","r3slide"], 2);
-voice(H, 'place', ["rate","speed","sea","trees","field","night"], 2);
+voice(K, 'ride', 4);
+voice(H, 'movers', 2);
+voice(H, 'place', 2);
 registerProcessor('dk-limit', class extends AudioWorkletProcessor {
   constructor(o) { super(); this.run = K.limiter(o.processorOptions.ceiling); this.live = true; this.port.onmessage = () => { this.live = false; }; }
   process(inputs, outputs) {

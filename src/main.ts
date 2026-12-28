@@ -45,9 +45,9 @@ addEventListener('keydown', e => { if (e.key.toLowerCase() === 'f' && !e.ctrlKey
 const phone = openNative().then(n => n && createNearby(n));                     // only the Android app has one
 let still = 0, riding = false; const ride = (on: boolean) => { if (on !== riding) document.body.classList.toggle('riding', riding = on); }; addEventListener('pointermove', () => { still = 0; ride(false); });
 
-// asked for only when it has changed: on a phone the browser lays out the page before it answers
-let wide = innerWidth, high = innerHeight; addEventListener('resize', () => { wide = innerWidth; high = innerHeight; });
-function size(): void { const k = Math.min(devicePixelRatio || 1, 2); engine?.resize(Math.round(wide * k), Math.round(high * k)); }
+// asked for when it has changed and once a second, for some phones tell it late, but not in every picture: before a browser answers it lays out the page
+let wide = innerWidth, high = innerHeight, asked = 0; const measure = () => { wide = innerWidth; high = innerHeight; }; addEventListener('resize', measure);
+function size(): void { if (++asked % 60 === 0) measure(); const k = Math.min(devicePixelRatio || 1, 2); engine?.resize(Math.round(wide * k), Math.round(high * k)); }
 let last = performance.now(), screen = ''; const gaps: number[] = [];
 function show(): void { if (model.screen !== screen) { screen = model.screen; document.body.dataset.screen = screen; } ui.render(model); host.watch(model, audio.muted); }
 function loop(t: number): void {

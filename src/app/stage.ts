@@ -10,7 +10,7 @@ import type { SkillId } from '../game/roster.ts';
 import { createLights, linear } from './lights.ts';
 import { type Heard, type Seen, createShow } from './show.ts';
 
-export interface Cast { riders: RiderView[]; cars: readonly CarView[]; dt: number; time: number; eye: V3; ahead: V3; /** How far the corners of the picture lie from its middle, one metre away. Without it everything around counts as seen. */ wide?: number; arena?: ArenaView | null }
+export interface Cast { riders: RiderView[]; cars: readonly CarView[]; dt: number; time: number; eye: V3; ahead: V3; /** How far the corners of the picture lie from its middle, one metre away. The light way says so, and then what lies outside is not worked out and others get their poses less often. */ wide?: number; arena?: ArenaView | null }
 export interface Stage {
   readonly riders: Riders | null; draw(c: Cast): void;
   /** Pictures for what happened: sparks, flying cones, blasts. */
@@ -35,8 +35,8 @@ export function createStage(engine: Engine): Stage {
     p.tick = tick; scene.add({ model, m: p.m, prev: p.prev, tint, extra, lod, shadow });
   };
   /** Whether a ball of radius `r` can be in the picture. What lies beside or behind the camera is not worked out, unless it is so near that its shadow comes along. */
-  const lens = { x: 0, y: 0, z: 0, ax: 0, ay: 0, az: 1, wide: 1e9 }, there: Seen = (x, y, z, r) => {
-    const dx = x - lens.x, dy = y - lens.y, dz = z - lens.z, deep = dx * lens.ax + dy * lens.ay + dz * lens.az; if (deep < -r) return false; const w = Math.max(0, deep) * lens.wide + r * Math.hypot(1, lens.wide); return dx * dx + dy * dy + dz * dz - deep * deep < w * w;
+  const lens = { x: 0, y: 0, z: 0, ax: 0, ay: 0, az: 1, wide: 0 }, there: Seen = (x, y, z, r) => {
+    if (!lens.wide) return true; const dx = x - lens.x, dy = y - lens.y, dz = z - lens.z, deep = dx * lens.ax + dy * lens.ay + dz * lens.az; if (deep < -r) return false; const w = Math.max(0, deep) * lens.wide + r * Math.hypot(1, lens.wide); return dx * dx + dy * dy + dz * dz - deep * deep < w * w;
   }, NEAR = 60;
   const paints = new Map<number, number[]>(), paint = (c: number): number[] => { let p = paints.get(c); if (!p) paints.set(c, p = linear(c)); return p; };
   /** What a rider threw up lately, carried over so that thin smoke still comes out evenly at every frame rate. */
@@ -100,7 +100,8 @@ export function createStage(engine: Engine): Stage {
   const LAMPS: Record<CarView['kind'], { head: V3; tail: V3 }> = { wagon: { head: [0.667, 0.723, 2.63], tail: [0.86, 0.752, -2.56] }, van: { head: [0.605, 0.8, 2.24], tail: [0.724, 0.905, -2.19] }, pickup: { head: [0.556, 0.681, 2.33], tail: [0.76, 0.767, -2.33] } };
   const hub = (car: string, w: string): V3 => lib.models.get(`${car}/${w}`)?.pivot ?? [0, 0.33, 0], WHEELS = [['wheel_fl', 1], ['wheel_fr', 1], ['wheel_rl', 0], ['wheel_rr', 0]] as const;
   function drive(c: CarView, eye: V3): void {
-    const d = Math.hypot(c.x - eye[0], c.z - eye[2]); if (d > 1100) return; const shows = d < NEAR || there(c.x, c.y + 0.8, c.z, 4); if (!shows && !(engine.night && d < 200)) return; const id = `car${c.id}`, lod = d < 26 ? 0 : d < 90 ? 1 : 2;
+    const d = Math.hypot(c.x - eye[0], c.z - eye[2]); if (d > 1100) return; const shows = d < NEAR || there(c.x, c.y + 0.8, c.z, 14);          // its shadow is that long in the evening
+    if (!shows && !(engine.night && d < 200)) return; const id = `car${c.id}`, lod = d < 26 ? 0 : d < 90 ? 1 : 2;
     const q = quat.mul(quat.mul(quat.axis(Y, c.yaw), quat.axis([1, 0, 0], -c.pitch)), quat.axis([0, 0, 1], c.roll)), stand = m4.trs(m4.make(), [c.x, c.y, c.z], q, 1); let body = stand; const shock = shocks.get(c.id);
     // it turns about its rear axle: whoever flies over the bonnet only gets more room, and the wheels stay on the road
     if (shock) { const a = DUCK * shock.hard * Math.max(0, Math.sin(9 * shock.t)) * Math.exp(-2.6 * shock.t) * 1.5; body = m4.mul(m4.make(), stand, m4.trs(m4.make(), [0, -a * AXLE, 0], quat.axis([1, 0, 0], a), 1)); }
@@ -191,9 +192,9 @@ export function createStage(engine: Engine): Stage {
         if (e.what === 'sign') { fx.emit('spark', p, [0, 1, 0], 6, 2); return; } away.add(i); scene.hide(i, true); loose.push({ id: i, what: e.what, model: f.types[f.type[i]], p: at, v, q, w: [e.vz * 0.7, 3, -e.vx * 0.7], age: 0, tint: linear(f.tint[i] ?? 0xffffff) });
       }
     },
-    draw({ riders: list, cars, dt, time, eye, ahead, wide = 1e9, arena }) {
+    draw({ riders: list, cars, dt, time, eye, ahead, wide = 0, arena }) {
       lens.x = eye[0]; lens.y = eye[1]; lens.z = eye[2]; lens.ax = ahead[0]; lens.ay = ahead[1]; lens.az = ahead[2]; lens.wide = wide;
-      tick++; scene.begin(); G.begin(); lights.begin(eye, ahead, time); riders?.draw(list, dt, time, eye, ground, cars, there); for (const [id, o] of shocks) if ((o.t += dt) > 3) shocks.delete(id); for (const c of cars) drive(c, eye); birds(time, eye); windy(time, eye); kicks(arena); tumble(dt, eye); show.draw(put, lights, eye, time, dt, arena ?? null, there); for (const v of list) { shine(v, eye); const own = riders?.drone(v.id); if (own) show.hum(lights, v.id, own, v.state, eye); } lights.end();
+      tick++; scene.begin(); G.begin(); lights.begin(eye, ahead, time); riders?.draw(list, dt, time, eye, ground, cars, wide ? there : undefined); for (const [id, o] of shocks) if ((o.t += dt) > 3) shocks.delete(id); for (const c of cars) drive(c, eye); birds(time, eye); windy(time, eye); kicks(arena); tumble(dt, eye); show.draw(put, lights, eye, time, dt, arena ?? null, there); for (const v of list) { shine(v, eye); const own = riders?.drone(v.id); if (own) show.hum(lights, v.id, own, v.state, eye); } lights.end();
       const fx = engine.effects, own = list.find(v => v.hero && v.body)?.body?.fall.mid; fx.spare = own ? { eye, at: [own[0], own[1], own[2]] } : null; if (engine.quality.lite) for (const v of list) if (v.body && Math.hypot(v.state.x - eye[0], v.state.z - eye[2]) < 45) press(v.body);
       if (dt > 0) for (const v of list) trail(v, dt, eye); fx.update(dt, (x, z) => land.height(x, z));
       if (tick % 600 === 0) for (const [k, p] of parts) if (p.tick < tick - 600) parts.delete(k);

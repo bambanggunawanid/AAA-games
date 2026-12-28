@@ -434,7 +434,7 @@ html { --safe-l: max(env(safe-area-inset-left, 0px), var(--cut-l, 0px)); --safe-
 .dk .tap { position: absolute; inset: 0; pointer-events: auto; touch-action: none; }
 .dk .touch {
   position: absolute; inset: 0; --u: 1rem; --d: calc(5.6 * var(--u));
-  .steer, .thumb { position: absolute; inset: 0 50% 0 0; pointer-events: auto; touch-action: none; } .rings { position: absolute; inset: 0; pointer-events: none; }
+  .steer, .thumb { position: absolute; inset: 0 50% 0 0; pointer-events: auto; touch-action: none; }
   .thumb { left: min(50%, 100% - 14.6 * var(--u)); right: 0; }
   &.idle :is(.steer, .thumb) { display: none; }
   .line {

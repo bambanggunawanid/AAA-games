@@ -12,7 +12,7 @@ export function createTouch(act: UiActions, signal: AbortSignal) {
   const knob = moves(h('i')), line = moves(h('span', { class: 'line' }, knob)), steer = h('div', { class: 'steer' }, line);
   const rings = ZONES.map(z => h('span', { class: `ring ${z}` }, z[0].toUpperCase() + z.slice(1))), energy = createRing(h('b', null, 'Skill'));
   const shots = h('b'), rounds = text(shots), small = [h('span', { class: 'ring skill' }, energy.el), h('span', { class: 'ring shove' }, 'Shove'), h('span', { class: 'ring fire' }, svg(rocketSign), shots)], there = small.map(shown);
-  const thumb = h('div', { class: 'thumb' }, h('div', { class: 'rings' }, ...rings, ...small));
+  const thumb = h('div', { class: 'thumb' }, ...rings, ...small);
   const lamp = h('button', { type: 'button', class: 'lampkey', 'aria-label': 'Head lamp', click: () => act.lamp() }, svg(lampSign)), hasLamp = shown(lamp);
   // UiActions has no "pause", so this presses the key the game already listens to
   const pause = h('button', { type: 'button', class: 'pause', 'aria-label': 'Pause', click: () => { for (const type of ['keydown', 'keyup']) document.body.dispatchEvent(new KeyboardEvent(type, { key: 'Escape', code: 'Escape', bubbles: true })); } }, h('i'));
