@@ -16,7 +16,7 @@ function card(size = SIZE) {
     held,
     /** Paints what is asked for, as rings.ts does, and says how many texels that were. */
     paint(f: Field, most: number): number {
-      let n = 0; for (const s of f.next(most)) for (const q of pieces(s, size)) { n += q.w * q.h; for (let j = 0; j < q.h; j++) for (let i = 0; i < q.w; i++) { const o = ((q.pz + j) * size + q.px + i) * 2; held[s.ring][o] = q.x + i; held[s.ring][o + 1] = q.z + j; } } return n;
+      let n = 0; const by = TEXELS.map(() => 0); for (const s of f.next(most)) for (const q of pieces(s, size)) { expect(++by[s.ring], 'the painter has sixteen places for each ring').toBeLessThanOrEqual(16); n += q.w * q.h; for (let j = 0; j < q.h; j++) for (let i = 0; i < q.w; i++) { const o = ((q.pz + j) * size + q.px + i) * 2; held[s.ring][o] = q.x + i; held[s.ring][o + 1] = q.z + j; } } return n;
     },
     /** Texels that would be shown, or touched by a slanted look, although something else was painted there. Every seventh is looked at, and the border whole. */
     wrong(f: Field): number {

@@ -195,18 +195,18 @@ export function createRings(g: Gpu, size: number, big: GroundTiles, bridge: { s0
   const views = TEXELS.map((_, k) => Array.from({ length: LEVELS }, (_, m) => [view(colours, k, m), view(kinds, k, m)] as const)), field = createField(size);
   const ru = new Float32Array(COUNT * 8 + 8), rb = buffer(g, 'rings', ru.byteLength, U.uniform), own = layout(g, 'rings', RING_SLOTS, 1 | 2), group = bind(g, own, [rb, road, big.cracks, ...[colours, kinds, land].map(t => t.createView({ dimension: '2d-array' }))], 'rings');
   TEXELS.forEach((t, k) => ru.set([1 / (size * t), 1 / (size * t * 0.055), 1 / (48 * t) ** 2, 0], k * 8 + 4)); if (bridge && bridge.s1 > bridge.s0) ru.set([bridge.x, bridge.z, Math.sin(bridge.yaw), Math.cos(bridge.yaw), bridge.s1 - bridge.s0, 5.5, bridge.y, Math.tan(bridge.pitch)], COUNT * 8);
-  const strip = layout(g, 'strip', ['uniform'], 1 | 2), SLOTS = COUNT * 16, su = new Float32Array(SLOTS * SLOT / 4), sb = buffer(g, 'strips', su.byteLength, U.uniform), slots = Array.from({ length: SLOTS }, (_, i) => bind(g, strip, [{ buffer: sb, offset: i * SLOT, size: 128 }], 'strip'));
+  const strip = layout(g, 'strip', ['uniform'], 1 | 2), SLOTS = COUNT * 16, /** The first place stays empty, so that all are bound in the same way. */ su = new Float32Array((SLOTS + 1) * SLOT / 4), sb = buffer(g, 'strips', su.byteLength, U.uniform), slots = Array.from({ length: SLOTS }, (_, i) => bind(g, strip, [{ buffer: sb, offset: (i + 1) * SLOT, size: 128 }], 'strip'));
   let painted = 0, all = false;
   return {
     light: GROUND_LIGHT + RINGS, painter, tiles, layout: own, group, strip, targets: [{ format: 'rgba8unorm-srgb' }, { format: 'rgba8unorm' }], field, get painted() { return painted; }, get missing() { return field.missing; }, rush() { all = true; }, forget() { field.forget(); },
     paint(enc, eye, ahead, dt, draw) {
       field.place(eye, ahead); const strips = field.next(all ? Infinity : budget(field.missing, dt)), list: { ring: number; px: number; pz: number; w: number; h: number; at: [number, number, number, number]; slot: number }[] = []; all = false; painted = 0;
       for (const s of strips) for (const q of pieces(s, size)) {
-        const t = TEXELS[s.ring], x0 = q.x * t, z0 = q.z * t, W = q.w * t, H = q.h * t, i = list.length, o = i * SLOT / 4; painted += q.w * q.h * 1.328;
+        const t = TEXELS[s.ring], x0 = q.x * t, z0 = q.z * t, W = q.w * t, H = q.h * t, i = list.length, o = (i + 1) * SLOT / 4; painted += q.w * q.h * 1.328;
         // from straight above: rows from north to south, as the maps lie
         su.set([2 / W, 0, 0, 0, 0, 0, 0, 0, 0, -2 / H, 0, 0, -2 * x0 / W - 1, 2 * z0 / H + 1, 0.5, 1, 0, 0, 0, 0, x0, z0, x0 + W, z0 + H, ...LOOK[s.ring], s.ring ? 1 : 0, s.ring, Math.min(3, Math.max(0, s.ring - 1)), Math.max(1, ROCK / t)], o); list.push({ ring: s.ring, px: q.px, pz: q.pz, w: q.w, h: q.h, at: [x0, z0, x0 + W, z0 + H], slot: i });
       }
-      if (list.length) write(g, sb, 0, su, list.length * SLOT);
+      if (list.length) write(g, sb, 0, su, (list.length + 1) * SLOT);
       for (let k = 0; k < COUNT; k++) { const mine = list.filter(q => q.ring === k); if (mine.length) for (let m = 0; m < LEVELS; m++) {
         const p = enc.beginRenderPass({ label: 'rings', colorAttachments: views[k][m].map(view => ({ view, loadOp: 'load' as const, storeOp: 'store' as const })) }); for (const q of mine) { p.setViewport(q.px >> m, q.pz >> m, q.w >> m, q.h >> m, 0, 1); p.setBindGroup(1, slots[q.slot]); draw(p, ...q.at); } p.end();
       } }
