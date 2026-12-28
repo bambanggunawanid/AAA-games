@@ -46,14 +46,18 @@ fn heightAt(x: vec2f, level: i32) -> f32 {
   if (level <= 1) { return hSmooth(x); }
   return hNear(x, min(level - 1, 6));
 }
+// a corner of a level on its way to the next coarser one, as far as its distance asks for: place, and how far it has come
+fn corner(x: vec2f, step: f32, level: i32) -> vec4f {
+  let h = heightAt(x, level); let far = step * ${QUADS * 2}.0 * SPLIT; let m = smoothstep(far * 0.72, far * 0.96, distance(vec3f(x.x, h, x.y), frame.cam.xyz)); if (m <= 0.0) { return vec4f(x.x, h, x.y, 0.0); }
+  let odd = fract(x / step * 0.5) * 2.0 * step; let to = heightAt(x - odd, level + 1); let y = x - odd * m; return vec4f(y.x, mix(h, to, m), y.y, m);
+}
 @vertex fn vs(@builtin(vertex_index) vi: u32, @location(0) node: vec4f) -> VO {   // node: x, z, size, level
   let g = vec2f(f32(vi % ${QUADS + 1}u), f32(vi / ${QUADS + 1}u)); let step = node.z / ${QUADS}.0; let level = i32(node.w);
-  var x = node.xy + g * step; let h0 = heightAt(x, level);
-  let far = node.z * 2.0 * SPLIT; let d = distance(vec3f(x.x, h0, x.y), frame.cam.xyz); let m = smoothstep(far * 0.72, far * 0.96, d);
-  let odd = fract(g * 0.5) * 2.0; x -= odd * step * m; let xp = node.xy + (g - odd) * step;
-  var h = mix(h0, heightAt(xp, level + 1), m);
+  var c = corner(node.xy + g * step, step, level); var down = f32(level) + c.w;
+  // whoever has come all the way goes on just as the next level does: patches that meet would not fit together otherwise, and what lies behind the land shone through the slits
+  if (c.w >= 1.0) { c = corner(c.xz, step * 2.0, level + 1); down += c.w; } let x = c.xz; var h = c.y;
   if (isNear(x)) { // duck under the road mesh, which draws the ground up to six metres beside the asphalt
-    let r = textureSampleLevel(roadTex, sLinear, x / NEAR + 0.5, 0.0).x; h -= 0.45 * (1.0 - smoothstep(4.6, 6.3, r)) + f32(level) * 0.25 * (1.0 - smoothstep(6.0, 9.0, r));
+    let r = textureSampleLevel(roadTex, sLinear, x / NEAR + 0.5, 0.0).x; h -= 0.45 * (1.0 - smoothstep(4.6, 6.3, r)) + down * 0.25 * (1.0 - smoothstep(6.0, 9.0, r));
   }
   let p = vec3f(x.x, h, x.y);
   return VO(view.viewProj * vec4f(p, 1.0), p, frame.prevViewProj * vec4f(p, 1.0));
