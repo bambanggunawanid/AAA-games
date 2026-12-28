@@ -56,7 +56,7 @@ processor: ride 1.9, figures 2.2, choosing 3.1, telling the chip 5.6, interface 
 (chip by fences, slowest of all with the driver 24.9; processor for the parts: only telling the chip)
 
 Pictures a second without: shadows 47, things 55, leaves 50, grass 45, ground 60, riders 42, interface 43; half of the pixels 60, only sky 60, nothing drawn 60
-Set to detail 2 of 4, 84 %, 60 a second. It was detail 1, 50 %`;
+Set to detail 2 of 4, 84 %, 0.81 million pixels, 60 a second. It was detail 1, 50 %`;
 
 /** Road ahead: the course as a curve of headings, read from where the rider is. */
 const N = 56, road = new Float32Array(2 * N), heat = new Float32Array(N);

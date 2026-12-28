@@ -159,20 +159,20 @@ const CORNERS = [0.8, 1, 1.2, 1.5], THOUGHTS = [0.9, 1, 1.1, 1.25];
 /** Share of a refresh that the work may fill; the slowest even pace; how much coarser than possible a picture may be (each side) before a slower pace is the better choice; and what a step more of detail is worth against that. */
 const AIR = 0.85, SLOWEST = 28, COARSE = 0.6, DETAIL = 0.04;
 export interface Place { /** Pixels of a whole picture on this screen, for each step. */ pixels: readonly number[]; /** The smallest share of each side, and the highest step that this phone has the memory for. */ least: number; top: number; /** Pictures a second that the player aims for. */ aim: number }
-export interface Choice { step: number; scale: number; /** The pace for which it is made; 0: it is the least there is, and still too slow. */ rate: number }
+export interface Choice { step: number; scale: number; /** So many pixels are drawn then. */ pixels: number; /** The pace for which it is made; 0: it is the least there is, and still too slow. */ rate: number }
 
 /** The finest picture that this phone can draw at an even pace. Rather thirty good ones a second than forty that come and go and are too coarse as well. */
 export function choose(r: Report, { pixels, least, top, aim }: Place): Choice {
   // after a while a phone is as slow as it was at the end of the test
-  const all = Math.max(r.first.card, r.last.card), page = Math.max(r.first.page, r.last.page), share = r.first.card > 0 ? clamp(2 * (r.first.card - r.half.card) / r.first.card, 0, 1) : 0, wide = all * share, corners = all - wide, most = pixels[top];
-  let best: Choice = { step: 0, scale: least, rate: 0 };
+  const all = Math.max(r.first.card, r.last.card), page = Math.max(r.first.page, r.last.page), share = r.first.card > 0 ? clamp(2 * (r.first.card - r.half.card) / r.first.card, 0, 1) : 0, wide = all * share, corners = all - wide, most = pixels[top], pick = (step: number, scale: number, rate: number): Choice => ({ step, scale, pixels: Math.round(scale * scale * pixels[step]), rate });
+  let best = pick(0, least, 0);
   for (let n = Math.max(1, Math.floor(r.hz / aim + 0.06)); r.hz / n >= SLOWEST; n++) {
     const rate = r.hz / n, room = 1000 / rate * AIR; let good = 0;
     for (let step = top; step >= 0; step--) {
       const left = room - corners * CORNERS[step], scale = Math.floor(100 * Math.min(1, wide > 0 ? Math.sqrt(Math.max(0, left / wide) * pixels[STEP] / pixels[step]) : left > 0 ? 1 : 0)) / 100; if (page * THOUGHTS[step] > room || scale < least) continue;
-      const worth = Math.min(0.9, scale * Math.sqrt(pixels[step] / most)) + step * DETAIL; if (worth > good) { good = worth; best = { step, scale, rate }; }
+      const worth = Math.min(0.9, scale * Math.sqrt(pixels[step] / most)) + step * DETAIL; if (worth > good) { good = worth; best = pick(step, scale, rate); }
     }
-    if (good && best.scale * Math.sqrt(pixels[best.step] / most) >= COARSE) break;
+    if (good && Math.sqrt(best.pixels / most) >= COARSE) break;
   }
   return best;
 }
@@ -213,7 +213,7 @@ export function letter(r: Report, f: Facts, c: Choice | null): string {
     'ms for a picture, graphics chip / processor', `everything ${two(r.first)}, at the end ${two(r.last)}`, `half of the pixels ${two(r.half)}`, ...COSTS.map(k => `${NAMES[k]} ${two(r.costs[k])}`),
     `processor: ride ${n1(r.deeds.ride)}, figures ${n1(r.deeds.figures)}, choosing ${n1(r.deeds.choose)}, telling the chip ${n1(r.deeds.tell)}, interface ${n1(r.deeds.words)}`, `(chip by ${r.clock ? 'its own clock' : 'fences'}, slowest of all with the driver ${n1(r.pace)}; processor for the parts: only telling the chip)`, '',
     `Pictures a second without: ${PLAN.filter(s => s.out.size && s.id !== 'empty' && s.id !== 'still').map(s => `${s.id} ${Math.round(r.rates[s.id])}`).join(', ')}, interface ${Math.round(r.rates.bare)}; half of the pixels ${Math.round(r.rates.half)}, only sky ${Math.round(r.rates.empty)}, nothing drawn ${Math.round(r.rates.still)}`,
-    ...(c ? [`Set to detail ${c.step + 1} of ${STEPS.length}, ${Math.round(c.scale * 100)} %, ${c.rate ? `${Math.round(c.rate)} a second` : 'and too slow all the same'}${f.was ? `. It was ${f.was}` : ''}`] : []),
+    ...(c ? [`Set to detail ${c.step + 1} of ${STEPS.length}, ${Math.round(c.scale * 100)} %, ${(c.pixels / 1e6).toFixed(2)} million pixels, ${c.rate ? `${Math.round(c.rate)} a second` : 'and too slow all the same'}${f.was ? `. It was ${f.was}` : ''}`] : []),
   ].join('\n').slice(0, LETTER);
 }
 
