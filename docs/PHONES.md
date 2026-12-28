@@ -65,8 +65,9 @@ Nobody here has the owner's phone, so the game has to measure by itself and say 
 
 How it stays right: `src/engine/without.ts` leaves parts out by the **names of passes and pipelines**. What is drawn into the pass `picture` with a new name counts as *the rest* until it is entered there; work in passes of other names, as the painting of
 the ground, goes on in every stage and lands in *sky and passes*. The test draws with step 1 and all pixels of it through `Engine.fix`, and what it has found goes to the controller in one place, `keep` in `src/app/game.ts`.
-How to read what comes back: the chip's ms are those of its **pixels**. Phone chips work off the corners beside that, before the pixels of the picture; where corners or the driver are the slow part, the text says *held back by the driver or by corners*, *slowest of
-all* is the true time for a picture, and *pictures a second without* tells which part is to blame.
+How to read what comes back: a part that goes uncovers what is behind it, so every part comes out a little too cheap, and that is found again in *rest and overlaps*. The chip's ms are those of its **pixels**. Phone chips work off the corners beside
+that, before the pixels of the picture; where corners or the driver are the slow part, the text says *held back by the driver or by corners*, *slowest of all* is the true time for a picture, and *pictures a second without* tells which part is to
+blame.
 
 ## Rules for everybody
 - Read `README.md`, `docs/CONTRACTS.md` and the code around your part first. Same style as the code there: dense, few names, comments that say why, in simple English. No new dependencies in the game.

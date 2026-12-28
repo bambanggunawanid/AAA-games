@@ -50,7 +50,7 @@ trees and houses 6.1 / 2.2
 - leaves of that 4.4 / 0.8
 grass 2.6 / 0.9
 riders and cars 0.9 / 0.5
-glass, wires, sparks 1.1 / 0.4
+rest and overlaps 1.1 / 0.4
 sky and passes 2.2 / 0.6
 processor: ride 1.9, figures 2.2, choosing 3.1, telling the chip 5.6, interface 1.3
 (chip by fences, slowest of all with driver and corners 24.9; processor for the parts: only telling the chip)

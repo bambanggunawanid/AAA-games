@@ -119,7 +119,8 @@ export function reduce({ gaps, page, ride, figures, tell, rows }: Taken): Found 
     card: more(rows.filter(r => r.chew && !r.n), full), clock: known.length * 2 > full.length ? middle(known.map(r => r.card! / r.n)) : null, pace: more(plain(2), plain(4)) };
 }
 
-/** Parts of a picture in the order of the report; `ground` with the sea, `things` with their leaves, `leaves` once more by themselves, `empty`: sky, glow and passes that every picture needs, `rest`: what nobody else has asked for. */
+/** Parts of a picture in the order of the report; `ground` with the sea, `things` with their leaves, `leaves` once more by themselves, `empty`: sky, glow and passes that every picture needs, `rest`: what is left of the whole picture, glass, wires and sparks, and what lay hidden: whoever goes
+ *  uncovers what is behind him, and that has to be painted then, so every part comes out a little too cheap. */
 export const COSTS = ['ground', 'shadows', 'things', 'leaves', 'grass', 'riders', 'rest', 'empty'] as const;
 export type CostId = typeof COSTS[number];
 /** What the page does for a picture: the ride itself, moving the figures, choosing what is seen, telling the card, and words and numbers over the picture. */
@@ -153,7 +154,7 @@ export function judge(taken: Readonly<Record<StageId, Taken>>): Report {
   // nobody can look in between, but one sees without which part the ride is really faster; two that both reach what the screen can show differ in what they cost
   const gain = largest(apart, c => F[c].rate + 0.02 * (costs[c].card + costs[c].page));
   return { rate, hz, could: 1000 / Math.max(work, pace), late: F.all.late, longest: F.all.longest, first, last, half: both(F.half), costs, deeds, rates: Object.fromEntries(PLAN.map(s => [s.id, F[s.id].rate])) as Record<StageId, number>, clock, pace, holds,
-    most: holds === 'driver' ? (F[gain].rate > rate * 1.05 ? gain : 'tell') : byCard ? largest(COSTS.filter(c => c !== 'leaves'), c => costs[c].card) : largest(DEEDS, d => deeds[d]) };
+    most: holds === 'driver' ? (F[gain].rate > rate * 1.05 ? gain : 'tell') : byCard ? largest([...apart, 'empty'] as const, c => costs[c].card) : largest(DEEDS, d => deeds[d]) };
 }
 
 /* ---------- the best picture for this phone ---------- */
@@ -188,7 +189,7 @@ export const roomOn = (screen: number): number[] => STEPS.map(s => Math.min(scre
 /* ---------- in words ---------- */
 
 const TAKES: Record<CostId | DeedId, string> = {
-  ground: 'The ground takes', shadows: 'Shadows take', things: 'Trees and houses take', leaves: 'Leaves take', grass: 'Grass takes', riders: 'Riders and cars take', rest: 'Glass, wires and sparks take', empty: 'Sky and glow take',
+  ground: 'The ground takes', shadows: 'Shadows take', things: 'Trees and houses take', leaves: 'Leaves take', grass: 'Grass takes', riders: 'Riders and cars take', rest: 'Everything else takes', empty: 'Sky and glow take',
   ride: 'The ride itself takes', figures: 'Moving riders and cars takes', choose: 'Choosing what can be seen takes', tell: 'Telling the graphics chip what to draw takes', words: 'Words and numbers over the picture take',
 };
 /** For whoever holds the phone: one number, and a few sentences. */
@@ -206,7 +207,7 @@ export interface Facts {
   version: string; chip: string; /** WebGL 2 or WebGPU, and what of its extras is there and what is not. */ way: string; has: readonly string[]; lacks: readonly string[]; system: string; cores: number; /** GB */ memory: number;
   /** Pixels of the whole screen, and of the picture as it was measured. */ screen: readonly [number, number]; drawn: readonly [number, number]; /** Name of the picture in the settings, and what the controller had made of it until then. */ quality: string; was: string;
 }
-const NAMES: Record<CostId, string> = { ground: 'ground and sea', shadows: 'shadows', things: 'trees and houses', leaves: '- leaves of that', grass: 'grass', riders: 'riders and cars', rest: 'glass, wires, sparks', empty: 'sky and passes' }, HELD = { screen: 'only the screen', card: 'the graphics chip', page: 'the processor', driver: 'the driver or by corners', other: 'something else' } as const;
+const NAMES: Record<CostId, string> = { ground: 'ground and sea', shadows: 'shadows', things: 'trees and houses', leaves: '- leaves of that', grass: 'grass', riders: 'riders and cars', rest: 'rest and overlaps', empty: 'sky and passes' }, HELD = { screen: 'only the screen', card: 'the graphics chip', page: 'the processor', driver: 'the driver or by corners', other: 'something else' } as const;
 /** Android's share sheet takes no more (App.java). */
 export const LETTER = 2000;
 /** For whoever works on the game: all that was measured, and nothing about the person. */

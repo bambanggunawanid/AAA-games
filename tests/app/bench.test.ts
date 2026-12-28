@@ -64,6 +64,7 @@ describe('the speed test', () => {
   it('waits for the rest of the land, but not for ever', () => { const m = measure({ ...PHONE, land: 9000 }), n = measure(PHONE); expect(m.seconds - n.seconds).toBeGreaterThan(7.5); expect(m.seconds - n.seconds).toBeLessThan(10); near(m.report.costs, truth(PHONE.card), 0.8); expect(measure({ ...PHONE, land: 1e9 }).seconds).toBeLessThan(70); });
   it('does not blame the phone when the browser holds the pictures back', () => { const { report: r } = measure({ ...PHONE, card: times(PHONE.card, 0.3), saver: 2 }); expect(r.rate).toBeCloseTo(30, 0); expect(r.holds).toBe('other'); expect(r.hz).toBe(60); });
   it('is not fooled by a phone that grows hot and slow on the way', () => { const { report: r } = measure({ ...PHONE, heat: 0.4 }); expect(r.last.card / r.first.card).toBeGreaterThan(1.25); near(r.costs, truth(times(PHONE.card, 1.2)), 1.8); expect(r.costs.ground.card).toBeGreaterThan(9.8); expect(r.costs.rest.card).toBeGreaterThan(-0.5); });
+  it('names a part that somebody can do something about, however much is left over', () => { const { report: r } = measure({ ...PHONE, card: { ...PHONE.card, rest: 14 } }); expect(r.costs.rest.card).toBeGreaterThan(r.costs.ground.card); expect(r.most).toBe('ground'); });
   it('nor by single hitches', () => { const { report: r } = measure({ ...PHONE, noise: 0.25 }); near(r.costs, truth(PHONE.card), 2.2); expect(r.most).toBe('ground'); });
 });
 
@@ -94,7 +95,7 @@ describe('what it says', () => {
   });
   it('has a line for every part in the text that is sent, and room to spare in Android\'s share sheet', () => {
     const t = letter(r, FACTS, c); for (const x of ['Duskline 0.1.0 (523455)', 'ANGLE (ARM, Mali-G57 MC2, OpenGL ES 3.2 v1.r38p1)', 'WebGL 2 with clip control, small floats, ASTC, ETC2, without timer', 'Android 14, web view 131.0.6778.135, 8 cores, 4 GB', 'Screen 2400 x 1080, 60 a second. Drawn 1600 x 720', 'Held back by the graphics chip', 'by fences', 'Set to detail 2 of 4, 84 %, 0.81 million pixels, 60 a second. It was detail 1, 50 %']) expect(t).toContain(x);
-    for (const x of ['everything', 'half of the pixels', 'ground and sea', 'shadows', 'trees and houses', '- leaves of that', 'grass', 'riders and cars', 'glass, wires, sparks', 'sky and passes']) expect(t, x).toMatch(new RegExp(`^${x} -?[\\d.]+ / -?[\\d.]+`, 'm')); expect(Number(/^ground and sea ([\d.]+)/m.exec(t)![1])).toBeCloseTo(PHONE.card.ground + PHONE.card.sea, -0.2);
+    for (const x of ['everything', 'half of the pixels', 'ground and sea', 'shadows', 'trees and houses', '- leaves of that', 'grass', 'riders and cars', 'rest and overlaps', 'sky and passes']) expect(t, x).toMatch(new RegExp(`^${x} -?[\\d.]+ / -?[\\d.]+`, 'm')); expect(Number(/^ground and sea ([\d.]+)/m.exec(t)![1])).toBeCloseTo(PHONE.card.ground + PHONE.card.sea, -0.2);
     expect(t.length).toBeLessThan(1600); const big = Object.fromEntries(COSTS.map(k => [k, { card: -1234.56, page: -1234.56 }])) as Report['costs']; expect(letter({ ...r, costs: big, first: big.rest, last: big.rest, half: big.rest }, { ...FACTS, chip: 'x'.repeat(900) }, c).length).toBeLessThanOrEqual(LETTER);
   });
   it('knows Android and the web view from what they say about themselves, also where they hide it', () => {
