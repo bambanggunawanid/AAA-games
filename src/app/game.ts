@@ -346,7 +346,7 @@ export function createGame(p: Parts): Game {
   function endTest(): void { if (!trial) return; trial.end(); trial = null; Object.assign(m, chosen); }
   function testStep(commands: readonly Command[]): void {
     const t = trial!, r = ride!; if (commands.includes('pause')) return speedTest(false); const go = t.turn(); if (t.over) return tested(t);
-    t.idle = !go; if (!go) return; m.speed = { at: t.progress, says: t.waits ? 'Fetching the rest of the land' : t.stage.says, bare: t.stage.bare, done: null };                       // while only the card works not even the line moves: painting it would cost the card time
+    t.idle = !go; if (!go) return; m.speed = { at: t.progress, says: t.waits ? 'Fetching the land' : t.stage.says, bare: t.stage.bare, done: null };                       // while only the card works not even the line moves: painting it would cost the card time
     if (go.fresh) { r.clock = COURSE.clock; r.session.update(r.clock, IDLE, []); r.session.put(COURSE.s, COURSE.d, COURSE.v); r.camera.reset(); w.stage.riders?.jump('me'); cut = true; }
     rideStep(r, go.dt, IDLE, []); m.hud.hint = ''; fade = 1; hear(go.dt);
   }

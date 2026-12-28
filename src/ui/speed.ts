@@ -31,7 +31,7 @@ export function speedDone(act: UiActions): View {
   send.btn.setAttribute('aria-live', 'polite'); const fill = watch((l: readonly string[]) => { lines.replaceChildren(...l.map(t => h('p', { class: 'say' }, t))); });
   return {
     el: view('tested', h('header', null, title, lines), h('section', { class: 'letter' }, h('h2', null, 'This is what Send hands on'), h('div', { class: 'board' }, letter)), h('nav', { class: 'menu' }, send.el, item('Done', close, { back: true }).el)),
-    back: close, first: () => send.el,
+    back: close, first: () => send.el, entered() { letter.parentElement!.scrollTop = 0; },
     update({ speed }) { const d = speed?.done; if (!d) return; setTitle(d.title); fill(d.lines); setLetter(words = d.text); },
   };
 }
