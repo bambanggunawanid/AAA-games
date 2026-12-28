@@ -111,6 +111,8 @@ describe('the choice of a way to draw', () => {
 });
 
 const MODELS = ['rider_a', 'rider_anim', 'board', 'wagon', 'van', 'pickup', 'grass', 'oak_a', 'oak_b', 'shrubs', 'rocks', 'props'], ONE_BY_ONE = ALL_EXTENSIONS.filter(x => x !== 'WEBGL_multi_draw');
+/** From now on grass is planted until all of it is there, however slow this machine is: what is drawn does not depend on the clock. */
+const untimed = ({ engine }: Bench) => { engine.setQuality({ ...engine.quality, name: 'fixed' }); engine.resize(1280, 720); };
 describe.skipIf(!canServe)('the whole light way without WebGPU', () => {
   let b: Bench; beforeAll(async () => { b = await bench([...MODELS, 'event']); for (let i = 0; i < 12; i++) b.frame(300 + i * 0.4, i === 0); }, 60000); afterAll(() => b?.engine.destroy());
   it('runs without a complaint', () => { expect(b.errors).toEqual([]); expect(b.engine.quality.lite).toBe(true); expect(b.fake.calls.get('WEBGL_multi_draw.multiDrawElementsInstancedWEBGL')).toBeGreaterThan(100); expect(b.fake.calls.get('blitFramebuffer')).toBe(12); });
@@ -151,12 +153,12 @@ describe.skipIf(!canServe)('the whole light way without WebGPU', () => {
     b.fake.reset(); b.fake.loud = true; b.frame(315); b.fake.loud = false; const now = new Map<string, unknown>(); let twice = 0, unit = -1; for (const [k, a] of b.fake.log) { const key = { useProgram: 'p', bindVertexArray: 'v', depthFunc: 'd', depthMask: 'm', frontFace: 'f', bindSampler: `s${a[0]}`, bindBufferBase: `u${a[1]}`, activeTexture: 'a', blendFuncSeparate: 'b', clearColor: 'c', clearDepth: 'z', bindFramebuffer: a[0] === b.fake.gl.FRAMEBUFFER ? 'w' : '' }[k]; if (k === 'bindTexture') { const key = `t${unit} ${a[0]}`; if (now.get(key) === a[1]) twice++; now.set(key, a[1]); continue; } if (k === 'activeTexture') unit = a[0] as number; if (!key) continue; const v = /^(blendFunc|clearColor)/.test(k) ? a.join() : a[a.length - 1]; if (now.has(key) && now.get(key) === v) twice++; now.set(key, v); } expect(twice).toBe(0);
   });
   it('takes few calls for a picture, also where every piece needs one', async () => {
-    const count = (x: Bench) => { x.frame(330, true); for (let i = 0; i < 6; i++) x.frame(330 + i * 0.3); x.fake.reset(); for (let i = 0; i < 6; i++) x.frame(332 + i * 0.3); return x.fake.sum() / 6; }, many = count(b), x = await bench(MODELS, ONE_BY_ONE); x.fake.loud = true; const single = count(x), pieces = x.fake.drew.length / 6; x.engine.destroy();
+    const count = (x: Bench) => { untimed(x); x.frame(330, true); for (let i = 0; i < 6; i++) x.frame(330 + i * 0.3); x.fake.reset(); for (let i = 0; i < 6; i++) x.frame(332 + i * 0.3); return x.fake.sum() / 6; }, many = count(b), x = await bench(MODELS, ONE_BY_ONE); x.fake.loud = true; const single = count(x), pieces = x.fake.drew.length / 6; x.engine.destroy();
     expect(many).toBeLessThan(260); expect(pieces).toBeGreaterThan(80); expect(single - many).toBeLessThan(pieces);
   });
   it('draws with every piece exactly the things that were chosen for it, in the camera and in both shadow boxes', async () => {
     for (const how of [ALL_EXTENSIONS, ONE_BY_ONE]) {
-      const x = await bench(MODELS, how), { scene, lib } = x.engine.shared, names = scene.instances.names; expect(x.engine.g.gl!.many).toBe(how === ALL_EXTENSIONS); for (let i = 0; i < 5; i++) x.frame(300 + i, i === 0); x.fake.reset(); x.fake.loud = true; x.frame(305, true); x.fake.loud = false;
+      const x = await bench(MODELS, how), { scene, lib } = x.engine.shared, names = scene.instances.names; expect(x.engine.g.gl!.many).toBe(how === ALL_EXTENSIONS); untimed(x); for (let i = 0; i < 5; i++) x.frame(300 + i, i === 0); x.fake.reset(); x.fake.loud = true; x.frame(305, true); x.fake.loud = false;
       // levels of a model may share what is drawn
       const want = new Map<string, { view: number; model: string; lod: number; n: number; tris: number }>(), got = new Map<string, number>(), all = x.fake.drew.filter(d => d.kind === 'still'); for (const o of await scene.tally()) { const l = lib.models.get(o.model)?.lods[o.lod]; if (!l) continue; const k = `${o.view} ${(o.view ? l.casts : l.prims)[0].mesh}`, w = want.get(k); if (w) { w.n += o.n; w.tris += o.tris; } else want.set(k, { ...o }); } expect(want.size).toBeGreaterThan(60);
       for (const d of all) {
