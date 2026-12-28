@@ -3,7 +3,7 @@
 import { createAhead } from './ahead.ts';
 import { drawn } from './controls.ts';
 import { keyed, stepped, watch } from './diff.ts';
-import { flag, h, shown, svg, text } from './dom.ts';
+import { flag, h, moves, shown, svg, text } from './dom.ts';
 import { createFight } from './fight.ts';
 import { alienSign } from './faces.ts';
 import { createDots, figures, thousands } from './figures.ts';
@@ -89,7 +89,7 @@ function byDistance(tags: HudModel['tags'], order: HudModel['tags']): HudModel['
 }
 
 function tag(layer: HTMLElement) {
-  const name = h('span'), sign = svg(alienSign), el = layer.appendChild(h('div', { class: 'tag' }, name));
+  const name = h('span'), sign = svg(alienSign), el = moves(layer.appendChild(h('div', { class: 'tag' }, name)));
   name.append(sign);
   const setName = text(name), far = watch((v: boolean) => { sign.toggleAttribute('hidden', !v); }), color = watch((c: number) => { name.style.setProperty('--c', hex(c)); });
   const scale = watch((v: string) => { name.style.scale = v; }), clear = watch((v: string) => { el.style.opacity = v; }); let x = NaN, y = NaN;

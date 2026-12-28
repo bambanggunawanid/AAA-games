@@ -8,9 +8,9 @@ import { type Mat4, type Quat, type V3, m4, quat, smooth, v3 } from '../engine/m
 import type { Down } from '../game/fallen.ts';
 import type { SkillId } from '../game/roster.ts';
 import { createLights, linear } from './lights.ts';
-import { type Heard, createShow } from './show.ts';
+import { type Heard, type Seen, createShow } from './show.ts';
 
-export interface Cast { riders: RiderView[]; cars: readonly CarView[]; dt: number; time: number; eye: V3; ahead: V3; arena?: ArenaView | null }
+export interface Cast { riders: RiderView[]; cars: readonly CarView[]; dt: number; time: number; eye: V3; ahead: V3; /** How far the corners of the picture lie from its middle, one metre away. Without it everything around counts as seen. */ wide?: number; arena?: ArenaView | null }
 export interface Stage {
   readonly riders: Riders | null; draw(c: Cast): void;
   /** Pictures for what happened: sparks, flying cones, blasts. */
@@ -34,13 +34,19 @@ export function createStage(engine: Engine): Stage {
     let p = parts.get(id); if (!p || p.tick !== tick - 1) { p ??= { m: m4.make(), prev: m4.make(), tick }; p.prev.set(m); p.m.set(m); parts.set(id, p); } else { const k = p.prev; p.prev = p.m; p.m = k; p.m.set(m); }
     p.tick = tick; scene.add({ model, m: p.m, prev: p.prev, tint, extra, lod, shadow });
   };
+  /** Whether a ball of radius `r` can be in the picture. What lies beside or behind the camera is not worked out, unless it is so near that its shadow comes along. */
+  const lens = { x: 0, y: 0, z: 0, ax: 0, ay: 0, az: 1, wide: 1e9 }, there: Seen = (x, y, z, r) => {
+    const dx = x - lens.x, dy = y - lens.y, dz = z - lens.z, deep = dx * lens.ax + dy * lens.ay + dz * lens.az; if (deep < -r) return false; const w = Math.max(0, deep) * lens.wide + r * Math.hypot(1, lens.wide); return dx * dx + dy * dy + dz * dz - deep * deep < w * w;
+  }, NEAR = 60;
+  const paints = new Map<number, number[]>(), paint = (c: number): number[] => { let p = paints.get(c); if (!p) paints.set(c, p = linear(c)); return p; };
   /** What a rider threw up lately, carried over so that thin smoke still comes out evenly at every frame rate. */
   const owed = new Map<string, { smoke: number; dust: number; glove: number; spark: number; down: boolean; marks: boolean }>();
   const ground = (x: number, z: number, s: number): number => { const p = track.project(x, z, s), r = track.at(p.s), over = Math.abs(p.d) - (p.d < 0 ? r.hwl : r.hwr); return over < 2.2 || r.flags & 4 ? track.surfaceY(p.s, p.d) : land.height(x, z); };
 
   function trail(v: RiderView, dt: number, eye: V3): void {
     const st = v.state as RiderNetState & Partial<RiderState>, id = v.id; let o = owed.get(id); if (!o) owed.set(id, o = { smoke: 0, dust: 0, glove: 0, spark: 0, down: false, marks: false });
-    const speed = st.speed ?? Math.hypot(st.vx, st.vy, st.vz), far = v3.len(v3.sub([st.x, st.y, st.z], eye)), vel: V3 = [st.vx, st.vy, st.vz], down = (st.flags & RiderFlags.Crashed) !== 0, up = (st.flags & RiderFlags.Airborne) !== 0;
+    const far = Math.hypot(st.x - eye[0], st.y - eye[1], st.z - eye[2]); if (far > 160 && !o.marks && !v.body) { o.down = (st.flags & RiderFlags.Crashed) !== 0; return; }
+    const speed = st.speed ?? Math.hypot(st.vx, st.vy, st.vz), vel: V3 = [st.vx, st.vy, st.vz], down = (st.flags & RiderFlags.Crashed) !== 0, up = (st.flags & RiderFlags.Airborne) !== 0;
     const at = track.project(st.x, st.z, st.s), road = track.at(at.s), over = Math.abs(at.d) - (at.d < 0 ? road.hwl : road.hwr), paved = over < 0.05 || (road.flags & 4) !== 0;
     if (v.body && far < 160) drag(v.body, o, dt, 1 - smooth(50, 160, far)); else if (down && !o.down && far < 160) { const p: V3 = [st.x, st.y + 0.25, st.z], w = v3.mul(vel, 0.45); engine.effects.emit(paved ? 'smoke' : 'dust', p, w, 14, 1.6, 1.3); engine.effects.emit(paved ? 'grit' : 'straw', p, v3.mul(vel, 0.6), 26, 2.6); }
     o.down = down; const wheels = riders?.wheels(id), slip = down || up ? 0 : Math.max(0, st.slide - 0.12) / 0.88;
@@ -94,11 +100,11 @@ export function createStage(engine: Engine): Stage {
   const LAMPS: Record<CarView['kind'], { head: V3; tail: V3 }> = { wagon: { head: [0.667, 0.723, 2.63], tail: [0.86, 0.752, -2.56] }, van: { head: [0.605, 0.8, 2.24], tail: [0.724, 0.905, -2.19] }, pickup: { head: [0.556, 0.681, 2.33], tail: [0.76, 0.767, -2.33] } };
   const hub = (car: string, w: string): V3 => lib.models.get(`${car}/${w}`)?.pivot ?? [0, 0.33, 0], WHEELS = [['wheel_fl', 1], ['wheel_fr', 1], ['wheel_rl', 0], ['wheel_rr', 0]] as const;
   function drive(c: CarView, eye: V3): void {
-    const d = Math.hypot(c.x - eye[0], c.z - eye[2]); if (d > 1100) return; const id = `car${c.id}`, lod = d < 26 ? 0 : d < 90 ? 1 : 2;
+    const d = Math.hypot(c.x - eye[0], c.z - eye[2]); if (d > 1100) return; const shows = d < NEAR || there(c.x, c.y + 0.8, c.z, 4); if (!shows && !(engine.night && d < 200)) return; const id = `car${c.id}`, lod = d < 26 ? 0 : d < 90 ? 1 : 2;
     const q = quat.mul(quat.mul(quat.axis(Y, c.yaw), quat.axis([1, 0, 0], -c.pitch)), quat.axis([0, 0, 1], c.roll)), stand = m4.trs(m4.make(), [c.x, c.y, c.z], q, 1); let body = stand; const shock = shocks.get(c.id);
     // it turns about its rear axle: whoever flies over the bonnet only gets more room, and the wheels stay on the road
     if (shock) { const a = DUCK * shock.hard * Math.max(0, Math.sin(9 * shock.t)) * Math.exp(-2.6 * shock.t) * 1.5; body = m4.mul(m4.make(), stand, m4.trs(m4.make(), [0, -a * AXLE, 0], quat.axis([1, 0, 0], a), 1)); }
-    put(id, c.kind, body, linear(c.tint), undefined, lod);
+    if (shows) put(id, c.kind, body, paint(c.tint), undefined, lod);
     // a lamp shines one way: from the other side nothing of it is seen, not even through the windows
     const { head, tail } = LAMPS[c.kind], way: V3 = [body[8], body[9], body[10]], seen = v3.dot(way, v3.norm(v3.sub(eye, [c.x, c.y + 0.8, c.z]))), front = smooth(-0.12, 0.4, seen), rear = smooth(-0.12, 0.4, -seen);
     if (shock && shock.t < 1.5) { const on = smooth(0, 0.05, shock.t) * smooth(1.5, 1.2, shock.t) * rear; for (const s of [-1, 1]) G.orb(m4.point(body, [tail[0] * s, tail[1], tail[2]]), engine.night ? 0.4 : 0.13, [1, 0.06, 0.03], (engine.night ? 5 : 0.9) * on); }
@@ -107,14 +113,14 @@ export function createStage(engine: Engine): Stage {
       for (const s of [-1, 1]) { const p = m4.point(body, [head[0] * s, head[1], head[2]]); G.orb(p, 0.20 + blinds(p, eye, 0.75) * glare, [1, 0.88, 0.68], (1.6 + 7 * glare) * front); if (d < 220) G.cone(p, dir, 15, 2.3, [1, 0.88, 0.68], 0.05); G.orb(m4.point(body, [tail[0] * s, tail[1], tail[2]]), 0.22, [1, 0.05, 0.03], 2.2 * rear); }
       if (d < 200) lights.add(m4.point(body, [0, head[1], head[2]]), [1, 0.88, 0.68], 62, 95, dir, 27);
     }
-    if (d < 260) for (const [w, front] of WHEELS) { const spin: Quat = quat.mul(quat.axis(Y, front ? c.steer : 0), quat.axis([1, 0, 0], c.wheel)); put(`${id}${w}`, `${c.kind}/${w}`, m4.mul(m4.make(), stand, m4.trs(m4.make(), hub(c.kind, w), spin, 1)), undefined, undefined, lod ? 1 : 0); }
+    if (shows && d < 260) for (const [w, front] of WHEELS) { const spin: Quat = quat.mul(quat.axis(Y, front ? c.steer : 0), quat.axis([1, 0, 0], c.wheel)); put(`${id}${w}`, `${c.kind}/${w}`, m4.mul(m4.make(), stand, m4.trs(m4.make(), hub(c.kind, w), spin, 1)), undefined, undefined, lod ? 1 : 0); }
   }
 
   /* ---- gulls ---- */
   const flocks = (land.info.gulls ?? []).slice(0, 12).map((g, i) => ({ x: g[0], y: g[1], z: g[2], r: g[3] || 25, n: 2 + (i % 3), seed: i * 2.4 }));
   function birds(time: number, eye: V3): void {
     if (lib.models.has('gull')) flocks.forEach((f, i) => {
-      if (Math.hypot(f.x - eye[0], f.z - eye[2]) > 700) return;
+      if (Math.hypot(f.x - eye[0], f.z - eye[2]) > 700 || !there(f.x, f.y + 4, f.z, f.r * 1.7 + 9)) return;
       for (let k = 0; k < f.n; k++) {
         const r = f.r * (0.55 + 0.35 * k), dir = (i + k) % 2 ? 1 : -1, w = 8.5 / r, a = f.seed + k * 2.1 + dir * time * w, y = f.y + 3 * Math.sin(time * 0.23 + k * 2 + f.seed) + k * 2.2;
         const q = quat.mul(quat.mul(quat.axis(Y, dir > 0 ? -a : Math.PI - a), quat.axis([1, 0, 0], -0.05 * Math.cos(time * 0.23 + k * 2 + f.seed))), quat.axis([0, 0, 1], dir * 0.42));
@@ -157,15 +163,15 @@ export function createStage(engine: Engine): Stage {
   }
 
   /* ---- wind wheels turn: once they are in the picture the standing ones make room for moving ones ---- */
-  interface Wheel { id: number; model: string; p: V3; q: Quat; k: number; speed: number; reach: number; at: number }
+  interface Wheel { id: number; model: string; p: V3; q: Quat; k: number; speed: number; reach: number; at: number; r: number }
   let wheels: Wheel[] = [], placed: readonly string[] | null = null;
   function windy(time: number, eye: V3): void {
     if (!engine.enriched) return; if (scene.instances.names !== placed) {                          // once all of the land is there, and again when a file came late
       placed = scene.instances.names; const f = scene.instances.file; wheels = [];
-      for (let i = 0; i < f.count; i++) { const model = f.types[f.type[i]]; if (!model.endsWith('_rotor') || !lib.models.has(model)) continue; const big = model.startsWith('turbine'); wheels.push({ id: i, model, p: [f.pos[i * 3] / 100, f.pos[i * 3 + 1] / 100, f.pos[i * 3 + 2] / 100], q: quat.norm(f.quat.slice(i * 4, i * 4 + 4)), k: f.scale[i] / 1000, speed: big ? 1.15 : 2.6, reach: big ? 9000 : 1500, at: i * 1.7 }); scene.hide(i, true); }
+      for (let i = 0; i < f.count; i++) { const model = f.types[f.type[i]]; if (!model.endsWith('_rotor') || !lib.models.has(model)) continue; const big = model.startsWith('turbine'); wheels.push({ id: i, model, p: [f.pos[i * 3] / 100, f.pos[i * 3 + 1] / 100, f.pos[i * 3 + 2] / 100], q: quat.norm(f.quat.slice(i * 4, i * 4 + 4)), k: f.scale[i] / 1000, speed: big ? 1.15 : 2.6, reach: big ? 9000 : 1500, at: i * 1.7, r: (lib.models.get(model)!.radius + 1) * f.scale[i] / 1000 }); scene.hide(i, true); }
       for (const i of away) scene.hide(i, true);
     }
-    for (const o of wheels) { const d = Math.hypot(o.p[0] - eye[0], o.p[1] - eye[1], o.p[2] - eye[2]); if (d < o.reach) put(`wheel${o.id}`, o.model, m4.trs(m4.make(), o.p, quat.mul(o.q, quat.axis([0, 0, 1], o.at + time * o.speed)), o.k), undefined, undefined, d < o.reach * 0.06 ? 0 : 1, d < 260); }
+    for (const o of wheels) { const d = Math.hypot(o.p[0] - eye[0], o.p[1] - eye[1], o.p[2] - eye[2]); if (d < o.reach && (d < NEAR || there(o.p[0], o.p[1], o.p[2], o.r))) put(`wheel${o.id}`, o.model, m4.trs(m4.make(), o.p, quat.mul(o.q, quat.axis([0, 0, 1], o.at + time * o.speed)), o.k), undefined, undefined, d < o.reach * 0.06 ? 0 : 1, d < 260); }
   }
 
   return {
@@ -185,8 +191,9 @@ export function createStage(engine: Engine): Stage {
         if (e.what === 'sign') { fx.emit('spark', p, [0, 1, 0], 6, 2); return; } away.add(i); scene.hide(i, true); loose.push({ id: i, what: e.what, model: f.types[f.type[i]], p: at, v, q, w: [e.vz * 0.7, 3, -e.vx * 0.7], age: 0, tint: linear(f.tint[i] ?? 0xffffff) });
       }
     },
-    draw({ riders: list, cars, dt, time, eye, ahead, arena }) {
-      tick++; scene.begin(); G.begin(); lights.begin(eye, ahead, time); riders?.draw(list, dt, time, eye, ground, cars, ahead); for (const [id, o] of shocks) if ((o.t += dt) > 3) shocks.delete(id); for (const c of cars) drive(c, eye); birds(time, eye); windy(time, eye); kicks(arena); tumble(dt, eye); show.draw(put, lights, eye, time, dt, arena ?? null); for (const v of list) { shine(v, eye); const own = riders?.drone(v.id); if (own) show.hum(lights, v.id, own, v.state, eye); } lights.end();
+    draw({ riders: list, cars, dt, time, eye, ahead, wide = 1e9, arena }) {
+      lens.x = eye[0]; lens.y = eye[1]; lens.z = eye[2]; lens.ax = ahead[0]; lens.ay = ahead[1]; lens.az = ahead[2]; lens.wide = wide;
+      tick++; scene.begin(); G.begin(); lights.begin(eye, ahead, time); riders?.draw(list, dt, time, eye, ground, cars, there); for (const [id, o] of shocks) if ((o.t += dt) > 3) shocks.delete(id); for (const c of cars) drive(c, eye); birds(time, eye); windy(time, eye); kicks(arena); tumble(dt, eye); show.draw(put, lights, eye, time, dt, arena ?? null, there); for (const v of list) { shine(v, eye); const own = riders?.drone(v.id); if (own) show.hum(lights, v.id, own, v.state, eye); } lights.end();
       const fx = engine.effects, own = list.find(v => v.hero && v.body)?.body?.fall.mid; fx.spare = own ? { eye, at: [own[0], own[1], own[2]] } : null; if (engine.quality.lite) for (const v of list) if (v.body && Math.hypot(v.state.x - eye[0], v.state.z - eye[2]) < 45) press(v.body);
       if (dt > 0) for (const v of list) trail(v, dt, eye); fx.update(dt, (x, z) => land.height(x, z));
       if (tick % 600 === 0) for (const [k, p] of parts) if (p.tick < tick - 600) parts.delete(k);

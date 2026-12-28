@@ -20,7 +20,7 @@ html { --safe-l: max(env(safe-area-inset-left, 0px), var(--cut-l, 0px)); --safe-
   --side: max(clamp(1.4rem, 5.4vw, 6.4rem), var(--safe-l) + .8rem, var(--in)); --right: max(clamp(1.4rem, 5.4vw, 6.4rem), var(--safe-r) + .8rem, var(--in));
   --top: max(clamp(1rem, 6vh, 4rem), var(--safe-t) + .6rem); --foot: max(clamp(1rem, 4.6vh, 3rem), var(--safe-b) + .5rem);
   --ease: cubic-bezier(.2, .75, .25, 1);
-  --near: 0 0 .13rem rgb(var(--dark) / .6), 0 .05rem .26rem rgb(var(--dark) / .6), 0 0 .7rem rgb(var(--dark) / .4); --wide: 0 0 1.7rem rgb(var(--dark) / .4); --halo: var(--near), var(--wide);
+  --near: 0 0 .13rem rgb(var(--dark) / .6), 0 .05rem .26rem rgb(var(--dark) / .6); --wide: 0 0 .7rem rgb(var(--dark) / .4), 0 0 1.7rem rgb(var(--dark) / .4); --halo: var(--near), var(--wide);
   --deep: 0 0 .11rem rgb(var(--dark) / .75), 0 0 .26rem rgb(var(--dark) / .6), 0 .06rem .7rem rgb(var(--dark) / .55), 0 0 1.4rem rgb(var(--dark) / .45), 0 0 2.8rem rgb(var(--dark) / .4);
   --shade: radial-gradient(closest-side, rgb(112 60 18 / .35), rgb(112 60 18 / .29) 25%, rgb(112 60 18 / .17) 50%, rgb(112 60 18 / .055) 75%, transparent);
   --cast: drop-shadow(0 0 .06rem rgb(var(--dark) / .5)) drop-shadow(0 .06rem .2rem rgb(var(--dark) / .45)) drop-shadow(0 0 1rem rgb(var(--dark) / .34));
@@ -313,7 +313,7 @@ html { --safe-l: max(env(safe-area-inset-left, 0px), var(--cut-l, 0px)); --safe-
 
 /* What lies over the moving picture is cut into small pieces, each a surface of its own and as large as what is seen of it. Left alone the browser makes one or two surfaces of the whole screen out of
    them, and a phone blends every pixel of those over the picture again, sixty times a second. What moves with a thumb moves without being painted anew */
-.dk :is(.race, .speed, .score, .hint, .arms, .skillring, .lampsign, .warn, .rings, .energy, .pause, .lampkey) { will-change: transform; } .dk .line, .dk .line i { will-change: translate; }
+.dk :is(.race, .speed, .score, .hint, .arms, .skillring, .lampsign, .warn, .rings, .line, .line i, .energy, .pause, .lampkey) { will-change: transform; }
 
 .dk .hud {
   position: absolute; inset: 0; opacity: 0; visibility: hidden; transition: opacity .25s ease-out, visibility 0s .25s;
@@ -438,7 +438,7 @@ html { --safe-l: max(env(safe-area-inset-left, 0px), var(--cut-l, 0px)); --safe-
   &.idle :is(.steer, .thumb) { display: none; }
   .line {
     position: absolute; left: 0; top: 0; width: 9rem; height: .13rem; margin: -.065rem -4.5rem; background: #fff; box-shadow: 0 0 .4rem rgb(var(--dark) / .6); pointer-events: none; opacity: .75;
-    translate: calc(max(1.6rem, var(--safe-l) + .6rem) + 4.5rem) calc(100vh - max(5.6rem, var(--safe-b) + 5rem)); transition: opacity .15s;
+    transform: translate(calc(max(1.6rem, var(--safe-l) + .6rem) + 4.5rem), calc(100vh - max(5.6rem, var(--safe-b) + 5rem))); transition: opacity .15s;
     i { position: absolute; left: 50%; top: 50%; width: 2.7rem; height: 2.7rem; margin: -1.35rem; border-radius: 50%; border: .15rem solid #fff; box-shadow: 0 0 .5rem rgb(var(--dark) / .5), inset 0 0 .5rem rgb(var(--dark) / .35); }
     &.on { opacity: 1; i { border-color: var(--line); } }
   }
@@ -473,13 +473,13 @@ html { --safe-l: max(env(safe-area-inset-left, 0px), var(--cut-l, 0px)); --safe-
 }
 /* a tablet is held at its sides, further up, by bigger hands' reach: larger rings, lifted off the corner */
 @media (min-width: 740px) and (min-height: 600px) {
-  .dk .touch { --u: 1.16rem; --b: max(4.4rem, var(--safe-b) + 4rem); .ring { font-size: 1.25rem; } .ring:is(.skill, .shove, .fire) { font-size: 1.12rem; } .line { translate: 7rem calc(100vh - 9.4rem); } }
+  .dk .touch { --u: 1.16rem; --b: max(4.4rem, var(--safe-b) + 4rem); .ring { font-size: 1.25rem; } .ring:is(.skill, .shove, .fire) { font-size: 1.12rem; } .line { transform: translate(7rem, calc(100vh - 9.4rem)); } }
 }
 
 /* ---------- phones: small letters need a closer, denser shadow and the numbers take up more of the picture ---------- */
 
 @media (max-height: 480px), (orientation: portrait) {
-  .dk { --near: 0 0 2px rgb(var(--dark) / .75), 0 0 4px rgb(var(--dark) / .55), 0 1px 10px rgb(var(--dark) / .5); --wide: 0 0 26px rgb(var(--dark) / .4); --deep: 0 0 2px rgb(var(--dark) / .9), 0 0 4px rgb(var(--dark) / .7), 0 1px 9px rgb(var(--dark) / .6), 0 0 20px rgb(var(--dark) / .5), 0 0 40px rgb(var(--dark) / .4); }
+  .dk { --near: 0 0 2px rgb(var(--dark) / .75), 0 0 4px rgb(var(--dark) / .55); --wide: 0 1px 10px rgb(var(--dark) / .5), 0 0 26px rgb(var(--dark) / .4); --deep: 0 0 2px rgb(var(--dark) / .9), 0 0 4px rgb(var(--dark) / .7), 0 1px 9px rgb(var(--dark) / .6), 0 0 20px rgb(var(--dark) / .5), 0 0 40px rgb(var(--dark) / .4); }
   .dk::before { background: linear-gradient(rgb(var(--dark) / .4), rgb(var(--dark) / .26) 5rem, rgb(var(--dark) / .1) 9rem, transparent 13rem, transparent calc(100% - 9rem), rgb(var(--dark) / .3)); }
 }
 

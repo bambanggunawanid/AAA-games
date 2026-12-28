@@ -16,13 +16,14 @@ export function shadowsOf(css: string): Shadow[] {
   return [...css.matchAll(/([a-z-]+\([^)]*\)|#[\da-f]+)\s+(-?[\d.]+)px\s+(-?[\d.]+)px\s+([\d.]+)px/gi)].map(([, color, x, y, blur]) => ({ color, x: Number(x), y: Number(y), blur: Number(blur) }));
 }
 
-/** All signs of one font, size and colour side by side: above only their shadows, below them the signs themselves, because the shadow of one must not fall on its neighbour. In pixels of the screen. */
-interface Sheet { picture: HTMLCanvasElement; cell: number; step: number[]; room: number; high: number }
+/** All signs of one font, size and colour side by side: above only their shadows, below them the signs themselves, because the shadow of one must not fall on its neighbour. In pixels of the screen.
+ *  A sign stands `room` pixels inside its cell and is drawn from `top` on, `tall` high. */
+interface Sheet { picture: HTMLCanvasElement; cell: number; step: number[]; room: number; high: number; top: number; tall: number }
 const sheets = new Map<string, Sheet>();
 /** Paints a sheet with the help of `g`, whose canvas stands where the figures will: only there it knows the style, figures of equal width included. */
 function sheetOf(g: CanvasRenderingContext2D, s: CSSStyleDeclaration, k: number): Sheet {
   const font = `${s.fontWeight} ${parseFloat(s.fontSize) * k}px ${s.fontFamily}`, key = [font, s.color, s.textShadow, s.lineHeight, s.letterSpacing, document.fonts.check(font, SIGNS)].join('|'), known = sheets.get(key); if (known) return known;
-  const size = parseFloat(s.fontSize) * k, line = parseFloat(s.lineHeight) * k || size * 1.2, gap = parseFloat(s.letterSpacing) * k || 0, shadows = shadowsOf(s.textShadow).map(q => ({ ...q, x: q.x * k, y: q.y * k, blur: q.blur * k })).reverse(), room = Math.ceil(Math.max(2, ...shadows.map(q => q.blur * REACH + Math.max(Math.abs(q.x), Math.abs(q.y)))));
+  const size = parseFloat(s.fontSize) * k, line = parseFloat(s.lineHeight) * k || size * 1.2, gap = parseFloat(s.letterSpacing) * k || 0, shadows = shadowsOf(s.textShadow).map(q => ({ ...q, x: q.x * k, y: q.y * k, blur: q.blur * k })).reverse(), room = Math.ceil(Math.max(3, ...shadows.map(q => q.blur * REACH + Math.max(Math.abs(q.x), Math.abs(q.y)))));
   g.font = font; const m = g.measureText('0'), up = Math.round(m.fontBoundingBoxAscent ?? size), down = Math.round(m.fontBoundingBoxDescent ?? size * .2), widths = [...SIGNS].map(c => g.measureText(c).width), widest = Math.max(...widths.slice(0, FIGURES)), cell = Math.ceil(widest) + 2 * room, high = Math.round(line) + 2 * room, base = room + Math.round((line - up - down) / 2) + up;
   const picture = document.createElement('canvas'), to = picture.getContext('2d')!, c = g.canvas, AWAY = cell * 4; picture.width = cell * SIGNS.length; picture.height = high * 2; c.width = cell; c.height = high;
   [...SIGNS].forEach((t, i) => {
@@ -30,7 +31,7 @@ function sheetOf(g: CanvasRenderingContext2D, s: CSSStyleDeclaration, k: number)
     g.font = font; g.fillStyle = '#000'; for (const q of shadows) { g.shadowColor = q.color; g.shadowBlur = q.blur; g.shadowOffsetX = AWAY + q.x; g.shadowOffsetY = q.y; g.fillText(t, x - AWAY, base); }          // the sign itself stays outside
     to.drawImage(c, i * cell, 0); g.shadowColor = 'transparent'; g.clearRect(0, 0, cell, high); g.fillStyle = s.color; g.fillText(t, x, base); to.drawImage(c, i * cell, high); g.clearRect(0, 0, cell, high);
   });
-  const o = { picture, cell, step: widths.map((w, i) => (i < FIGURES ? widest : w) + gap), room, high }; sheets.set(key, o); return o;
+  const top = Math.max(0, base - Math.ceil(size * .8)), o = { picture, cell, step: widths.map((w, i) => (i < FIGURES ? widest : w) + gap), room, high, top, tall: Math.min(high, base + Math.ceil(size * .2)) - top }; sheets.set(key, o); return o;
 }
 
 /** Calls `fit` whenever the place has another size or the letters have arrived. */
@@ -39,17 +40,26 @@ function fitting(place: Element, fit: () => void): () => void {
 }
 const fineness = () => Math.min(3, devicePixelRatio || 1);
 
-/** A number in `place`, whose style says how it looks and to which side it is set. Returns the way to change it. */
+/** A number in `place`, whose style says how it looks and to which side it is set. */
 export function figures(place: HTMLElement): { set(t: string): void; dispose(): void } {
   const hold = h('span', { class: 'hold' }), holds = text(hold), el = h('canvas', { class: 'figures' }), g = el.getContext('2d')!; place.append(hold, el);
-  let sheet: Sheet | null = null, last = '', k = 1;
-  const draw = () => {
-    const s = sheet!; let wide = 0; for (let i = 0; i < last.length; i++) wide += s.step[sign(last.charCodeAt(i))]; const w = Math.round(wide) + 2 * s.room;
-    if (w !== el.width || s.high !== el.height) { el.width = w; el.height = s.high; el.style.cssText = `width: ${w / k}px; height: ${s.high / k}px; margin: ${-s.room / k}px`; } else g.clearRect(0, 0, w, s.high);
-    for (let row = 0; row < 2; row++) { let x = 0; for (let i = 0; i < last.length; i++) { const n = sign(last.charCodeAt(i)); g.drawImage(s.picture, n * s.cell, row * s.high, s.cell, s.high, Math.round(x), 0, s.cell, s.high); x += s.step[n]; } }
+  let sheet: Sheet | null = null, last = '', shape = '', k = 1;
+  /** Draws everything from sign `from` on. What stands before it is only touched where the shadow of `from` lies on it. */
+  const draw = (from: number) => {
+    const s = sheet!, n = last.length; let wide = 0, left = 0; for (let i = 0; i < n; i++) { if (i === from) left = Math.round(wide); wide += s.step[sign(last.charCodeAt(i))]; } const w = Math.round(wide) + 2 * s.room;
+    if (w !== el.width || s.high !== el.height) { el.width = w; el.height = s.high; el.style.cssText = `width: ${w / k}px; height: ${s.high / k}px; margin: ${-s.room / k}px`; left = 0; }
+    g.save(); g.beginPath(); g.rect(left, 0, w - left, s.high); g.clip(); g.clearRect(left, 0, w - left, s.high);
+    for (let row = 0; row < 2; row++) for (let i = 0, x = 0; i < n; i++) {
+      const c = sign(last.charCodeAt(i)), X = Math.round(x); x += s.step[c]; if (X + s.cell <= left) continue;
+      if (row) g.drawImage(s.picture, c * s.cell + s.room - 2, s.high + s.top, s.cell - 2 * s.room + 4, s.tall, X + s.room - 2, s.top, s.cell - 2 * s.room + 4, s.tall); else g.drawImage(s.picture, c * s.cell, 0, s.cell, s.high, X, 0, s.cell, s.high);
+    } g.restore();
   };
-  const off = fitting(place, () => { if (!place.isConnected) return; k = fineness(); sheet = sheetOf(g, getComputedStyle(el), k); el.width = 0; if (last) draw(); });
-  return { set(t) { if (t === last) return; last = t; holds(t.replace(/\d/g, '0')); if (sheet) draw(); }, dispose: off };
+  const off = fitting(place, () => { if (!place.isConnected) return; k = fineness(); sheet = sheetOf(g, getComputedStyle(el), k); el.width = 0; if (last) draw(0); });
+  return {
+    set(t) {
+      if (t === last) return; const was = last, now = t.replace(/\d/g, '0'); let from = 0; if (now === shape) while (t[from] === was[from]) from++; else holds(shape = now);
+      last = t; if (sheet) draw(from);
+    }, dispose: off };
 }
 
 const DARK = 'rgb(22 13 7 / .8)', RING = 'rgb(255 255 255 / .9)', OWN = '#ffd23f';

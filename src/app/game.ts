@@ -405,7 +405,7 @@ export function createGame(p: Parts): Game {
     },
     /** The blur of motion goes by the time that passes on the road. Slow motion is a slower camera, not a longer shutter, and whoever falls over a car is meant to be seen and not to melt into it. */
     paint() {
-      const eye: V3 = [pose.x, pose.y, pose.z]; if (cut) w.stage.cut(); const l = Math.hypot(pose.tx - pose.x, pose.ty - pose.y, pose.tz - pose.z) || 1, ahead: V3 = [(pose.tx - pose.x) / l, (pose.ty - pose.y) / l, (pose.tz - pose.z) / l]; w.stage.draw({ riders: views, cars, dt: frameDt, time, eye, ahead, arena: ride?.session.arena ?? null });
+      const eye: V3 = [pose.x, pose.y, pose.z]; if (cut) w.stage.cut(); const l = Math.hypot(pose.tx - pose.x, pose.ty - pose.y, pose.tz - pose.z) || 1, ahead: V3 = [(pose.tx - pose.x) / l, (pose.ty - pose.y) / l, (pose.tz - pose.z) / l]; w.stage.draw({ riders: views, cars, dt: frameDt, time, eye, ahead, wide: Math.tan(pose.fov / 2) * Math.hypot(1, shape()) * 1.05, arena: ride?.session.arena ?? null });
       const light = !ride && film && m.screen !== 'rider' && m.screen !== 'lobby' ? film.light : 1, eased = fade * fade * (3 - 2 * fade);
       w.engine.render({ time, dt: Math.max(frameDt, 1e-3), camera: pose, speed: clamp(pace / 30, 0, 1), hero, fade: eased * light, cut, motionBlur: frameDt > 0 ? saved.settings.motionBlur * (ride ? (ride.online ? 1 : ride.slow) * (ride.session.rider.crash ? 0.35 : 1) : 1) : 0 }); cut = false;
     },

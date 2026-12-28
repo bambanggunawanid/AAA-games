@@ -13,14 +13,20 @@ const COLORS = Array.from({ length: STEPS + 1 }, (_, i) => {
 /** Canvas units per pixel. Whole numbers go into the canvas calls as they are, fractions would leave 7 KB of garbage a frame. */
 const FINE = 32;
 /** Shortest time between two drawings, ms, and how far a point of the line has to be from where it was drawn, in pixels. */
-export const OFTEN = 66, MOVED = 0.6;
+export const OFTEN = 80, MOVED = 0.7;
+/** The dark bed under the line: half its width in units, and how dark it is in the middle. */
+const BED = .32, DARK = .41;
 
 export function createAhead() {
   const el = h('canvas', { class: 'ahead' }), g = el.getContext('2d')!;
   let w = 0, hgt = 0, dpr = 1, unit = 16, x0 = 0, y0 = 0, scale = 0, last = 0, xs = new Int32Array(64), ys = new Int32Array(64), drawn = -1e9, count = 0, wasX = new Int32Array(64), wasY = new Int32Array(64), wasTone = new Uint8Array(64);
+  /** One soft dark spot. Laid down at every point of the road they make the bed, for a fifth of what strokes in five widths cost. */
+  const soft = document.createElement('canvas'), dab = (): void => {
+    const r = Math.max(2, Math.ceil(unit * BED * dpr)), b = soft.getContext('2d')!; soft.width = soft.height = 2 * r; const f = b.createRadialGradient(r, r, 0, r, r, r); for (let i = 0; i <= 8; i++) f.addColorStop(i / 8, `rgba(24,14,6,${Math.sqrt(1 - (i / 8) ** 2).toFixed(3)})`); b.fillStyle = f; b.fillRect(0, 0, 2 * r, 2 * r);
+  };
   const size = new ResizeObserver(() => {
     dpr = Math.min(3, devicePixelRatio || 1); w = el.clientWidth; hgt = el.clientHeight; unit = hgt / 11; scale = 0; count = 0;
-    el.width = Math.round(w * dpr); el.height = Math.round(hgt * dpr);
+    el.width = Math.round(w * dpr); el.height = Math.round(hgt * dpr); if (w) dab();
   });
   size.observe(el);
   const wide = (v: number) => { g.lineWidth = Math.round(unit * v * FINE); };
@@ -47,16 +53,10 @@ export function createAhead() {
 
       g.setTransform(dpr / FINE, 0, 0, dpr / FINE, 0, 0);
       g.clearRect(0, 0, (w + 1) * FINE, (hgt + 1) * FINE);
-      g.lineCap = 'round'; g.lineJoin = 'bevel';                  // the points lie so close together that nobody sees a corner, and round ones cost most of all
       // a soft dark bed first, so that white holds on a white sky. It ends before the line does, like the line it fades
-      g.strokeStyle = 'rgba(24,14,6,.16)';
-      for (let pass = 0; pass < 3; pass++) {
-        const end = Math.round(n * (.95 - pass * .08));
-        wide(.60 - pass * .15);
-        g.beginPath(); g.moveTo(xs[0], ys[0]);
-        for (let i = 2; i < end; i += 2) g.lineTo(xs[i], ys[i]);
-        g.stroke();
-      }
+      const half = soft.width / dpr / 2, step = Math.hypot(xs[1] - xs[0], ys[1] - ys[0]) / FINE, dark = 1 - (1 - DARK) ** (2 * step / (Math.PI * half)), r = Math.round(half * FINE);
+      for (let i = 0; i < n * .97; i++) { const left = (.97 - i / n) / .22; g.globalAlpha = left < 1 ? dark * left : dark; g.drawImage(soft, xs[i] - r, ys[i] - r, 2 * r, 2 * r); }
+      g.lineCap = 'round'; g.lineJoin = 'bevel';                  // the points lie so close together that nobody sees a corner
       // then runs of one colour, thinner and fainter with distance like a real road
       for (let i = 0; i < n - 1;) {
         const c = tone(heat[i]), part = i * 6 / n | 0, from = i;

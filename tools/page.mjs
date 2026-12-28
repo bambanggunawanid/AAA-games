@@ -60,8 +60,8 @@ await page.evaluate(({ hide }) => {
   /** The same with two thumbs on the glass, as on a phone: there the knob goes with the left one in every picture. */
   const touch = (type, id, on, x, y) => on.dispatchEvent(new PointerEvent(type, { pointerId: id, clientX: x, clientY: y, pointerType: 'touch', isPrimary: id === 1, bubbles: true, cancelable: true })), find = q => document.querySelector(q); let pressed = '';
   P.thumbs = () => {
-    const c = P.want, area = find('.touch .steer'), line = find('.touch .line'); if (!c || !area?.offsetParent) return; const x0 = innerWidth * 0.2, y = innerHeight * 0.72; if (!line.classList.contains('on')) { pressed = ''; touch('pointerdown', 1, area, x0, y); }
-    touch('pointermove', 1, area, x0 + (c.steer ? Math.sign(c.steer) * (0.07 + 0.93 * Math.abs(c.steer)) : 0) * line.clientWidth / 2, y); const key = ['fire', 'skill', 'slide', 'brake', 'tuck'].find(k => c[k] && find(`.touch .ring.${k}`)?.offsetParent) ?? ''; if (key === pressed) return; const pad = find('.touch .thumb'); if (pressed) touch('pointerup', 2, pad, 0, 0); pressed = key;
+    const c = P.want, area = find('.touch .steer'), line = find('.touch .line'); if (!c || D.model.screen !== 'ride' || D.model.paused || D.model.crash) return; const x0 = innerWidth * 0.2, y = innerHeight * 0.72; if (!line.classList.contains('on')) { pressed = ''; touch('pointerdown', 1, area, x0, y); }
+    touch('pointermove', 1, area, x0 + (c.steer ? Math.sign(c.steer) * (0.07 + 0.93 * Math.abs(c.steer)) : 0) * (P.reach ??= line.clientWidth / 2), y); const key = ['fire', 'skill', 'slide', 'brake', 'tuck'].find(k => c[k]) ?? ''; if (key === pressed) return; const pad = find('.touch .thumb'); if (pressed) touch('pointerup', 2, pad, 0, 0); pressed = key;
     if (key) { const b = find(`.touch .ring.${key}`).getBoundingClientRect(); touch('pointerdown', 2, pad, b.x + b.width / 2, b.y + b.height / 2); }
   };
   P.go = sec => { for (let i = 0; i < Math.round(sec / DT); i++) { P.drive(); if (P.want) D.input.touch(P.want); P.now += 1000 * DT; D.game.step(P.now, DT); } }; P.until = test => { for (let i = 0; i < 40000 && !test(); i++) P.go(DT); };

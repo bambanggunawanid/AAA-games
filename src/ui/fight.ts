@@ -1,7 +1,7 @@
 /** What a ride with skills and foes adds to the numbers: the ring of energy, rockets, drone, jets, the mark on a target and the row of aliens.
  *  A plain race shows none of it. As in hud.ts only the mark moves in every picture (`mark`), everything else changes with the clock (`look`), and only what changed is touched. */
 import { keyed, stepped, watch } from './diff.ts';
-import { flag, h, shown, svg, text } from './dom.ts';
+import { flag, h, moves, shown, svg, text } from './dom.ts';
 import { alienSign, droneSign, lampSign, rocketSign } from './faces.ts';
 import { hex, type Input } from './format.ts';
 import type { FightHud, UiModel } from './types.ts';
@@ -29,7 +29,7 @@ export function createFight() {
   const tank = h('i'), fuel = h('div', { class: 'fuel' }, 'Jets', h('span', null, tank)), hasJets = shown(fuel), fuelLeft = watch((v: string) => { tank.style.scale = `${v} 1`; }), low = flag(fuel, 'low');
 
   const mark = svg('<svg viewBox="-40 -40 80 80" aria-hidden="true"><path class="corners" d="M-30-18V-30H-18M18-30H30V-18M30 18V30H18M-18 30H-30V18"/><circle class="arc" r="21" pathLength="1" transform="rotate(-90)"/><path class="point" d="M0-5L5 0 0 5-5 0z"/></svg>');
-  const markArc = mark.querySelector<SVGCircleElement>('.arc')!, prey = h('span'), setPrey = text(prey), lock = h('div', { class: 'lock' }, mark, prey), aiming = flag(lock, 'on'), locked = flag(lock, 'locked');
+  const markArc = mark.querySelector<SVGCircleElement>('.arc')!, prey = h('span'), setPrey = text(prey), lock = moves(h('div', { class: 'lock' }, mark, prey)), aiming = flag(lock, 'on'), locked = flag(lock, 'locked');
   let atX = NaN, atY = NaN; const close = watch((v: string) => { mark.style.scale = v; }), held = watch((v: string) => { markArc.style.strokeDashoffset = v; });
 
   const foes = h('div', { class: 'foes' }), hasFoes = shown(foes);

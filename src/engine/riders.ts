@@ -17,8 +17,8 @@ export interface Beam { p: V3; d: V3 }
 export interface Riders {
   /** Measures characters that have arrived, for about `ms` at a time: those somebody wears, and with `all` the others, too. False when there is nothing left to do. */
   prepare(ms?: number, all?: boolean): boolean;
-  /** `cars`: those on the road, arms fold when one comes too near. `ahead`: where the camera looks. With it only the hero gets a new pose in every picture, everybody else as often as one can see it. */
-  draw(views: RiderView[], dt: number, time: number, eye: V3, ground: (x: number, z: number, s: number) => number, cars?: readonly CarView[], ahead?: V3): void;
+  /** `cars`: those on the road, arms fold when one comes too near. `seen`: whether a ball at this place can be in the picture. With it only the hero gets a new pose every time, everybody else as often as one can see it. */
+  draw(views: RiderView[], dt: number, time: number, eye: V3, ground: (x: number, z: number, s: number) => number, cars?: readonly CarView[], seen?: (x: number, y: number, z: number, r: number) => boolean): void;
   /** Top of the helmet, the gloves and the wheels that leave marks (the two rear ones, or one of each shoe) of a rider drawn in the last frame. */
   head(id: string): V3 | null; glove(id: string): V3 | null; wheels(id: string): V3[] | null;
   /** Mouths of the jets, front opening of the launcher, the drone, the head lamp and the glowing places below a hoverboard, as drawn in the last frame; null when there is none. */
@@ -149,9 +149,7 @@ export function createRiders(s: Shared, atOnce = false): Riders | null {
   const [near0, near1] = s.quality?.lite ? [2.5, 13] : [7, 22];
   const level = (v: RiderView, eye: V3): [number, number] => { const d = v3.len(v3.sub([v.state.x, v.state.y, v.state.z], eye)); return [d, v.hero || d < near0 ? 0 : d < near1 ? 1 : 2]; };
   /** Seconds between two poses of somebody who is `d` metres away. Beside or behind the camera only his shadow can be seen, and nobody looks at its hands. */
-  const UNSEEN = 1 / 8, often = (v: RiderView, d: number, eye: V3, ahead: V3): number => {
-    const x = v.state.x - eye[0], y = v.state.y + 1 - eye[1], z = v.state.z - eye[2], deep = x * ahead[0] + y * ahead[1] + z * ahead[2]; if (deep < -2 || x * x + y * y + z * z - deep * deep > (Math.max(0, deep) * 1.7 + 2.5) ** 2) return UNSEEN; return d < 14 ? 1 / 30 : d < 40 ? 1 / 16 : 1 / 10;
-  };
+  const UNSEEN = 1 / 8, often = (d: number, there: boolean): number => (!there ? UNSEEN : d < 14 ? 1 / 30 : d < 40 ? 1 / 16 : 1 / 10);
   const aiming = new Set<string>(); let tick = 0, traffic: readonly CarView[] = [];
   /** The car that somebody at p has beside him, or will have in a moment. Right in front of one nobody folds his arms to the side. */
   const carAt = (p: V3): CarView | null => { for (const c of traffic) { if (Math.abs(c.x - p[0]) + Math.abs(c.z - p[2]) > 14) continue; look(c); const q = into(p[0], p[1], p[2]); if (Math.abs(q.x) < 2.8 && Math.abs(q.z) < LONG + 5 && q.y < 2.2 && (Math.abs(q.z) < LONG || Math.abs(q.x) > 0.8)) return c; } return null; };
@@ -397,14 +395,14 @@ export function createRiders(s: Shared, atOnce = false): Riders | null {
         if (performance.now() >= until) return true;
       }
     },
-    draw(views, dt, time, eye, ground, cars = [], ahead) {
+    draw(views, dt, time, eye, ground, cars = [], seen) {
       tick++; traffic = cars; for (const v of views) {
         const who = characterOf(v.look.who).id, gear = gearFor(who, v.look.gear), kit = kitOf(who); let o = actors.get(v.id);
         // another body or another gear: a new actor, who goes on where the old one was
         if (!o || o.kit !== kit || o.gear !== gear || o.who !== who) { const n = new Actor(kit, gear, who); if (o) { n.clock = o.clock; n.fly = o.fly; n.stride = o.stride; n.leg = o.leg; n.acts = o.acts; n.seen = o.seen; } actors.set(v.id, o = n); }
         // nobody rides that far within a frame: put back on the road, or blinked ahead
         const st = v.state, here: V3 = [st.x, st.y, st.z], pace = v3.len([st.vx, st.vy, st.vz]); if (o.seen < tick - 1 || (o.at && v3.len(v3.sub(here, o.at)) > 3 + 1.5 * dt * Math.max(pace, o.pace))) o.fresh = true; o.at = here; o.pace = pace; o.seen = tick; const [d, lod] = level(v, eye);
-        const every = v.hero || !ahead ? 0 : often(v, d, eye, ahead); o.update(v, dt, time, ground, v.hero ? Math.min(d, 6) : d, lod < 2 && every < UNSEEN, every); o.submit(v, lod);
+        const every = v.hero || !seen ? 0 : often(d, seen(st.x, st.y + 1, st.z, 1.5)); o.update(v, dt, time, ground, v.hero ? Math.min(d, 6) : d, lod < 2 && every < UNSEEN, every); o.submit(v, lod);
       }
       for (const [id, o] of actors) if (o.seen < tick - 600) { actors.delete(id); aiming.delete(id); }
     },
