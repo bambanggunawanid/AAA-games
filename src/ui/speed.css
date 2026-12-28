@@ -2,6 +2,8 @@
 
 /* it ends the ride that is going on, so the pause does not offer it (body[data-screen], main.ts) */
 body[data-screen=ride] .dk .speedrow { display: none; }
+/* only the light way of drawing has something to set */
+#ui:not([data-light]) .speedrow .sets { display: none; }
 
 /* ---------- while it runs: between the clock and the road ahead, where a ride has nothing to say ---------- */
 

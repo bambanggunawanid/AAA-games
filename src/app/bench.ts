@@ -64,8 +64,8 @@ export function createBench({ now, card, after, change }: Hands): Bench {
     // at the very beginning: how much it takes until the card has chewed long enough
     if (!k && tries < 7) return { n: 0, chew };
     // then a few rows with nothing to chew, two pictures and four: there the slowest of page, driver and card sets the pace, as in a ride
-    if (!k) { const two = count(rows, 2, false), four = count(rows, 4, false); if (two < 3 || four < 3) return { n: two > four ? 4 : 2, chew: 0 }; }
-    const none = count(rows, 0, true), some = rows.length - none - (k ? 0 : 6); if ((ms >= ROWS + (k ? 0 : FIRST) && none >= 3 && some >= 3) || (ms >= MOST && none > 0 && some > 0)) return null; if (none <= some) return { n: 0, chew };
+    const two = k ? 0 : count(rows, 2, false), four = k ? 0 : count(rows, 4, false); if (!k && (ms < MOST / 2 ? two < 3 || four < 3 : !two || !four)) return { n: two > four ? 4 : 2, chew: 0 };
+    const none = count(rows, 0, true), some = rows.length - none - two - four; if ((ms >= ROWS + (k ? 0 : FIRST) && none >= 3 && some >= 3) || (ms >= (k ? 1 : 1.5) * MOST && none > 0 && some > 0)) return null; if (none <= some) return { n: 0, chew };
     // even numbers, because some of the work is done in every other picture only
     const quiet = middle(rows.filter(r => !r.n).map(r => r.total)), full = rows.filter(r => r.n && r.chew), one = middle(full.map(r => (r.total - quiet) / r.n)), told = middle(full.map(r => r.told / r.n)); return { n: full.length && one < 7 && 4 * told < quiet ? 4 : 2, chew };
   };
@@ -83,7 +83,7 @@ export function createBench({ now, card, after, change }: Hands): Bench {
         change(PLAN[k]); began = left = last = rode = now(); ago = 0; go('settle', began); return { dt: 0, fresh: true };
       }
       const fresh = t - left > ROAD; ago = fresh ? 0 : ago + 1; if (fresh) left = t;
-      if (how === 'settle') { if (ms >= (k ? SETTLE : LEAD) && seen >= 3) go('ride', t); }
+      if (how === 'settle') { if (ms >= (k ? SETTLE : LEAD) && seen >= (ms > 1500 ? 2 : 3)) go('ride', t); }
       else if (how === 'ride') {
         if (ago > 1 && seen) taken[s.id].gaps.push(gap);                               // the way back to the beginning is no part of a ride
         // before the first row the card has to finish what it was told so far
@@ -154,15 +154,15 @@ const CORNERS = [0.8, 1, 1.25, 1.6], THOUGHTS = [0.85, 1, 1.15, 1.35];
 /** Share of a refresh that the work may fill; the slowest even pace; how much coarser than possible a picture may be (each side) before a slower pace is the better choice; and what a step more of detail is worth against that. */
 const AIR = 0.85, SLOWEST = 28, COARSE = 0.6, DETAIL = 0.05;
 export interface Place { /** Pixels of a whole picture on this screen, for each step. */ pixels: readonly number[]; /** The smallest share of each side, and the highest step that this phone has the memory for. */ least: number; top: number; /** Pictures a second that the player aims for. */ aim: number }
-export interface Choice { step: number; scale: number; /** The pace for which it is made. */ rate: number }
+export interface Choice { step: number; scale: number; /** The pace for which it is made; 0: it is the least there is, and still too slow. */ rate: number }
 
 /** The finest picture that this phone can draw at an even pace. Rather thirty good ones a second than forty that come and go and are too coarse as well. */
 export function choose(r: Report, { pixels, least, top, aim }: Place): Choice {
   // after a while a phone is as slow as it was at the end of the test
   const all = Math.max(r.first.card, r.last.card), page = Math.max(r.first.page, r.last.page), share = r.first.card > 0 ? clamp(2 * (r.first.card - r.half.card) / r.first.card, 0, 1) : 0, wide = all * share, corners = all - wide, most = pixels[top];
-  let best: Choice = { step: 0, scale: least, rate: r.hz };
+  let best: Choice = { step: 0, scale: least, rate: 0 };
   for (let n = Math.max(1, Math.floor(r.hz / aim + 0.06)); r.hz / n >= SLOWEST; n++) {
-    const rate = r.hz / n, room = 1000 / rate * AIR; let good = 0; best = { step: 0, scale: least, rate };
+    const rate = r.hz / n, room = 1000 / rate * AIR; let good = 0;
     for (let step = top; step >= 0; step--) {
       const left = room - corners * CORNERS[step], scale = Math.floor(100 * Math.min(1, wide > 0 ? Math.sqrt(Math.max(0, left / wide) * pixels[STEP] / pixels[step]) : left > 0 ? 1 : 0)) / 100; if (page * THOUGHTS[step] > room || scale < least) continue;
       const worth = Math.min(0.9, scale * Math.sqrt(pixels[step] / most)) + step * DETAIL; if (worth > good) { good = worth; best = { step, scale, rate }; }
@@ -183,17 +183,17 @@ const TAKES: Record<CostId | DeedId, string> = {
 /** For whoever holds the phone: one number, and a few sentences. */
 export function words(r: Report, c: Choice | null, phone: boolean): { title: string; lines: string[] } {
   const it = phone ? 'phone' : 'device', n = Math.round(r.rate), could = Math.round(r.could), most = `${TAKES[r.most]} the most time.`;
-  return { title: `${n} pictures a second`, lines: [
+  return { title: `${n} picture${n === 1 ? '' : 's'} a second`, lines: [
     r.holds === 'screen' ? `That is all that the screen of your ${it} can show.${could > r.hz * 1.15 ? ` There would be time for ${could}.` : ''} ${most}`
       : r.holds === 'other' ? `Your ${it} has time for more, but something holds the pictures back. Often that is a battery saver, or the ${it} is hot.`
       : `The screen of your ${it} could show ${r.hz}. ${r.holds === 'card' ? 'It is the graphics chip that needs longer.' : r.holds === 'page' ? 'It is the processor that needs longer, not the graphics chip.' : 'It is the driver of the graphics chip that needs longer.'} ${most}`,
-    ...(c ? [`The picture is set to that now: detail ${c.step + 1} of ${STEPS.length}, ${Math.round(c.scale * 100)} % of the width and height, for an even ${Math.round(c.rate)}.`] : []),
+    ...(c ? [c.rate ? `The picture is set to that now: detail ${c.step + 1} of ${STEPS.length}, ${Math.round(c.scale * 100)} % of the width and height, for an even ${Math.round(c.rate)}.` : 'Even the simplest picture takes too long here. That is the one that is set now.'] : []),
   ] };
 }
 
 export interface Facts {
   version: string; chip: string; /** WebGL 2 or WebGPU, and what of its extras is there and what is not. */ way: string; has: readonly string[]; lacks: readonly string[]; system: string; cores: number; /** GB */ memory: number;
-  /** Pixels of the whole screen, and of the picture as it was measured. */ screen: readonly [number, number]; drawn: readonly [number, number]; /** Name of the picture in the settings. */ quality: string;
+  /** Pixels of the whole screen, and of the picture as it was measured. */ screen: readonly [number, number]; drawn: readonly [number, number]; /** Name of the picture in the settings, and what the controller had made of it until then. */ quality: string; was: string;
 }
 const NAMES: Record<CostId, string> = { ground: 'road and land', shadows: 'shadows', things: 'trees and houses', leaves: '- leaves of that', grass: 'grass', riders: 'riders and cars', rest: 'sea, glass, sparks', empty: 'sky and passes' }, HELD = { screen: 'only the screen', card: 'the graphics chip', page: 'the processor', driver: 'the driver', other: 'something else' } as const;
 /** Android's share sheet takes no more (App.java). */
@@ -208,7 +208,7 @@ export function letter(r: Report, f: Facts, c: Choice | null): string {
     'ms for a picture, graphics chip / processor', `everything ${two(r.first)}, at the end ${two(r.last)}`, `half of the pixels ${two(r.half)}`, ...COSTS.map(k => `${NAMES[k]} ${two(r.costs[k])}`),
     `processor: ride ${n1(r.deeds.ride)}, figures ${n1(r.deeds.figures)}, choosing ${n1(r.deeds.choose)}, telling the chip ${n1(r.deeds.tell)}, interface ${n1(r.deeds.words)}`, `(chip by ${r.clock ? 'its own clock' : 'fences'}, slowest of all with the driver ${n1(r.pace)}; processor for the parts: only telling the chip)`, '',
     `Pictures a second without: ${PLAN.filter(s => s.out.size && s.id !== 'empty' && s.id !== 'still').map(s => `${s.id} ${Math.round(r.rates[s.id])}`).join(', ')}, interface ${Math.round(r.rates.bare)}; half of the pixels ${Math.round(r.rates.half)}, only sky ${Math.round(r.rates.empty)}, nothing drawn ${Math.round(r.rates.still)}`,
-    ...(c ? [`Set to detail ${c.step + 1} of ${STEPS.length}, ${Math.round(c.scale * 100)} %, ${Math.round(c.rate)} a second`] : []),
+    ...(c ? [`Set to detail ${c.step + 1} of ${STEPS.length}, ${Math.round(c.scale * 100)} %, ${c.rate ? `${Math.round(c.rate)} a second` : 'and too slow all the same'}${f.was ? `. It was ${f.was}` : ''}`] : []),
   ].join('\n').slice(0, LETTER);
 }
 

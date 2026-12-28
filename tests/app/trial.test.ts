@@ -15,7 +15,7 @@ afterAll(() => { vi.useRealTimers(); }); afterEach(() => { page.hidden = false; 
 /** Somebody who sits in the settings, with an engine that writes down how it is told to draw. */
 async function sitter(name = 'Wilhelmina') {
   const w = await party(), p = w.player(name), e = p.engine, told: { at: number; out: string[]; scale: number; s: number; d: number; cars: number }[] = []; let how: { step: number; scale: number } | null = null; const fixed: unknown[] = [];
-  Object.assign(e, { without: null, g: { adapter: 'Mali-G57 MC2', device: { features: new Set(['timestamp-query']) } }, fix(x: typeof how) { how = x; fixed.push(x && { step: x.step, scale: x.scale }); if (x) e.step = x.step; } });
+  Object.assign(e, { without: null, stats: () => '1600x720 at 61 % · gpu 3 ms', g: { adapter: 'Mali-G57 MC2', device: { features: new Set(['timestamp-query']) } }, fix(x: typeof how) { how = x; fixed.push(x && { step: x.step, scale: x.scale }); if (x) e.step = x.step; } });
   const render = e.render = (f: object) => { e.last = f; const r = p.game.state.ride?.rider; if (e.without) told.push({ at: performance.now(), out: [...e.without], scale: how?.scale ?? 0, s: r?.s ?? 0, d: r?.d ?? 0, cars: p.stage.cast?.cars.length ?? 0 }); }, { draw } = p.stage; p.game.actions.open('settings'); await w.run(0.2); told.length = 0; fixed.length = 0;
   return { w, p, told, fixed, clean: () => e.render === render && p.stage.draw === draw && e.without === null, through: () => w.run(60, () => !!p.model.speed?.done) };
 }
@@ -36,6 +36,7 @@ describe('the speed test in the game', { timeout: 60000 }, () => {
     expect(says).toEqual(PLAN.map(s => s.says)); expect(new Set(bare)).toEqual(new Set(['No words, no numbers'])); expect(new Set(told.map(t => t.out.join()))).toEqual(new Set(PLAN.map(s => [...s.out].join()))); expect(new Set(told.map(t => t.scale.toFixed(3)))).toEqual(new Set(['1.000', '0.707']));
     expect(clean()).toBe(true); expect(card.freed).toBe(1); expect(fixed.at(-1)).toBeNull(); expect(p.model.screen).toBe('speed'); expect(p.game.state.ride).toBeNull(); expect([p.model.mode, p.model.time, p.saved.rides]).toEqual([1, 1, rides]);
     const { title, lines, text } = p.model.speed!.done!; expect(title).toMatch(/^\d+ pictures a second$/); expect(lines.length).toBe(2); for (const x of ['Mali-G57 MC2', 'Android 14, web view 131.0.6778.135, 8 cores, 4 GB', 'Screen 2402 x 1082', 'WebGPU with clock']) expect(text).toContain(x); expect(text).not.toMatch(/Wilhelmina|SM-|https?:|ride\.example/); expect(Number(/^everything ([\d.]+)/m.exec(text)![1])).toBeCloseTo(21, 0);
+    expect(text).toMatch(/It was detail 2, 61 %$/);
     // what was found: handed over, saved, and the way back leads to the title
     const last = fixed.at(-2) as { step: number; scale: number }; expect(last.step).toBeLessThan(steps); expect([p.saved.step, p.saved.scale]).toEqual([last.step, last.scale]); p.game.actions.speedTest(false); expect(p.model.screen).toBe('title'); expect(p.model.speed).toBeNull();
   });
@@ -51,5 +52,6 @@ describe('the speed test in the game', { timeout: 60000 }, () => {
     }
   });
   it('does not take the road from a ride that is going on', async () => { const { p, w } = await sitter(); p.game.actions.ride(0, 0); await w.run(1); const s = p.game.state.ride; start(p); expect(p.game.state.ride).toBe(s); expect(p.model.speed ?? null).toBeNull(); });
-  it('aims for an even 30 on a phone that cannot do more with a good picture, and says so', async () => { card.ms = 40; const { p, through } = await sitter(); start(p); await through(); card.ms = 21; expect(p.saved.settings.smooth).toBe(30); expect(p.model.speed!.done!.lines[1]).toMatch(/even 30\.$/); });
+  it('aims for an even 30 on a phone that cannot do more with a good picture, and says so', async () => { for (const [ms, was, now] of [[30, 60, 30], [6, 120, 60], [6, 60, 60], [6, 30, 30]] as const) { card.ms = ms; const { p, through } = await sitter(); p.saved.settings.smooth = was; start(p); await through(); expect(p.saved.settings.smooth, `${ms} ${was}`).toBe(now); }
+    card.ms = 30; const { p, through } = await sitter(); start(p); await through(); card.ms = 21; expect(p.model.speed!.done!.lines[1]).toMatch(/even 30\.$/); });
 });

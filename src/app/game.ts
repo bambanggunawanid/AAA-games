@@ -335,17 +335,18 @@ export function createGame(p: Parts): Game {
   /* ---------- the speed test: a piece of road again and again, each time without another part of the picture (bench.ts) ---------- */
   let trial: Trial | null = null, facts: ReturnType<typeof phoneFacts> | null = null, chosen: Pick<UiModel, 'mode' | 'time'> = { mode: 0, time: 0 };
   /** What the test has found goes over to the controller here and nowhere else, and is kept for the next start (main.ts). */
-  function keep(c: Choice): void { w.engine.fix(c); w.engine.fix(null); Object.assign(saved, { step: c.step, scale: c.scale }); store.save(); if (c.rate < saved.settings.smooth * 0.9) settle({ smooth: 30 }); }
+  function keep(c: Choice): void { w.engine.fix(c); w.engine.fix(null); Object.assign(saved, { step: c.step, scale: c.scale }); store.save(); const smooth = ([120, 60, 30] as const).find(a => a <= c.rate * 1.1) ?? 30; if (smooth < saved.settings.smooth) settle({ smooth }); }
   function speedTest(on: boolean): void {
     if (!on) { const was = trial; endTest(); m.speed = null; if (was) { toTitle(); open('settings'); } else if (m.screen === 'speed') open('title'); return; }
     if (!w || ride || trial || inRoom) return; if (stale) { ui.toast('The game starts again with the new picture first. Then it can be measured.'); setTimeout(() => location.reload(), 2500); return; }
     wish++; if (joining) void net.leave(); chosen = { mode: m.mode, time: m.time }; saved.rides--;                                       // nobody has ridden, and what was chosen last stays chosen
-    begin({ id: 'test', online: false, seed: COURSE.seed, mode: 0, time: 0, skills: true, rockets: false, bots: RIVALS, traffic: 1, grid: 0, clock: COURSE.clock, intro: 0 }); sky(); facts = phoneFacts(w.engine, host.version || version); trial = createTrial(w.engine, w.stage);
+    facts = phoneFacts(w.engine, host.version || version); m.speed = { at: 0, says: '', bare: false, done: null };
+    begin({ id: 'test', online: false, seed: COURSE.seed, mode: 0, time: 0, skills: true, rockets: false, bots: RIVALS, traffic: 1, grid: 0, clock: COURSE.clock, intro: 0 }); sky(); trial = createTrial(w.engine, w.stage);
   }
   function endTest(): void { if (!trial) return; trial.end(); trial = null; Object.assign(m, chosen); }
   function testStep(commands: readonly Command[]): void {
     const t = trial!, r = ride!; if (commands.includes('pause')) return speedTest(false); const go = t.turn(); if (t.over) return tested(t);
-    m.speed = { at: t.progress, says: t.stage.says, bare: t.stage.bare, done: null }; t.idle = !go; if (!go) return;
+    t.idle = !go; if (!go) return; m.speed = { at: t.progress, says: t.stage.says, bare: t.stage.bare, done: null };                       // while only the card works not even the line moves: painting it would cost the card time
     if (go.fresh) { r.clock = COURSE.clock; r.session.update(r.clock, IDLE, []); r.session.put(COURSE.s, COURSE.d, COURSE.v); r.camera.reset(); w.stage.riders?.jump('me'); cut = true; }
     rideStep(r, go.dt, IDLE, []); m.hud.hint = ''; fade = 1; hear(go.dt);
   }

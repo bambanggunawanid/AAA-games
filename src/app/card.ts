@@ -21,20 +21,22 @@ function asking() {
 }
 
 /** Work that every card has to do and none can guess: one small picture painted over and over, each layer added to those below, or a clever card would leave out what is covered. */
-function mill(g: Gpu): { chew(times: number): void; free(): void } {
+type Mill = (times: number) => void;
+const mills = new WeakMap<GPUDevice, Mill>();
+function millOf(g: Gpu): Mill {
+  let m = mills.get(g.device); if (m) return m;
   const CODE = `@fragment fn fs(i: FS) -> @location(0) vec4f { var v = i.uv.xyxy * vec4f(1.0, 1.7, 2.3, 3.1); for (var k = 0; k < 24; k++) { v = fract(v * 1.37 + v.yzwx * v.zwxy + 0.11); } return v * 0.01; }`, one: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one' };
-  const to = target(g, 'mill', 256, 256, 'rgba8unorm'), view = to.createView(), pass = screenPass(g, 'mill', CODE, [{ format: 'rgba8unorm', blend: { color: one, alpha: one } }], []), none = pass.bind([]);
-  return { free: () => to.destroy(), chew(times) { const e = g.device.createCommandEncoder({ label: 'mill' }), p = e.beginRenderPass({ label: 'mill', colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] }); p.setPipeline(pass.pipeline); p.setBindGroup(0, none); p.draw(3, times); p.end(); g.queue.submit([e.finish()]); } };
+  const view = target(g, 'mill', 256, 256, 'rgba8unorm').createView(), pass = screenPass(g, 'mill', CODE, [{ format: 'rgba8unorm', blend: { color: one, alpha: one } }], []), none = pass.bind([]);
+  m = times => { const e = g.device.createCommandEncoder({ label: 'mill' }), p = e.beginRenderPass({ label: 'mill', colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] }); p.setPipeline(pass.pipeline); p.setBindGroup(0, none); p.draw(3, times); p.end(); g.queue.submit([e.finish()]); };
+  mills.set(g.device, m); return m;
 }
 
-export const createCard = (g: Gpu, now = () => performance.now()): Card => (g.gl ? withGl(g.gl.gl, now, mill(g)) : withGpu(g, now, mill(g)));
-type Mill = ReturnType<typeof mill>;
-
+export const createCard = (g: Gpu, now = () => performance.now()): Card => (g.gl ? withGl(g.gl.gl, now, millOf(g)) : withGpu(g, now, millOf(g)));
 interface Clock { readonly TIME_ELAPSED_EXT: number; readonly GPU_DISJOINT_EXT: number }
-export function withGl(gl: WebGL2RenderingContext, now: () => number, { chew, free }: Mill): Card {
+export function withGl(gl: WebGL2RenderingContext, now: () => number, chew: Mill): Card {
   const clock = gl.getExtension('EXT_disjoint_timer_query_webgl2') as Clock | null, wait = asking();
   return {
-    clock: !!clock, free() { wait.free(); free(); },
+    clock: !!clock, free: wait.free,
     time(times, draw, done) {
       // every picture gets a question of its own, so that the time in which the card waits for the page between two of them does not count
       const asked: WebGLQuery[] = []; let q: WebGLQuery | null = null; const open = () => { q = clock && gl.createQuery(); if (q) { gl.beginQuery(clock!.TIME_ELAPSED_EXT, q); asked.push(q); } }, close = () => { if (q) gl.endQuery(clock!.TIME_ELAPSED_EXT); q = null; };
@@ -50,10 +52,10 @@ export function withGl(gl: WebGL2RenderingContext, now: () => number, { chew, fr
 }
 
 /** WebGPU writes the time down at the beginning and the end of a pass. Empty ones before and after every picture do that here. */
-export function withGpu(g: Gpu, now: () => number, { chew, free }: Mill): Card {
+export function withGpu(g: Gpu, now: () => number, chew: Mill): Card {
   const D = g.device, n = (ROW + 1) * 2, marks = g.timestamps ? { set: D.createQuerySet({ type: 'timestamp', count: n }), sum: D.createBuffer({ size: n * 8, usage: 0x200 | 4 }), read: D.createBuffer({ size: n * 8, usage: 8 | 1 }) } : null;          // 0x200: answers of queries, 4: copied from; 8: copied to, 1: read
   return {
-    clock: !!marks, free() { free(); marks?.set.destroy(); marks?.sum.destroy(); marks?.read.destroy(); },
+    clock: !!marks, free() { marks?.set.destroy(); marks?.sum.destroy(); marks?.read.destroy(); },
     time(times, draw, done) {
       let at = 0; const mark = () => { if (!marks || at >= n) return; const e = D.createCommandEncoder(), i = at++; e.beginComputePass({ timestampWrites: { querySet: marks.set, ...(i % 2 ? { beginningOfPassWriteIndex: i } : { endOfPassWriteIndex: i }) } }).end(); g.queue.submit([e.finish()]); };
       const from = now(); if (times) chew(times); const start = now(); mark(); draw(() => { mark(); mark(); }); const told = now() - start; if (at % 2) mark(); const some = at;
