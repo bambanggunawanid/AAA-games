@@ -104,11 +104,12 @@ describe('the shaders of the light way', () => {
   it('leave out what can be carried away, what turns, and what lies flat', () => { for (const n of ['cone', 'windpump_rotor', 'turbine_rotor', 'pebbles_a']) expect(stays(n), n).toBe(false); for (const n of ['oak_a', 'guardrail', 'delineator', 'haybale', 'wagon', 'wagon/wheel_fl', 'fan_a', 'bridge', 'farmhouse']) expect(stays(n), n).toBe(true); });
 });
 
+it('the baked shadows still fit the world: after a change of what stands where, run tools/bake-shade.mjs', async () => {
+  // @ts-expect-error plain script without types
+  const { check } = await import('../../tools/bake-shade.mjs') as { check(): Promise<string[]> }; expect(await check()).toEqual([]);
+});
+
 describe.skipIf(!there)('the baked shadows', () => {
-  it('still fit the world: after a change of what stands where, run tools/bake-shade.mjs', async () => {
-    // @ts-expect-error plain script without types
-    const { fit } = await import('../../tools/bake-shade.mjs') as { fit(): string }, now = fit(); expect(open('sun').fit).toBe(now); expect(open('moon').fit).toBe(now); expect(readFileSync(file('sun')).length + readFileSync(file('moon')).length).toBeLessThan(8 * 1048576);
-  });
   it('come out the same when they are baked again', async () => {
     // @ts-expect-error plain script without types
     const { finish } = await import('../../tools/bake-shade.mjs'), { createCast, createHills } = await import('../../tools/shade-cast.ts'), assets = join(world, '..'), cast = await createCast(assets), hills = await createHills(assets, cast.surface);

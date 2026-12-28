@@ -10,14 +10,24 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { MOON, SUN } from '../src/engine/evening.ts';
-import { ACROSS, AIR, AWAY, LEVELS, PAGE_U, PAGE_V, packPages } from '../src/engine/shade.ts';
+import { parseGltf } from '../src/engine/files.ts';
+import { ACROSS, AIR, AWAY, LEVELS, PAGE_U, PAGE_V, keyOf, openPages, packPages } from '../src/engine/shade.ts';
+import { openGlb } from './pack-models.mjs';
 import { MODELS, createCast, createHills } from './shade-cast.ts';
 
 const root = resolve(import.meta.dirname, '..'), assets = join(root, 'public/assets'), me = fileURLToPath(import.meta.url), json = p => JSON.parse(readFileSync(join(assets, p), 'utf8'));
-/** Everything the shadows depend on, in a few letters. The first number counts the ways of reckoning them: one more after every change of tools/shade-cast.ts that shows. */
-export function fit() {
-  const h = createHash('sha256').update(JSON.stringify([2, LEVELS, AIR, [...SUN, ...MOON].map(x => x.toFixed(5))]));
-  for (const f of ['world/instances.json', 'world/dress.json', 'world/crowd.json', 'world/track.json', 'world/world.json', 'world/height.png', 'world/sunvis.png', ...MODELS.map(m => `models/${m}.glb`)]) h.update(createHash('sha256').update(readFileSync(join(assets, f))).digest()); return h.digest('hex').slice(0, 16);
+/** Everything the shadows depend on, in a few letters. The first number counts the ways of reckoning them: one more after every change of tools/shade-cast.ts that shows.
+ *  Of the models only their shapes count and the holes in the pictures of their leaves: other colours change no shadow, nor does a fifth shape for the far distance. */
+export async function fit() {
+  const h = createHash('sha256'), add = x => h.update(createHash('sha256').update(x).digest()); add(JSON.stringify([2, LEVELS, AIR, [...SUN, ...MOON].map(x => x.toFixed(5))]));
+  for (const f of ['instances.json', 'dress.json', 'crowd.json', 'track.json', 'world.json', 'height.png', 'sunvis.png']) add(readFileSync(join(assets, 'world', f)));
+  for (const m of MODELS) {
+    const b = readFileSync(join(assets, `models/${m}.glb`)), src = await parseGltf({ bytes: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) }, m), { j, bin } = openGlb(b); for (const n of src.nodes) {
+      const lod = /_LOD(\d)$/.exec(n.name)?.[1]; if (n.mesh < 0 || lod > 3) continue; add(JSON.stringify([m, n.name, n.t])); for (const p of src.meshes[n.mesh].prims) {
+        const mat = src.materials[p.material]; if (mat?.shader === 'glass') continue; for (const a of [p.attrs.POSITION, p.attrs.TEXCOORD_0, p.attrs.COLOR_0].map(x => x?.data).concat([p.indices])) add(a ? new Uint8Array(a.buffer, a.byteOffset, a.byteLength) : 'none'); if (mat?.cutout && mat.base >= 0 && !(lod > 0)) { const v = j.bufferViews[j.images[mat.base].bufferView]; add(bin.subarray(v.byteOffset ?? 0, (v.byteOffset ?? 0) + v.byteLength)); }
+      }
+    }
+  } return h.digest('hex').slice(0, 16);
 }
 /** How far beside the road each level of pages reaches, metres. */
 const REACH = [20, 112, 768];
@@ -43,19 +53,29 @@ export function mend(list) {
   } return list;
 }
 
+/** What is wrong with the files, in words; nothing when they fit the world as it is now. */
+export async function check(folder = join(assets, 'world')) {
+  const bad = [], now = await fit(), want = pages(); let size = 0; for (const l of ['sun', 'moon']) {
+    const f = `shade-${l}.bin`, p = join(folder, f); if (!existsSync(p)) { bad.push(`${f} is not there`); continue; } const b = readFileSync(p); size += b.length; try {
+      const book = openPages(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)), gone = want.filter(q => !book.at.has(keyOf(...q))).length; if (book.fit !== now) bad.push(`${f} was made for another world: ${book.fit}, and now it is ${now}`); if (gone) bad.push(`${f} lacks ${gone} of ${want.length} pages`);
+    } catch (e) { bad.push(`${f}: ${e.message}`); }
+  } if (size > 8 * 1048576) bad.push(`together they have ${(size / 1048576).toFixed(2)} MB, more than 8`); return bad;
+}
+
 async function main() {
   const args = process.argv.slice(2), opt = (n, d) => { const i = args.lastIndexOf(`--${n}`); return i < 0 ? d : args.splice(i, 2)[1]; }, seconds = +opt('seconds', 50), near = opt('near', '').split(',').filter(Boolean).map(Number), only = opt('light', ''), t0 = Date.now(), at = () => `${((Date.now() - t0) / 1000).toFixed(0)} s`;
-  const work = join(resolve(opt('work', join(root, '.cache/shade'))), fit()); mkdirSync(work, { recursive: true }); const name = ([light, level, i, j]) => join(work, `${light} ${level} ${i} ${j}`);
+  const out = resolve(opt('out', join(assets, 'world'))); if (+opt('check', 0)) { const bad = await check(out); console.log(bad.length ? `${bad.join('\n')}\nrun tools/bake-shade.mjs` : 'the baked shadows fit the world'); process.exitCode = bad.length ? 1 : 0; return; }
+  const now = await fit(), work = join(resolve(opt('work', join(root, '.cache/shade'))), now); mkdirSync(work, { recursive: true }); const name = ([light, level, i, j]) => join(work, `${light} ${level} ${i} ${j}`);
   const todo = ['sun', 'moon'].filter(l => !only || l === only).flatMap(l => pages(near).map(p => [l, ...p]).sort((a, b) => b[1] - a[1])), left = todo.filter(p => !existsSync(name(p))), all = left.length; console.log(`${todo.length} pages, ${left.length} to draw`);
   await Promise.all(Array.from({ length: Math.min(left.length, +(process.env.DK_THREADS ?? 2)) }, () => new Promise((ok, no) => {
     const w = new Worker(me, { workerData: assets }), next = () => { if (!left.length || Date.now() - t0 > seconds * 1000) { void w.terminate(); return ok(); } w.postMessage(left.shift()); };
     w.on('error', no); w.on('message', m => { if (m.page) { const to = name(m.page); writeFileSync(`${to}.new`, Buffer.concat([m.soil, m.air ?? new Uint8Array()])); renameSync(`${to}.new`, to); } next(); });
   }))); if (all) console.log(`${all - left.length} drawn, ${left.length} left, ${at()}`);
   if (left.length) return;
-  const cast = await createCast(assets), hills = await createHills(assets, cast.surface), out = resolve(opt('out', join(assets, 'world'))); mkdirSync(out, { recursive: true });
+  const cast = await createCast(assets), hills = await createHills(assets, cast.surface); mkdirSync(out, { recursive: true });
   for (const l of ['sun', 'moon']) {
     const list = mend(todo.filter(p => p[0] === l).map(([, level, i, j]) => { const b = readFileSync(name([l, level, i, j])), n = PAGE_U * PAGE_V; return finish(hills, level, i, j, new Uint8Array(b.subarray(0, n)), LEVELS[level].air ? new Uint8Array(b.subarray(n)) : null); })); if (!list.length) continue;
-    const file = packPages(fit(), list, b => deflateSync(b, { level: 9, memLevel: 9 })); writeFileSync(join(out, `shade-${l}.bin`), file); console.log(`shade-${l}.bin: ${list.length} pages, ${(file.length / 1048576).toFixed(2)} MB, ${at()}`);
+    const file = packPages(now, list, b => deflateSync(b, { level: 9, memLevel: 9 })); writeFileSync(join(out, `shade-${l}.bin`), file); console.log(`shade-${l}.bin: ${list.length} pages, ${(file.length / 1048576).toFixed(2)} MB, ${at()}`);
   }
 }
 if (!isMainThread) { const cast = await createCast(workerData); parentPort.on('message', page => { const { soil, air } = cast.page(...page); parentPort.postMessage({ page, soil, air }); }); parentPort.postMessage({}); }
