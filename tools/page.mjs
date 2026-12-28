@@ -75,9 +75,9 @@ await page.evaluate(({ hide }) => {
     part('tool', () => { P.drive(); P.now += 1000 * DT; left--; if (left <= 0) { D.audio.update = hear; setTimeout(done, 60); } });
     part('press', () => each?.(n - left - 1)); part('ui', () => P.thumbs()); part('step', () => D.game.step(P.now, DT)); part('sound', () => { if (frame) hear(frame); frame = null; }); part('stage', () => D.game.paint()); part('render', () => { if (scene) { render(scene); if (gl) { gl.clearColor(left % 2, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); } } scene = null; });
   });
-  /** What leads up to each scene, and what happens in it. Chance is the same every time: the same rivals, cars and crates. */
+  /** What leads up to each scene, and what happens in it. The ride gets the same seed every time, whatever else asks for chance just then: the same rivals, cars and crates, and in `crash` the same tree. */
   const chance = seed => () => { seed = (seed + 0x6d2b79f5) >>> 0; let t = Math.imul(seed ^ (seed >>> 15), seed | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-  const begin = (mode = 0, night = 0) => { Math.random = chance(11); D.game.actions.ride(mode, night); P.off = false; }, clock = s => () => D.game.state.clock > s * 1000, L = D.track;
+  const begin = (mode = 0, night = 0) => { Math.random = () => 0.37; D.game.actions.ride(mode, night); Math.random = chance(11); P.off = false; }, clock = s => () => D.game.state.clock > s * 1000, L = D.track;
   P.scenes = {
     ride: [() => { begin(); P.until(clock(20)); }], night: [() => { begin(0, 1); P.until(clock(20)); }],
     fight: [() => { begin(1); P.until(clock(38)); }], start: [() => { if (D.game.state.ride) D.game.actions.quit(); P.want = null; for (let i = 0; i < 90; i++) D.game.step(P.now += 1000 * DT, DT); }, i => { if (i === 20) begin(); }],
