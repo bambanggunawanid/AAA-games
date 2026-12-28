@@ -170,7 +170,8 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
   /** Every kind of surface there can be, compiled beside the running pictures, so that the first car, rider or rock of its kind does not hold up the ride. */
   const warm = async (): Promise<void> => {
     const all: Promise<void>[] = []; for (const kind of ['inst', 'dyn', 'skin'] as const) for (const shadow of [false, true]) for (const cutout of [false, true]) for (const twoSided of shadow ? [false] : [false, true]) for (const rock of shadow || kind !== 'inst' ? [false] : [false, true]) {
-      const m = { cutout, twoSided, rock }, key = named(kind, m, shadow); if (cache.has(key)) continue; all.push(g.device.createRenderPipelineAsync(recipe(kind, m, shadow)).then(p => { if (!cache.has(key)) cache.set(key, p); }, () => { /* it is compiled when it is needed, and says then what is wrong */ }));
+      const m = { cutout, twoSided, rock }, key = named(kind, m, shadow); if (cache.has(key)) continue; const one = g.device.createRenderPipelineAsync(recipe(kind, m, shadow)).then(p => { if (!cache.has(key)) cache.set(key, p); }, () => { /* it is compiled when it is needed, and says then what is wrong */ });
+      if (soft) all.push(one); else await one;                                                            // over WebGL the loading screen waits for all of them, else they come one by one beside the running pictures
     } await Promise.all(all);
   };
   /** The GPU decides about every single thing that stands still, but asking it about hundreds of empty draws costs time, most of all on tablets.

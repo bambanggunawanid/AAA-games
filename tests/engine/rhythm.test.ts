@@ -72,6 +72,9 @@ describe('the rest', () => {
     }
     const calm = fresh(60); calm.aim(30); ride(calm, PHONES.slow, 30); expect(calm.faster).toBe(0);          // who wants thirty has them
   });
+  it('sees that a picture takes more than a second, and does not take that for a hidden page', () => {
+    const r = fresh(60), x = ride(r, { hz: 60, page: 20, driver: 40, fixed: 300, pixel: 900 }, 60, [0]); expect(x.end.pixels).toBe(0.3); expect(x.end.step).toBe(0); expect(r.slow).toBe(true); expect(x.at(20).pixels).toBeLessThan(0.4);
+  });
   it('listens to what the player wants', () => { const r = fresh(120); r.aim(30); const x = ride(r, { ...PHONES.fast, hz: 120 }, 20); expect(x.end.fps).toBe(30); r.aim(120); expect(ride(r, { ...PHONES.fast, hz: 120 }, 20, [0], 30000).end.fps).toBe(120); });
   it('stays calm when nobody asks, and after the page was hidden', () => {
     const r = fresh(60), was = r.found; for (let i = 0; i < 500; i++) r.drew(90, 90, true); expect(r.found).toEqual(was);

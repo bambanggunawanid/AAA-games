@@ -38,7 +38,7 @@ export function createRhythm(from: Found | number | null = null): Rhythm {
   const start = typeof from === 'object' ? from : null; let most: readonly number[] = [0.85, 1.15, 1.6, 2.3], least = 0.3, good = 0.55, smooth = 60, refresh = RATES[0];
   let step = start?.step ?? (typeof from === 'number' ? from : 1), pixels = start?.pixels ?? 1.15, every = 1, first = 1, last = 2;
   /** The time for a picture grows like `rest` + pixels: what does not depend on them, in millions of them. Large when the processor is what is slow. */ let rest = start?.rest ?? 0.5;
-  let now = 0, tick = -1e9, drawn = 0, ticked = 0, asked = false, quiet = 3, known = !!start, slow = false;
+  let now = 0, tick = -1e9, drawn = 0, ticked = 0, away = 0, asked = false, quiet = 3, known = !!start, slow = false;
   /** Gaps between pictures; whether the page itself was too busy for the one before; what the page and the card needed. */
   const ticks = memory(), gaps = memory(), own = memory(), pages = memory(), cards = memory(); let sure = false, busy = 0;
   /** The look that is being taken, and what there was before it. */ let look: { from: number; every: number; pixels: number; step: number } | null = null, looked = -1e9;
@@ -77,7 +77,7 @@ export function createRhythm(from: Found | number | null = null): Rhythm {
 
   /** The look is over once there are enough pictures that are not the first ones of their kind. */
   function finish(): void {
-    const l = look!, n = gaps.n, age = now - l.from; if (n < 5 || (age < 330 && n < 20) || (age < 1500 && n < 12 && gaps.low(n, 0.8) > 2.6 * gaps.low(n, 0.3))) return;
+    const l = look!, n = gaps.n, age = now - l.from; if (n < 3 || (n < 5 && gaps.low(n, 0.3) < 700) || (age < 330 && n < 20) || (age < 1500 && n < 12 && gaps.low(n, 0.8) > 2.6 * gaps.low(n, 0.3))) return;
     const B = span(every), over = late(n) >= n * 0.15; let T = over ? needs(n) : Math.min(0.95 * B, cards.n > 2 ? cards.low(KEEP, sure ? 0.5 : 0.25) : B); if (over) learn(T);
     // a screen that is faster than anybody has asked for: if it can be had, take it, the next lower rate would be less than what was asked for
     else if (1000 / B > smooth * 1.2 && now > roof.until) T = Math.min(T, B * 0.6);
@@ -112,9 +112,10 @@ export function createRhythm(from: Found | number | null = null): Rhythm {
     aim(fps) { if (fps === smooth) return; smooth = fps; every = Math.max(1, Math.round(1000 / fps / refresh)); roof.until = -1e9; rates(refresh); forget(); if (known) looked = -1e9; },
     screen(ms) { const r = RATES.find(x => Math.abs(x / ms - 1) < 0.07); if (r && r !== refresh) { rates(r); looked = -1e9; } },
     due(t) {
-      const d = t - tick; tick = t; if (d > 1000 || d <= 0) { drawn = now = t; calm = t; ticks.clear(); forget(); if (look) look.from = t; return asked = true; }                       // the page was hidden
+      const d = t - tick; tick = t; away = d > 1000 ? away + 1 : 0;
+      if (away > 2 && d < 9000) { /* nobody hides a page once a second: it is that slow */ } else if (away || d <= 0) { drawn = now = t; calm = t; ticks.clear(); forget(); if (look) look.from = t; return asked = true; }                       // the page was hidden
       ticks.push(d); screen(); const gap = t - drawn; if (gap < span(every) - refresh * 0.4) return false;
-      drawn = now = t; if (quiet > 0) quiet--; else { gaps.push(gap); own.push(busy > 0.9 * span(every) ? 1 : 0); } return asked = true;
+      drawn = now = t; if (quiet > 0) quiet--; else { gaps.push(gap); own.push(busy > Math.max(0.9 * span(every), gap * 0.5) ? 1 : 0); } return asked = true;
     },
     drew(page, card, clock) { if (!asked) return; asked = false; busy = page; if (card > 0 && quiet < 2) { if (clock !== sure) { sure = clock; cards.clear(); } cards.push(card); } if (quiet > 0) return; pages.push(page); if (look || gaps.n % 4 === 0) judge(); },
     cut(dark) {
