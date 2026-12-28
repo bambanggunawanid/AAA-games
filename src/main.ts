@@ -43,7 +43,7 @@ host.speaker((share, other) => { audio.allow(share); if (!share) game?.hidden();
 document.addEventListener('visibilitychange', () => { if (document.hidden) game?.hidden(); });
 addEventListener('keydown', e => { if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|TEXTAREA)$/.test((e.target as HTMLElement)?.tagName ?? '')) game?.actions.fullscreen(); const n = '1234'.indexOf(e.key); if (n >= 0 && e.key && !/^INPUT$/.test((e.target as HTMLElement)?.tagName ?? '')) game?.actions.emote(n); });
 const phone = openNative().then(n => n && createNearby(n));                     // only the Android app has one
-let still = 0; addEventListener('pointermove', () => { still = 0; document.body.classList.remove('riding'); });
+let still = 0, riding = false; const ride = (on: boolean) => { if (on !== riding) document.body.classList.toggle('riding', riding = on); }; addEventListener('pointermove', () => { still = 0; ride(false); });
 
 // asked for only when it has changed: on a phone the browser lays out the page before it answers
 let wide = innerWidth, high = innerHeight; addEventListener('resize', () => { wide = innerWidth; high = innerHeight; });
@@ -52,7 +52,7 @@ let last = performance.now(), screen = ''; const gaps: number[] = [];
 function show(): void { if (model.screen !== screen) { screen = model.screen; document.body.dataset.screen = screen; } ui.render(model); host.watch(model, audio.muted); }
 function loop(t: number): void {
   requestAnimationFrame(loop); const dt = Math.max(0, (t - last) / 1000); last = t; if (!game && dt > 0 && gaps.length < 600) gaps.push(dt * 1000);
-  if (game && engine && !test) { size(); game.step(t, dt); game.paint(); still += dt; if (still > 1.6 && model.screen === 'ride' && !model.paused) document.body.classList.add('riding'); else if (model.screen !== 'ride' || model.paused) document.body.classList.remove('riding'); }
+  if (game && engine && !test) { size(); game.step(t, dt); game.paint(); still += dt; ride(still > 1.6 && model.screen === 'ride' && !model.paused); }
   show();
 }
 requestAnimationFrame(loop);

@@ -57,6 +57,12 @@ describe('a message', () => {
   });
 });
 
+describe('what moves in every picture', () => {
+  it('has an animation that stands still and adds nothing, and none where a browser cannot add', async () => {
+    const { moves } = await import('../../src/ui/dom.ts'); for (const composite of ['add', undefined]) { const el = new Piece(), play = el.animate; el.animate = (f: unknown) => Object.assign(play.call(el, f), { effect: { composite } }); expect(moves(el as any)).toBe(el); expect(el.plays.map(p => p.playState)).toEqual([composite ? 'paused' : 'idle']); }
+  });
+});
+
 describe('figures that are copied', () => {
   it('find every sign and every shadow of the style sheet', async () => {
     const { shadowsOf, sign, thousands } = await import('../../src/ui/figures.ts'); expect([...'0123456789:.,'].map(c => sign(c.charCodeAt(0)))).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]); expect([0, 999, 1000, 12045, 123456].map(thousands)).toEqual(['0', '999', '1,000', '12,045', '123,456']);

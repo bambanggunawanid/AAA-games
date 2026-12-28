@@ -51,7 +51,7 @@ await page.goto(`http://localhost:${port}/?test&gl=1`); await page.waitForFuncti
 await page.keyboard.press('Shift'); await page.evaluate(() => duskline.engine.enrich()); await page.waitForFunction(() => { duskline.game.step(performance.now(), 1 / 60); return duskline.audio.stream(); }, null, { timeout: 20000, polling: 50 }).catch(() => console.log('no sound'));
 await page.evaluate(({ hide }) => {
   const D = window.duskline, DT = 1 / 60, wrap = a => Math.atan2(Math.sin(a), Math.cos(a)), P = window.P = { part: {}, now: performance.now(), writes: 0, count: 0, D };
-  // the canvas of the game shows something new in every picture, and that alone makes the browser put the page together again
+  // the canvas of the game shows something new in every picture that is drawn, and that alone makes the browser put the page together again
   const view = document.getElementById('view'), show = document.createElement('canvas'); show.width = 16; show.height = 9; show.style.cssText = 'position:fixed;inset:0;width:100%;height:100%'; view.after(show); view.style.display = 'none'; const gl = show.getContext('webgl', { alpha: false, antialias: false, depth: false });
   if (hide) document.head.append(Object.assign(document.createElement('style'), { textContent: `${hide} { display: none !important; }` }));
   P.drive = () => {                                             // follows the racing line, brakes by sliding where the bend comes too fast, uses what there is
@@ -72,8 +72,8 @@ await page.evaluate(({ hide }) => {
   P.run = (n, each) => new Promise(done => {
     let left = n, frame = null; P.count = n; P.writes = 0; D.audio.update = f => { frame = f; };
     const part = (name, f) => { const me = () => { if (left > 0) P.part[requestAnimationFrame(me)] = name; f(); }; P.part[requestAnimationFrame(me)] = name; };
-    part('tool', () => { P.drive(); each?.(n - left); P.now += 1000 * DT; left--; if (gl) { gl.clearColor(left % 2, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); } if (left <= 0) { D.audio.update = hear; setTimeout(done, 60); } });
-    part('ui', () => P.thumbs()); part('step', () => D.game.step(P.now, DT)); part('sound', () => { if (frame) hear(frame); frame = null; }); part('stage', () => D.game.paint()); part('render', () => { if (scene) render(scene); scene = null; });
+    part('tool', () => { P.drive(); each?.(n - left); P.now += 1000 * DT; left--; if (left <= 0) { D.audio.update = hear; setTimeout(done, 60); } });
+    part('ui', () => P.thumbs()); part('step', () => D.game.step(P.now, DT)); part('sound', () => { if (frame) hear(frame); frame = null; }); part('stage', () => D.game.paint()); part('render', () => { if (scene) { render(scene); if (gl) { gl.clearColor(left % 2, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); } } scene = null; });
   });
   /** What leads up to each scene, and what happens in it. Chance is the same every time: the same rivals, cars and crates. */
   const chance = seed => () => { seed = (seed + 0x6d2b79f5) >>> 0; let t = Math.imul(seed ^ (seed >>> 15), seed | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
