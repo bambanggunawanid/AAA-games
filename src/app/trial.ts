@@ -7,12 +7,12 @@ import type { Stage } from './stage.ts';
 export interface Trial extends Bench { /** The card is busy: this time nothing is painted. */ idle: boolean; /** Everything is again as it was. */ end(): void }
 /** From now on pictures are drawn when and as the test wants them. */
 export function createTrial(engine: Engine, stage: Stage): Trial {
-  const card = createCard(engine.g), { render } = engine, { draw } = stage, { port1, port2 } = new MessageChannel(), waiting: (() => void)[] = []; let all = false; void engine.enrich().then(() => { all = true; });
+  const card = createCard(engine.g), before = { step: engine.step, scale: engine.scale }, { render } = engine, { draw } = stage, { port1, port2 } = new MessageChannel(), waiting: (() => void)[] = []; let all = false; void engine.enrich().then(() => { all = true; });
   // a message to oneself arrives when the browser is through with this refresh: after interface, layout and painting
   port1.onmessage = () => { for (const f of waiting.splice(0)) f(); };
   const bench = createBench({ now: () => performance.now(), card, after(then) { waiting.push(then); port2.postMessage(0); }, change(s) { engine.without = s.out; engine.fix({ step: STEP, scale: Math.sqrt(s.pixels) }); }, ready: () => all || !engine.quality.whole });
   stage.draw = c => { bench.mark(); draw(c); bench.mark(); }; engine.render = f => bench.draw(() => render(f));
-  const trial = Object.assign(bench, { idle: false, end() { stage.draw = draw; engine.render = render; engine.without = null; engine.fix(null); card.free(); port1.close(); waiting.length = 0; } });
+  const trial = Object.assign(bench, { idle: false, end() { stage.draw = draw; engine.render = render; engine.without = null; engine.fix(before); engine.fix(null); card.free(); port1.close(); waiting.length = 0; } });
   Object.assign((globalThis as { duskline?: object }).duskline ?? {}, { trial }); return trial;                 // tools/speed.mjs looks at the single times (?test, main.ts)
 }
 
@@ -23,7 +23,7 @@ const EXTRAS: readonly [name: string, gl: string, gpu: string][] = [
 ];
 /** The phone as its browser describes it, but for the size of the pictures. Best asked early: some browsers take their time with the version of Android. */
 export async function phoneFacts(engine: Engine, version: string): Promise<Omit<Facts, 'drawn'>> {
-  const { g } = engine, gl = g.gl?.gl, was = `detail ${engine.step + 1}, ${/ at (\d+ %)/.exec(engine.stats())?.[1] ?? '?'}`, own: ReadonlySet<string> = new Set(gl ? gl.getSupportedExtensions() ?? [] : [...g.device.features]), all = EXTRAS.filter(e => e[gl ? 1 : 2]), there = (e: typeof EXTRAS[number]) => own.has(e[gl ? 1 : 2]);
+  const { g } = engine, gl = g.gl?.gl, was = `detail ${engine.step + 1}, ${Math.round(engine.scale * 100)} %`, own: ReadonlySet<string> = new Set(gl ? gl.getSupportedExtensions() ?? [] : [...g.device.features]), all = EXTRAS.filter(e => e[gl ? 1 : 2]), there = (e: typeof EXTRAS[number]) => own.has(e[gl ? 1 : 2]);
   const nav = navigator as Navigator & { deviceMemory?: number; userAgentData?: { getHighEntropyValues(what: string[]): Promise<Hints> } }, hints = await nav.userAgentData?.getHighEntropyValues(['platformVersion']).catch(() => undefined), k = devicePixelRatio || 1;
   return {
     version, chip: g.adapter, way: gl ? 'WebGL 2' : 'WebGPU', has: all.filter(there).map(e => e[0]), lacks: all.filter(e => !there(e) && e[0] !== 'BC7').map(e => e[0]), system: systemOf(navigator.userAgent, hints), cores: navigator.hardwareConcurrency || 0, memory: nav.deviceMemory ?? 0,

@@ -15,7 +15,7 @@ afterAll(() => { vi.useRealTimers(); }); afterEach(() => { page.hidden = false; 
 /** Somebody who sits in the settings, with an engine that writes down how it is told to draw. */
 async function sitter(name = 'Wilhelmina') {
   const w = await party(), p = w.player(name), e = p.engine, told: { at: number; out: string[]; scale: number; s: number; d: number; cars: number }[] = []; let how: { step: number; scale: number } | null = null; const fixed: unknown[] = [];
-  Object.assign(e, { without: null, stats: () => '1600x720 at 61 % · gpu 3 ms', g: { adapter: 'Mali-G57 MC2', device: { features: new Set(['timestamp-query']) } }, fix(x: typeof how) { how = x; fixed.push(x && { step: x.step, scale: x.scale }); if (x) e.step = x.step; } });
+  Object.assign(e, { without: null, scale: 0.61, g: { adapter: 'Mali-G57 MC2', device: { features: new Set(['timestamp-query']) } }, fix(x: typeof how) { how = x; fixed.push(x && { step: x.step, scale: x.scale }); if (x) Object.assign(e, { step: x.step, scale: x.scale }); } });
   const render = e.render = (f: object) => { e.last = f; const r = p.game.state.ride?.rider; if (e.without) told.push({ at: performance.now(), out: [...e.without], scale: how?.scale ?? 0, s: r?.s ?? 0, d: r?.d ?? 0, cars: p.stage.cast?.cars.length ?? 0 }); }, { draw } = p.stage; p.game.actions.open('settings'); await w.run(0.2); told.length = 0; fixed.length = 0;
   return { w, p, told, fixed, clean: () => e.render === render && p.stage.draw === draw && e.without === null, through: () => w.run(60, () => !!p.model.speed?.done) };
 }
@@ -47,7 +47,7 @@ describe('the speed test in the game', { timeout: 60000 }, () => {
   it('can be left at any time, with the back key or because the page is hidden, and then nothing is kept', async () => {
     for (const how of ['pause', 'button', 'hidden'] as const) {
       const { p, w, clean, fixed } = await sitter(), was = { step: p.saved.step, scale: p.saved.scale, smooth: p.saved.settings.smooth }; start(p); await w.run(how === 'button' ? 0.05 : 9); expect(p.model.speed!.at).toBeGreaterThan(how === 'button' ? -1 : 0.3); if (how === 'pause') { p.input.press('pause'); await w.run(0.1); } else if (how === 'button') p.game.actions.speedTest(false); else p.game.hidden();
-      expect(clean(), how).toBe(true); expect(fixed.at(-1)).toBeNull(); expect(p.model.screen).toBe('settings'); expect(p.model.speed).toBeNull(); expect(p.game.state.ride).toBeNull(); expect({ step: p.saved.step, scale: p.saved.scale, smooth: p.saved.settings.smooth }).toEqual(was); await w.run(1); expect(p.model.screen).toBe('settings');
+      expect(clean(), how).toBe(true); expect(fixed.slice(-2)).toEqual([{ step: 1, scale: 0.61 }, null]); expect(p.model.screen).toBe('settings'); expect(p.model.speed).toBeNull(); expect(p.game.state.ride).toBeNull(); expect({ step: p.saved.step, scale: p.saved.scale, smooth: p.saved.settings.smooth }).toEqual(was); await w.run(1); expect(p.model.screen).toBe('settings');
       start(p); await w.run(1); expect(p.model.screen).toBe('ride'); p.game.actions.speedTest(false);           // and it can begin again
     }
   });

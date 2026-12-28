@@ -56,7 +56,7 @@ describe.skipIf(!canServe)('the engine without parts', () => {
   it('can prepare everything and draw nothing', () => { expect(look([...PARTS, 'passes']).size).toBe(0); const n = (k: string) => b.fake.calls.get(k) ?? 0; expect(n('drawElementsInstanced') + n('drawElements') + n('drawArraysInstanced') + n('blitFramebuffer') + n('clear')).toBe(0); expect(n('bufferSubData')).toBeGreaterThan(4); expect(n('texSubImage2D')).toBeGreaterThan(0); });
   it('draws as it is told while somebody measures, and the controller goes on from what was found', () => {
     const e = b.engine, size = () => e.stats().split(' · ')[0]; e.resize(4000, 2000); e.fix({ step: 1, scale: 0.5 }); e.resize(4000, 2000); expect(e.step).toBe(1); expect(size()).toMatch(/ at 50 %$/); const [w, h] = size().split(' at ')[0].split('x').map(Number); expect(Math.abs(w * h - STEPS[1].maxPixels)).toBeLessThan(5000);
-    for (let i = 0; i < 80; i++) b.frame(303); expect(size()).toMatch(/ at 50 %$/); e.fix({ step: 2, scale: 0.8 }); e.fix(null); expect(e.step).toBe(2); expect(e.quality.lod).toBe(STEPS[2].lod); expect(size()).toMatch(/ at 80 %$/); b.frame(303); expect(size()).toMatch(/ at 80 %$/);
+    for (let i = 0; i < 80; i++) b.frame(303); expect(size()).toMatch(/ at 50 %$/); expect(e.scale).toBe(0.5); e.fix({ step: 2, scale: 0.8 }); e.fix(null); expect([e.step, e.scale]).toEqual([2, 0.8]); expect(e.quality.lod).toBe(STEPS[2].lod); expect(size()).toMatch(/ at 80 %$/); b.frame(303); expect(size()).toMatch(/ at 80 %$/);
     e.fix({ step: 9, scale: 7 }); expect(e.step).toBe(STEPS.length - 1); expect(size()).toMatch(/ at 100 %$/); e.fix(null); e.resize(1280, 720);
   });
 });

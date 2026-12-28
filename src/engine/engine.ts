@@ -71,6 +71,7 @@ export interface Engine {
   readonly step: number;
   /** For the speed test (src/app/bench.ts): what is left out of the picture, null for nothing. */ without: Parts | null;
   /** Draws with this step of the light way and this share of each side, and the controller keeps still. null: it goes on from there. */ fix(at: { step: number; scale: number } | null): void;
+  /** Share of each side that is drawn just now. */ readonly scale: number;
   /** Night instead of the golden hour. The moon stands where the sun stood, so everything baked stays true. */
   night: boolean;
   /** What burns near the camera this frame: twelve numbers a lamp, see `lamps` in wgsl/common.ts. The nearest come first. */
@@ -381,7 +382,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
       const tex = target(g, 'still', W, H, 'rgba8unorm', T.target | T.copySrc), row = Math.ceil(W * 4 / 256) * 256, b = dev.createBuffer({ size: row * H, usage: U.copyDst | U.mapRead }), e = dev.createCommandEncoder();
       if (light1) light1.show(e, tex.createView(), frameGroup, true); else { const p = e.beginRenderPass({ colorAttachments: [{ view: tex.createView(), loadOp: 'clear', storeOp: 'store' }] }); stillPass.draw(p, frameGroup, t!.groups.still[0]); p.end(); } e.copyTextureToBuffer({ texture: tex }, { buffer: b, bytesPerRow: row }, [W, H]); g.queue.submit([e.finish()]); await b.mapAsync(1); const s = new Uint8Array(b.getMappedRange()), o = new Uint8ClampedArray(W * H * 4); for (let y = 0; y < H; y++) o.set(s.subarray(y * row, y * row + W * 4), y * W * 4); b.unmap(); b.destroy(); tex.destroy(); return { w: W, h: H, data: o };
     },
-    without: null,
+    without: null, get scale() { return scale; },
     fix(at) {
       held = at !== null; slow = fast = 0; if (!at) { if (!lite && Math.abs(pacer.scale - scale) > 1e-3) { scale = pacer.scale; if (W) allocate(true); } return; }
       if (lite) { step1 = clamp(Math.round(at.step), 0, q.whole ? STEPS.length - 1 : 1); most = Math.max(most, step1); q = { ...q, ...STEPS[step1] }; shared.quality = q; } scale = clamp(at.scale, 0.3, 1); if (W) allocate(true);
