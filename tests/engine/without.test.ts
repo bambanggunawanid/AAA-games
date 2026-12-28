@@ -20,6 +20,7 @@ const pipe = (label: string) => ({ label }) as GPURenderPipeline, colour = [{ vi
 /** A small picture the way WebGPU gets it. */
 function paint(e: GPUCommandEncoder) {
   const c = e.beginComputePass({ label: 'cull' }); c.setPipeline({ label: 'cull' } as GPUComputePipeline); c.dispatchWorkgroups(1); c.end();
+  const once = e.beginRenderPass({ label: 'rings', colorAttachments: colour }); once.setPipeline(pipe('ring land')); once.draw(6); once.end();
   const s = e.beginRenderPass({ label: 'shadow 0', colorAttachments: [] }); s.setPipeline(pipe('objects dyns')); s.draw(3); s.executeBundles([{ label: 'objects instg' }] as GPURenderBundle[]); s.end();
   const p = e.beginRenderPass({ label: 'picture', colorAttachments: colour }); p.setPipeline(pipe('objects dyng')); p.drawIndexed(3); p.drawIndexed(6); p.executeBundles([{ label: 'objects instg' }, { label: 'objects instgc' }] as GPURenderBundle[]); p.setPipeline(pipe('road')); p.drawIndexed(9); p.setPipeline(pipe('grass')); p.drawIndexedIndirect({} as GPUBuffer, 0); p.setPipeline(pipe('sky')); p.draw(3); p.end();
   e.copyTextureToTexture({} as GPUTexelCopyTextureInfo, {} as GPUTexelCopyTextureInfo, [1, 1]); const f = e.beginRenderPass({ label: 'to the screen', colorAttachments: [{ ...colour[0], loadOp: 'clear' }] }); f.setPipeline(pipe('to the screen')); f.draw(3); f.end(); e.copyBufferToBuffer({} as GPUBuffer, 0, {} as GPUBuffer, 0, 16);
@@ -32,9 +33,9 @@ describe('a list of commands with holes', () => {
     expect(gone('shadows')).toEqual(['bundles objects instg', 'draw', 'use objects dyns']); expect(gone('riders')).toEqual(['drawIndexed', 'drawIndexed', 'use objects dyng']); expect(gone('ground')).toEqual(['drawIndexed', 'use road']); expect(gone('grass')).toEqual(['drawIndexedIndirect', 'use grass']);
     expect(told(['leaves'])).toContain('bundles objects instg'); expect(told(['things'])).toContain('bundles objects instgc'); expect(told(['things', 'leaves']).filter(x => /instg/.test(x))).toEqual(['bundles objects instg']);          // that one is a shadow
   });
-  it('is only sky, glow and the way to the screen when all parts are gone', () => { expect(told(PARTS).filter(x => /^(use|draw|bundles o)/.test(x))).toEqual(['use cull', 'use sky', 'draw', 'use to the screen', 'draw']); });
-  it('draws nothing at all without its passes, and then the screen gets a colour of its own, unless it keeps its picture', () => {
-    expect(told([...PARTS, 'passes'])).toEqual(['pass to the screen clear', 'end', 'bytes']); expect(told([...PARTS, 'passes'], true)).toEqual(['bytes']);
+  it('is only sky, glow and the way to the screen when all parts are gone', () => { expect(told(PARTS).filter(x => /^(use|draw|bundles o)/.test(x))).toEqual(['use cull', 'use ring land', 'draw', 'use sky', 'draw', 'use to the screen', 'draw']); });
+  it('draws nothing of a picture without its passes, only what is painted once and for all goes on; and the screen gets a colour of its own, unless it keeps its picture', () => {
+    const once = ['pass rings load', 'use ring land', 'draw', 'end']; expect(told([...PARTS, 'passes'])).toEqual([...once, 'pass to the screen clear', 'end', 'bytes']); expect(told([...PARTS, 'passes'], true)).toEqual([...once, 'bytes']);
   });
 });
 
