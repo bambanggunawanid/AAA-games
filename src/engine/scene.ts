@@ -91,7 +91,7 @@ export function squares(own: number[], f: Float32Array, size: number): { members
 }
 
 export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayout: GPUBindGroupLayout, shadowFormat: GPUTextureFormat, look_: Surface, /** Things that can be run into, by their place in the list. */ firm: ReadonlySet<number> = new Set()): Scene {
-  /** No compute (WebGL): JavaScript chooses with the same rules, and every list that is not empty is one plain draw (gl/cull.ts). */
+  /** No compute (WebGL): JavaScript chooses with the same rules (gl/cull.ts), and draws all of it in a few calls (gl/draws.ts). */
   const soft = !!g.gl, cullPass = soft ? null! : computePass(g, 'cull', CULL, ['uniform', 'read', 'read', 'read', 'write', 'write']), argPass = soft ? null! : computePass(g, 'args', ARGS, ['read', 'read', 'write']), cu = new Float32Array(24 + 64 + 12), cub = soft ? null! : buffer(g, 'cull', cu.byteLength, U.uniform);
   interface Item { slot: number; prim: Model['lods'][0]['prims'][0]; at: number; index: number; /** Its list in gl/cull.ts. */ list: number }
   /** What the survey needs to know about a kind of thing: who they are, how far they are seen, and which draws belong to each view and level. */
@@ -135,7 +135,7 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
 
   // moving things. WebGL never asks where they were a picture ago, so there it is not sent either: five fours a row instead of eight
   const ROW = soft ? 20 : 32, TINT = soft ? 12 : 24, WHITE = [1, 1, 1], NONE = [0, 0, 0, 0], dyn = new Float32Array(MAX_DYN * 32), dynBuf = buffer(g, 'moving', dyn.byteLength, U.storage), jt = new Float32Array(MAX_JOINTS * 4), jointBuf = buffer(g, 'joints', jt.byteLength, U.storage);
-  let nd = 0, nj = 0; const dynItems: { prim: Item['prim']; at: number; /** For shadows, or for the eye. */ cast: boolean; skin: boolean; c: V3; r: number }[] = [], look = new Float32Array(24), mid: V3 = [0, 0, 0];
+  let nd = 0, nj = 0; const dynItems: { prim: Item['prim']; at: number; /** For shadows, or for the eye. */ cast: boolean; skin: boolean; c: V3; r: number }[] = [], look = new Float32Array(24), /** Middle of what is being added. The next one uses it again: whoever keeps it needs a copy. */ mid: V3 = [0, 0, 0];
   /** One that moves: the level that the eye sees and the one that throws the shadow (null: none), its row or, with bones, the first of its rows, and a sphere around it. */
   const put = (shown: Model['lods'][0] | null, casts: Model['lods'][0] | null, at: number, skin: boolean, c: V3, r: number): void => {
     if (draws) { draws.add(shown, casts, at, skin, c, r); return; } const own: V3 = [c[0], c[1], c[2]]; if (casts) for (const prim of casts.casts) dynItems.push({ prim, at, cast: true, skin, c: own, r }); if (shown) for (const [i, prim] of shown.prims.entries()) dynItems.push({ prim, at: skin ? at + (prim.part ?? i) : at, cast: false, skin, c: own, r });

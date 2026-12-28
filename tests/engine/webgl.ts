@@ -75,17 +75,6 @@ export function serve(models: readonly string[]): () => void {
 }
 export const canServe = existsSync(join(assets, 'gl/naga.wasm')) && ['rider_a', 'rider_anim', 'board', 'wagon', 'van', 'pickup', 'grass', 'oak_a'].every(m => existsSync(join(assets, `models/${m}.glb`)));
 
-/** From now on: the number of the first instance that every draw of a pass asked for, and the one that its program held, while `loud`. */
-export function listen(f: FakeGl, device: GPUDevice): { asked: number[]; got: number[] } {
-  const heard = { asked: [] as number[], got: [] as number[] }, enc = device.createCommandEncoder(), begin = enc.beginRenderPass, known = new Set<unknown>();
-  const check = (from: number, draw: () => void) => { const n = f.drawn.length; draw(); if (f.drawn.length > n) { heard.asked.push(from); heard.got.push(f.drawn[n]); } };
-  enc.beginRenderPass = d => {
-    const p = begin(d); if (known.has(p)) return p; known.add(p); const { draw, drawIndexed } = p;
-    return Object.assign(p, { draw: (n: number, many?: number, first?: number, from = 0) => check(from, () => draw(n, many, first, from)), drawIndexed: (n: number, many?: number, first?: number, base?: number, from = 0) => check(from, () => drawIndexed(n, many, first, base, from)) });
-  };
-  return heard;
-}
-
 export interface Bench { fake: FakeGl; engine: Engine; track: Track; errors: string[]; /** One picture from behind a place on the road. */ frame(s: number, cut?: boolean, dt?: number): void }
 /** `prepare` gets hold of the device before the engine does. */
 export async function bench(models: readonly string[], extensions?: readonly string[], step = 2, broken: RegExp | null = null, prepare?: (g: Gpu) => void): Promise<Bench> {
