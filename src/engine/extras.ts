@@ -5,7 +5,7 @@ import { FRAME, MATHS, POSITION, SKY } from './wgsl/common.ts';
 import { BLENDED, DEPTH } from './wgsl/gbuffer.ts';
 import { BRDF, SEEN, SHADOW, TRACE } from './wgsl/light.ts';
 import { OBJECTS } from './wgsl/objects.ts';
-import { SKIN_LAYOUT, VERTEX_LAYOUT } from './models.ts';
+import { cornersOf } from './models.ts';
 import { quat, type V3 } from './math.ts';
 
 const SKY_ONLY = SKY.replace(/fn cloudUv[^\n]*\n/, ''), OVER: GPUBlendState = { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } };
@@ -27,12 +27,12 @@ ${SKY_ONLY}${BRDF}${BLENDED}${lite ? '' : TRACE('behind', SEEN)}
   let vol = textureSampleLevel(volTex, sLinear, i.pos.xy * frame.res.zw, 0.0); c = c * vol.a + vol.rgb * see; return put(vec4f(c, see), i.pos, i.prev);
 }`;
 export function createGlass(s: Shared): Layer {
-  const { g, lib } = s, D = g.device, lite = s.surface.lite, l = layout(g, 'glass', ['tex', 'tex', 'tex', ...(lite ? [] : ['depth', 'tex'] as const)], 2), module = shader(g, 'glass', GLASS(lite)), id: GPUVertexBufferLayout = { arrayStride: 4, stepMode: 'instance', attributes: [{ shaderLocation: 5, offset: 0, format: 'uint32' }] };
+  const { g, lib } = s, D = g.device, lite = s.surface.lite, l = layout(g, 'glass', ['tex', 'tex', 'tex', ...(lite ? [] : ['depth', 'tex'] as const)], 2), module = shader(g, 'glass', GLASS(lite));
   const make = (entryPoint: string, buffers: GPUVertexBufferLayout[]) => D.createRenderPipeline({
     label: `glass ${entryPoint}`, layout: D.createPipelineLayout({ bindGroupLayouts: [s.surface.layout, s.viewLayout, lib.layout, l] }), ...s.surface.samples(), vertex: { module, entryPoint, buffers }, primitive: { topology: 'triangle-list', cullMode: 'back' },
     fragment: { module, entryPoint: 'fs_glass', targets: s.surface.blended(OVER) }, depthStencil: { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: false },
   });
-  const pipes = { inst: make('vs_inst', [VERTEX_LAYOUT, id]), dyn: make('vs_dyn', [VERTEX_LAYOUT]), skin: make('vs_skin', [VERTEX_LAYOUT, SKIN_LAYOUT]) }; let group: GPUBindGroup[];
+  const pipes = { inst: make('vs_inst', cornersOf(g, 'inst')), dyn: make('vs_dyn', cornersOf(g, 'dyn')), skin: make('vs_skin', cornersOf(g, 'skin')) }; let group: GPUBindGroup[];
   return { resize(c) { group = [0, 1].map(k => bind(g, l, [c.tex.pano, c.tex.skyLut, c.targets.vol, ...(lite ? [] : [c.targets.behind, c.targets.hist[k]])], 'glass')); }, forward(p, c) { p.setBindGroup(3, group[c.last]); s.scene.drawGlass(p, pipes); } };
 }
 

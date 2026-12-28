@@ -12,7 +12,7 @@ import { farCards } from '../../src/engine/models.ts';
 import { patch } from '../../src/engine/surface.ts';
 import { BC, MOBILE } from '../../src/engine/textures.ts';
 import { OBJECTS } from '../../src/engine/wgsl/objects.ts';
-import { ALL_EXTENSIONS, type Bench, assets, bench, canServe, fakeGl, listen, serve } from './webgl.ts';
+import { ALL_EXTENSIONS, type Bench, assets, bench, canServe, fakeGl, serve } from './webgl.ts';
 
 describe('numbers on their way back', () => {
   it('fit into half floats', () => { for (const [v, h] of [[0, 0], [1, 0x3c00], [-2, 0xc000], [65504, 0x7bff], [1e9, 0x7bff], [0.5, 0x3800], [6.103515625e-5, 0x0400], [5.960464477539063e-8, 1], [1e-12, 0]]) expect(toHalf(v), String(v)).toBe(h); });
@@ -110,10 +110,10 @@ describe('the choice of a way to draw', () => {
   it('says that nothing works where there is neither, or a card that cannot draw what is brighter than white', async () => { offer(undefined); await expect(createGpu(none, undefined, page(null))).rejects.toThrow(Unsupported); await expect(createGpu(none, undefined, page(fakeGl([]).gl))).rejects.toThrow(Unsupported); });
 });
 
-const MODELS = ['rider_a', 'rider_anim', 'board', 'wagon', 'van', 'pickup', 'grass', 'oak_a', 'oak_b', 'shrubs', 'rocks', 'props'];
+const MODELS = ['rider_a', 'rider_anim', 'board', 'wagon', 'van', 'pickup', 'grass', 'oak_a', 'oak_b', 'shrubs', 'rocks', 'props'], ONE_BY_ONE = ALL_EXTENSIONS.filter(x => x !== 'WEBGL_multi_draw');
 describe.skipIf(!canServe)('the whole light way without WebGPU', () => {
   let b: Bench; beforeAll(async () => { b = await bench([...MODELS, 'event']); for (let i = 0; i < 12; i++) b.frame(300 + i * 0.4, i === 0); }, 60000); afterAll(() => b?.engine.destroy());
-  it('runs without a complaint', () => { expect(b.errors).toEqual([]); expect(b.engine.quality.lite).toBe(true); expect(b.fake.calls.get('drawElementsInstanced')).toBeGreaterThan(300); expect(b.fake.calls.get('blitFramebuffer')).toBe(12); });
+  it('runs without a complaint', () => { expect(b.errors).toEqual([]); expect(b.engine.quality.lite).toBe(true); expect(b.fake.calls.get('WEBGL_multi_draw.multiDrawElementsInstancedWEBGL')).toBeGreaterThan(100); expect(b.fake.calls.get('blitFramebuffer')).toBe(12); });
   it('never reads a texture into which it draws, not even another level of it: the web view of Android refuses that', async () => {
     expect(b.fake.loops).toBe(0); expect(b.fake.calls.get('copyTexSubImage2D')).toBeGreaterThan(200);
     // and the check itself sees such a draw
@@ -148,15 +148,35 @@ describe.skipIf(!canServe)('the whole light way without WebGPU', () => {
     for (let i = 0; i < 24; i++) { b.frame(305 + i * 0.4); await new Promise(ok => setTimeout(ok, 4)); } b.fake.reset(); for (let i = 0; i < 7; i++) { b.frame(314.6 + i * 0.01); await new Promise(ok => setTimeout(ok, 4)); } expect(b.fake.made).toBe(0); expect(b.fake.calls.get('readPixels')).toBeGreaterThan(0);
   });
   it('says nothing twice', () => {
-    b.fake.reset(); b.fake.loud = true; b.frame(315); b.fake.loud = false; const now = new Map<string, unknown>(); let twice = 0; for (const [k, a] of b.fake.log) { const key = { useProgram: 'p', bindVertexArray: 'v', depthFunc: 'd', depthMask: 'm', frontFace: 'f', bindSampler: `s${a[0]}`, bindBufferBase: `u${a[1]}` }[k]; if (!key) continue; const v = a[a.length - 1]; if (now.has(key) && now.get(key) === v) twice++; now.set(key, v); } expect(twice).toBe(0);
+    b.fake.reset(); b.fake.loud = true; b.frame(315); b.fake.loud = false; const now = new Map<string, unknown>(); let twice = 0, unit = -1; for (const [k, a] of b.fake.log) { const key = { useProgram: 'p', bindVertexArray: 'v', depthFunc: 'd', depthMask: 'm', frontFace: 'f', bindSampler: `s${a[0]}`, bindBufferBase: `u${a[1]}`, activeTexture: 'a', blendFuncSeparate: 'b', clearColor: 'c', clearDepth: 'z', bindFramebuffer: a[0] === b.fake.gl.FRAMEBUFFER ? 'w' : '' }[k]; if (k === 'bindTexture') { const key = `t${unit} ${a[0]}`; if (now.get(key) === a[1]) twice++; now.set(key, a[1]); continue; } if (k === 'activeTexture') unit = a[0] as number; if (!key) continue; const v = /^(blendFunc|clearColor)/.test(k) ? a.join() : a[a.length - 1]; if (now.has(key) && now.get(key) === v) twice++; now.set(key, v); } expect(twice).toBe(0);
   });
-  it('puts every moving thing at its own place, whatever is drawn before it', async () => {
+  it('takes few calls for a picture, also where every piece needs one', async () => {
+    const count = (x: Bench) => { x.frame(330, true); for (let i = 0; i < 6; i++) x.frame(330 + i * 0.3); x.fake.reset(); for (let i = 0; i < 6; i++) x.frame(332 + i * 0.3); return x.fake.sum() / 6; }, many = count(b), x = await bench(MODELS, ONE_BY_ONE); x.fake.loud = true; const single = count(x), pieces = x.fake.drew.length / 6; x.engine.destroy();
+    expect(many).toBeLessThan(260); expect(pieces).toBeGreaterThan(80); expect(single - many).toBeLessThan(pieces);
+  });
+  it('draws with every piece exactly the things that were chosen for it, in the camera and in both shadow boxes', async () => {
+    for (const how of [ALL_EXTENSIONS, ONE_BY_ONE]) {
+      const x = await bench(MODELS, how), { scene, lib } = x.engine.shared, names = scene.instances.names; expect(x.engine.g.gl!.many).toBe(how === ALL_EXTENSIONS); for (let i = 0; i < 5; i++) x.frame(300 + i, i === 0); x.fake.reset(); x.fake.loud = true; x.frame(305, true); x.fake.loud = false;
+      const want = new Map((await scene.tally()).map(o => [`${o.view} ${lib.models.get(o.model)?.lods[o.lod].prims[0].mesh}`, o])), got = new Map<string, number>(), all = x.fake.drew.filter(d => d.kind === 'still'); expect(want.size).toBeGreaterThan(60);
+      for (const d of all) {
+        const o = want.get(`${d.view} ${d.mesh}`)!; expect(o, `mesh ${d.mesh} in view ${d.view}`).toBeDefined(); expect(d.ids.length).toBe(o.n); expect(new Set(d.ids).size).toBe(o.n); for (const r of d.rows) expect(names[r[9]]).toBe(o.model);
+        const prim = lib.models.get(o.model)!.lods[o.lod][d.view ? 'casts' : 'prims'].find(p => p.first === d.first)!; expect(prim.count).toBe(d.count); if (!d.view) expect(d.material).toBe(prim.mat.number); if (!prim.mat.glass) got.set(`${d.view} ${d.mesh}`, (got.get(`${d.view} ${d.mesh}`) ?? 0) + d.count / 3 * d.ids.length);
+      } for (const [k, o] of want) if (o.model !== 'moving') expect(got.get(k), k).toBe(o.tris); expect(x.fake.drew.filter(d => d.kind === 'grass' && !d.view).length).toBeGreaterThan(10); x.engine.destroy();
+    }
+  }, 60000);
+  it('puts everything that moves at its own place and gives it its own colours, however many there are of a kind and whatever is drawn before it', async () => {
     const { scene, lib } = b.engine.shared, done = serve([...MODELS, 'event']); try { await lib.add('event', { maxTexture: 16, shrink: true }); lib.flush(); } finally { done(); }
-    // the cloth of a balloon can be seen from both sides, all the others only from outside: two pipelines, one program
-    expect(lib.models.get('balloon_a')!.lods[0].prims.some(p => p.mat.twoSided && !p.mat.cutout)).toBe(true);
-    const { begin } = scene, things = ['wagon', 'balloon_a', 'van', 'pickup'], heard = listen(b.fake, b.engine.g.device);
-    scene.begin = () => { begin(); things.forEach((model, i) => { const p = b.track.at(335 + i * 9), m = Float32Array.of(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, p.x, p.y, p.z, 1); scene.add({ model, m, prev: m }); }); };
-    b.fake.reset(); b.fake.loud = true; for (let i = 0; i < 8; i++) { b.frame(320); if (i % 2) things.unshift(things.pop()!); } b.fake.loud = false; scene.begin = begin; expect(heard.asked.length).toBeGreaterThan(100); expect(new Set(heard.asked)).toEqual(new Set([0, 1, 2, 3])); expect(heard.got).toEqual(heard.asked);
+    // the cloth of a balloon can be seen from both sides, all the others only from outside
+    expect(lib.models.get('balloon_a')!.lods[0].prims.some(p => p.mat.twoSided && !p.mat.cutout)).toBe(true); const ofMesh = new Map([...lib.models].flatMap(([n, m]) => m.lods.map(l => [l.prims[0].mesh!, n] as const)));
+    const { begin } = scene, things = ['wagon', 'balloon_a', 'van', 'wagon', 'pickup', 'wagon'], places = new Map<string, number[]>(), tint = (name: string) => [name.length / 32, name.charCodeAt(0) / 256, 0.5];
+    scene.begin = () => { begin(); places.clear(); things.forEach((model, i) => { const p = b.track.at(335 + i * 6), m = Float32Array.of(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, p.x, p.y, p.z, 1); places.set(model, [...places.get(model) ?? [], m[12]].sort((a, c) => a - c)); scene.add({ model, m, prev: m }); });
+      for (let i = 0; i < 2; i++) { const p = b.track.at(326 + i * 4), joints = new Float32Array(24 * 4 * (i + 1)).fill(i + 1); scene.addSkinned({ model: 'rider_a', joints, prev: joints, tints: tint, flutter: 0.25 + i, lod: 1, center: [p.x, p.y + 1, p.z] }); } };
+    const parts = lib.models.get('rider_a')!.lods[1].prims; for (let i = 0; i < 8; i++) {
+      b.fake.reset(); b.fake.loud = true; b.frame(320); b.fake.loud = false; const moving = b.fake.drew.filter(d => d.kind === 'moving'), boned = b.fake.drew.filter(d => d.kind === 'boned'); expect(moving.length).toBeGreaterThan(12); expect(boned.length).toBeGreaterThan(6);
+      for (const d of moving) { const model = ofMesh.get(d.mesh)!; expect(d.rows.map(r => r[3]).sort((a, c) => a - c).filter(v => !places.get(model)!.some(p => Math.abs(p - v) < 1e-3)), model).toEqual([]); if (!d.view) expect(d.rows.length).toBe(places.get(model)!.length); }
+      for (const d of boned) { expect(d.rows.map(r => r[16]).sort()).toEqual([0.25, 1.25]); const [p, q] = d.rows.map(r => r[17]).sort((a, c) => a - c); expect(p).toBe(0); expect(q).toBeGreaterThan(0); if (!d.view) for (const r of d.rows) expect(r.slice(12, 15)).toEqual([...Float32Array.from(tint(parts.find(x => x.first === d.first)!.mat.name))]); }
+      if (i % 2) things.unshift(things.pop()!);
+    } scene.begin = begin;
   });
   it('goes on without what a driver does not take, unless there is no picture without it', async () => {
     const x = await bench(MODELS, undefined, 2, /\bglows_t\(/); expect(x.errors.length).toBe(1); expect(x.errors[0]).toMatch(/^WebGL: glows/); const { begin, orb } = x.engine.glows; x.engine.glows.begin = () => { begin(); orb([0, 0, 0], 1, [1, 1, 1]); }; x.fake.loud = true; x.frame(300, true); x.frame(300); expect(x.errors.length).toBe(1); expect(x.fake.calls.get('blitFramebuffer')).toBe(2);

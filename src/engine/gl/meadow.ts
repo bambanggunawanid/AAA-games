@@ -8,8 +8,8 @@ import { BLEND, NEAR, NEAR_N, SHOULDER } from '../land.ts';
 export interface Fields { /** Heights and the road, see land.ts. */ near: Float32Array; road: Float32Array; /** control.png and light.png, RGBA. */ control: Uint8Array; light: Uint8Array; /** Smooth noise, see surface.ts. */ noise: Uint8Array }
 export interface Look { eye: ArrayLike<number>; planes: Float32Array; /** Shadow boxes, null where none is drawn now. */ boxes: readonly (Float32Array | null)[]; /** Metres between the places of the finest ring, reach of all grass, distances where the first two levels end, reach of the shadows. */ spacing: number; far: number; lod0: number; lod1: number; cast: number }
 
-export const RINGS = 4, SIDE = 8, KINDS = 8;
-const GRID = 16, HALF = 48, PER = SIDE * SIDE, TILES = RINGS * GRID * GRID, MAPS = 1024, F = Math.fround;
+export const RINGS = 4, SIDE = 8, KINDS = 8, GRID = 16;
+const HALF = 48, PER = SIDE * SIDE, TILES = RINGS * GRID * GRID, MAPS = 1024, F = Math.fround;
 /** Numbers of a plant: place, size | turn, tint, lean of the ground (each two or three small numbers in one), distance where it fades out (0: it stays). */
 export const PLANT = 8, PLANTS = TILES * PER;
 /** Lists of a species: three levels, and what throws shadows into each of the two boxes. */

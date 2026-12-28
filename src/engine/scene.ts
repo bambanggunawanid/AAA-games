@@ -1,13 +1,14 @@
 /** Placed objects (GPU culled, detail levels, indirect draws) and moving objects (cars, boards, riders, gulls). */
 import { type Gpu, type Slot, U, bind, buffer, computePass, layout, shader, write } from './gpu.ts';
 import type { Files } from './files.ts';
-import { type Library, type Material, type Model, SKIN_LAYOUT, VERTEX_LAYOUT } from './models.ts';
+import { type Library, type Material, type Model, cornersOf } from './models.ts';
 import { ARGS, CULL, OBJECTS } from './wgsl/objects.ts';
 import { DEPTH } from './wgsl/gbuffer.ts';
 import type { Surface } from './surface.ts';
 import { MAX_SPOTS } from './wgsl/common.ts';
 import { type Mat4, type V3, quat, rng } from './math.ts';
 import { LISTS, createCull } from './gl/cull.ts';
+import { createDraws } from './gl/draws.ts';
 
 export const VIEW_SLOTS: Slot[] = ['uniform', 'read', 'read', 'read'];
 export const CASCADES = 4;
@@ -123,33 +124,28 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
     facts.push({ ...squares(own[k], f, m.radius + Math.hypot(m.center[0], m.center[1], m.center[2])), reach: m.radius, off: Math.hypot(m.center[0], m.center[1], m.center[2]), lod, levels: L, casts: !flat, stretch: sh, groups, bits: 0, all, center: m.center, radius: m.radius, small: few });
   }
   const facts_ = { file, used, n, instBuf, items, facts, glass, fresh: true, slot: new Map(keep.map((i, k) => [i, k])), sizes: f, draws: draws.length / 4 };
-  // solid before cut-out, then everything of one material: with WebGL a change of material costs more than what a better order would hide
-  const looks = new Map<Material, number>(); if (soft) for (const it of items[0]) if (!looks.has(it.prim.mat)) looks.set(it.prim.mat, looks.size); const nth = (it: Item) => it.prim.mat.order * 4096 + (looks.get(it.prim.mat) ?? 0);
-  if (soft) return { ...facts_, cull: createCull(facts, f, n), order: items.slice(0, 3).map(v => v.slice().sort((a, b) => nth(a) - nth(b) || a.list - b.list)), gone: [instBuf], list: null!, counts: null!, args: null!, zero: null!, cg: null!, ag: null! };
+  if (soft) return { ...facts_, cull: createCull(facts, f, n), order: items.slice(0, 3), gone: [instBuf], list: null!, counts: null!, args: null!, zero: null!, cg: null!, ag: null! };
   const list = buffer(g, 'visible', Math.max(4, total * 4), U.storage | U.vertex), counts = buffer(g, 'counts', slots * 4, U.storage), args = buffer(g, 'args', Math.max(20, draws.length / 4 * 20), U.storage | U.indirect | U.copySrc), zero = new Uint32Array(slots);
   const cg = cullPass.bind([cub, instBuf, buffer(g, 'kinds', new Uint8Array(kinds), U.storage), buffer(g, 'bases', base, U.storage), counts, list]), ag = argPass.bind([buffer(g, 'draws', new Uint32Array(draws.length ? draws : [0, 0, 0, 0]), U.storage), counts, args]);
   return { ...facts_, cull: null!, order: null!, list, counts, args, zero, cg, ag, gone: [instBuf, list, counts, args] };
   }
   type Placed = ReturnType<typeof place> extends Generator<unknown, infer R> ? R : never;
-  /** The lists of JavaScript on their way to the card; three in turn, because the ones before may still be read. */
-  const lists: { b: GPUBuffer; size: number }[] = []; let turn = 0;
-  const send = () => { const { ids, used } = S.cull, bytes = used * 4; if (!used) return; turn = (turn + 1) % 3; let l = lists[turn]; if (!l || l.size < bytes) { l?.b.destroy(); const size = Math.max(65536, bytes * 1.5 & ~3); l = lists[turn] = { b: buffer(g, `visible ${turn}`, size, U.vertex), size }; } write(g, l.b, 0, ids, bytes); };
-  /** What stands still, for the camera or a shadow box, as far as `run` has found any of it. The shadow of what neither moves nor has holes is the same whatever it is made of. */
-  const stand = (p: GPURenderPassEncoder, view: number) => {
-    const { start, count } = S.cull; let last: Material | null = null, was: GPURenderPipeline | null = null, calm: Material | null = null; p.setVertexBuffer(0, lib.vertices()); p.setIndexBuffer(lib.indices(), 'uint32');
-    for (const it of S.order[view]) { const n = count[it.list]; if (!n) continue; const m = it.prim.mat, q = pipe('inst', m, view > 0), look = view && m.still && !m.cutout ? calm ??= m : m; if (q !== was) p.setPipeline(was = q); if (look !== last) p.setBindGroup(2, (last = look).group); p.setVertexBuffer(1, lists[turn].b, start[it.list] * 4); p.drawIndexed(it.prim.count, n, it.prim.first); calls++; }
-  };
   const atOnce = (it: ReturnType<typeof place>): Placed => { for (;;) { const r = it.next(); if (r.done) return r.value; } };
   let S = atOnce(place(file)); const hidden = new Set<number>();
 
-  // moving things
-  const dyn = new Float32Array(MAX_DYN * 32), dynBuf = buffer(g, 'moving', dyn.byteLength, U.storage), jt = new Float32Array(MAX_JOINTS * 4), jointBuf = buffer(g, 'joints', jt.byteLength, U.storage);
-  let nd = 0, nj = 0; const dynItems: { prim: Item['prim']; at: number; /** For shadows, or for the eye. */ cast: boolean; skin: boolean; c: V3; r: number }[] = [], look = new Float32Array(24);
-  const viewLayout = layout(g, 'view', VIEW_SLOTS, 1 | 2), views = Array.from({ length: CASCADES + 1 + (look_.lite ? 0 : MAX_SPOTS) }, (_, i) => { const b = buffer(g, `view ${i}`, 80, U.uniform); return { b, d: new Float32Array(20), group: bind(g, viewLayout, [b, S.instBuf, dynBuf, jointBuf], `view ${i}`) }; });
+  // moving things. WebGL never asks where they were a picture ago, so there it is not sent either: five fours a row instead of eight
+  const ROW = soft ? 20 : 32, TINT = soft ? 12 : 24, WHITE = [1, 1, 1], NONE = [0, 0, 0, 0], dyn = new Float32Array(MAX_DYN * 32), dynBuf = buffer(g, 'moving', dyn.byteLength, U.storage), jt = new Float32Array(MAX_JOINTS * 4), jointBuf = buffer(g, 'joints', jt.byteLength, U.storage);
+  let nd = 0, nj = 0; const dynItems: { prim: Item['prim']; at: number; /** For shadows, or for the eye. */ cast: boolean; skin: boolean; c: V3; r: number }[] = [], look = new Float32Array(24), mid: V3 = [0, 0, 0];
+  /** One that moves: the level that the eye sees and the one that throws the shadow (null: none), its row or, with bones, the first of its rows, and a sphere around it. */
+  const put = (shown: Model['lods'][0] | null, casts: Model['lods'][0] | null, at: number, skin: boolean, c: V3, r: number): void => {
+    if (draws) { draws.add(shown, casts, at, skin, c, r); return; } const own: V3 = [c[0], c[1], c[2]]; if (casts) for (const prim of casts.casts) dynItems.push({ prim, at, cast: true, skin, c: own, r }); if (shown) for (const [i, prim] of shown.prims.entries()) dynItems.push({ prim, at: skin ? at + (prim.part ?? i) : at, cast: false, skin, c: own, r });
+  };
+  /** With WebGL everything is drawn in a few calls (gl/draws.ts): the camera and two shadow boxes. */
+  const draws = soft ? createDraws(g, lib, 3, MAX_DYN, (kind, m, shadow) => pipe(kind, m, shadow)) : null, settle = () => draws?.settle(S.order, S.glass, S.used.map(n => lib.models.get(n)!.lods)); settle();
+  const viewLayout = layout(g, 'view', VIEW_SLOTS, 1 | 2), groupOf = (b: GPUBuffer, i: number) => bind(g, viewLayout, [b, S.instBuf, dynBuf, jointBuf, ...(draws ? [lib.pages!, draws.table] : [])], `view ${i}`), views = Array.from({ length: CASCADES + 1 + (look_.lite ? 0 : MAX_SPOTS) }, (_, i) => { const b = buffer(g, `view ${i}`, 80, U.uniform), d = new Float32Array(20); if (soft) d[17] = i; return { b, d, group: groupOf(b, i) }; }), regroup = () => views.forEach((v, i) => { v.group = groupOf(v.b, i); });
 
   // a lamp has nothing to flatten: what is behind it throws no shadow
   const module = shader(g, 'objects', look_.lite ? OBJECTS : OBJECTS.replace('c.z = max(c.z, 0.0);', 'if (view.opts.x == 0.0) { c.z = max(c.z, 0.0); }')), [pl, plLit] = [frameLayout, look_.layout].map(l => g.device.createPipelineLayout({ bindGroupLayouts: [l, viewLayout, lib.layout] })), cache = new Map<string, GPURenderPipeline>();
-  const idLayout: GPUVertexBufferLayout = { arrayStride: 4, stepMode: 'instance', attributes: [{ shaderLocation: 5, offset: 0, format: 'uint32' }] };
   const quick = new WeakMap<Material, GPURenderPipeline[]>(), pipe = (kind: 'inst' | 'dyn' | 'skin', m: Material, shadow: boolean) => {
     let own = quick.get(m); if (!own) quick.set(m, own = []); const i = (kind === 'inst' ? 0 : kind === 'dyn' ? 2 : 4) + (shadow ? 1 : 0); if (own[i]) return own[i];
     const key = named(kind, m, shadow); let p = cache.get(key); if (!p) cache.set(key, p = g.device.createRenderPipeline(recipe(kind, m, shadow))); return own[i] = p;
@@ -157,7 +153,7 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
   type Look = Pick<Material, 'cutout' | 'twoSided' | 'rock'>; const named = (kind: string, m: Look, shadow: boolean) => `${kind}${shadow ? 's' : 'g'}${m.cutout ? 'c' : ''}${m.twoSided && !shadow ? '2' : ''}${m.rock && !shadow ? 'r' : ''}`;
   const recipe = (kind: 'inst' | 'dyn' | 'skin', m: Look, shadow: boolean): GPURenderPipelineDescriptor => {
     const key = named(kind, m, shadow); return {
-      label: `objects ${key}`, layout: shadow ? pl : plLit, ...(shadow ? {} : look_.samples(soft && (m.cutout || kind === 'inst'))), vertex: { module, entryPoint: `vs_${kind}${shadow ? '_s' : ''}`, buffers: [VERTEX_LAYOUT, ...(kind === 'inst' ? [idLayout] : kind === 'skin' ? [SKIN_LAYOUT] : [])] },
+      label: `objects ${key}`, layout: shadow ? pl : plLit, ...(shadow ? {} : look_.samples(soft && (m.cutout || kind === 'inst'))), vertex: { module, entryPoint: `vs_${kind}${shadow ? '_s' : ''}`, buffers: cornersOf(g, kind) },
       fragment: shadow ? (m.cutout ? { module, entryPoint: 'fs_s', targets: [] } : undefined) : { module, entryPoint: 'fs', targets: look_.opaque, constants: { CUT: m.cutout ? 1 : 0, ROCK: m.rock ? 1 : 0, ...(soft ? { FADE: kind === 'inst' ? 1 : 0 } : {}) } },
       primitive: { topology: 'triangle-list', cullMode: m.twoSided || shadow ? 'none' : 'back' },
       depthStencil: shadow ? { format: shadowFormat, depthCompare: 'less', depthWriteEnabled: true, depthBias: 1, depthBiasSlopeScale: 1.5 } : { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: true },
@@ -228,10 +224,11 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
   const drawDyn = (p: GPURenderPassEncoder, shadow: boolean, box?: Float32Array, planes?: Float32Array) => {
     p.setVertexBuffer(0, lib.vertices()); p.setIndexBuffer(lib.indices(), 'uint32');
     for (const it of dynItems) {
-      if (it.cast !== shadow || it.prim.mat.glass || !inside(it.c, it.r, box, planes)) continue; const kind = it.skin ? 'skin' : 'dyn'; p.setPipeline(pipe(kind, it.prim.mat, shadow)); if (it.skin) p.setVertexBuffer(1, lib.skins(), it.prim.skin);
+      if (it.cast !== shadow || it.prim.mat.glass || !inside(it.c, it.r, box, planes)) continue; const kind = it.skin ? 'skin' : 'dyn'; p.setPipeline(pipe(kind, it.prim.mat, shadow)); if (it.skin) p.setVertexBuffer(1, lib.skins());
       p.setBindGroup(2, it.prim.mat.group); p.drawIndexed(it.prim.count, 1, it.prim.first, it.prim.base, it.at);
     }
   };
+  const seen = (view: number, c: V3, r: number) => inside(c, r, view ? views[view].d : undefined);
   const putMatrix = (o: number, m: ArrayLike<number>) => { for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) dyn[o + r * 4 + c] = m[c * 4 + r]; };
   let frameGroup: GPUBindGroup | null = null, litGroup: GPUBindGroup | null = null;
   /** For tests: the arguments of all draws as they were for the last picture. */
@@ -247,39 +244,38 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
     async fill(f) {
       const it = place(f); let next: Placed | null = null;
       while (!next) { const from = performance.now(); do { const r = it.next(); if (r.done) next = r.value; } while (!next && performance.now() - from < 4); if (!next) await new Promise(ok => setTimeout(ok, 12)); }
-      const old = S; S = next; for (const i of hidden) this.hide(i, true); views.forEach((v, i) => { v.group = bind(g, viewLayout, [v.b, S.instBuf, dynBuf, jointBuf], `view ${i}`); }); forget(); S.fresh = true;
+      const old = S; S = next; for (const i of hidden) this.hide(i, true); regroup(); settle(); forget(); S.fresh = true;
       void g.queue.onSubmittedWorkDone().then(() => { for (const b of old.gone) b.destroy(); });
     },
-    begin() { nd = 0; nj = 0; dynItems.length = 0; },
+    begin() { nd = 0; nj = 0; dynItems.length = 0; draws?.begin(); },
     add(d) {
-      const m = lib.models.get(d.model); if (!m || nd >= MAX_DYN) return; const o = nd * 32;
-      putMatrix(o, d.m); putMatrix(o + 12, d.prev); dyn.set(d.tint ?? [1, 1, 1], o + 24); dyn[o + 27] = 1; dyn.set(d.extra ?? [0, 0, 0, 0], o + 28);
-      const c: V3 = [0, 1, 2].map(a => d.m[a] * m.center[0] + d.m[a + 4] * m.center[1] + d.m[a + 8] * m.center[2] + d.m[a + 12]) as V3, r = m.radius * 1.05;
-      const L = m.lods[Math.min(d.lod ?? 0, m.lods.length - 1)]; for (const prim of L.prims) dynItems.push({ prim, at: nd, cast: false, skin: false, c, r }); if (d.shadow !== false) for (const prim of L.casts) dynItems.push({ prim, at: nd, cast: true, skin: false, c, r }); nd++;
+      const m = lib.models.get(d.model); if (!m || nd >= MAX_DYN) return; const o = nd * ROW;
+      putMatrix(o, d.m); if (!soft) putMatrix(o + 12, d.prev); dyn.set(d.tint ?? WHITE, o + TINT); dyn[o + TINT + 3] = 1; dyn.set(d.extra ?? NONE, o + TINT + 4);
+      const L = m.lods[Math.min(d.lod ?? 0, m.lods.length - 1)]; for (let a = 0; a < 3; a++) mid[a] = d.m[a] * m.center[0] + d.m[a + 4] * m.center[1] + d.m[a + 8] * m.center[2] + d.m[a + 12];
+      put(L, d.shadow !== false ? L : null, nd++, false, mid, m.radius * 1.05);
     },
-    addSkinned(d) {
-      const m = lib.models.get(d.model), k = d.joints.length / 4; if (!m || nj + k * 2 > MAX_JOINTS) return; jt.set(d.joints, nj * 4); jt.set(d.prev, (nj + k) * 4);
-      const L = m.lods[Math.min(d.lod, m.lods.length - 1)]; if (d.shadow !== false && nd < MAX_DYN) for (const prim of L.casts) dynItems.push({ prim, at: nd, cast: true, skin: true, c: d.center, r: 1.5 });
-      for (const prim of L.prims) { if (nd >= MAX_DYN) break; const o = nd * 32; dyn.set(d.tints(prim.mat.name), o + 24); dyn[o + 27] = 1; dyn.set([d.flutter, nj, k, 0], o + 28); dynItems.push({ prim, at: nd, cast: false, skin: true, c: d.center, r: 1.5 }); nd++; }
-      nj += k * 2;
+    addSkinned(d) { // a row for each part, because each has another colour
+      const m = lib.models.get(d.model), k = d.joints.length / 4; if (!m || nj + k * 2 > MAX_JOINTS) return; const L = m.lods[Math.min(d.lod, m.lods.length - 1)]; if (nd + L.prims.length > MAX_DYN) return; jt.set(d.joints, nj * 4); if (!soft) jt.set(d.prev, (nj + k) * 4);
+      for (let i = 0; i < L.prims.length; i++) { const { mat, part = i } = L.prims[i], o = (nd + part) * ROW + TINT; dyn.set(d.tints(mat.name), o); dyn[o + 3] = 1; dyn[o + 4] = d.flutter; dyn[o + 5] = nj; dyn[o + 6] = k; dyn[o + 7] = 0; }
+      put(L, d.shadow !== false ? L : null, nd, true, d.center, 1.5); nd += L.prims.length; nj += soft ? k : k * 2;
     },
     setView(slot, m, opts) { const v = views[slot]; v.d.set(m); if (opts) v.d.set(opts, 16); write(g, v.b, 0, v.d); },
     viewGroup: slot => views[slot].group,
     prepare(enc, planes, cascades, active, eye, lodScale, density = 1, ahead = [0, 0, 1]) {
       look.set(planes.subarray(0, 24)); if (!soft) survey(eye, ahead, lodScale, cascades.slice(0, look_.lite ? 2 : CASCADES));
-      if (nd) write(g, dynBuf, 0, dyn, nd * 128); if (nj) write(g, jointBuf, 0, jt, nj * 16);
-      if (soft) { calls = 0; S.cull.run(planes, cascades, active, eye, lodScale, density); send(); return; }
+      if (nd) write(g, dynBuf, 0, dyn, nd * ROW * 4); if (nj) write(g, jointBuf, 0, jt, nj * 16);
+      if (draws) { calls = 0; S.cull.run(planes, cascades, active, eye, lodScale, density); if (draws.prepare(S.cull, active, seen)) regroup(); return; }
       cu.set(planes.subarray(0, 24)); cascades.forEach((c, i) => cu.set(c, 24 + i * 16)); cu.set([...eye, lodScale], 88); cu.set(active.map(a => (a ? 1 : 0)), 92); cu[96] = density; cu[97] = look_.lite ? 1 : 0; write(g, cub, 0, cu); write(g, S.counts, 0, S.zero);
       if (!S.n) return; const p = enc.beginComputePass({ label: 'cull' }); p.setPipeline(cullPass.pipeline); p.setBindGroup(0, S.cg); p.dispatchWorkgroups(Math.ceil(S.n / 64)); p.setPipeline(argPass.pipeline); p.setBindGroup(0, S.ag); p.dispatchWorkgroups(Math.ceil(S.draws / 64)); p.end();
     },
-    draw(p) { drawDyn(p, false); if (soft) stand(p, 0); else if (wanted[0].length) p.executeBundles(wanted[0]); }, get calls() { return calls; },
-    drawShadow(p, c) { drawDyn(p, true, views[c + 1].d); if (soft) stand(p, c + 1); else if (wanted[c + 1].length) p.executeBundles(wanted[c + 1]); },
+    draw(p) { if (draws) { calls += draws.draw(p, 0); return; } drawDyn(p, false); if (wanted[0].length) p.executeBundles(wanted[0]); }, get calls() { return calls; },
+    drawShadow(p, c) { if (draws) { calls += draws.draw(p, c + 1); return; } drawDyn(p, true, views[c + 1].d); if (wanted[c + 1].length) p.executeBundles(wanted[c + 1]); },
     drawSpot(p, i, planes) { drawDyn(p, true, undefined, planes); if (wantedSpot[i].length) p.executeBundles(wantedSpot[i]); }, spots(n) { if (n !== lampViews) { lampViews = n; stale = true; ahead_ = 0; } },
     drawGlass(p, pipes) {
+      if (draws) { draws.glass(p, pipes); return; }
       p.setVertexBuffer(0, lib.vertices()); p.setIndexBuffer(lib.indices(), 'uint32');
-      for (const it of dynItems) if (it.prim.mat.glass) { p.setPipeline(it.skin ? pipes.skin : pipes.dyn); if (it.skin) p.setVertexBuffer(1, lib.skins(), it.prim.skin); p.setBindGroup(2, it.prim.mat.group); p.drawIndexed(it.prim.count, 1, it.prim.first, it.prim.base, it.at); }
+      for (const it of dynItems) if (it.prim.mat.glass) { p.setPipeline(it.skin ? pipes.skin : pipes.dyn); if (it.skin) p.setVertexBuffer(1, lib.skins()); p.setBindGroup(2, it.prim.mat.group); p.drawIndexed(it.prim.count, 1, it.prim.first, it.prim.base, it.at); }
       if (S.glass.length) p.setPipeline(pipes.inst); for (const it of S.glass) {
-        if (soft) { const n = S.cull.count[it.list]; if (!n) continue; p.setBindGroup(2, it.prim.mat.group); p.setVertexBuffer(1, lists[turn].b, S.cull.start[it.list] * 4); p.drawIndexed(it.prim.count, n, it.prim.first); continue; }
         p.setBindGroup(2, it.prim.mat.group); p.setVertexBuffer(1, S.list, it.at); p.drawIndexedIndirect(S.args, it.index * 20);
       }
     },
@@ -291,7 +287,7 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
     async tally() {
       const a = await drawn(); const out: { view: number; model: string; lod: number; n: number; tris: number }[] = [];
       S.items.forEach((its, v) => { const by = new Map<number, { n: number; tris: number }>(); for (const it of its) { const c = a[it.index * 5], n = a[it.index * 5 + 1], o = by.get(it.slot) ?? { n: 0, tris: 0 }; o.n = Math.max(o.n, n); o.tris += c / 3 * n; by.set(it.slot, o); } for (const [slot, o] of by) if (o.n) out.push({ view: v, model: S.used[Math.floor(slot / 20)], lod: slot % 4, n: o.n, tris: o.tris }); });
-      for (const it of dynItems) if (!it.cast) out.push({ view: 0, model: 'moving', lod: 0, n: 1, tris: it.prim.count / 3 }); return out;
+      if (draws) out.push({ view: 0, model: 'moving', lod: 0, ...draws.moved(0) }); for (const it of dynItems) if (!it.cast) out.push({ view: 0, model: 'moving', lod: 0, n: 1, tris: it.prim.count / 3 }); return out;
     },
   };
 }

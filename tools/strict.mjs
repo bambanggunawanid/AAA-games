@@ -10,5 +10,10 @@ export const strict = () => {
   for (const [k, d] of Object.entries(Object.getOwnPropertyDescriptors(P))) if (typeof d.value === 'function' && !/^(getError|isContextLost|constructor)$/.test(k)) P[k] = function (...a) {
     if (k === 'texParameteri' && (a[1] === P.TEXTURE_BASE_LEVEL || a[1] === P.TEXTURE_MAX_LEVEL)) say('asks for some levels of a texture only'); before[k]?.(...a); if (/^draw(Arrays|Elements)/.test(k)) loop(k); const r = d.value.apply(this, a), e = ask.call(this); calls++; if (e && e !== P.CONTEXT_LOST_WEBGL) say(`${k}(${a.map(x => (x === null || typeof x !== 'object' ? x : x.constructor.name)).join(', ')}) gives 0x${e.toString(16)}`); return r;
   };
+  // many draws with one call come from an extension: they have to obey the same rules
+  const extension = P.getExtension; P.getExtension = function (n) {
+    const x = extension.call(this, n); if (n !== 'WEBGL_multi_draw' || !x || x.asked) return x; x.asked = true;
+    for (const k of Object.getOwnPropertyNames(Object.getPrototypeOf(x))) { const f = x[k]; if (/^multiDraw/.test(k) && typeof f === 'function') x[k] = (...a) => { loop(k); const r = f.apply(x, a), e = ask.call(this); calls++; if (e && e !== P.CONTEXT_LOST_WEBGL) say(`${k}(${a.map(v => (v === null || typeof v !== 'object' ? v : v.constructor.name)).join(', ')}) gives 0x${e.toString(16)}`); return r; }; } return x;
+  };
   window.strictCalls = () => calls;
 };

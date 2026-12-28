@@ -1,6 +1,6 @@
 /** What one picture of the ride costs a phone, counted at places along the road, in a browser without a graphics card. Numbers, no pictures:
  *    node tools/cost.mjs [--at 200,600,1000] [--every 300] [--w 915] [--h 412] [--step 1] [--night 1] [--bots 3] [--only calls,area,time,hidden,cpu] [--json out.json] [--port 5850] [--limit 280]
- *  calls   what is asked of the driver, draws, corners and triangles, bytes sent
+ *  calls   what is asked of the driver, draws, corners and triangles, bytes sent; `pieces`: how many draws there were if no call could take several of them (--multi 0: a browser that has no such call)
  *  area    how much of the screen each kind of surface works on, and how much of that is still seen in the end (1.00 = the whole screen once)
  *  time    how long the software rasteriser needs for each kind alone: a rough scale for how heavy its shader is, no time of a phone
  *  hidden  what was drawn although a hill stands before it: things, land, by rays over the heights
@@ -14,11 +14,12 @@ import { createServer } from 'vite';
 process.on('unhandledRejection', e => { console.error(String(e).slice(0, 400)); process.exit(1); });
 const { chromium } = createRequire(import.meta.url)('playwright'), args = process.argv.slice(2), opt = (n, d) => { const i = args.lastIndexOf(`--${n}`); return i < 0 ? d : args.splice(i, 2)[1]; };
 const root = resolve(import.meta.dirname, '..'), every = +opt('every', 0), places = every ? Array.from({ length: Math.floor(4000 / every) }, (_, i) => 80 + i * every) : opt('at', '300,900,1500,2100,2600,3100,3700').split(',').map(Number), w = +opt('w', 915), h = +opt('h', 412), step = +opt('step', 1), night = opt('night', '') === '1', bots = +opt('bots', 3);
-const only = new Set(opt('only', 'calls,area,time,hidden,cpu').split(',')), json = opt('json', ''), port = +opt('port', 5850), limit = +opt('limit', 280), gl = opt('gl', '1'), t0 = Date.now(), at = () => `${((Date.now() - t0) / 1000).toFixed(0)} s`;
+const only = new Set(opt('only', 'calls,area,time,hidden,cpu').split(',')), json = opt('json', ''), port = +opt('port', 5850), limit = +opt('limit', 280), gl = opt('gl', '1'), multi = opt('multi', '1') !== '0', t0 = Date.now(), at = () => `${((Date.now() - t0) / 1000).toFixed(0)} s`;
 
 /** The engine tells this tool what it draws. Only here: the game itself knows nothing of it. */
 const TAPS = [
   [/src\/engine\/gl\/device\.ts$/, [['ready(false, from, 0)) {', 'ready(false, from, 0) && (globalThis as any).COST.draw(gl, pipe!.label, n, many)) {'], ['ready(true, from, base)) {', 'ready(true, from, base) && (globalThis as any).COST.draw(gl, pipe!.label, n, many)) {'],
+    ['if (!n || !ready(true, 0, 0)) return;', 'if (!n || !ready(true, 0, 0) || !(globalThis as any).COST.pieces(gl, pipe!.label, corners, times, n, !!multi)) return;'],
     ['canvas.height : Math.max(1, t.height >> v.mip);', 'canvas.height : Math.max(1, t.height >> v.mip); (globalThis as any).COST.pass(d.label ?? \'\', w, h);'], ['gl.COLOR_BUFFER_BIT, gl.NEAREST); gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, COLOUR_ONLY);', 'gl.COLOR_BUFFER_BIT, gl.NEAREST); (globalThis as any).COST.resolved(gl, to, t.width, t.height); gl.bindFramebuffer(gl.READ_FRAMEBUFFER, from); gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, COLOUR_ONLY);']]],
   [/src\/engine\/gl\/cull\.ts$/, [['for (let l = 0; l < len.length; l++) { const m = count[l] = len[l];', '(globalThis as any).COST.things = { P, at, kinds, len, lists }; for (let l = 0; l < len.length; l++) { const m = count[l] = len[l];']]],
   [/src\/engine\/terrain\.ts$/, [['if (count) write(g, nb, 0, sorted, count * 16);', '(globalThis as any).COST.nodes = { sorted, count }; if (count) write(g, nb, 0, sorted, count * 16);']]],
@@ -29,19 +30,22 @@ const plugins = [{ name: 'taps', enforce: 'pre',
 const server = await createServer({ root, server: { port, strictPort: false, hmr: false, watch: null }, logLevel: 'silent', plugins }); await server.listen(); const base = server.resolvedUrls.local[0];
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--js-flags=--max-old-space-size=4096'] }), killer = setTimeout(async () => { console.error(`gave up after ${limit} s`); await browser.close().catch(() => {}); process.exit(3); }, limit * 1000);
 const page = await browser.newPage({ viewport: { width: w, height: h } }); page.on('pageerror', e => console.log('[page]', String(e.stack ?? e).slice(0, 600)));
-await page.addInitScript(({ step, night }) => {
+await page.addInitScript(({ step, night, multi }) => {
   localStorage.setItem('duskline.1', JSON.stringify({ settings: { quality: 'low' }, step, unlocks: { rockets: true, aliens: true } }));
   const kind = l => /^objects (inst|dyn|skin)(s|g)(c?)/.test(l) ? l.replace(/^objects (inst|dyn|skin)(s|g)(c?).*$/, (_, k, s, c) => `${s === 's' ? 'shadow ' : ''}${k === 'inst' ? 'things' : k === 'dyn' ? 'moving' : 'people'}${c ? ' leaves' : ''}`) : l;
   const C = window.COST = { mode: '', pick: '', where: '', rows: {}, passes: {}, calls: {}, bytes: 0, sum: 0, size: 0, things: null, nodes: null, kind, now: { blend: false, f: null },
     pass(l, w, h) { C.where = l; if (C.mode === 'count') { const p = C.passes[l] ??= { n: 0, w, h }; p.n++; } },
     draw(gl, label, n, many) {
-      const k = kind(label); if (C.mode === 'count') { const r = C.rows[k] ??= { draws: 0, many: 0, corners: 0 }; r.draws++; r.many += many; r.corners += n * many; return true; }
+      const k = kind(label); if (C.mode === 'count') { const r = C.rows[k] ??= { draws: 0, pieces: 0, many: 0, corners: 0 }; r.draws++; r.pieces++; r.many += many; r.corners += n * many; return true; }
       if (C.mode === 'none') return false; if (C.mode === 'only') return C.where !== 'picture' || k === C.pick;
       if (C.mode === 'worked' || C.mode === 'seen') {
         if (C.where !== 'picture') return true; const own = k === C.pick; if (C.mode === 'seen' && C.now.blend) return false;
         const p = gl.getParameter(gl.CURRENT_PROGRAM), at = C.where_.get(p) ?? (C.where_.set(p, gl.getUniformLocation(p, 'cost_k')), C.where_.get(p)); if (at) C.raw.uniform1f.call(gl, at, own ? (C.mode === 'seen' ? 1 : 4 / 255) : -1);
         if (C.mode === 'worked') { C.raw.enable.call(gl, gl.BLEND); C.raw.blendFuncSeparate.call(gl, gl.ONE, gl.ONE, gl.ONE, gl.ONE); }
       } return true;
+    },
+    pieces(gl, label, corners, times, n, one) {
+      if (C.mode !== 'count') return C.draw(gl, label, 0, 0); const r = C.rows[kind(label)] ??= { draws: 0, pieces: 0, many: 0, corners: 0 }; r.draws += one ? 1 : n; r.pieces += n; for (let i = 0; i < n; i++) { r.many += times[i]; r.corners += corners[i] * times[i]; } return true;
     },
     resolved(gl, to, w, h) { if (C.mode !== 'worked' && C.mode !== 'seen') return; const px = new Uint8Array(w * h * 4); gl.bindFramebuffer(gl.READ_FRAMEBUFFER, to); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px); let s = 0; for (let i = 0; i < px.length; i += 4) s += px[i]; C.sum = s / (C.mode === 'seen' ? 255 : 4); C.size = w * h; },
     where_: new Map(), raw: {},
@@ -51,8 +55,9 @@ await page.addInitScript(({ step, night }) => {
     if (n === 'enable' && a[0] === this.BLEND) C.now.blend = true; if (n === 'disable' && a[0] === this.BLEND) C.now.blend = false; if (n === 'blendFuncSeparate') C.now.f = a;
     if (n === 'shaderSource' && /\bout vec4 (\w+);/.test(a[1]) && a[1].includes('void main()')) { const o = /\bout vec4 (\w+);/.exec(a[1])[1]; a[1] = `${a[1].replace('void main()', 'uniform float cost_k;\nvoid inner_()')}\nvoid main() { inner_(); if (cost_k != 0.0) ${o}.rgb = vec3(max(cost_k, 0.0)); }\n`; }
     return f.apply(this, a); }; }
+  const extension = G.getExtension; G.getExtension = function (n) { if (n !== 'WEBGL_multi_draw') return extension.call(this, n); const x = multi ? extension.call(this, n) : null; if (x && !x.counted) { x.counted = true; const f = x.multiDrawElementsInstancedWEBGL; x.multiDrawElementsInstancedWEBGL = (...a) => { if (C.mode === 'count') C.calls.multiDraw = (C.calls.multiDraw ?? 0) + 1; f.apply(x, a); }; } return x; };
   C.clean = gl => { for (const at of C.where_.entries()) { const [p, l] = at; if (l) { const was = gl.getParameter(gl.CURRENT_PROGRAM); C.raw.useProgram.call(gl, p); C.raw.uniform1f.call(gl, l, 0); C.raw.useProgram.call(gl, was); } } C.raw[C.now.blend ? 'enable' : 'disable'].call(gl, gl.BLEND); if (C.now.f) C.raw.blendFuncSeparate.apply(gl, C.now.f); C.mode = ''; };
-}, { step, night });
+}, { step, night, multi });
 await page.goto(`${base}?test&gl=${gl}&shadow=1024`); await page.waitForFunction(() => window.duskline || window.dusklineFailed, null, { timeout: limit * 1000 }); const failed = await page.evaluate(() => window.dusklineFailed); if (failed) { console.log(failed); process.exit(1); }
 await page.evaluate(() => window.duskline.engine.enrich()); console.error(`loaded at ${at()}`);
 const out = await page.evaluate(async ({ places, only, night, bots, step }) => {
@@ -83,12 +88,12 @@ clearTimeout(killer); await browser.close(); await server.close(); if (json) wri
 const P = out.places, mean = f => P.reduce((a, p) => a + f(p), 0) / P.length, most = f => Math.max(...P.map(f)), n0 = v => Math.round(v).toLocaleString('en-US'), pad = (s, n) => String(s).padStart(n), all = key => [...new Set(P.flatMap(p => Object.keys(p[key] ?? {})))];
 console.log(`${P.length} places, ${P[0].size}, step ${out.step}, lod ${out.quality.lod}, grass ${out.quality.grass}; middle over all places, and the most in brackets`);
 if (P[0].rows) {
-  const total = p => Object.values(p.rows).reduce((a, r) => ({ draws: a.draws + r.draws, corners: a.corners + r.corners }), { draws: 0, corners: 0 }), calls = p => Object.values(p.calls).reduce((a, b) => a + b, 0);
-  console.log(`\ndriver: ${n0(mean(calls))} (${n0(most(calls))}) calls, ${n0(mean(p => total(p).draws))} (${n0(most(p => total(p).draws))}) draws, ${n0(mean(p => total(p).corners / 3))} (${n0(most(p => total(p).corners / 3))}) triangles, ${n0(mean(p => p.bytes / 1024))} KB sent`);
+  const total = p => Object.values(p.rows).reduce((a, r) => ({ draws: a.draws + r.draws, pieces: a.pieces + r.pieces, corners: a.corners + r.corners }), { draws: 0, pieces: 0, corners: 0 }), calls = p => Object.values(p.calls).reduce((a, b) => a + b, 0);
+  console.log(`\ndriver: ${n0(mean(calls))} (${n0(most(calls))}) calls, ${n0(mean(p => total(p).draws))} (${n0(most(p => total(p).draws))}) draws of ${n0(mean(p => total(p).pieces))} (${n0(most(p => total(p).pieces))}) pieces, ${n0(mean(p => total(p).corners / 3))} (${n0(most(p => total(p).corners / 3))}) triangles, ${n0(mean(p => p.bytes / 1024))} KB sent`);
   console.log(`  ${all('calls').map(k => [k, mean(p => p.calls[k] ?? 0)]).sort((a, b) => b[1] - a[1]).slice(0, 14).map(([k, v]) => `${k} ${v.toFixed(v < 10 ? 1 : 0)}`).join(', ')}`);
-  console.log(`\n${'drawn'.padEnd(24)}${pad('draws', 8)}${pad('many', 9)}${pad('triangles', 11)}${only.has('area') ? pad('worked', 9) + pad('seen', 7) + pad('wasted', 8) : ''}${only.has('time') ? pad('software ms', 13) : ''}`);
-  for (const k of all('rows').sort((a, b) => mean(p => p.rows[b]?.corners ?? 0) - mean(p => p.rows[a]?.corners ?? 0))) { const A = mean(p => p.area?.[k]?.[0] ?? 0), S = mean(p => p.area?.[k]?.[1] ?? 0), T = mean(p => p.time?.[k] ?? 0); console.log(`${k.padEnd(24)}${pad(mean(p => p.rows[k]?.draws ?? 0).toFixed(1), 8)}${pad(n0(mean(p => p.rows[k]?.many ?? 0)), 9)}${pad(n0(mean(p => (p.rows[k]?.corners ?? 0) / 3)), 11)}${only.has('area') ? (A ? pad(A.toFixed(2), 9) + pad(S ? S.toFixed(2) : '-', 7) + pad(S ? `${Math.round((1 - Math.min(1, S / A)) * 100)} %` : '-', 8) : pad('', 24)) : ''}${only.has('time') && T ? pad(T.toFixed(0), 13) : ''}`); }
-  if (only.has('time')) console.log(`${'passes, shadows, glow'.padEnd(52)}${pad('', only.has('area') ? 24 : 0)}${pad(mean(p => p.time['passes, shadows, glow']).toFixed(0), 13)}\n${'all of it'.padEnd(52)}${pad('', only.has('area') ? 24 : 0)}${pad(mean(p => p.time['all of it']).toFixed(0), 13)}`);
+  console.log(`\n${'drawn'.padEnd(24)}${pad('draws', 8)}${pad('pieces', 8)}${pad('many', 9)}${pad('triangles', 11)}${only.has('area') ? pad('worked', 9) + pad('seen', 7) + pad('wasted', 8) : ''}${only.has('time') ? pad('software ms', 13) : ''}`);
+  for (const k of all('rows').sort((a, b) => mean(p => p.rows[b]?.corners ?? 0) - mean(p => p.rows[a]?.corners ?? 0))) { const A = mean(p => p.area?.[k]?.[0] ?? 0), S = mean(p => p.area?.[k]?.[1] ?? 0), T = mean(p => p.time?.[k] ?? 0); console.log(`${k.padEnd(24)}${pad(mean(p => p.rows[k]?.draws ?? 0).toFixed(1), 8)}${pad(mean(p => p.rows[k]?.pieces ?? 0).toFixed(1), 8)}${pad(n0(mean(p => p.rows[k]?.many ?? 0)), 9)}${pad(n0(mean(p => (p.rows[k]?.corners ?? 0) / 3)), 11)}${only.has('area') ? (A ? pad(A.toFixed(2), 9) + pad(S ? S.toFixed(2) : '-', 7) + pad(S ? `${Math.round((1 - Math.min(1, S / A)) * 100)} %` : '-', 8) : pad('', 24)) : ''}${only.has('time') && T ? pad(T.toFixed(0), 13) : ''}`); }
+  if (only.has('time')) console.log(`${'passes, shadows, glow'.padEnd(60)}${pad('', only.has('area') ? 24 : 0)}${pad(mean(p => p.time['passes, shadows, glow']).toFixed(0), 13)}\n${'all of it'.padEnd(60)}${pad('', only.has('area') ? 24 : 0)}${pad(mean(p => p.time['all of it']).toFixed(0), 13)}`);
 }
 if (P[0].things) console.log(`\nbehind hills: ${n0(mean(p => p.things.hidden))} of ${n0(mean(p => p.things.n))} things (most ${Math.round(most(p => p.things.hidden / p.things.n) * 100)} %), ${mean(p => p.land.hidden).toFixed(0)} of ${mean(p => p.land.patches).toFixed(0)} pieces of land (most ${Math.round(most(p => p.land.hidden / p.land.patches) * 100)} %)`);
 if (P[0].cpu) console.log(`\nJavaScript for one picture on this computer: ${mean(p => p.cpu.step).toFixed(2)} ms ride, ${mean(p => p.cpu.paint).toFixed(2)} ms picture, longest ${most(p => p.cpu.worst).toFixed(1)} ms`);
