@@ -10,17 +10,17 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { MOON, SUN } from '../src/engine/evening.ts';
-import { ACROSS, AWAY, LEVELS, PAGE_U, PAGE_V, packPages } from '../src/engine/shade.ts';
+import { ACROSS, AIR, AWAY, LEVELS, PAGE_U, PAGE_V, packPages } from '../src/engine/shade.ts';
 import { MODELS, createCast, createHills } from './shade-cast.ts';
 
 const root = resolve(import.meta.dirname, '..'), assets = join(root, 'public/assets'), me = fileURLToPath(import.meta.url), json = p => JSON.parse(readFileSync(join(assets, p), 'utf8'));
-/** Everything the shadows depend on, in a few letters. */
+/** Everything the shadows depend on, in a few letters. The first number counts the ways of reckoning them: one more after every change of tools/shade-cast.ts that shows. */
 export function fit() {
-  const h = createHash('sha256').update(JSON.stringify([1, LEVELS, [...SUN, ...MOON].map(x => x.toFixed(5))]));
+  const h = createHash('sha256').update(JSON.stringify([2, LEVELS, AIR, [...SUN, ...MOON].map(x => x.toFixed(5))]));
   for (const f of ['world/instances.json', 'world/dress.json', 'world/crowd.json', 'world/track.json', 'world/world.json', 'world/height.png', 'world/sunvis.png', ...MODELS.map(m => `models/${m}.glb`)]) h.update(createHash('sha256').update(readFileSync(join(assets, f))).digest()); return h.digest('hex').slice(0, 16);
 }
 /** How far beside the road each level of pages reaches, metres. */
-const REACH = [20, 112, 1024];
+const REACH = [20, 112, 768];
 /** Pages along the road, those between two places of it with `near`. */
 export function pages(near = []) {
   const { cols: c } = json('world/track.json'), all = []; LEVELS.forEach((L, level) => {
@@ -30,19 +30,23 @@ export function pages(near = []) {
   }); return all;
 }
 
+/** Things and hills together: a page as it goes into the file. Along the shadows, where nothing changes quickly, chance is smoothed away; that also makes the files smaller. */
+export function finish(hills, level, i, j, soil, air) {
+  const w = PAGE_U, a = soil.map((x, k) => { const up = k >= w ? soil[k - w] : x, down = k + w < soil.length ? soil[k + w] : x; return Math.round(x * 0.5 + (up + down) * 0.25); }), b = air?.slice() ?? null; hills(level, i, j, a, b); return { level, i, j, soil: a, air: b };
+}
+
 async function main() {
   const args = process.argv.slice(2), opt = (n, d) => { const i = args.lastIndexOf(`--${n}`); return i < 0 ? d : args.splice(i, 2)[1]; }, seconds = +opt('seconds', 50), near = opt('near', '').split(',').filter(Boolean).map(Number), only = opt('light', ''), t0 = Date.now(), at = () => `${((Date.now() - t0) / 1000).toFixed(0)} s`;
   const work = join(resolve(opt('work', join(root, '.cache/shade'))), fit()); mkdirSync(work, { recursive: true }); const name = ([light, level, i, j]) => join(work, `${light} ${level} ${i} ${j}`);
-  const todo = ['sun', 'moon'].filter(l => !only || l === only).flatMap(l => pages(near).map(p => [l, ...p])), left = todo.filter(p => !existsSync(name(p))), all = left.length; console.log(`${todo.length} pages, ${left.length} to draw`);
+  const todo = ['sun', 'moon'].filter(l => !only || l === only).flatMap(l => pages(near).map(p => [l, ...p]).sort((a, b) => b[1] - a[1])), left = todo.filter(p => !existsSync(name(p))), all = left.length; console.log(`${todo.length} pages, ${left.length} to draw`);
   await Promise.all(Array.from({ length: Math.min(left.length, +(process.env.DK_THREADS ?? 2)) }, () => new Promise((ok, no) => {
     const w = new Worker(me, { workerData: assets }), next = () => { if (!left.length || Date.now() - t0 > seconds * 1000) { void w.terminate(); return ok(); } w.postMessage(left.shift()); };
     w.on('error', no); w.on('message', m => { if (m.page) { const to = name(m.page); writeFileSync(`${to}.new`, Buffer.concat([m.soil, m.air ?? new Uint8Array()])); renameSync(`${to}.new`, to); } next(); });
   }))); if (all) console.log(`${all - left.length} drawn, ${left.length} left, ${at()}`);
   if (left.length) return;
-  // things and hills together; along the shadows, where nothing changes quickly, chance is smoothed away. That also makes the files smaller
-  const cast = await createCast(assets), hills = await createHills(assets, cast.surface), soft = (a, w, step) => a.map((x, k) => { const up = k >= w * step ? a[k - w * step] : x, down = k + w * step < a.length ? a[k + w * step] : x; return Math.round(x * 0.5 + (up + down) * 0.25); }), out = resolve(opt('out', join(assets, 'world'))); mkdirSync(out, { recursive: true });
+  const cast = await createCast(assets), hills = await createHills(assets, cast.surface), out = resolve(opt('out', join(assets, 'world'))); mkdirSync(out, { recursive: true });
   for (const l of ['sun', 'moon']) {
-    const list = todo.filter(p => p[0] === l).map(([, level, i, j]) => { const b = readFileSync(name([l, level, i, j])), soil = soft(new Uint8Array(b.subarray(0, PAGE_U * PAGE_V)), PAGE_U, 1), air = LEVELS[level].air ? new Uint8Array(b.subarray(PAGE_U * PAGE_V)) : null; hills(level, i, j, soil, air); return { level, i, j, soil, air }; }); if (!list.length) continue;
+    const list = todo.filter(p => p[0] === l).map(([, level, i, j]) => { const b = readFileSync(name([l, level, i, j])), n = PAGE_U * PAGE_V; return finish(hills, level, i, j, new Uint8Array(b.subarray(0, n)), LEVELS[level].air ? new Uint8Array(b.subarray(n)) : null); }); if (!list.length) continue;
     const file = packPages(fit(), list, b => deflateSync(b, { level: 9, memLevel: 9 })); writeFileSync(join(out, `shade-${l}.bin`), file); console.log(`shade-${l}.bin: ${list.length} pages, ${(file.length / 1048576).toFixed(2)} MB, ${at()}`);
   }
 }

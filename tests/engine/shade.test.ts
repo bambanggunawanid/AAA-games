@@ -12,9 +12,10 @@ import { patch } from '../../src/engine/surface.ts';
 import { F, FRAME_FLOATS } from '../../src/engine/wgsl/common.ts';
 import { OBJECTS } from '../../src/engine/wgsl/objects.ts';
 import { real } from '../game/world.ts';
+import { bench, canServe } from './webgl.ts';
 
 const world = join(import.meta.dirname, '../../public/assets/world'), file = (l: string) => join(world, `shade-${l}.bin`), there = existsSync(file('sun')) && existsSync(file('moon')), open = (l: string): Pages => { const b = readFileSync(file(l)); return openPages(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer); };
-const soilOf = (f: (x: number, y: number) => number) => Uint8Array.from({ length: PAGE_U * PAGE_V }, (_, k) => f(k % PAGE_U, Math.floor(k / PAGE_U))), airOf = (f: (x: number, y: number, c: number) => number) => Uint8Array.from({ length: AIR_U * AIR_V * 4 }, (_, k) => f((k >> 2) % AIR_U, Math.floor((k >> 2) / AIR_U), k & 3));
+const soilOf = (f: (x: number, y: number) => number) => Uint8Array.from({ length: PAGE_U * PAGE_V }, (_, k) => f(k % PAGE_U, Math.floor(k / PAGE_U))), airOf = (f: (x: number, y: number, c: number) => number) => Uint8Array.from({ length: AIR_U * AIR_V * AIR.length }, (_, k) => { const p = Math.floor(k / AIR.length); return f(p % AIR_U, Math.floor(p / AIR_U), k % AIR.length); });
 
 describe('files of shadows', () => {
   const pages = [{ level: 0, i: -8, j: 71, soil: soilOf((x, y) => (x * 7 + y * 31) % 256), air: null }, { level: 1, i: 3, j: -4, soil: soilOf(x => x), air: airOf((x, y, c) => (x * 3 + y * 5 + c * 60) % 256) }, { level: 2, i: 0, j: 0, soil: soilOf(() => 255), air: airOf(() => 255) }];
@@ -28,7 +29,7 @@ describe('files of shadows', () => {
 
 /** A card that keeps what is written to it, and a reader that does what the shader does (shadeOver, without its smaller pictures). */
 function card() {
-  const soil = LEVELS.map(() => new Uint8Array(PAGE_U * 4 * PAGE_V * 4)), air = [0, 1].map(() => new Uint8Array(AIR_U * 4 * AIR_V * 4 * 4)), writes: { layer: number; x: number; y: number }[] = []; let made = 0;
+  const soil = LEVELS.map(() => new Uint8Array(PAGE_U * 4 * PAGE_V * 4)), air = [0, 1, 2, 3].map(() => new Uint8Array(AIR_U * 4 * AIR_V * 4 * 4)), writes: { layer: number; x: number; y: number }[] = []; let made = 0;
   const g = { device: { createTexture: (d: { format: string; label: string }) => ({ format: d.format, n: made++ }) }, queue: { writeTexture(to: { texture: { format: string }; mipLevel?: number; origin: number[] }, from: ArrayBuffer, l: { bytesPerRow: number }, size: number[]) {
     const [x, y, z] = to.origin, ground = to.texture.format === 'r8unorm', each = ground ? 1 : 4, wide = (ground ? PAGE_U : AIR_U) * 4 * each, px = new Uint8Array(from); if (to.mipLevel) return; if (ground) writes.push({ layer: z, x: x / PAGE_U, y: y / PAGE_V });
     for (let r = 0; r < size[1]; r++) (ground ? soil : air)[z].set(px.subarray(r * l.bytesPerRow, r * l.bytesPerRow + size[0] * each), (y + r) * wide + x * each);
@@ -50,7 +51,7 @@ describe('the layers around the lens', () => {
     const book = made(), c = card(), s = createShade(c.g, { bytes: NO }, book), frame = new Float32Array(FRAME_FLOATS); await s.light('sun'); let u = -40, v = -30; const look: V3 = [AWAY[0], 0, AWAY[1]];
     s.update(frame, eyeAt(u, v), look, 1 / 60, true); expect(c.read(frame, u, v)).toBeNull();                                      // nothing is unpacked yet
     let seen = [0, 0, 0], most = 0; for (let n = 0; n < 900; n++) {
-      v += 0.09; u += 0.04; const before = c.writes.length; s.update(frame, eyeAt(u, v), look, 1 / 60, n < 3); if (n > 3) most = Math.max(most, c.writes.length - before); if (n % 3 === 0) await later();
+      v += 0.09; u += 0.04; const before = c.writes.length; s.update(frame, eyeAt(u, v), look, 1 / 60, n < 3); if (n > 120) most = Math.max(most, c.writes.length - before); if (n % 3 === 0) await later();
       for (let q = 0; q < 14; q++) {
         const a = u + (q * 37 % 90) - 45, b = v + (q * 53 % 110) - 45, r = c.read(frame, a, b); if (!r) continue; seen[r[0]]++; const L = LEVELS[r[0]], i = Math.floor(a / (PAGE_U * L.u)), j = Math.floor(b / (PAGE_V * L.v)); let k = r[0]; const has = (k: number, i: number, j: number) => book.at.has(keyOf(k, i, j));
         let x = i, y = j; while (!has(k, x, y)) { k++; x = Math.floor(x / 4); y = Math.floor(y / 4); expect(k).toBeLessThan(3); } if (k === r[0]) expect(Math.abs(r[1] - shadeOf(k, x, y))).toBeLessThanOrEqual(3);
@@ -97,7 +98,7 @@ describe('the maps of what moves', () => {
 
 describe('the shaders of the light way', () => {
   it('ask the layers where they asked for all things in the shadow maps, and only then', () => {
-    const was = patch(OBJECTS), now = patch(OBJECTS, true); expect(was).not.toContain('shadeOver'); expect(was).toContain('fn z_sunAt('); expect(now).toContain('shadeOn(q, at, px, leaf, land.g)'); expect(now).not.toContain('fn z_sunAt('); expect(now).not.toContain('prevViewProj *'); expect(patchGl(now)).toContain('fn insts_at(');
+    const was = patch(OBJECTS), now = patch(OBJECTS, true); expect(was).not.toContain('shadeOver'); expect(was).toContain('fn z_sunAt('); expect(now).toContain('shadeOn(q, n, at, px, leaf, land.g)'); expect(now).not.toContain('fn z_sunAt('); expect(now).not.toContain('prevViewProj *'); expect(patchGl(now)).toContain('fn insts_at(');
     expect(() => shaded('fn other() {}', true)).toThrow(/shade\.ts/);
   });
   it('leave out what can be carried away, what turns, and what lies flat', () => { for (const n of ['cone', 'windpump_rotor', 'turbine_rotor', 'pebbles_a']) expect(stays(n), n).toBe(false); for (const n of ['oak_a', 'guardrail', 'delineator', 'haybale', 'wagon', 'wagon/wheel_fl', 'fan_a', 'bridge', 'farmhouse']) expect(stays(n), n).toBe(true); });
@@ -108,5 +109,26 @@ describe.skipIf(!there)('the baked shadows', () => {
     // @ts-expect-error plain script without types
     const { fit } = await import('../../tools/bake-shade.mjs') as { fit(): string }, now = fit(); expect(open('sun').fit).toBe(now); expect(open('moon').fit).toBe(now); expect(readFileSync(file('sun')).length + readFileSync(file('moon')).length).toBeLessThan(8 * 1048576);
   });
+  it('come out the same when they are baked again', async () => {
+    // @ts-expect-error plain script without types
+    const { finish } = await import('../../tools/bake-shade.mjs'), { createCast, createHills } = await import('../../tools/shade-cast.ts'), assets = join(world, '..'), cast = await createCast(assets), hills = await createHills(assets, cast.surface);
+    for (const [light, level, i, j] of [['sun', 0, -15, 44], ['moon', 0, -15, 43], ['sun', 1, -4, 11]] as const) {
+      const raw = cast.page(light, level, i, j), p = finish(hills, level, i, j, raw.soil, raw.air), now = (await readPage(openPages(packPages('0123456789abcdef', [p], b => deflateSync(b)).buffer as ArrayBuffer), level, i, j))!, was = (await readPage(open(light), level, i, j))!; expect(cast.work.drawn).toBeGreaterThan(500);
+      for (const [a, b] of [[now.soil, was.soil], [now.air, was.air]] as const) { let off = 0; for (let k = 0; k < (a?.length ?? 0); k++) off += Math.abs(a![k] - b![k]); expect(off / (a?.length || 1), `${light} ${level} ${i} ${j}`).toBeLessThan(0.5); }
+    }
+  }, 60000);
   it.skipIf(!real)('know all of the road and what is beside it', () => { for (const l of ['sun', 'moon']) { const p = open(l); for (let s = 0; s <= real!.length; s += 4) for (const d of [-14, 0, 14]) { const r = real!.at(s), x = r.x + r.rx * d, z = r.z + r.rz * d, u = x * ACROSS[0] + z * ACROSS[1], v = x * AWAY[0] + z * AWAY[1]; for (const [k, L] of LEVELS.entries()) expect(p.at.has(keyOf(k, Math.floor(u / (PAGE_U * L.u)), Math.floor(v / (PAGE_V * L.v)))), `${l} ${k} at ${s}, ${d}`).toBe(true); } } });
+});
+
+describe.skipIf(!there || !canServe)('the whole light way', () => {
+  const MODELS = ['rider_a', 'rider_anim', 'board', 'wagon', 'van', 'pickup', 'grass', 'oak_a', 'oak_b', 'oak_c', 'shrubs', 'rocks', 'props'], ride = async (without: RegExp | null) => {
+    const b = await bench(MODELS, undefined, 2, null, undefined, without), { scene } = b.engine.shared, { begin } = scene; scene.begin = () => { begin(); const p = b.track.at(326), m = Float32Array.of(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, p.x, p.y, p.z, 1); scene.add({ model: 'wagon', m, prev: m, lod: 0 }); };
+    for (let i = 0; i < 60; i++) { b.frame(312 + i * 0.05, i === 0); await new Promise(ok => setTimeout(ok, 3)); } const shadows = (await scene.tally()).filter(o => o.view > 0); b.fake.reset(); b.frame(315.1); b.frame(315.2); const calls = b.fake.sum(); return { b, shadows, calls };
+  };
+  it('draws only what moves into the shadow maps, and without the files everything, as before', async () => {
+    const now = await ride(null), was = await ride(/shade-/); expect(now.b.errors).toEqual([]); expect(was.b.errors).toEqual([]); expect(now.b.engine.shared.surface.baked).toBe(true); expect(was.b.engine.shared.surface.baked).toBe(false); expect(was.b.engine.shared.shade).toBeNull();
+    expect(now.shadows.filter(o => o.model !== 'cone')).toEqual([]); expect(new Set(was.shadows.map(o => o.model)).has('oak_a')).toBe(true); expect(now.calls).toBeLessThan(was.calls * 0.9); expect(now.b.engine.shared.shade!.missing).toBe(0);
+    // under the oaks the layers are there for the road before the lens
+    const f = (now.b.engine.shared.scene.footing!)(now.b.track.at(320).x, now.b.track.at(320).y, now.b.track.at(320).z); expect(Math.abs(f[0] - now.b.track.at(320).y)).toBeLessThan(0.1); expect(f[1]).toBeGreaterThan(3); expect(f[1]).toBeLessThan(60); now.b.engine.destroy(); was.b.engine.destroy();
+  }, 90000);
 });

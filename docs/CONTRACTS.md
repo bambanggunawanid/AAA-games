@@ -64,6 +64,7 @@ Texel (i, j) of an N x N raster covers `x = -half + (i + 0.5) * size / N`, `z = 
 | `sunvis.png` | 2048 x 2048, 8-bit grey | baked sun visibility of the terrain itself, soft edges |
 | `control.png` | 1024 x 1024 RGBA | R grass density/height, G scrub, B bare dirt, A exposed rock |
 | `light.png` | 1024 x 1024 RGBA | R sky visibility, G tree shadow/occlusion, B sand (beach), A green tint (creeks, shaded slopes) |
+| `shade-sun.bin`, `shade-moon.bin` | pages, see `src/engine/shade.ts` | share of the light that reaches the ground past hills and everything that stands still, 6 cm a texel beside the road and coarser farther out, and the light in the air above it at seven heights. Only the light way reads them, and does without. Made by `tools/bake-shade.mjs`: **run it again when the land, the instances, a tree, a house or the height of the sun changes** |
 | `world.json` | | `{ "near": {"min","max"}, "far": {"min","max"}, "seaLevel": 0, "coast": [[x,z],...], "landmarks": [...] }` |
 
 ## 4. Instances: `public/assets/world/instances.json`

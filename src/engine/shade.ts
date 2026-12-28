@@ -2,7 +2,7 @@
  *
  *  Sun and moon each stand in one place for ever, so for every spot of the ground one number says how much of their light arrives there: past hills, houses, trees and through the holes
  *  between leaves, soft as far shadows are. It lies in three layers around the lens, each four times as coarse and as wide as the one before. They wrap around: while the lens moves only
- *  the pages that come into them are written. And for what stands or rides there, the light that arrives in the air above the ground is kept at four heights, coarser.
+ *  the pages that come into them are written. And for what stands or rides there, the light that arrives in the air above the ground is kept at seven heights, coarser.
  *  Whoever moves asks the ground: a ray that passes him comes down farther along the shadows, and what lies there in the light has it all along the ray.
  *  Without the files everything is drawn as before, with all things in the shadow maps. */
 import type { Files } from './files.ts';
@@ -21,7 +21,7 @@ export const LEVELS: readonly Level[] = [
   { u: 1 / 16, v: 1 / 4, views: 32, fine: 0, sharp: [1 / 20, 0.03], looks: 1, air: null }, { u: 1 / 4, v: 1, views: 16, fine: 1, sharp: [1 / 8, 0.08], looks: 2, air: [1, 2] }, { u: 1, v: 4, views: 16, fine: 2, sharp: [1 / 2, 0.25], looks: 4, air: [4, 8] },
 ];
 /** Texels of a page of ground, and of the air above it; the heights at which the air is known, metres. */
-export const PAGE_U = 256, PAGE_V = 64, AIR_U = 64, AIR_V = 32, AIR = [1, 3.5, 8, 16] as const;
+export const PAGE_U = 256, PAGE_V = 64, AIR_U = 64, AIR_V = 32, AIR = [1, 2.5, 4.5, 7, 10, 14, 20] as const;
 /** Pages that a layer holds each way, and how many shades there are between dark and light. */
 const SIDE = 4, SHADES = 48;
 
@@ -54,13 +54,12 @@ function unfold(a: Uint8Array): void {
   const row = (from: number, n: number, w: number) => { for (let k = from + w, end = from + n; k < end; k++) a[k] += a[k - w]; for (let k = from, end = from + n; k < end; k++) a[k] = TONE[a[k]]; };
   row(0, soilSize, PAGE_U); if (a.length > soilSize) for (let c = 0; c < AIR.length; c++) row(soilSize + c * AIR_U * AIR_V, AIR_U * AIR_V, AIR_U);
 }
-/** One page as shares of light, 0 to 255: the ground, and the air above it with its heights side by side. For tests and tools. */
+/** One page as shares of light, 0 to 255: the ground, and the air above it, all heights of a place side by side. For tests and tools. */
 export async function readPage(p: Pages, level: number, i: number, j: number): Promise<{ soil: Uint8Array; air: Uint8Array | null } | null> {
   const at = p.at.get(keyOf(level, i, j)); if (!at) return null; const airy = LEVELS[level].air !== null; if (!at[1]) return { soil: new Uint8Array(soilSize).fill(255), air: airy ? new Uint8Array(airSize).fill(255) : null };
   const a = await inflate(p.file.subarray(at[0], at[0] + at[1])); unfold(a); return { soil: a.subarray(0, soilSize), air: airy ? mixed(a) : null };
 }
-/** The four heights of the air side by side. */
-function mixed(a: Uint8Array, o = new Uint8Array(airSize)): Uint8Array { const n = AIR_U * AIR_V; for (let k = 0; k < n; k++) for (let c = 0; c < AIR.length; c++) o[k * AIR.length + c] = a[soilSize + c * n + k]; return o; }
+const mixed = (a: Uint8Array): Uint8Array => { const n = AIR_U * AIR_V, o = new Uint8Array(airSize); for (let k = 0; k < n; k++) for (let c = 0; c < AIR.length; c++) o[k * AIR.length + c] = a[soilSize + c * n + k]; return o; };
 
 /* ---------- on the card ---------- */
 
@@ -72,7 +71,7 @@ const LEAD = [14, 40, 120], NOWHERE = [1e9, 1e9, -1e9, -1e9];
 interface Tier {
   level: number; size: number; /** Which page lies at each place. */ held: Float64Array; /** First page of the piece around the lens that is wanted. */ i: number; j: number;
   /** What can be read now, and what is shown of it, first and last metre across and along: that grows steadily, so that nothing pops up. */ good: number[]; shown: number[];
-  /** What lies on the card, for the finer layer where that has no page of its own. */ soil: Uint8Array | null; air: Uint8Array | null;
+  /** What lies on the card, for the finer layer where that has no page of its own. The air is in two pictures, four heights each: the lower ones, and the upper ones that begin with the last of them. */ soil: Uint8Array | null; air: readonly Uint8Array[] | null;
 }
 export interface Shade {
   /** The ground: three layers. The air above it: the two coarser ones. */ readonly soil: GPUTexture; readonly air: GPUTexture;
@@ -80,13 +79,13 @@ export interface Shade {
   /** Once for every picture, before anything is drawn: writes a page at most, more after a leap, and tells the shaders in `frame` what they can read. */
   update(frame: Float32Array, eye: V3, ahead: V3, dt: number, leap: boolean): void;
   /** Pieces of ground, first and last metre across and along the shadows, that are better known than when this was last asked: whoever has painted the light onto something has to do it again there. */ news(): number[][];
-  /** Pages that are wanted and not there yet. */ readonly missing: number;
+  /** Pages that are wanted and not there yet. */ readonly missing: number; /** For stills and tests: everything around the place of the last picture, at once. */ fill(): Promise<void>;
 }
 
 export function createShade(g: Gpu, files: Pick<Files, 'bytes'>, sun: Pages, clock = () => performance.now()): Shade {
-  const D = g.device, soil = D.createTexture({ label: 'shade of the ground', size: [WIDE, HIGH, LEVELS.length], format: 'r8unorm', usage: T.sampled | T.copyDst, mipLevelCount: MIPS }), air = D.createTexture({ label: 'shade of the air', size: [SIDE * AIR_U, SIDE * AIR_V, 2], format: 'rgba8unorm', usage: T.sampled | T.copyDst });
-  const tiers = LEVELS.map((l, level): Tier => ({ level, size: PAGE_U * l.u, held: new Float64Array(SIDE * SIDE).fill(-1), i: 1e9, j: 1e9, good: NOWHERE, shown: NOWHERE.slice(), soil: level ? new Uint8Array(WIDE * HIGH) : null, air: l.air ? new Uint8Array(SIDE * SIDE * airSize) : null }));
-  const steps = Array.from({ length: MIPS }, (_, m) => new Uint8Array(soilSize >> 2 * m)), above = new Uint8Array(airSize), books = new Map<string, Promise<Pages | null>>([['sun', Promise.resolve(sun)]]); let book: Pages | null = null, now = '', fresh: number[][] = [], missing = 0, busy = 0;
+  const D = g.device, soil = D.createTexture({ label: 'shade of the ground', size: [WIDE, HIGH, LEVELS.length], format: 'r8unorm', usage: T.sampled | T.copyDst, mipLevelCount: MIPS }), air = D.createTexture({ label: 'shade of the air', size: [SIDE * AIR_U, SIDE * AIR_V, 4], format: 'rgba8unorm', usage: T.sampled | T.copyDst });
+  const tiers = LEVELS.map((l, level): Tier => ({ level, size: PAGE_U * l.u, held: new Float64Array(SIDE * SIDE).fill(-1), i: 1e9, j: 1e9, good: NOWHERE, shown: NOWHERE.slice(), soil: level ? new Uint8Array(WIDE * HIGH) : null, air: l.air ? [0, 1].map(() => new Uint8Array(SIDE * SIDE * AIR_U * AIR_V * 4)) : null }));
+  const steps = Array.from({ length: MIPS }, (_, m) => new Uint8Array(soilSize >> 2 * m)), above = [0, 1].map(() => new Uint8Array(AIR_U * AIR_V * 4)), books = new Map<string, Promise<Pages | null>>([['sun', Promise.resolve(sun)]]); let book: Pages | null = null, now = '', fresh: number[][] = [], missing = 0, busy = 0, since = 0, last: [Float32Array, V3, V3] | null = null;
   /** Pages of the file that are being unpacked (null), or lie here ready to be written. */
   const ready = new Map<number, Uint8Array | null>(), at = (a: number) => (a % SIDE + SIDE) % SIDE, has = (t: Tier, i: number, j: number) => t.held[at(j) * SIDE + at(i)] === keyOf(t.level, i, j);
 
@@ -98,23 +97,26 @@ export function createShade(g: Gpu, files: Pick<Files, 'bytes'>, sun: Pages, clo
     const S = tiers[t.level + 1].soil!, A = tiers[t.level + 1].air!, o = steps[0], u0 = i * PAGE_U / 4, v0 = j * PAGE_V / 4, wu = WIDE - 1, wv = HIGH - 1; for (let y = 0; y < PAGE_V; y++) {
       const v = v0 + (y + 0.5) / 4 - 0.5, b = Math.floor(v), q = Math.round((v - b) * 64), r0 = (b & wv) * WIDE, r1 = ((b + 1) & wv) * WIDE; for (let x = 0; x < PAGE_U; x++) { const u = u0 + (x + 0.5) / 4 - 0.5, a = Math.floor(u), p = Math.round((u - a) * 64), a0 = a & wu, a1 = (a + 1) & wu; o[y * PAGE_U + x] = ((S[r0 + a0] * (64 - p) + S[r0 + a1] * p) * (64 - q) + (S[r1 + a0] * (64 - p) + S[r1 + a1] * p) * q + 2048) >> 12; }
     }
-    if (t.air) for (let y = 0; y < AIR_V; y++) for (let x = 0; x < AIR_U; x++) { const a = (i * AIR_U + x >> 2) & (SIDE * AIR_U - 1), b = (j * AIR_V + y >> 2) & (SIDE * AIR_V - 1); for (let c = 0; c < 4; c++) above[(y * AIR_U + x) * 4 + c] = A[(b * SIDE * AIR_U + a) * 4 + c]; }
+    if (t.air) for (let y = 0; y < AIR_V; y++) for (let x = 0; x < AIR_U; x++) { const a = (i * AIR_U + x >> 2) & (SIDE * AIR_U - 1), b = (j * AIR_V + y >> 2) & (SIDE * AIR_V - 1); for (let e = 0; e < 2; e++) for (let c = 0; c < 4; c++) above[e][(y * AIR_U + x) * 4 + c] = A[e][(b * SIDE * AIR_U + a) * 4 + c]; }
   }
   /** Writes a page to its place, with the smaller ones. */
   function put(t: Tier, i: number, j: number, page: Uint8Array | 'light' | 'borrow'): void {
-    const x = at(i), y = at(j), s = steps[0], layer = t.level; if (page === 'light') { s.fill(255); above.fill(255); } else if (page === 'borrow') borrow(t, i, j); else { unfold(page); s.set(page.subarray(0, soilSize)); if (t.air) mixed(page, above); }
+    const x = at(i), y = at(j), s = steps[0], layer = t.level; if (page === 'light') { s.fill(255); for (const a of above) a.fill(255); } else if (page === 'borrow') borrow(t, i, j); else { unfold(page); s.set(page.subarray(0, soilSize)); if (t.air) for (let e = 0, n = AIR_U * AIR_V; e < 2; e++) for (let c = 0; c < 4; c++) for (let k = 0, o = soilSize + (e * 3 + c) * n, a = above[e]; k < n; k++) a[k * 4 + c] = page[o + k]; }
     for (let m = 0, w = PAGE_U, h = PAGE_V; m < MIPS; m++, w >>= 1, h >>= 1) {
       if (m) { const a = steps[m - 1], b = steps[m], W = w * 2; for (let q = 0, k = 0; q < h; q++) for (let p = 0, o = q * 2 * W; p < w; p++, o += 2) b[k++] = (a[o] + a[o + 1] + a[o + W] + a[o + W + 1] + 2) >> 2; }
       g.queue.writeTexture({ texture: soil, mipLevel: m, origin: [x * w, y * h, layer] }, steps[m].buffer as ArrayBuffer, { offset: 0, bytesPerRow: w, rowsPerImage: h }, [w, h, 1]);
     }
     if (t.soil) for (let q = 0; q < PAGE_V; q++) t.soil.set(s.subarray(q * PAGE_U, (q + 1) * PAGE_U), (y * PAGE_V + q) * WIDE + x * PAGE_U);
-    if (t.air) { const w = AIR_U * 4; for (let q = 0; q < AIR_V; q++) t.air.set(above.subarray(q * w, (q + 1) * w), ((y * AIR_V + q) * SIDE + x) * w); g.queue.writeTexture({ texture: air, origin: [x * AIR_U, y * AIR_V, layer - 1] }, above.buffer as ArrayBuffer, { offset: 0, bytesPerRow: w, rowsPerImage: AIR_V }, [AIR_U, AIR_V, 1]); }
+    if (t.air) for (let e = 0, w = AIR_U * 4; e < 2; e++) { for (let q = 0; q < AIR_V; q++) t.air[e].set(above[e].subarray(q * w, (q + 1) * w), ((y * AIR_V + q) * SIDE + x) * w); g.queue.writeTexture({ texture: air, origin: [x * AIR_U, y * AIR_V, (layer - 1) * 2 + e] }, above[e].buffer as ArrayBuffer, { offset: 0, bytesPerRow: w, rowsPerImage: AIR_V }, [AIR_U, AIR_V, 1]); }
     t.held[y * SIDE + x] = keyOf(layer, i, j); fresh.push([i * t.size, j * t.size, (i + 1) * t.size, (j + 1) * t.size]); if (fresh.length > 200) fresh.shift();
   }
-  /** Where a page can be had from: undefined when not yet, null when never. A page made of the coarser layer needs that layer all around it. */
+  /** Pages of the coarser layer that one made of it needs: all around it, a texel beyond its edge. */
+  const below = (i: number, j: number): [number, number][] => { const o: [number, number][] = []; for (let a = Math.floor(i / 4 - 0.01); a <= Math.floor((i + 1) / 4 + 0.01); a++) for (let b = Math.floor(j / 4 - 0.01); b <= Math.floor((j + 1) / 4 + 0.01); b++) o.push([a, b]); return o; };
+  const never = (level: number, i: number, j: number): boolean => level >= LEVELS.length || (!book!.at.has(keyOf(level, i, j)) && (level === LEVELS.length - 1 || below(i, j).some(([a, b]) => never(level + 1, a, b))));
+  /** Where a page can be had from: undefined when not yet, null when never. */
   function source(t: Tier, i: number, j: number): Uint8Array | 'light' | 'borrow' | null | undefined {
-    const key = keyOf(t.level, i, j), own = book!.at.get(key); if (own) { if (!own[1]) return 'light'; if (!ready.has(key)) { if (busy < 8) unpack(key, own); return undefined; } return ready.get(key) ?? undefined; } const up = tiers[t.level + 1]; if (!up) return null;
-    for (let a = Math.floor(i / 4 - 0.01); a <= Math.floor((i + 1) / 4 + 0.01); a++) for (let b = Math.floor(j / 4 - 0.01); b <= Math.floor((j + 1) / 4 + 0.01); b++) if (!has(up, a, b)) return book!.at.has(keyOf(up.level, a, b)) || up.level < LEVELS.length - 1 ? undefined : null; return 'borrow';
+    const key = keyOf(t.level, i, j), own = book!.at.get(key); if (own) { if (!own[1]) return 'light'; if (!ready.has(key)) { if (busy < 8) unpack(key, own); return undefined; } return ready.get(key) ?? undefined; }
+    if (never(t.level, i, j)) return null; return below(i, j).every(([a, b]) => has(tiers[t.level + 1], a, b)) ? 'borrow' : undefined;
   }
   /** The largest piece around the lens in which every page is there. */
   function survey(t: Tier, u: number, v: number): void {
@@ -129,15 +131,17 @@ export function createShade(g: Gpu, files: Pick<Files, 'bytes'>, sun: Pages, clo
       const got = name === 'sun' ? sun : await this.fetch(name); if (now === name) { book = got; if (!got) now = ''; }
     },
     fetch(name) { let b = books.get(name); if (!b) books.set(name, b = files.bytes(`world/shade-${name}.bin`).then(openPages).catch(e => { console.warn('no baked shadows:', String(e)); books.delete(name); return null; })); return b; },
+    async fill() { if (last) for (let n = 0; n < 400; n++) { this.update(...last, 0, true); if (!missing) return; await new Promise(ok => setTimeout(ok, 1)); } },
     update(frame, eye, ahead, dt, leap) {
-      const u = eye[0] * ACROSS[0] + eye[2] * ACROSS[1], v = eye[0] * AWAY[0] + eye[2] * AWAY[1], l = Math.hypot(ahead[0], ahead[2]) || 1, du = (ahead[0] * ACROSS[0] + ahead[2] * ACROSS[1]) / l, dv = (ahead[0] * AWAY[0] + ahead[2] * AWAY[1]) / l; missing = 0;
+      last = [frame, eye, ahead];
+      const u = eye[0] * ACROSS[0] + eye[2] * ACROSS[1], v = eye[0] * AWAY[0] + eye[2] * AWAY[1], l = Math.hypot(ahead[0], ahead[2]) || 1, du = (ahead[0] * ACROSS[0] + ahead[2] * ACROSS[1]) / l, dv = (ahead[0] * AWAY[0] + ahead[2] * AWAY[1]) / l; since = leap ? 0 : since + dt; missing = 0;
       if (book) {
         for (const t of tiers) { // the piece moves by whole pages, and only when the lens has clearly left its middle
           const a = (u + du * LEAD[t.level]) / t.size - SIDE / 2, b = (v + dv * LEAD[t.level]) / t.size - SIDE / 2; if (Math.abs(a - t.i) > 0.7) t.i = Math.round(a); if (Math.abs(b - t.j) > 0.7) t.j = Math.round(b);
         }
         for (const key of ready.keys()) { const t = tiers[key >> 20], i = (key >> 10 & 1023) - 512, j = (key & 1023) - 512; if (i < t.i || i >= t.i + SIDE || j < t.j || j >= t.j + SIDE) ready.delete(key); }
-        // the coarse layers first, because the fine ones lean on them, and what is close to the lens before what is far. After a leap the picture is dark for a moment, so there is time
-        const until = clock() + (leap ? 14 : 1); let left = leap ? 48 : 1; for (let k = tiers.length - 1; k >= 0; k--) {
+        // the coarse layers first, because the fine ones lean on them, and what is close to the lens before what is far. While somebody rides there is one now and then; for a second after a leap there are many
+        const until = clock() + (leap ? 14 : since < 1.5 ? 2.5 : 1); let left = leap ? 48 : since < 1.5 ? 4 : 1; for (let k = tiers.length - 1; k >= 0; k--) {
           const t = tiers[k], want: [number, number, number][] = []; for (let i = t.i; i < t.i + SIDE; i++) for (let j = t.j; j < t.j + SIDE; j++) if (!has(t, i, j)) want.push([i, j, Math.hypot((i + 0.5) * t.size - u, (j + 0.5) * t.size - v)]); want.sort((a, b) => a[2] - b[2]);
           for (const [i, j] of want) { const from = source(t, i, j); if (from === null) continue; if (from === undefined || left <= 0 || clock() > until) { missing++; continue; } put(t, i, j, from); ready.delete(keyOf(k, i, j)); left--; } survey(t, u, v);
         }
@@ -151,6 +155,9 @@ export function createShade(g: Gpu, files: Pick<Files, 'bytes'>, sun: Pages, clo
 
 /* ---------- in the shaders ---------- */
 
+/** Heights of the air as the shaders need them: where each begins, one over the way to the next one, and how thick a layer stands for each of four. */
+const vec = (i: number) => `vec3f(${[0, 1, 2].map(k => AIR[i + k].toFixed(1)).join(', ')})`, gaps = (i: number) => `vec3f(${[0, 1, 2].map(k => (1 / (AIR[i + k + 1] - AIR[i + k])).toFixed(5)).join(', ')})`;
+const thick = (i: number) => [0, 1, 2, 3].map(k => { const n = i + k; return i && !k ? '0.0' : (((AIR[n + 1] ?? AIR[n] * 1.2) + AIR[n]) / 2 - (n ? (AIR[n - 1] + AIR[n]) / 2 : 0)).toFixed(2); }).join(', ');
 const pair = (a: readonly [number, number]) => `vec2f(${a[0].toFixed(7)}, ${a[1].toFixed(7)})`;
 /** Asks the layers. `soil` and `air` say where they are bound; `sun` and `land` are the names of sunvis and light.png, which know the rest of the land.
  *  Places on the ground are counted across and along the shadows here (`shadeXY`), because the layers lie that way. */
@@ -168,14 +175,14 @@ fn shadeOver(q: vec2f, a: vec2f, b: vec2f) -> f32 {
   let w2 = r1 * shadeIn(q, 2); if (w2 > 0.0) { let k = ${(1 / SPAN[2]).toFixed(8)}; s += w2 * textureSampleGrad(shadeSoil, sAniso, q * k, 2, a * k, b * k).r; } let r2 = r1 - w2; if (r2 <= 0.0) { return s; }
   return s + r2 * shadeFar(q.x * ${pair(ACROSS)} + q.y * ${pair(AWAY)});
 }
-// the light that arrives in the air, h metres above the ground at q. Layer 0 or 1; read a little towards the light, or whatever stands there would be in its own shadow
+// the light that arrives in the air, h metres above the ground at q. k: 0 the finer layer, 1 the coarser one
 fn shadeHigh(q: vec2f, h: f32, k: i32) -> f32 {
-  let t = textureSampleLevel(shadeAir, sAniso, q * select(${(1 / SPAN[2]).toFixed(8)}, ${(1 / SPAN[1]).toFixed(8)}, k == 0), k, 0.0);
-  return mix(mix(mix(mix(t.x, t.y, sat((h - ${AIR[0].toFixed(1)}) * ${(1 / (AIR[1] - AIR[0])).toFixed(4)})), t.z, sat((h - ${AIR[1].toFixed(1)}) * ${(1 / (AIR[2] - AIR[1])).toFixed(4)})), t.w, sat((h - ${AIR[2].toFixed(1)}) * ${(1 / (AIR[3] - AIR[2])).toFixed(4)})), 1.0, sat((h - ${AIR[3].toFixed(1)}) * 0.1));
+  let up = h > ${AIR[3].toFixed(1)}; let t = textureSampleLevel(shadeAir, sAniso, q * select(${(1 / SPAN[2]).toFixed(8)}, ${(1 / SPAN[1]).toFixed(8)}, k == 0), k * 2 + select(0, 1, up), 0.0);
+  let f = clamp((vec3f(h) - select(${vec(0)}, ${vec(3)}, up)) * select(${gaps(0)}, ${gaps(3)}, up), vec3f(0.0), vec3f(1.0)); return mix(mix(mix(mix(t.x, t.y, f.x), t.z, f.y), t.w, f.z), 1.0, sat((h - ${AIR[6].toFixed(1)}) * 0.1));
 }
 // x: share of the light on the ground below p, past everything that stands still: hills, houses, trees, rails. y: how high the shadow reaches above it, metres
 fn shadeAt(p: vec3f) -> vec2f {
-  let q = shadeXY(p.xz); let near = shadeIn(q, 1) > 0.0; var y = 0.0; if (near || shadeIn(q, 2) > 0.0) { y = dot(1.0 - textureSampleLevel(shadeAir, sAniso, q * select(${(1 / SPAN[2]).toFixed(8)}, ${(1 / SPAN[1]).toFixed(8)}, near), select(1, 0, near), 0.0), vec4f(${AIR.map((h, i) => ((i < 3 ? (AIR[i + 1] + h) / 2 : h * 1.3) - (i ? (AIR[i - 1] + h) / 2 : 0)).toFixed(2)).join(', ')})); }
+  let q = shadeXY(p.xz); let near = shadeIn(q, 1) > 0.0; var y = 0.0; if (near || shadeIn(q, 2) > 0.0) { let k = select(2, 0, near); let e = q * select(${(1 / SPAN[2]).toFixed(8)}, ${(1 / SPAN[1]).toFixed(8)}, near); y = dot(1.0 - textureSampleLevel(shadeAir, sAniso, e, k, 0.0), vec4f(${thick(0)})) + dot(1.0 - textureSampleLevel(shadeAir, sAniso, e, k + 1, 0.0), vec4f(${thick(3)})); }
   return vec2f(shadeOver(q, vec2f(1e-4, 0.0), vec2f(0.0, 1e-4)), y);
 }
 `;
@@ -205,19 +212,19 @@ const FALLS = (ground: boolean) => /* wgsl */`  let uv = p.xz / 4096.0 + 0.5; va
   let open = select(land.r, 1.0, leaf); let q = shadeXY(p.xz); let px = d * frame.lens.y * 2.0 * frame.res.w; ${ground
     // what one pixel covers of the ground: a long piece along the view
     ? 'let w = shadeXY(v.xz / max(length(v.xz), 1e-3)); var vis = shadeOver(q, vec2f(-w.y, w.x) * px, w * min(px / max(v.y, 0.03), px * 10.0));'
-    : 'var vis = shadeOn(q, at, px, leaf, land.g);'}
+    : 'var vis = shadeOn(q, n, at, px, leaf, land.g);'}
   if (vis > 0.01 && (nl0 > -0.6 || mat.y > 0.0 || model == M_CLOTH)) { vis *= shadeMoved(p, select(n, frame.sun.xyz, leaf || model == M_GRASS)); }
 `, THINGS = /* wgsl */`
-fn shadeOn(q: vec2f, at: vec4f, px: f32, leaf: bool, dark: f32) -> f32 {
+fn shadeOn(q: vec2f, n: vec3f, at: vec4f, px: f32, leaf: bool, dark: f32) -> f32 {
   // a ray that passes something that moves, or a blade of grass, comes down farther along: what lies there in the light has it all along the ray
   if (at.z > 1.5) {
     let s = shadeOver(q + vec2f(0.0, max(at.x, 0.0) * at.y), vec2f(px, 0.0), vec2f(0.0, px * at.y)); if (at.z > 2.5) { return s; }
     // but a rail or a trunk behind him that stands in its way there does not darken him. The air around him knows that
     let w = shadeIn(q, 1); if (w <= 0.0) { return s; } return max(s, w * smoothstep(0.78, 0.96, shadeHigh(q, at.x, 0)));
   }
-  // whatever stands is asked a little before itself, or it would lie in its own shadow. In a crown that is what makes the side to the light bright and the inside dark
-  let w1 = shadeIn(q, 1); var s = 0.0; if (w1 > 0.0) { s = w1 * shadeHigh(q - vec2f(0.0, select(1.6, 0.9, leaf)), at.x, 0); }
-  let w2 = (1.0 - w1) * shadeIn(q, 2); if (w2 > 0.0) { s += w2 * shadeHigh(q - vec2f(0.0, 5.0), at.x, 1); } let r = 1.0 - w1 - w2; if (r > 0.0) { s += r * shadeFar(q.x * ${pair(ACROSS)} + q.y * ${pair(AWAY)}) / max(1.0 - 0.8 * select(0.0, dark, leaf), 0.2); }
+  // whatever stands is asked a little before its face and towards the light, or it would lie in its own shadow. Leaves have no face: in a crown that shadow makes one side bright and the inside dark
+  let out = select(vec3f(shadeXY(n.xz), n.y), vec3f(0.0), leaf); let w1 = shadeIn(q, 1); var s = 0.0; if (w1 > 0.0) { s = w1 * shadeHigh(q + out.xy * 1.2 - vec2f(0.0, 0.9), at.x + out.z * 1.2, 0); }
+  let w2 = (1.0 - w1) * shadeIn(q, 2); if (w2 > 0.0) { s += w2 * shadeHigh(q + out.xy * 3.0 - vec2f(0.0, 4.0), at.x + out.z * 1.5, 1); } let r = 1.0 - w1 - w2; if (r > 0.0) { s += r * shadeFar(q.x * ${pair(ACROSS)} + q.y * ${pair(AWAY)}) / max(1.0 - 0.8 * select(0.0, dark, leaf), 0.2); }
   // half of the light in a crown means that every second leaf has all of it
   if (leaf) { let r = 0.28 + 0.44 * at.w; return smoothstep(r - 0.24, r + 0.24, s); } return s;
 }

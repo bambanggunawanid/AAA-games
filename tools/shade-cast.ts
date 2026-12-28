@@ -1,6 +1,7 @@
-/** Where everything that stands still throws its shadow, worked out in plain numbers from the game's own models and the holes in the pictures of their leaves. For tools/bake-shade.mjs.
+/** Where everything that stands still throws its shadow, worked out from the game's own models and the holes in the pictures of their leaves, without a graphics card. For tools/bake-shade.mjs.
  *  For every page of ground the things between it and the light are drawn as the light sees them, from many points of its disc; then each point of the page asks all these
- *  pictures whether it lies behind something. What is asked: the ground itself, and the air above it at a few heights. Hills are not in here, the baked sun of the land knows them. */
+ *  pictures whether it lies behind something. What is asked: the ground itself, and the air above it at a few heights. Hills are not in here, the baked sun of the land knows them.
+ *  Drawing and asking is done by shade/draw.wasm, made of shade/draw.c. */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import sharp from 'sharp';
@@ -71,11 +72,17 @@ export async function createCast(assets: string): Promise<Cast> {
   /** How finely a thing is drawn: the same in all pages of a level, or there would be seams between them. Trees that stand far from the road throw a blurred shadow on it. */
   const finely = (k: number, fine: number, levels: number): number => { const tree = ball[k * 4 + 3] > 2.4 && levels > 3; return Math.min(levels - 1, fine === 0 ? (tree ? (beside[k] < 30 ? 0 : beside[k] < 70 ? 1 : 2) : 0) : fine === 1 ? (tree ? 2 : 1) : tree ? 3 : 2); };
 
+  /* ---- the slow part: its memory holds the pictures with holes for good, and one page at a time ---- */
+  const wasm = (await WebAssembly.instantiate(readFileSync(join(import.meta.dirname, 'shade/draw.wasm')))).instance.exports as unknown as { memory: WebAssembly.Memory; room(bytes: number): number; reset(to: number): void; see(V: number, n: number, m: number, S: number): void; draw(I: number, O: number, nt: number, S: number, T: number, Z: number, W: number, H: number, look: number, pictures: number, lots: number): void; ask(sum: number, every: number, nu: number, nv: number, u0: number, v0: number, du: number, dv: number, lift: number, high: number, grid: number, step: number, half: number, m: number, Z: number, W: number, H: number): void };
+  const floats = (at: number, n: number) => new Float32Array(wasm.memory.buffer, at, n), whole = (at: number, n: number) => new Uint32Array(wasm.memory.buffer, at, n), bytes = (at: number, n: number) => new Uint8Array(wasm.memory.buffer, at, n);
+  if (pictures.length > 63 || pictures.some(l => l.length > 12)) throw new Error('more pictures with holes, or larger ones, than fit'); const table = wasm.room(pictures.length * 12 * 12), lots = wasm.room(4096); pictures.forEach((l, i) => l.forEach((p, k) => { const at = wasm.room(p.px.length); bytes(at, p.px.length).set(p.px); whole(table + (i * 12 + k) * 12, 3).set([p.w, p.h, at]); }));
+  { const r = rng(3), l = bytes(lots, 4096); for (let i = 0; i < 4096; i++) l[i] = r() * 256; } const start = wasm.room(0);
+
   let light: V3 = [0, 0, 0]; const flat = new Float32Array(n * 3), basis = (d: V3) => { const r = v3.norm(v3.cross([0, 1, 0], d)); return { d, r, u: v3.cross(d, r) }; };              // things as the middle of the disc sees them: across, up, away
-  const heights = new Float32Array(GRID * GRID), pts = new Float32Array(GRID * GRID * 3), work = { things: 0, looked: 0, drawn: 0 }, lots = Uint8Array.from({ length: 4096 }, (() => { const r = rng(3); return () => r() * 256; })());          // each point of a picture draws lots for holes that are smaller than itself
-  let V = new Float32Array(1 << 18), T = new Float32Array(1 << 17), M = new Float32Array(1 << 17), I = new Uint32Array(1 << 18), O = new Uint8Array(1 << 16), S = new Float32Array(1 << 18), Z = new Float32Array(1 << 16);
+  const heights = new Float32Array(GRID * GRID), pts = new Float32Array(GRID * GRID * 3), work = { things: 0, looked: 0, drawn: 0 };
+  let V = new Float32Array(1 << 18), T = new Float32Array(1 << 17), M = new Float32Array(1 << 17), I = new Uint32Array(1 << 18), O = new Uint8Array(1 << 16);
   const grow = <A extends Float32Array | Uint32Array | Uint8Array>(a: A, need: number): A => { if (a.length >= need) return a; const b = new (a.constructor as new (n: number) => A)(Math.ceil(need * 1.5)); b.set(a as never); return b; };
-  const shift = (i: number, o: Float64Array) => { o[0] = (0.5 + 0.7548776662 * i) % 1; o[1] = (0.5 + 0.5698402909 * i) % 1; o[2] = (0.5 + 0.6180339887 * i) % 1; }, sh = new Float64Array(3), LOW = AIR.map((h, i) => ((i ? AIR[i - 1] : 0.2) + h) / 2), TOP = AIR.map((h, i) => (i < AIR.length - 1 ? (AIR[i + 1] + h) / 2 : h * 1.3));
+  const LOW = AIR.map((h, i) => h - (h - (i ? AIR[i - 1] : 0)) * 0.3), TOP = AIR.map((h, i) => h + ((AIR[i + 1] ?? h * 1.3) - h) * 0.3);
 
   function page(name: 'sun' | 'moon', level: number, pi: number, pj: number): { soil: Uint8Array; air: Uint8Array | null } {
     const to = name === 'sun' ? SUN : MOON, L = LEVELS[level], m = basis(to), wide = PAGE_U * L.u, long = PAGE_V * L.v, u0 = pi * wide, v0 = pj * long, step = wide / (GRID - 1), airy = L.air !== null, tall = airy ? TOP[AIR.length - 1] : 0.02; if (Math.abs(wide - long) > 1e-6) throw new Error('pages have to be squares');
@@ -104,45 +111,22 @@ export async function createCast(assets: string): Promise<Cast> {
         const e = idx[t * 3], h = idx[t * 3 + 1], g = idx[t * 3 + 2], ax = M[e * 2], bx = M[h * 2], cx = M[g * 2], ay = M[e * 2 + 1], by = M[h * 2 + 1], cy = M[g * 2 + 1]; if ((ax < x0 && bx < x0 && cx < x0) || (ax > x1 && bx > x1 && cx > x1) || (ay < y0 && by < y0 && cy < y0) || (ay > y1 && by > y1 && cy > y1)) continue;
         I[nt * 3] = nv + e; I[nt * 3 + 1] = nv + h; I[nt * 3 + 2] = nv + g; O[nt++] = of[t] | half | (of[t] ? far : 0);
       } if (nt > nt0) nv += c;
-    } if (pictures.length > 63) throw new Error('more pictures with holes than fit into six bits');
-    work.things = who.length; work.looked = looked; work.drawn = nt; S = grow(S, nv * 3); Z = grow(Z, W * H); const soil = new Float32Array(PAGE_U * PAGE_V), air = airy ? new Float32Array(AIR_U * AIR_V * AIR.length) : null;
+    }
+    work.things = who.length; work.looked = looked; work.drawn = nt; const nSoil = PAGE_U * PAGE_V, nAir = airy ? AIR_U * AIR_V * AIR.length : 0; if (!nt) return { soil: new Uint8Array(nSoil).fill(255), air: airy ? new Uint8Array(nAir).fill(255) : null };
+    wasm.reset(start); const atV = wasm.room(nv * 12), atT = wasm.room(nv * 8), atI = wasm.room(nt * 12), atO = wasm.room(nt), atS = wasm.room(nv * 12), atZ = wasm.room(W * H * 4), atH = wasm.room(GRID * GRID * 4), atSoil = wasm.room(nSoil * 4), atAir = wasm.room(nAir * 4 + 4), atM = wasm.room(48), atQ = wasm.room(48);
+    floats(atV, nv * 3).set(V.subarray(0, nv * 3)); floats(atT, nv * 2).set(T.subarray(0, nv * 2)); whole(atI, nt * 3).set(I.subarray(0, nt * 3)); bytes(atO, nt).set(O.subarray(0, nt)); floats(atH, GRID * GRID).set(heights); floats(atSoil, nSoil).fill(0); floats(atAir, nAir).fill(0);
 
     for (let k = 0; k < L.views; k++) {
       const turn = k * 2.39996323, off = Math.sqrt((k + 0.5) / L.views) * DISC, w = basis(v3.norm(v3.add(to, v3.add(v3.mul(m.r, Math.cos(turn) * off), v3.mul(m.u, Math.sin(turn) * off))))), { lo, hi } = seen(w), sx = W / (hi[0] - lo[0]), sy = H / (hi[1] - lo[1]);
-      const r0 = w.r[0] * sx, r2 = w.r[2] * sx, rc = -lo[0] * sx, b0 = w.u[0] * sy, b1 = w.u[1] * sy, b2 = w.u[2] * sy, bc = -lo[1] * sy, d0 = -w.d[0], d1 = -w.d[1], d2 = -w.d[2];
-      for (let a = 0, o = 0; a < nv; a++, o += 3) { const x = V[o], y = V[o + 1], z = V[o + 2]; S[o] = x * r0 + z * r2 + rc; S[o + 1] = x * b0 + y * b1 + z * b2 + bc; S[o + 2] = x * d0 + y * d1 + z * d2; }
-      Z.fill(1e9, 0, W * H); draw(nt, W, H, k);
-      // light that arrives, between the four nearest points of the picture
-      const ask = (u: number, v: number, h: number): number => {
-        const x = u * ACROSS[0] + v * AWAY[0], z = u * ACROSS[1] + v * AWAY[1], X = Math.min(W - 1.001, Math.max(0, x * r0 + z * r2 + rc - 0.5)), Y = Math.min(H - 1.001, Math.max(0, x * b0 + h * b1 + z * b2 + bc - 0.5)), d = x * d0 + h * d1 + z * d2, i = X | 0, j = Y | 0, p = X - i, q = Y - j, o = j * W + i; return ((d <= Z[o] ? 1 - p : 0) + (d <= Z[o + 1] ? p : 0)) * (1 - q) + ((d <= Z[o + W] ? 1 - p : 0) + (d <= Z[o + W + 1] ? p : 0)) * q;
-      }, high = (u: number, v: number): number => { const a = Math.min(GRID - 1.001, Math.max(0, u / step)), b = Math.min(GRID - 1.001, Math.max(0, v / step)), i = a | 0, j = b | 0, p = a - i, q = b - j, o = j * GRID + i; return (heights[o] * (1 - p) + heights[o + 1] * p) * (1 - q) + (heights[o + GRID] * (1 - p) + heights[o + GRID + 1] * p) * q; };
+      const rows = [[w.r[0] * sx, 0, w.r[2] * sx, -lo[0] * sx], [w.u[0] * sy, w.u[1] * sy, w.u[2] * sy, -lo[1] * sy], [-w.d[0], -w.d[1], -w.d[2], 0]]; floats(atM, 12).set(rows.flat()); floats(atQ, 12).set(rows.flatMap(([x, y, z, c]) => [x * ACROSS[0] + z * ACROSS[1], y, x * AWAY[0] + z * AWAY[1], c]));
+      wasm.see(atV, nv, atM, atS); wasm.draw(atI, atO, nt, atS, atT, atZ, W, H, k, table, lots);
+      // places spread evenly over a texel, and over the thickness of a layer of air
       for (let l = 0; l < L.looks; l++) {
-        shift(k + l * L.views, sh); const [s0, s1, s2] = sh; for (let y = 0, o = 0; y < PAGE_V; y++) { const v = (y + s1) * L.v; for (let x = 0; x < PAGE_U; x++) { const u = (x + s0) * L.u; soil[o++] += ask(u - wide / 2, v - long / 2, high(u, v) + 0.01); } }
-        if (air) { const [au, av] = L.air!; for (let c = 0; c < AIR.length; c++) { const j0 = (s0 + c * 0.37) % 1, j1 = (s1 + c * 0.71) % 1, up = LOW[c] + (TOP[c] - LOW[c]) * ((s2 + c * 0.13) % 1); for (let y = 0; y < AIR_V; y++) for (let x = 0; x < AIR_U; x++) { const u = (x + j0) * au, v = (y + j1) * av; air[(y * AIR_U + x) * AIR.length + c] += ask(u - wide / 2, v - long / 2, high(u, v) + up); } } }
+        const i = k + l * L.views, s0 = (0.5 + 0.7548776662 * i) % 1, s1 = (0.5 + 0.5698402909 * i) % 1, s2 = (0.5 + 0.6180339887 * i) % 1; wasm.ask(atSoil, 1, PAGE_U, PAGE_V, s0 * L.u, s1 * L.v, L.u, L.v, 0.01, atH, GRID, 1 / step, wide / 2, atQ, atZ, W, H);
+        if (airy) { const [au, av] = L.air!; for (let c = 0; c < AIR.length; c++) wasm.ask(atAir + c * 4, AIR.length, AIR_U, AIR_V, (s0 + c * 0.37) % 1 * au, (s1 + c * 0.71) % 1 * av, au, av, LOW[c] + (TOP[c] - LOW[c]) * ((s2 + c * 0.13) % 1), atH, GRID, 1 / step, wide / 2, atQ, atZ, W, H); }
       }
     }
-    const bytes = (a: Float32Array) => Uint8Array.from(a, x => Math.round(x / (L.views * L.looks) * 255)); return { soil: bytes(soil), air: air && bytes(air) };
-  }
-  /** The triangles into the picture Z of the nearest depths, W points wide and H high. `k`: which point of the disc looks; light things are only there for every second one. */
-  function draw(nt: number, W: number, H: number, k: number): void {
-    const lx = k * 17 & 63, ly = k * 29 & 63; for (let t = 0; t < nt; t++) {
-      const o = O[t]; if (o & 64 && k & 1) continue; const ia = I[t * 3], ib = I[t * 3 + 1], ic = I[t * 3 + 2], ax = S[ia * 3], ay = S[ia * 3 + 1], az = S[ia * 3 + 2], bx = S[ib * 3], by = S[ib * 3 + 1], bz = S[ib * 3 + 2], cx = S[ic * 3], cy = S[ic * 3 + 1], cz = S[ic * 3 + 2];
-      const y0 = Math.max(0, Math.ceil(Math.min(ay, by, cy) - 0.5)), y1 = Math.min(H - 1, Math.ceil(Math.max(ay, by, cy) - 0.5) - 1); if (y0 > y1 || (ax < 0 && bx < 0 && cx < 0) || (ax > W && bx > W && cx > W)) continue;
-      const area = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay); if (Math.abs(area) < 1e-9) continue; const k1 = 1 / area, zx = ((bz - az) * (cy - ay) - (cz - az) * (by - ay)) * k1, zy = ((cz - az) * (bx - ax) - (bz - az) * (cx - ax)) * k1, pic = o & 63;
-      let px: Uint8Array | null = null, pw = 0, ph = 0, ux = 0, uy = 0, vx = 0, vy = 0, u0 = 0, v0 = 0, cut = 0, span = 0;
-      if (pic) { // the level of the picture where one of its texels is as large as one point
-        const l = pictures[pic], w = l[0].w, h = l[0].h, au = T[ia * 2], av = T[ia * 2 + 1], du = T[ib * 2] - au, dv = T[ib * 2 + 1] - av, eu = T[ic * 2] - au, ev = T[ic * 2 + 1] - av, q = l[Math.min(l.length - 1, Math.max(0, Math.round(0.5 * Math.log2(Math.abs((du * ev - eu * dv) * w * h * k1) + 1e-9))))]; px = q.px; pw = q.w; ph = q.h;
-        ux = (du * (cy - ay) - eu * (by - ay)) * k1 * pw; uy = (eu * (bx - ax) - du * (cx - ax)) * k1 * pw; vx = (dv * (cy - ay) - ev * (by - ay)) * k1 * ph; vy = (ev * (bx - ax) - dv * (cx - ax)) * k1 * ph; u0 = au * pw; v0 = av * ph; cut = o & 128 ? 38 : 18; span = o & 128 ? 0.1 : 0.7;
-      }
-      for (let y = y0; y <= y1; y++) {
-        const yc = y + 0.5; let l = 1e9, r = -1e9; if (ay <= yc !== by <= yc) { const x = ax + (bx - ax) * (yc - ay) / (by - ay); if (x < l) l = x; if (x > r) r = x; } if (by <= yc !== cy <= yc) { const x = bx + (cx - bx) * (yc - by) / (cy - by); if (x < l) l = x; if (x > r) r = x; } if (cy <= yc !== ay <= yc) { const x = cx + (ax - cx) * (yc - cy) / (ay - cy); if (x < l) l = x; if (x > r) r = x; }
-        const x0 = Math.max(0, Math.ceil(l - 0.5)), x1 = Math.min(W - 1, Math.ceil(r - 0.5) - 1), row = y * W; for (let x = x0; x <= x1; x++) {
-          const fx = x + 0.5 - ax, fy = yc - ay, z = az + zx * fx + zy * fy; if (z >= Z[row + x]) continue;
-          if (px) { const iu = Math.floor(u0 + ux * fx + uy * fy) & (pw - 1), iv = Math.floor(v0 + vx * fx + vy * fy) & (ph - 1); if (px[iv * pw + iu] < cut + span * lots[((y + ly) & 63) << 6 | ((x + lx) & 63)]) continue; }
-          Z[row + x] = z;
-        }
-      }
-    }
+    const share = (at: number, n: number) => Uint8Array.from(floats(at, n), x => Math.round(x / (L.views * L.looks) * 255)); return { soil: share(atSoil, nSoil), air: airy ? share(atAir, nAir) : null };
   }
   return { count: n, surface, page, work };
 }

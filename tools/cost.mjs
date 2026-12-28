@@ -61,7 +61,7 @@ const out = await page.evaluate(async ({ places, only, night, bots, step }) => {
   const land = D.engine.shared.land, height = (x, z) => land.height(x, z), clear = (e, x, y, z) => { const dx = x - e[0], dy = y - e[1], dz = z - e[2], l = Math.hypot(dx, dz); for (let t = 3; t < l - 6; t += Math.max(2, t * 0.02)) { const k = t / l; if (height(e[0] + dx * k, e[2] + dz * k) > e[1] + dy * k + 0.15) return false; } return true; };
   const paint = mode => { C.mode = mode; D.game.paint(); const px = new Uint8Array(4); C.raw.readPixels.call(gl, 0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); };
   for (const s of places) {
-    const ride = D.game.state.ride, r = { s }; ride.put(s, 0.6, 15); go(0.7); for (let i = 0; i < 3; i++) { go(DT); paint(''); } r.size = D.engine.stats().split(' at ')[0];
+    const ride = D.game.state.ride, r = { s }; ride.put(s, 0.6, 15); go(0.7); for (let i = 0; i < 3; i++) { go(DT); paint(''); await D.engine.shared.shade?.fill(); } r.size = D.engine.stats().split(' at ')[0];
     // two pictures, because the second shadow box is drawn in every other one
     if (only.includes('calls') || only.includes('area') || only.includes('time')) { C.rows = {}; C.passes = {}; C.calls = {}; C.bytes = 0; for (let i = 0; i < 2; i++) { go(DT); paint('count'); } C.mode = ''; const half = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === 'number' ? v / 2 : Object.fromEntries(Object.entries(v).map(([a, b]) => [a, a === 'w' || a === 'h' ? b : b / 2]))])); r.rows = half(C.rows); r.passes = half(C.passes); r.calls = half(C.calls); r.bytes = C.bytes / 2; }
     const kinds = Object.keys(r.rows ?? {}).filter(k => !/shadow|glow|to the screen/.test(k));
