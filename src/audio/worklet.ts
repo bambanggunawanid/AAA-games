@@ -9,17 +9,17 @@ type Name = keyof typeof NODES;
 export const workletSource = () => `"use strict";
 const K = (${kernels.toString()})(sampleRate, ${CAR_VOICES}, ${RIDER_VOICES});
 const H = (${kernels.toString()})(sampleRate / 2, ${CAR_VOICES}, ${RIDER_VOICES}, 0.5);
-const seed = o => (o.processorOptions && o.processorOptions.seed) || 1;
+const told = {};
 const voice = (from, kind, channels) => registerProcessor('dk-' + kind, class extends AudioWorkletProcessor {
   constructor(o) {
     super();
-    this.run = from[kind](seed(o)); this.p = o.processorOptions.values; this.o = []; this.live = true;
-    this.port.onmessage = e => { if (e.data) this.p = e.data; else this.live = false; };
+    const { seed, values } = o.processorOptions; this.run = from[kind](seed); told[kind] = values; this.o = []; this.live = true;
+    this.port.onmessage = e => { if (e.data) Object.assign(told, e.data); else this.live = false; };
   }
   process(_, outputs) {
-    const { p, o } = this;
+    const { o } = this;
     for (let c = 0; c < channels; c++) o[c] = outputs[c >> 1][c & 1];
-    this.run(o, o[0].length, p);
+    this.run(o, o[0].length, told[kind]);
     return this.live;
   }
 });
@@ -48,15 +48,23 @@ export async function loadWorklet(ctx: BaseAudioContext, folder?: string): Promi
 
 export interface KernelNode { node: AudioWorkletNode; set(values: Float32Array): void; stop(): void }
 
-/** What a voice is to do goes to it as one message with all its values.  As AudioParams, 77 of them, the browser would fill and copy each one anew for every block, 375 times a second. */
+/** What the voices of a context are to do goes to them as one message, once whoever tells them is done.  As AudioParams, 77 of them, the browser would fill and copy
+ *  each one anew for every block, 375 times a second. */
+interface Mail { port: MessagePort; news: Partial<Record<Name, Float32Array>> | null }
+const mails = new WeakMap<BaseAudioContext, Mail>();
+
 export function kernelNode(ctx: BaseAudioContext, kind: Name, seed: number): KernelNode {
   const [names, channels] = NODES[kind], last = quiet(names);
   const node = new AudioWorkletNode(ctx, 'dk-' + kind, {
     numberOfInputs: 0, numberOfOutputs: channels / 2, outputChannelCount: Array(channels / 2).fill(2), processorOptions: { seed, values: last },
   });
+  const mail = mails.get(ctx) ?? { port: node.port, news: null }; mails.set(ctx, mail);
   return {
     node,
-    set(values) { let same = true; for (let i = 0; i < last.length; i++) if (values[i] !== last[i]) { last[i] = values[i]; same = false; } if (!same) node.port.postMessage(last); },
+    set(values) {
+      let same = true; for (let i = 0; i < last.length; i++) if (values[i] !== last[i]) { last[i] = values[i]; same = false; } if (same) return;
+      if (!mail.news) { mail.news = {}; queueMicrotask(() => { mail.port.postMessage(mail.news); mail.news = null; }); } mail.news[kind] = last;
+    },
     stop() { node.port.postMessage(0); node.disconnect(); },
   };
 }

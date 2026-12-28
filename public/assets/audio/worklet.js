@@ -1220,17 +1220,17 @@ const H = (function kernels(sr        , cars        , riders        , ratio = 1)
 
   return { ride, movers, place, limiter };
 })(sampleRate / 2, 4, 4, 0.5);
-const seed = o => (o.processorOptions && o.processorOptions.seed) || 1;
+const told = {};
 const voice = (from, kind, channels) => registerProcessor('dk-' + kind, class extends AudioWorkletProcessor {
   constructor(o) {
     super();
-    this.run = from[kind](seed(o)); this.p = o.processorOptions.values; this.o = []; this.live = true;
-    this.port.onmessage = e => { if (e.data) this.p = e.data; else this.live = false; };
+    const { seed, values } = o.processorOptions; this.run = from[kind](seed); told[kind] = values; this.o = []; this.live = true;
+    this.port.onmessage = e => { if (e.data) Object.assign(told, e.data); else this.live = false; };
   }
   process(_, outputs) {
-    const { p, o } = this;
+    const { o } = this;
     for (let c = 0; c < channels; c++) o[c] = outputs[c >> 1][c & 1];
-    this.run(o, o[0].length, p);
+    this.run(o, o[0].length, told[kind]);
     return this.live;
   }
 });
