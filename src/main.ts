@@ -68,6 +68,7 @@ async function load(): Promise<void> {
   rescue.watch(g, () => stop('The picture is gone', 'The graphics card stopped answering.', restart));
   let track!: Track; const quality = g.gl ? qualityFor(saved.settings.quality === 'least' ? 'least' : 'low', '', mobile) : qualityFor(saved.settings.quality === 'auto' && saved.light ? 'low' : saved.settings.quality, g.adapter, mobile); if (test) { quality.name = 'fixed'; quality.shadow = Number(query.get('shadow') ?? 1024); quality.scale = Number(query.get('scale') ?? 1); }
   engine = await createEngine(g, canvas, query.get('base') ?? BASE, async f => (track = createTrack(await f.json<TrackData>('world/track.json'))), quality, (p, label) => { model.loading = { progress: p, label }; }, test, saved.step);
+  if (saved.scale && !test) { engine.fix({ step: saved.step, scale: saved.scale }); engine.fix(null); }          // as the speed test has found it
   const stage = createStage(engine), world = engine, all = world.solids, kindOf = world.placed.flatMap(f => f.type.map(t => f.types[t])), early = world.placed[0].count;
   /** Only what is in the picture is solid. The list is made anew when more of the land has arrived. */
   let names: readonly string[] = [], solid: Solid[] = []; const obstacles = () => { const now = world.shared.scene.instances.names; if (now !== names) { names = now; const there = new Set(now); solid = all.filter(o => there.has(kindOf[o.id!]) && (world.enriched || o.id! < early)); } return solid; };

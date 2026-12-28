@@ -9,6 +9,7 @@ import { goesOn, LISTS } from './more.ts';
 import { createMessages } from './messages.ts';
 import { friends, lobby, nearby, results } from './online.ts';
 import { rider } from './rider.ts';
+import { speedDone, speedRun } from './speed.ts';
 import { createTaps } from './taps.ts';
 import { createTouch } from './touch.ts';
 import { createTurn } from './turn.ts';
@@ -27,10 +28,12 @@ export const createUi: CreateUi = (root, act) => {
     settings: settings(act, () => { if (inner) inner = false; else act.open('title'); }),
     paused: paused(act, () => { inner = true; }),
   };
+  views.speed = speedDone(act); const speed = speedRun(act, root);
   const off = new AbortController(), hud = createHud(), touch = createTouch(act, off.signal), messages = createMessages(), turn = createTurn(), thumbs = flag(layer, 'thumbs');
   const lists = new Map(Object.values(views).map(v => [v, [...v.el.querySelectorAll<HTMLElement>(LISTS)].map(goesOn)]));
   // the messages lie under the numbers and names: the shade behind them must not dim those
   layer.append(messages.el, hud.el, touch.tap, touch.el, ...Object.values(views).map(v => v.el), turn.el);
+  layer.append(speed.el);
   root.append(layer, shade); createTaps(layer, off.signal);
   for (const font of ['400 1em "Young Serif"', '500 1em Barlow', '600 1em Barlow']) void document.fonts.load(font);
 
@@ -54,6 +57,7 @@ export const createUi: CreateUi = (root, act) => {
 
   return {
     render(m) {
+      if (speed.update(m)) return;                // the speed test measures what is left without all of this
       const t = performance.now(), lying = m.screen === 'ride' && m.paused;
       if (!lying) inner = false;
       if (m.screen !== 'title') choosing = false;

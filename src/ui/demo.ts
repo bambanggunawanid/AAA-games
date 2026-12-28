@@ -3,6 +3,7 @@
  *  &app (inside the Android app) &cut=40 or &cut=0,0,40,0 (what a camera takes from the edges: left, top, right, bottom)
  *  &night &open (aliens and rockets unlocked) &who=2 &gear=1 &norooms &alien (against the aliens, also lobby and results) &lost
  *  &fight[=energy] &run=.6 (skill runs) &ammo=4 &drone=.5 &fuel=.4 &hurt=.8 &lock=.6 &foes=7 &warn
+ *  &speed (what the speed test has found) &testing=.4 (while it runs)
  *  &nearby[=ride.example.com] (inside the Android app, with a server or without) &nowifi &alone (nobody found, only oneself in the lobby)
  *  Keys during the ride: 1 message, 2 crash, 3 news, C recording, Esc pause. */
 import { characterOf, gearFor, SKILLS, usualLook } from '../game/roster.ts';
@@ -30,6 +31,32 @@ const rows = NAMES.slice(0, count).map((name, i) => ({
 }));
 
 const ROOMS: OpenRoom[] = NAMES.slice(1, 1 + num('rooms', 5)).map((host, i) => ({ code: `gull-${i}`, host, riders: 1 + i * 5 % 16, mode: i % 2 as 0 | 1, time: (i % 3 === 1 ? 1 : 0), phase: (['lobby', 'racing', 'results', 'lobby', 'countdown'] as const)[i % 5] }));
+
+/** As src/app/bench.ts writes it, only made up. */
+const SPEED = `Duskline 0.1.0 (523455), speed test
+ANGLE (ARM, Mali-G57 MC2, OpenGL ES 3.2 v1.r38p1)
+WebGL 2 with clip control, small floats, ASTC, ETC2, slanted views, without clock, many draws at once
+Android 14, web view 131.0.6778.135, 8 cores, 4 GB
+Screen 2400 x 1080, 60 a second. Drawn 1600 x 720, picture low, detail 2 of 4
+
+41.2 pictures a second, 7 % late, longest wait 84 ms. Held back by the graphics chip.
+
+ms for a picture, graphics chip / processor
+everything 24.4 / 14.1, at the end 25.0 / 14.3
+half of the pixels 15.1 / 14.0
+road and land 9.8 / 0.4
+shadows 3.1 / 1.7
+trees and houses 6.1 / 2.2
+- leaves of that 4.4 / 0.8
+grass 2.6 / 0.9
+riders and cars 0.9 / 0.5
+sea, glass, sparks 1.1 / 0.4
+sky and passes 2.2 / 0.6
+processor: ride 1.9, figures 2.2, choosing 3.1, telling the chip 5.6, interface 1.3
+(chip by fences, slowest of all with the driver 24.9; processor for the parts: only telling the chip)
+
+Pictures a second without: shadows 47, things 55, leaves 50, grass 45, ground 60, riders 42, interface 43; half of the pixels 60, only sky 60, nothing drawn 60
+Set to detail 2 of 4, 84 %, 60 a second`;
 
 /** Road ahead: the course as a curve of headings, read from where the rider is. */
 const N = 56, road = new Float32Array(2 * N), heat = new Float32Array(N);
@@ -73,6 +100,8 @@ const m: UiModel = {
   paused: has('paused'), mode: fighting ? 1 : 0, time: night, unlocks: { rockets: has('open'), aliens: has('open') }, rooms: { list: has('norooms') ? [] : ROOMS, busy: false }, touch: has('touch'), lite: has('lite'), plain: has('plain'), stats: '60 fps, 8.2 ms, 1920 x 1080',
 };
 if (has('paused') && solo) m.lobby = null;
+if (has('testing')) m.speed = { at: num('testing', .4), says: q.get('says') ?? 'No trees, no houses', bare: false, done: null };
+if (m.screen === 'speed') m.speed = { at: 1, says: '', bare: false, done: { title: '41 pictures a second', lines: ['The screen of your phone could show 60. It is the graphics chip that needs longer. The ground takes the most time.', 'The picture is set to that now: detail 2 of 4, 84 % of the width and height, for an even 60.'], text: SPEED } };
 if (has('app')) m.unsupported.press = ['Update the web view', () => note('store')];
 if (has('cut')) q.get('cut')!.split(',').forEach((v, i) => document.documentElement.style.setProperty(`--cut-${'ltrb'[i]}`, `${v}px`));
 
@@ -95,6 +124,7 @@ const ui = createUi(document.querySelector<HTMLElement>('#ui')!, {
   room() { note('room'); go('lobby'); }, again() { note('again'); go('ride'); start(); }, quit() { note('quit'); go('title'); }, resume() { note('resume'); m.paused = false; }, restart() { note('restart'); m.paused = false; start(); },
   profile(name, look) { note(`profile ${name} ${JSON.stringify(look)}`); m.name = name; m.look = look; }, settings(s) { note(`settings ${JSON.stringify(s)}`); m.settings = { ...m.settings, ...s }; },
   emote(id) { note(`emote ${id}`); }, clip() { note('clip'); }, mute() { note('mute'); ui.toast('Sound off'); }, lamp() { note('lamp'); if (m.hud.lamp) m.hud.lamp = { on: !m.hud.lamp.on }; }, fullscreen() { note('fullscreen'); if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen(); },
+  speedTest(on) { note(`speedTest ${on}`); m.speed = on ? { at: 0, says: 'Everything as it is', bare: false, done: null } : null; go(on ? 'ride' : 'settings'); }, async send(t) { note(`send ${t.length}`); return !has('nosend'); },
   move() { note('move'); }, confirm() { note('confirm'); }, back() { note('back'); }, touch(c) { note(`touch ${JSON.stringify(c)}`); },
 });
 

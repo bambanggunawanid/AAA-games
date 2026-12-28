@@ -53,6 +53,10 @@ describe('the app around the page', () => {
     let now = 1000; const clock = vi.spyOn(performance, 'now').mockImplementation(() => now), p = page(), h = createHost(p.at), felt = () => p.said.splice(0); h.buzz(1, 0.8, 420); h.buzz(1, 0.6, 130); expect(felt()).toEqual(['420 ms, 255']);          // the fall, and in the same moment the first blow of the body
     now += 200; h.buzz(0.4, 0, 90); expect(felt()).toEqual([]); h.buzz(0.4, 0, 400); expect(felt()).toEqual(['400 ms, 102']); now += 100; h.buzz(1, 0, 100); expect(felt()).toEqual(['100 ms, 255']); now += 101; h.buzz(0.1, 0, 50); expect(felt()).toEqual(['50 ms, 31']); clock.mockRestore();
   });
+  it('hands a text to the share sheet of the phone, or to that of the browser, and says so where there is none', async () => {
+    const p = page(); expect(await createHost(p.at).share('41 pictures a second')).toBe(true); expect(p.said).toContain('41 pictures a second'); expect(await createHost({} as any).share('x')).toBe(false); expect(await createHost({ navigator: {} } as any).share('x')).toBe(false);
+    const given: string[] = [], browser = (name = '') => createHost({ navigator: { share: async (d: { text: string }) => { given.push(d.text); if (name) throw Object.assign(new Error(name), { name }); } } } as any); expect(await browser().share('a')).toBe(true); expect(await browser('AbortError').share('b')).toBe(true); expect(await browser('NotAllowedError').share('c')).toBe(false); expect(given).toEqual(['a', 'b', 'c']);
+  });
   it('takes a clip in pieces, whole and in order, one at a time', async () => {
     const p = page(), h = createHost(p.at), b = Uint8Array.from({ length: 1_000_003 }, (_, i) => i * 31 & 255), clip = new Blob([b], { type: 'video/mp4;codecs=avc1' }), one = h.save('duskline.mp4', clip), r = await one;
     expect(r).toEqual({ ok: true, text: 'Clip saved to the gallery' }); expect(p.pieces.length).toBe(3); expect(Buffer.concat(p.pieces).equals(Buffer.from(b))).toBe(true); expect(p.said).toContain('duskline.mp4 video/mp4');

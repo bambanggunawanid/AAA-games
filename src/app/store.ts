@@ -8,7 +8,7 @@ import { cleanAddress } from './nearby.ts';
 export interface Saved { name: string; look: Appearance; settings: Settings; best: { timeMs: number | null; score: number }; learned: Record<string, number>; rides: number; unlocks: { rockets: boolean; aliens: boolean };
   /** In the Android app: the server on the internet that the player has typed, '' for whichever this build is made for. */ server?: string;
   /** How many aliens come alone: one more after every win, one less after a defeat. */ duel: number;
-  /** This device draws better the light way; and the step of it that ran smoothly last time. */ light: boolean; step: number;
+  /** This device draws better the light way; and the step of it that ran smoothly last time. */ light: boolean; step: number; /** Share of each side that the speed test has found right for it. */ scale?: number;
   /** The browser in which WebGPU has failed on this phone, '' for none. */ webgl: string }
 const KEY = 'duskline.1';
 const RANGE: Partial<Record<keyof Settings, [number, number]>> = { motionBlur: [0, 1], fov: [50, 90], master: [0, 1], effects: [0, 1], music: [0, 1], assist: [0, 1], shake: [0, 1], sharpness: [0, 1] };
@@ -28,6 +28,7 @@ function merge(o: Saved, raw: any): Saved {
   for (const k of Object.keys(o.look) as (keyof Appearance)[]) if (Number.isInteger(raw.look?.[k]) && raw.look[k] >= 0 && raw.look[k] <= 0xffffff) (o.look as any)[k] = raw.look[k];
   o.unlocks = { rockets: raw.unlocks?.rockets === true, aliens: raw.unlocks?.aliens === true };
   if (Number.isInteger(raw.duel) && raw.duel >= 3 && raw.duel <= 7) o.duel = raw.duel;
+  if (raw.scale >= 0.3 && raw.scale <= 1) o.scale = raw.scale;
   o.light = raw.light === true; if (Number.isInteger(raw.step) && raw.step >= 0 && raw.step <= 3) o.step = raw.step; if (typeof raw.webgl === 'string') o.webgl = raw.webgl.slice(0, 400);
   if (raw.look?.who === undefined && raw.look?.body === 1) o.look.who = 1;                  // from before there were characters
   if (o.look.who >= CHARACTERS.length || (isAlien(o.look.who) && !o.unlocks.aliens)) o.look.who = 0;
