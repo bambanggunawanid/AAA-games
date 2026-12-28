@@ -10,8 +10,9 @@ interface MadeUp { hz: number; card: Costs; tell: Costs; ride: number; figures: 
 const PHONE: MadeUp = { hz: 60, card: { ground: 9.8, shadows: 3, things: 2, leaves: 4, grass: 2.6, riders: 0.9, rest: 1, sky: 2 }, tell: { ground: 0.3, shadows: 1.5, things: 0.8, leaves: 0.7, grass: 0.9, riders: 0.6, rest: 0.5, sky: 0.4 }, ride: 1.5, figures: 2, choose: 2.4, words: 1.2 };
 const times = (c: Costs, k: number): Costs => Object.fromEntries(Object.entries(c).map(([n, v]) => [n, v * k])) as Costs, sum = (c: Costs) => Object.values(c).reduce((a, b) => a + b, 0);
 
-function measure(p: MadeUp): { report: Report; seconds: number; seen: string[]; longest: number } {
-  let t = 0, driver = 0, chip = 0, stage: Stage = PLAN[0], seed = 5, v = 0, longest = 0; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 - 0.5; }, about = (ms: number) => ms * (1 + (p.noise ?? 0.05) * 2 * rnd()), flying: number[] = [], news: { at: number; tell(): void }[] = [], afters: (() => void)[] = [], seen: string[] = [];
+/** `farthest`: seconds of riding between two visits to the beginning of the road, at most. */
+function measure(p: MadeUp): { report: Report; seconds: number; seen: string[]; longest: number; farthest: number } {
+  let t = 0, driver = 0, chip = 0, stage: Stage = PLAN[0], seed = 5, v = 0, longest = 0, gone = 0, farthest = 0; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 - 0.5; }, about = (ms: number) => ms * (1 + (p.noise ?? 0.05) * 2 * rnd()), flying: number[] = [], news: { at: number; tell(): void }[] = [], afters: (() => void)[] = [], seen: string[] = [];
   const of = (c: Costs) => Object.entries(c).reduce((a, [k, ms]) => a + (stage.out.has(k as Part) || stage.out.has('passes') ? 0 : ms), 0), total = SECONDS * 1000; let clock = 0;
   const picture = () => {
     const from = t; t += about(p.choose + of(p.tell)); if (stage.out.has('passes')) return; const wide = p.wide ?? 0.7, work = about(of(p.card) * (1 - wide + wide * stage.pixels) * (1 + (p.heat ?? 0) * Math.min(1, t / total)));
@@ -22,10 +23,10 @@ function measure(p: MadeUp): { report: Report; seconds: number; seen: string[]; 
   for (let guard = 0; !bench.over; guard++) {
     if (guard > 100000) throw new Error('it never ends'); const each = 1000 / p.hz * (p.saver ?? 1); let at = Math.max((v + 1) * each, t); if (flying.length > 1) at = Math.max(at, flying.shift()!); v = Math.ceil(at / each - 1e-6); at = v * each;
     news.sort((a, b) => a.at - b.at); while (news.length && news[0].at <= at) { t = Math.max(t, news[0].at); news.shift()!.tell(); } t = Math.max(t, at); const now = t, go = bench.turn();
-    if (go) { t += about(p.ride); bench.mark(); t += about(p.figures); bench.mark(); const waits = news.length; bench.draw(picture); if (news.length === waits) flying.push(chip); else flying.length = 0; }
+    if (go) { gone = go.fresh ? 0 : gone + go.dt; farthest = Math.max(farthest, gone); t += about(p.ride); bench.mark(); t += about(p.figures); bench.mark(); const waits = news.length; bench.draw(picture); if (news.length === waits) flying.push(chip); else flying.length = 0; }
     if (!stage.bare) t += about(p.words); if (p.blocks && go && flying.length > 1) t = Math.max(t, flying[flying.length - 2]); for (const f of afters.splice(0)) f(); longest = Math.max(longest, t - now);
   }
-  return { report: judge(bench.taken), seconds: t / 1000, seen, longest };
+  return { report: judge(bench.taken), seconds: t / 1000, seen, longest, farthest };
 }
 /** What each line of the report has to say about such a phone. */
 const truth = (c: Costs): Record<CostId, number> => ({ ground: c.ground, shadows: c.shadows, things: c.things + c.leaves, leaves: c.leaves, grass: c.grass, riders: c.riders, rest: c.rest, empty: c.sky });
@@ -37,6 +38,10 @@ describe('the speed test', () => {
     expect(SECONDS).toBeGreaterThan(20); expect(SECONDS).toBeLessThan(23); expect(PLAN.map(s => s.id)).toEqual(['all', 'half', 'shadows', 'things', 'leaves', 'grass', 'ground', 'riders', 'empty', 'still', 'bare', 'again']);
     for (const k of [0.15, 0.5, 1, 2]) { const m = measure({ ...PHONE, card: times(PHONE.card, k) }); expect(m.seen).toEqual(PLAN.map(s => s.id)); expect(m.seconds, `${k}`).toBeGreaterThan(20); expect(m.seconds, `${k}`).toBeLessThan(25); }
     expect(measure({ ...PHONE, card: times(PHONE.card, 12) }).seconds).toBeLessThan(75);          // three pictures a second, and it still comes to an end
+  });
+  it('never rides beyond its piece of road, and counts the pictures also of whoever needs seconds for one', () => {
+    for (const k of [0.15, 1, 3, 45]) expect(measure({ ...PHONE, card: times(PHONE.card, k) }).farthest, `${k}`).toBeLessThan(2.45);
+    for (const [k, title] of [[45, '1 picture a second'], [110, 'Less than one picture a second']] as const) { const { report: r } = measure({ ...PHONE, card: times(PHONE.card, k) }); expect(Math.abs(r.rate * k * sum(PHONE.card) / 1000 - 1), `${k}: ${r.rate}`).toBeLessThan(0.35); for (const s of PLAN) expect(r.rates[s.id], `${k} ${s.id}`).toBeGreaterThan(0.2); expect(r.holds).toBe('card'); expect(words(r, null, true).title).toBe(title); }
   });
   it('finds what every part costs the card, without its clock and with it', () => {
     for (const clock of [false, true]) { const { report: r } = measure({ ...PHONE, clock }); expect(r.clock).toBe(clock); near(r.costs, truth(PHONE.card), 0.7, clock ? 'clock' : 'fences'); expect(Math.abs(r.first.card - sum(PHONE.card))).toBeLessThan(1); expect(r.holds).toBe('card'); expect(r.most).toBe('ground'); expect(Math.abs(r.rate - 1000 / sum(PHONE.card))).toBeLessThan(3); }

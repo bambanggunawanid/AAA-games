@@ -57,7 +57,7 @@ const middle = (a: readonly number[]): number => { const s = [...a].sort((x, y) 
 
 export function createBench({ now, card, after, change, ready }: Hands): Bench {
   const taken = Object.fromEntries(PLAN.map(s => [s.id, { gaps: [], page: [], ride: [], figures: [], tell: [], rows: [] }])) as unknown as Record<StageId, Taken>, marks: number[] = [];
-  let k = -1, how: 'settle' | 'ride' | 'rows' = 'settle', since = 0, began = 0, left = 0, last = 0, rode = 0, seen = 0, ago = 0, past = 0, busy = false, over = false, chew = 4, tries = 0, waits = !!ready, wanted: { n: number; chew: number } | null = null;
+  let k = -1, how: 'settle' | 'ride' | 'rows' = 'settle', since = 0, began = 0, gone = 0, last = 0, rode = 0, seen = 0, ago = 0, past = 0, busy = false, over = false, chew = 4, tries = 0, waits = !!ready, wanted: { n: number; chew: number } | null = null;
   const go = (to: typeof how, t: number) => { how = to; since = t; seen = 0; }, count = (rows: readonly Row[], n: number, chewed: boolean) => rows.reduce((a, r) => a + (r.n === n && r.chew > 0 === chewed ? 1 : 0), 0);
   const row = (w: { n: number; chew: number }, draw: (next: () => void) => void, then: (r: Row) => void) => { busy = true; card.time(w.chew, draw, r => { busy = false; then({ ...w, ...r }); }); };
   /** The next row, or null when there are enough of them. */
@@ -81,17 +81,18 @@ export function createBench({ now, card, after, change, ready }: Hands): Bench {
       }
       if (!s || (how === 'rows' && !wanted)) {
         if (s) past += length(k); if (++k === PLAN.length) { over = true; return null; }
-        change(PLAN[k]); began = left = last = rode = now(); ago = 0; waits &&= !ready!(); go('settle', began); return { dt: 0, fresh: true };
+        change(PLAN[k]); began = last = rode = now(); gone = ago = 0; waits &&= !ready!(); go('settle', began); return { dt: 0, fresh: true };
       }
       if (waits) { waits = !ready!() && ms < LAND; if (!waits) { began = t; go('settle', t); } }
-      const fresh = t - left > ROAD; ago = fresh ? 0 : ago + 1; if (fresh) left = t;
+      const fresh = gone > ROAD; ago = fresh ? 0 : ago + 1;
       if (how === 'settle') { if (!waits && t - since >= (k ? SETTLE : LEAD) && seen >= (t - since > 1500 ? 2 : 3)) go('ride', t); }
       else if (how === 'ride') {
         if (ago > 1 && seen) taken[s.id].gaps.push(gap);                               // the way back to the beginning is no part of a ride
         // before the first row the card has to finish what it was told so far
         if ((ms >= s.ride && seen >= 6) || ms >= MOST) { go('rows', t); row({ n: 0, chew: 0 }, () => { /* nothing more */ }, () => { since = now(); }); return null; }
       }
-      const dt = fresh ? 0 : Math.min(0.1, (t - rode) / 1000); rode = t; return { dt, fresh };
+      // by the time that was ridden and not by the clock: a slow phone rides slower as well, and would begin anew with every other picture
+      const dt = fresh ? 0 : Math.min(0.1, (t - rode) / 1000); rode = t; gone = fresh ? 0 : gone + dt * 1000; return { dt, fresh };
     },
     mark() { marks.push(now()); },
     draw(picture) {
@@ -188,7 +189,7 @@ const TAKES: Record<CostId | DeedId, string> = {
 /** For whoever holds the phone: one number, and a few sentences. */
 export function words(r: Report, c: Choice | null, phone: boolean): { title: string; lines: string[] } {
   const it = phone ? 'phone' : 'device', n = Math.round(r.rate), could = Math.round(r.could), most = `${TAKES[r.most]} the most time.`;
-  return { title: `${n} picture${n === 1 ? '' : 's'} a second`, lines: [
+  return { title: n ? `${n} picture${n === 1 ? '' : 's'} a second` : 'Less than one picture a second', lines: [
     r.holds === 'screen' ? `That is all that the screen of your ${it} can show.${could > r.hz * 1.15 ? ` There would be time for ${could}.` : ''} ${most}`
       : r.holds === 'other' ? `Your ${it} has time for more, but something holds the pictures back. Often that is a battery saver, or the ${it} is hot.`
       : `The screen of your ${it} could show ${r.hz}. ${r.holds === 'card' ? 'It is the graphics chip that needs longer.' : r.holds === 'page' ? 'It is the processor that needs longer, not the graphics chip.' : 'It is the driver of the graphics chip that needs longer.'} ${most}`,
