@@ -1,14 +1,14 @@
 /** How near the light way comes with fewer pixels to a picture in which every pixel of the screen was drawn, in numbers, at a few places along the road:
- *    node tools/sharp.mjs <folder> [--rows 360,432,540,649] [--w 2402 --h 1081] [--views views.json] [--only open,night] [--old <folder with another version of the game>] [--port 5945]
+ *    node tools/sharp.mjs <folder> [--rows 360,432,540,649] [--w 2402 --h 1081] [--views views.json] [--only open,night] [--old <folder with another version of the game>] [--same 1] [--port 5945]
  *  `--rows` are lines that are really drawn. For each number three pictures are compared with the full one: on the canvas the game would take for so many pixels, on a canvas as fine as the screen, and by the other version.
- *  A canvas that is coarser than the screen is brought up as browsers do it. PSNR in dB and SSIM (1 = alike), more is better; crisp: strength of the finest detail next to the full picture. The pictures stay in the folder. */
+ *  `--same` also compares both versions where neither has to bring anything up: how much the look itself has changed. A canvas that is coarser than the screen is brought up as browsers do it. PSNR in dB and SSIM (1 = alike), more is better; crisp: strength of the finest detail next to the full picture. The pictures stay in the folder. */
 import { createServer } from 'vite';
 import { createRequire } from 'node:module';
 import { createReadStream, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const require = createRequire(import.meta.url), sharp = require('sharp'), { chromium } = require('playwright'), args = process.argv.slice(2), opt = (n, d) => { const i = args.lastIndexOf(`--${n}`); return i >= 0 ? args.splice(i, 2)[1] : d; };
-const rows = opt('rows', '360,432,540,649').split(',').map(Number), W = +opt('w', 2402), H = +opt('h', 1081), old = opt('old', ''), port = +opt('port', 5945), only = opt('only', ''), limit = +opt('limit', 900), root = resolve(import.meta.dirname, '..');
+const rows = opt('rows', '360,432,540,649').split(',').map(Number), W = +opt('w', 2402), H = +opt('h', 1081), old = opt('old', ''), port = +opt('port', 5945), only = opt('only', ''), same = opt('same', ''), limit = +opt('limit', 900), root = resolve(import.meta.dirname, '..');
 const VIEWS = {
   open: { s: 548, d: 1.2, back: 4.2, up: 1.8, riders: [{ s: 550, d: 0.9 }, { s: 558, d: -0.6, who: 3, gear: 1 }], cars: [{ kind: 'wagon', s: 580, d: -2 }], frames: 3 }, oaks: { s: 200, d: 1.4, back: 4.2, up: 1.8, riders: [{ s: 202, d: 1.2 }], cars: [{ kind: 'van', s: 228, d: -2 }], frames: 3 },
   bend: { s: 2620, d: 1, back: 4.2, up: 1.8, riders: [{ s: 2622, d: 0.4 }], cars: [{ kind: 'pickup', s: 2650, d: -2 }], frames: 3 }, night: { s: 640, d: 1.2, back: 4.2, up: 1.8, night: 1, riders: [{ s: 642, d: 0.9, flags: 16384 }], cars: [{ kind: 'wagon', s: 670, d: -2 }], frames: 3 },
@@ -34,7 +34,7 @@ function judge(a, b) {
 }
 const now = await open(root, 0), was = old ? await open(resolve(old), 1) : null, { CANVAS } = await import(join(root, 'src/engine/quality.ts')), sum = {}; console.log(`ready at ${at()}`);
 for (const [name, v] of views) {
-  await now.place(v); await was?.place(v); const full = await now.shoot(W, H, 1, `${name}-full`); if (was && process.env.SAME) { const o = await was.shoot(W, H, 1, `${name}-old-full`), n = await now.shoot(...o.size.split('x').map(Number), 1, `${name}-new-full`), [p, s] = judge(o.px, n.px); let most = 0; for (let i = 0; i < o.px.length; i++) most = Math.max(most, Math.abs(o.px[i] - n.px[i])); console.log(`${name}: all pixels drawn, both versions: psnr ${p.toFixed(1)}, ssim ${s.toFixed(5)}, most ${(most * 255).toFixed(1)} of 255`); }
+  await now.place(v); await was?.place(v); const full = await now.shoot(W, H, 1, `${name}-full`); if (was && same) { const o = await was.shoot(W, H, 1, `${name}-old-full`), n = await now.shoot(...o.size.split('x').map(Number), 1, `${name}-new-full`), [p, s] = judge(o.px, n.px); let most = 0; for (let i = 0; i < o.px.length; i++) most = Math.max(most, Math.abs(o.px[i] - n.px[i])); console.log(`${name}: all pixels drawn, both versions: psnr ${p.toFixed(1)}, ssim ${s.toFixed(5)}, most ${(most * 255).toFixed(1)} of 255`); }
   for (const r of rows) {
     const ways = [['now', now, Math.min(1, Math.sqrt(CANVAS.per) * r / H)], ['now, canvas as fine as the screen', now, 1], ...(was ? [['old', was, 0]] : [])];
     for (const [k, page, c] of ways) { const o = c ? await page.shoot(Math.round(W * c), Math.round(H * c), r / Math.round(H * c), `${name}-${r}-${c === 1 ? 'fine' : 'now'}`) : await page.shoot(W, H, r / 719, `${name}-${r}-old`), j = judge(o.px, full.px), t = (sum[r] ??= {})[k] ??= { size: o.size, n: 0, j: [0, 0, 0] }; t.n++; j.forEach((x, i) => { t.j[i] += x; }); }

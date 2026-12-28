@@ -1,15 +1,15 @@
 /** Riders, what they ride and what they carry: chooses and blends the recorded poses, keeps feet on the deck and gloves on the road, and hands the result to the scene. */
 import { type Appearance, type RiderNetState, RiderFlags as F } from '../net/types.ts';
 import type { CarView, RiderState } from '../game/types.ts';
-import type { Ball, Plan } from '../game/body.ts';
+import { type Ball, type Plan, makePlan } from '../game/body.ts';
 import type { Down, Figure } from '../game/fallen.ts';
 import { Gear, type GearId, CHARACTERS, characterOf, gearFor } from '../game/roster.ts';
 import { LONG, into, look, wall } from '../game/manners.ts';
 import type { Shared } from './engine.ts';
 import type { Gltf } from './files.ts';
-import { type Link, createLink, planOf } from './parts.ts';
-import { type Body, type Clip, type Pose, type Rig, type Upper, type Wall, type World, below, blend, forward, makeBody, makeLimbs, makePose, makeRig, makeWorld, overlay, posOf, reach, readClips, rotOf, sample, skinRows, turn, upper } from './skeleton.ts';
-import { type Mat4, type Quat, type V3, clamp, damp, m4, mix, quat, sat, smooth, v3, wrapPi } from './math.ts';
+import { type Link, createLink, measureInPieces } from './parts.ts';
+import { type Body, type Clip, type Pose, type Rig, type Upper, type Wall, type World, below, blend, bodyInPieces, forward, makeLimbs, makePose, makeRig, makeWorld, nearBones, overlay, posOf, reach, readClips, rotOf, sample, skinRows, turn, upper } from './skeleton.ts';
+import { type Mat4, type Quat, type V3, clamp, damp, m4, mix, quat, sat, smooth, v3, whole, wrapPi } from './math.ts';
 
 export interface RiderView { id: string; look: Appearance; state: RiderNetState & Partial<RiderState>; up: V3; hero?: boolean; /** The body that falls, while he is down: he is drawn as it lies. */ body?: Down | null }
 /** A place in the world and the way it points. */
@@ -76,25 +76,27 @@ function* corners(src: Gltf, skip: RegExp): Generator<[Float32Array, number, num
   for (const p of src.meshes[node?.mesh ?? -1]?.prims ?? []) { if (skip.test(src.materials[p.material]?.name ?? '')) continue; const P = p.attrs.POSITION.data as Float32Array; for (let i = 0; i + 2 < p.indices.length; i += 3) yield [P, p.indices[i] * 3, p.indices[i + 1] * 3, p.indices[i + 2] * 3]; }
 }
 /** Where a lamp sits on the front of the head: from the crown down to the first spot that looks forward. */
-export function browOf(src: Gltf, rig: Rig): V3 {
-  const j = (rig.at.get('head') ?? 0) * 3, low = rig.restP[j + 1], near: number[][] = []; let top = low + 0.1;
-  for (const [P, a, b, c] of corners(src, /glass|eye|hair/)) { if (Math.max(P[a + 1], P[b + 1], P[c + 1]) < low + 0.03 || Math.min(Math.abs(P[a]), Math.abs(P[b]), Math.abs(P[c])) > 0.05) continue; near.push([a, b, c].flatMap(k => [P[k], P[k + 1], P[k + 2]])); top = Math.max(top, P[a + 1], P[b + 1], P[c + 1]); }
+export const browOf = (src: Gltf, rig: Rig): V3 => whole(browInPieces(src, rig));
+function* browInPieces(src: Gltf, rig: Rig): Generator<void, V3> {
+  const j = (rig.at.get('head') ?? 0) * 3, low = rig.restP[j + 1], near: number[][] = []; let top = low + 0.1, k = 0;
+  for (const [P, a, b, c] of corners(src, /glass|eye|hair/)) { if (++k % 2000 === 0) yield; if (Math.max(P[a + 1], P[b + 1], P[c + 1]) < low + 0.03 || Math.min(Math.abs(P[a]), Math.abs(P[b]), Math.abs(P[c])) > 0.05) continue; near.push([a, b, c].flatMap(k => [P[k], P[k + 1], P[k + 2]])); top = Math.max(top, P[a + 1], P[b + 1], P[c + 1]); }
   const hit = (x: number, y: number): [number, number] => {
     let z = -9, n = 0; for (const t of near) {
       const ux = t[3] - t[0], uy = t[4] - t[1], vx = t[6] - t[0], vy = t[7] - t[1], d = ux * vy - uy * vx; if (Math.abs(d) < 1e-9) continue; const px = x - t[0], py = y - t[1], f = (px * vy - py * vx) / d, g = (ux * py - uy * px) / d; if (f < 0 || g < 0 || f + g > 1) continue;
       const uz = t[5] - t[2], vz = t[8] - t[2], at = t[2] + uz * f + vz * g; if (at > z) { z = at; n = Math.abs(d) / Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, d); } } return [z, n];
   };
   let best: V3 = [0, low + 0.12, rig.restP[j + 2] + 0.1], most = -1;
-  for (let y = top - 0.01; y > low + 0.03; y -= 0.004) { const r = [-0.014, 0.001, 0.014].map(x => hit(x, y)), n = Math.min(...r.map(q => q[1])), z = Math.max(...r.map(q => q[0])); if (z < -8 || r.some(q => q[0] < z - 0.012)) continue; if (n > most) { most = n; best = [0, y, z - 0.004]; } if (n > 0.86) break; }
+  for (let y = top - 0.01; y > low + 0.03; y -= 0.004) { yield; const r = [-0.014, 0.001, 0.014].map(x => hit(x, y)), n = Math.min(...r.map(q => q[1])), z = Math.max(...r.map(q => q[0])); if (z < -8 || r.some(q => q[0] < z - 0.012)) continue; if (n > most) { most = n; best = [0, y, z - 0.004]; } if (n > 0.86) break; }
   // goggles pushed up on the brow: the lamp sits on the helmet right above them
   let low1 = 9, high1 = -9; for (const p of src.meshes[src.nodes.find(n => n.mesh >= 0 && /_LOD0$/.test(n.name))?.mesh ?? 0]?.prims ?? []) if (/glass/.test(src.materials[p.material]?.name ?? '')) { const P = p.attrs.POSITION.data; for (let i = 0; i < P.length; i += 3) if (Math.abs(P[i]) < 0.03 && P[i + 2] > best[2] - 0.01) { low1 = Math.min(low1, P[i + 1]); high1 = Math.max(high1, P[i + 1]); } }
   if (low1 < best[1] + 0.02 && high1 > best[1] - 0.02) for (let y = high1 + 0.018; y > high1; y -= 0.004) { const z = hit(0.001, y)[0]; if (z > -8) return [0, y, z - 0.012]; }
   return best;
 }
 /** Launcher lying across the back, barrel over the left shoulder, its flat side to the shirt. */
-export function packOf(src: Gltf, rig: Rig): Mat4 {
-  const y = (n: string) => rig.restP[(rig.at.get(n) ?? 0) * 3 + 1], h = mix(y('spine_03'), y('neck_01'), 0.42); let back = -0.12;
-  for (const [P, a, b, c] of corners(src, /^$/)) for (const k of [a, b, c]) if (Math.abs(P[k]) < 0.15 && Math.abs(P[k + 1] - h) < 0.16 && P[k + 2] < back) back = P[k + 2];
+export const packOf = (src: Gltf, rig: Rig): Mat4 => whole(packInPieces(src, rig));
+function* packInPieces(src: Gltf, rig: Rig): Generator<void, Mat4> {
+  const y = (n: string) => rig.restP[(rig.at.get(n) ?? 0) * 3 + 1], h = mix(y('spine_03'), y('neck_01'), 0.42); let back = -0.12, i = 0;
+  for (const [P, a, b, c] of corners(src, /^$/)) { if (++i % 2000 === 0) yield; for (const k of [a, b, c]) if (Math.abs(P[k]) < 0.15 && Math.abs(P[k + 1] - h) < 0.16 && P[k + 2] < back) back = P[k + 2]; }
   const z: V3 = v3.norm([0.62, 0.78, 0]), x: V3 = [0, 0, -1], o = m4.basis(m4.make(), x, v3.cross(z, x), z, [0, 0, 0]), at = m4.point(o, [0, 0.085, -0.03]); o[12] = -at[0]; o[13] = h - at[1]; o[14] = back - 0.062; return o;
 }
 
@@ -118,19 +120,19 @@ export function createRiders(s: Shared, atOnce = false): Riders | null {
     const armBones = new Set(['l', 'r'].flatMap(k => below(rig, rig.at.get(`clavicle_${k}`) ?? bone[`upperarm_${k}`]))), clips = new Map<string, Clip | null>(), rest: World = { p: rig.restP, q: rig.restQ }, on = (j: number, m: Mat4) => m4.mul(m4.make(), m4.invert(m4.make(), m4.trs(m4.make(), posOf(rest, j), rotOf(rest, j), 1)), m); let lamp: Mat4 | null = null, pack: Mat4 | null = null, hold: ReturnType<Kit['hold']> | undefined; const plans = new Map<number, Plan>();
     let brow: V3 | null = null, strap: Mat4 | null = null; const browAt = () => brow ??= browOf(file, rig), strapAt = () => strap ??= packOf(file, rig);          // both are searched on the mesh, which takes a while
     const planFor = (shoes: boolean, armed: boolean, lit: boolean): Plan => {
-      const key = (shoes ? 1 : 0) | (armed ? 2 : 0) | (lit ? 4 : 0); let p = plans.get(key); if (p) return p; if (key < 2) { plans.set(key, p = planOf(file, rig, shoes ? SHOES : 0)); return p; }
+      const key = (shoes ? 1 : 0) | (armed ? 2 : 0) | (lit ? 4 : 0); let p = plans.get(key); if (p) return p; if (key < 2) { plans.set(key, p = makePlan({ ...size, skates: shoes ? SHOES : 0 })); return p; }
       const q = planFor(shoes, false, false), more: Ball[] = []; if (armed) { const m = strapAt(); for (const [x, y, z, r] of TUBE) more.push({ part: 1, at: m4.point(m, [x, y, z]), r, on: 'spine_03' }); } if (lit) more.push({ part: 2, at: v3.add(browAt(), [0, 0, 0.018]), r: 0.03, on: 'head' });
       plans.set(key, p = { ...q, balls: [...q.balls, ...more] }); return p;
     };
     const clip = (n: string) => { let c = clips.get(n); if (c === undefined) clips.set(n, c = readClips(src, rig, own, n).get(n) ?? null); return c; }; let top = 0, n = 0; yield; for (const [P, i, j, k] of corners(file, /^$/)) { top = Math.max(top, P[i + 1], P[j + 1], P[k + 1]); if (++n % 4000 === 0) yield; }
-    yield; const body = makeBody(file, rig); yield; const kit: Kit = {
+    yield; const near = yield* nearBones(file, rig), body = yield* bodyInPieces(rig, near), size = yield* measureInPieces(rig, near); yield; const kit: Kit = {
       model, rig, bone, clip, body, upper: upper(rig, bone.spine_02, bone.spine_01), arm: ['l', 'r'].map(k => below(rig, bone[`upperarm_${k}`])), top: top - rig.restP[bone.head * 3 + 1] + 0.06, arms: Float32Array.from({ length: rig.n }, (_, j) => (armBones.has(j) ? 1 : 0)),
       sole: ['foot_l', 'foot_r'].map(n => { const p = posOf(rest, bone[n]); return on(bone[n], m4.trs(m4.make(), [p[0], 0, p[2]], ONE, 1)); }),
       plan: planFor, lamp: () => lamp ??= on(bone.head, m4.trs(m4.make(), browAt(), ONE, 1)), pack: () => pack ??= on(bone.spine_03, strapAt()),
       hold() { if (hold !== undefined) return hold; const c = clip('aim'); if (!c) return hold = null; const o = makePose(rig), w = makeWorld(rig); sample(rig, c, 0, true, o); forward(rig, o, w); return hold = { gun: quat.inv(rotOf(w, bone.hand_r)), left: v3.sub(posOf(w, bone.hand_l), v3.add(posOf(w, bone.hand_r), GRIP)), turn: rotOf(w, bone.hand_l) }; },
     };
     // what else would be measured in the middle of a ride
-    kit.lamp(); yield; kit.pack(); yield; planFor(false, false, false); yield; planFor(true, false, false); yield; for (let k = 2; k < 8; k++) { planFor(!!(k & 1), !!(k & 2), !!(k & 4)); yield; } kit.hold(); for (const c of ['sk_glide', 'hv_cruise', 'cruise', 'tuck', 'sk_tuck', 'hv_tuck', 'carve_heel', 'carve_toe', 'sk_carve_l', 'sk_carve_r', 'airbrake']) { yield; const m = real(c); if (clip(m)) stepsOf(m); }
+    brow = yield* browInPieces(file, rig); kit.lamp(); yield; strap = yield* packInPieces(file, rig); kit.pack(); yield; planFor(false, false, false); yield; planFor(true, false, false); yield; for (let k = 2; k < 8; k++) { planFor(!!(k & 1), !!(k & 2), !!(k & 4)); yield; } kit.hold(); for (const c of ['sk_glide', 'hv_cruise', 'cruise', 'tuck', 'sk_tuck', 'hv_tuck', 'carve_heel', 'carve_toe', 'sk_carve_l', 'sk_carve_r', 'airbrake']) { yield; const m = real(c); if (clip(m)) stepsOf(m); }
     return kit;
   }
   /** The body of a character; one that is still on its way is stood in for by one of the first two. */

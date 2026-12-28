@@ -1,6 +1,7 @@
 /** Chooses in JavaScript what CULL (wgsl/objects.ts) chooses on the graphics card: which of the things that stand still each view draws, and how finely. Same rules, same result.
  *  The land is divided into squares of 80 m. A square that nobody sees costs one look, whatever stands in it; and where all things of a kind in a square are seen at the same
  *  level, which is most of what is far away, they are taken together. No clock, no graphics card in here. */
+import { whole } from '../math.ts';
 
 export interface Kind {
   /** Sphere around the model, distances where its levels end (the last one: where it vanishes), number of levels. */ center: ArrayLike<number>; radius: number; lod: ArrayLike<number>; levels: number;
@@ -18,7 +19,7 @@ export interface Cull {
 }
 
 /** `sizes`: twelve numbers for each thing as in the shader's table: place, scale, turn, -, -, seed, -. */
-export function createCull(kinds: readonly Kind[], sizes: Float32Array, n: number): Cull { const it = cullInPieces(kinds, sizes, n); for (;;) { const r = it.next(); if (r.done) return r.value; } }
+export const createCull = (kinds: readonly Kind[], sizes: Float32Array, n: number): Cull => whole(cullInPieces(kinds, sizes, n));
 /** The same, with a stop now and then: fifty thousand things take longer than a picture may wait. */
 export function* cullInPieces(kinds: readonly Kind[], sizes: Float32Array, n: number): Generator<void, Cull> {
   // groups: the things of one kind in one square, all groups of a square one after the other

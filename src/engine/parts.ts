@@ -12,8 +12,8 @@
  *  drawn bones all the same; the difference shows as a jump in the first frame, nothing else. */
 import { PARTS, type Measures, type P3, type Plan, type Pose, makePlan, newPose } from '../game/body.ts';
 import type { Gltf } from './files.ts';
-import { type Mat4, type Quat, type V3, m4, quat, quantiles, v3 } from './math.ts';
-import { type Rig, type World, posOf, rotOf } from './skeleton.ts';
+import { type Mat4, type Quat, type V3, m4, quat, quantiles, v3, whole } from './math.ts';
+import { type Rig, type World, nearBones, posOf, rotOf } from './skeleton.ts';
 
 /** The bone that carries each part. */
 const MAIN = ['pelvis', 'spine_03', 'head', 'upperarm_l', 'lowerarm_l', 'upperarm_r', 'lowerarm_r', 'thigh_l', 'calf_l', 'foot_l', 'thigh_r', 'calf_r', 'foot_r'];
@@ -25,16 +25,11 @@ const braidOf = (rig: Rig): number[] => rig.names.flatMap((n, j) => (/^hair_\d+$
 const rank = quantiles();
 
 /** Measures a character: joints from the rig, thickness slice by slice from the drawn mesh, loose clothes and helmet included. `skates`: height of the wheel frames below the soles, 0 = none. */
-export function planOf(src: Gltf, rig: Rig, skates = 0): Plan {
-  const at = (n: string) => rig.at.get(n) ?? 0, pos = (n: string) => posOf({ p: rig.restP, q: rig.restQ }, at(n)), has = (n: string) => rig.at.has(n), near = new Map<string, V3[]>(), sides = <T>(f: (s: string) => T): T[] => ['l', 'r'].map(f);
-  const node = src.nodes.find(n => n.skin >= 0 && n.mesh >= 0 && n.name.endsWith('LOD1')) ?? src.nodes.find(n => n.skin >= 0 && n.mesh >= 0);
-  for (const p of src.meshes[node?.mesh ?? 0]?.prims ?? []) {
-    const P = p.attrs.POSITION, J = p.attrs.JOINTS_0, W = p.attrs.WEIGHTS_0; if (!P || !J || !W) continue;
-    for (let i = 0; i < P.count; i++) {
-      let k = 0; for (let c = 1; c < 4; c++) if (W.data[i * 4 + c] > W.data[i * 4 + k]) k = c; const n = rig.names[J.data[i * 4 + k]]; let l = near.get(n); if (!l) near.set(n, l = []); l.push([P.data[i * 3], P.data[i * 3 + 1], P.data[i * 3 + 2]]);
-    }
-  }
-  const of = (...n: string[]) => n.flatMap(x => near.get(x) ?? []), neck0 = pos('neck_01'), head0 = pos('head'), waist0 = pos('spine_03'), pelvis = pos('pelvis');
+export const planOf = (src: Gltf, rig: Rig, skates = 0): Plan => makePlan({ ...whole(measureInPieces(rig, whole(nearBones(src, rig)))), skates });
+/** What planOf measures, with a stop now and then; it is the same on foot and on skates. */
+export function* measureInPieces(rig: Rig, near: readonly V3[][]): Generator<void, Omit<Measures, 'skates'>> {
+  const at = (n: string) => rig.at.get(n) ?? 0, pos = (n: string) => posOf({ p: rig.restP, q: rig.restQ }, at(n)), has = (n: string) => rig.at.has(n), sides = <T>(f: (s: string) => T): T[] => ['l', 'r'].map(f);
+  const of = (...n: string[]) => n.flatMap(x => (has(x) ? near[at(x)] : [])), neck0 = pos('neck_01'), head0 = pos('head'), waist0 = pos('spine_03'), pelvis = pos('pelvis');
   /** A slice of `pts` at c, square to the axis: its middle and its half extents forward and sideways. */
   const slice = (pts: V3[], c: V3, axis: V3, half: number, none: number) => {
     const u = v3.norm(axis), e = v3.norm(v3.cross([1, 0, 0], u)), s = v3.cross(u, e), xs: number[] = [], es: number[] = [];
@@ -59,23 +54,26 @@ export function planOf(src: Gltf, rig: Rig, skates = 0): Plan {
   const end = (s: string, n: string): { p: V3; r: number; on: string } => {
     const on = `${n}_03_${s}`, a = pos(on), l = of(on), d = v3.norm(v3.sub(a, pos(`${n}_02_${s}`))), far = Math.max(0.012, rank(l.map(p => v3.dot(v3.sub(p, a), d)), 0.98, 0.022)); return { p: v3.mad(a, d, far - 0.01), r: 0.012, on };
   };
-  const m: Measures = {
+  yield; const m: Omit<Measures, 'skates' | 'trunk' | 'upper' | 'fore' | 'fingers' | 'thigh' | 'calf' | 'foot'> = {
     tail: braidOf(rig).map(j => rig.names[j]).flatMap((n, i, l) => {
       const a = pos(n), pts = of(n), r = clampR((rank(pts.map(p => p[0]), 0.98, 0.02) - rank(pts.map(p => p[0]), 0.02, -0.02)) / 2), d = i ? v3.norm(v3.sub(a, pos(l[i - 1]))) : [0, -1, 0] as V3;
       return i < l.length - 1 ? [{ p: a, r }] : [{ p: a, r }, { p: v3.mad(a, d, Math.max(0.04, rank(pts.map(p => v3.dot(v3.sub(p, a), d)), 0.98, 0.1))), r: r * 0.7 }];
     }),
     pelvis, waist: v3.mix(has('spine_01') ? pos('spine_01') : pelvis, waist0, 0.5), neck: v3.mix(neck0, head0, 0.5), crown: [0, box[1][1], mid[2]], shoulder: S, elbow: E, wrist: W, hip: H, knee: K, ankle: A,
-      knuckle: sides(s => s).map((s, i) => finger(s, i, 'middle_01', 0.09)),
-    trunk: [cut(pelvis, v3.sub(waist0, pelvis)), cut(waist0, v3.sub(neck0, pelvis)), cut(v3.mix(waist0, neck0, 0.5), v3.sub(neck0, waist0)), cut(v3.mix(waist0, neck0, 0.86), v3.sub(neck0, waist0))], throat: { p: v3.mix(neck0, head0, 0.4), r: 0.065 },
+      knuckle: sides(s => s).map((s, i) => finger(s, i, 'middle_01', 0.09)), throat: { p: v3.mix(neck0, head0, 0.4), r: 0.065 },
     head: [{ p: v3.add(mid, [0, -tall, deep]), r }, { p: v3.add(mid, [0, tall, 0]), r }, { p: v3.add(mid, [0, -tall * 0.3, -deep]), r }],
-    upper: sides(s => s).map((s, i) => down(S[i], E[i], [0.08, 0.55], [`upperarm_${s}`], 0.055, 0.11)),
-    fore: sides(s => s).map((s, i) => {
+  };
+  const both = function* <T>(f: (s: string, i: number) => T): Generator<void, T[]> { yield; const l = f('l', 0); yield; return [l, f('r', 1)]; }, body: Measures['trunk'][number][] = [], up = v3.sub(neck0, waist0);
+  for (const [c, axis] of [[pelvis, v3.sub(waist0, pelvis)], [waist0, v3.sub(neck0, pelvis)], [v3.mix(waist0, neck0, 0.5), up], [v3.mix(waist0, neck0, 0.86), up]]) { yield; body.push(cut(c, axis)); }
+  return { ...m, trunk: body,
+    upper: yield* both((s, i) => down(S[i], E[i], [0.08, 0.55], [`upperarm_${s}`], 0.055, 0.11)),
+    fore: yield* both((s, i) => {
       const k = finger(s, i, 'middle_01', 0.09), h = Math.max(0.028, palm(s, i) * 1.15), t = has(`middle_03_${s}`) && has(`middle_02_${s}`) ? end(s, 'middle') : { p: finger(s, i, 'middle_03', 0.16), r: 0.02 };
       return [...down(E[i], W[i], [0.02, 0.5, 0.96], [`lowerarm_${s}`], 0.04, 0.1), { p: k, r: h }, { p: t.p, r: t.r }];
     }),
-    fingers: sides(s => ['index', 'pinky', 'thumb'].filter(n => has(`${n}_03_${s}`) && has(`${n}_02_${s}`)).map(n => end(s, n))),
-    thigh: sides(s => s).map((s, i) => down(H[i], K[i], [0.14, 0.46, 0.8], [`thigh_${s}`], 0.09, 0.16)), calf: sides(s => s).map((s, i) => down(K[i], A[i], [0.02, 0.33, 0.65, 0.94], [`calf_${s}`], 0.06, 0.13)),
-    foot: sides(s => s).map((s, i) => {                          // from the sole up; what is strapped on is not part of the mesh
+    fingers: yield* both(s => ['index', 'pinky', 'thumb'].filter(n => has(`${n}_03_${s}`) && has(`${n}_02_${s}`)).map(n => end(s, n))),
+    thigh: yield* both((s, i) => down(H[i], K[i], [0.14, 0.46, 0.8], [`thigh_${s}`], 0.09, 0.16)), calf: yield* both((s, i) => down(K[i], A[i], [0.02, 0.33, 0.65, 0.94], [`calf_${s}`], 0.06, 0.13)),
+    foot: yield* both((s, i) => {                          // from the sole up; what is strapped on is not part of the mesh
       const pts = of(`foot_${s}`, `ball_${s}`), F = pos(`ball_${s}`), f = v3.norm([F[0] - A[i][0], 0, F[2] - A[i][2]]), along = pts.map(p => v3.dot(v3.sub(p, A[i]), f)), low = rank(pts.map(p => p[1]), 0.02, 0),
         a = rank([...along], 0.01, -0.07), b = rank([...along], 0.99, 0.19);
       /** As thick as the shoe is within 9 cm of its end: half its width or half its height. */
@@ -83,9 +81,8 @@ export function planOf(src: Gltf, rig: Rig, skates = 0): Plan {
         const l = pts.filter((_, n) => Math.abs(along[n] - end) < 0.09), w = l.map(p => (p[0] - A[i][0]) * f[2] - (p[2] - A[i][2]) * f[0]);
         return Math.min(0.07, Math.max(least, Math.min((rank([...w], 0.97, least) - rank([...w], 0.03, -least)) / 2, (rank(l.map(p => p[1]), 0.97, low + 2 * least) - low) / 2)));
       }, h = thick(a, 0.045), t = thick(b, 0.04);
-      return [{ p: v3.mad([A[i][0], low + h, A[i][2]], f, a + h), r: h }, { p: v3.mad([A[i][0], low + t, A[i][2]], f, b - t), r: t }]; }), skates,
+      return [{ p: v3.mad([A[i][0], low + h, A[i][2]], f, a + h), r: h }, { p: v3.mad([A[i][0], low + t, A[i][2]], f, b - t), r: t }]; }),
   };
-  return makePlan(m);
 }
 
 export interface Link {

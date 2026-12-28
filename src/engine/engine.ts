@@ -393,8 +393,8 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
       if (!ts && !timing && frame % (lite && rhythm.known && !rhythm.looking ? 12 : 4) === 0) { timing = true; const from = performance.now(); void g.queue.onSubmittedWorkDone().then(() => { card = performance.now() - from; timing = false; }, () => { timing = false; }); }
       const got = card, from = began || t0, turn = lite ? rhythm.every * rhythm.refresh : pacer.budget, stumbled = step > turn * 1.4 && step < 1000; card = 0;
       if (q.name === 'fixed') { chores.picture(FREE); return; } if (lite) { if (began) rhythm.drew(performance.now() - began + aside, got, !!ts); began = 0; } else if (pacer.frame(step, got, !!ts)) { scale = pacer.scale; allocate(true); }
-      // what is still arriving gets what is left of this picture's time, and while somebody rides two milliseconds at most, a quarter of that after a stumble
-      const left = turn * 0.8 - (performance.now() - from); aside = chores.picture(riding ? clamp(left, 0.5, 2) * (stumbled ? 0.25 : 1) : clamp(left, 3, FREE));
+      // what is still arriving gets what is left of this picture's time, and while somebody rides two milliseconds at most, a quarter of that after a stumble; nothing for the third of a second in which the pace is found
+      const left = turn * 0.8 - (performance.now() - from); aside = chores.picture(lite && rhythm.looking ? 0 : riding ? clamp(left, 0.5, 2) * (stumbled ? 0.25 : 1) : clamp(left, 3, FREE));
     },
     async settle() {
       const last = light1?.meter ?? t!.bloom[5], mc = meterCopy(last), lw = last.width, lh = last.height, b = dev.createBuffer({ size: METER, usage: U.copyDst | U.mapRead }), e = dev.createCommandEncoder();
