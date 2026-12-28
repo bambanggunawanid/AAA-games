@@ -15,11 +15,12 @@ import type { Card, Work } from './card.ts';
 
 export type StageId = 'all' | 'half' | 'shadows' | 'things' | 'leaves' | 'grass' | 'ground' | 'riders' | 'empty' | 'still' | 'bare' | 'again';
 export interface Stage { readonly id: StageId; /** Stands on the screen meanwhile. */ readonly says: string; readonly out: Parts; /** Share of the pixels that is drawn. */ readonly pixels: number; /** The interface is hidden. */ readonly bare: boolean; /** ms with one picture at each refresh. */ readonly ride: number }
-const EVERY: readonly Part[] = ['shadows', 'things', 'leaves', 'riders', 'ground', 'grass', 'rest'], stage = (id: StageId, says: string, out: readonly Part[] = [], o: Partial<Stage> = {}): Stage => ({ id, says, out: new Set(out), pixels: 1, bare: false, ride: 500, ...o });
+const EVERY: readonly Part[] = ['shadows', 'things', 'leaves', 'riders', 'ground', 'sea', 'grass', 'rest'], stage = (id: StageId, says: string, out: readonly Part[] = [], o: Partial<Stage> = {}): Stage => ({ id, says, out: new Set(out), pixels: 1, bare: false, ride: 500, ...o });
 /** Everything comes twice, first and last: a phone that grows hot becomes slower on the way, and then both ends together say what the whole picture took at any moment between them. */
 export const PLAN: readonly Stage[] = [
   stage('all', 'Everything as it is', [], { ride: 1500 }), stage('half', 'Half of the pixels', [], { pixels: 0.5 }), stage('shadows', 'No shadows', ['shadows']), stage('things', 'No trees, no houses', ['things', 'leaves']), stage('leaves', 'No leaves', ['leaves']),
-  stage('grass', 'No grass', ['grass']), stage('ground', 'No road, no land', ['ground']), stage('riders', 'No riders, no cars', ['riders']), stage('empty', 'Only the sky', EVERY), stage('still', 'Nothing is drawn', [...EVERY, 'passes']),
+  // without the land one would look at the sea, which lies below all of it and is no cheaper to paint. So it goes as well
+  stage('grass', 'No grass', ['grass']), stage('ground', 'No ground, no sea', ['ground', 'sea']), stage('riders', 'No riders, no cars', ['riders']), stage('empty', 'Only the sky', EVERY), stage('still', 'Nothing is drawn', [...EVERY, 'passes']),
   stage('bare', 'No words, no numbers', [], { bare: true }), stage('again', 'Everything once more'),
 ];
 /** The way of drawing that is measured is always the same, or two phones could not be compared: the step of the light way that a phone begins with (quality.ts), and all pixels that it has there. */
@@ -118,7 +119,7 @@ export function reduce({ gaps, page, ride, figures, tell, rows }: Taken): Found 
     card: more(rows.filter(r => r.chew && !r.n), full), clock: known.length * 2 > full.length ? middle(known.map(r => r.card! / r.n)) : null, pace: more(plain(2), plain(4)) };
 }
 
-/** Parts of a picture in the order of the report; `things` with their leaves, `leaves` once more by themselves, `empty`: sky, glow and passes that every picture needs, `rest`: what nobody else has asked for. */
+/** Parts of a picture in the order of the report; `ground` with the sea, `things` with their leaves, `leaves` once more by themselves, `empty`: sky, glow and passes that every picture needs, `rest`: what nobody else has asked for. */
 export const COSTS = ['ground', 'shadows', 'things', 'leaves', 'grass', 'riders', 'rest', 'empty'] as const;
 export type CostId = typeof COSTS[number];
 /** What the page does for a picture: the ride itself, moving the figures, choosing what is seen, telling the card, and words and numbers over the picture. */
@@ -187,7 +188,7 @@ export const roomOn = (screen: number): number[] => STEPS.map(s => Math.min(scre
 /* ---------- in words ---------- */
 
 const TAKES: Record<CostId | DeedId, string> = {
-  ground: 'The ground takes', shadows: 'Shadows take', things: 'Trees and houses take', leaves: 'Leaves take', grass: 'Grass takes', riders: 'Riders and cars take', rest: 'Sea, glass and sparks take', empty: 'Sky and glow take',
+  ground: 'The ground takes', shadows: 'Shadows take', things: 'Trees and houses take', leaves: 'Leaves take', grass: 'Grass takes', riders: 'Riders and cars take', rest: 'Glass, wires and sparks take', empty: 'Sky and glow take',
   ride: 'The ride itself takes', figures: 'Moving riders and cars takes', choose: 'Choosing what can be seen takes', tell: 'Telling the graphics chip what to draw takes', words: 'Words and numbers over the picture take',
 };
 /** For whoever holds the phone: one number, and a few sentences. */
@@ -205,7 +206,7 @@ export interface Facts {
   version: string; chip: string; /** WebGL 2 or WebGPU, and what of its extras is there and what is not. */ way: string; has: readonly string[]; lacks: readonly string[]; system: string; cores: number; /** GB */ memory: number;
   /** Pixels of the whole screen, and of the picture as it was measured. */ screen: readonly [number, number]; drawn: readonly [number, number]; /** Name of the picture in the settings, and what the controller had made of it until then. */ quality: string; was: string;
 }
-const NAMES: Record<CostId, string> = { ground: 'road and land', shadows: 'shadows', things: 'trees and houses', leaves: '- leaves of that', grass: 'grass', riders: 'riders and cars', rest: 'sea, glass, sparks', empty: 'sky and passes' }, HELD = { screen: 'only the screen', card: 'the graphics chip', page: 'the processor', driver: 'the driver or by corners', other: 'something else' } as const;
+const NAMES: Record<CostId, string> = { ground: 'ground and sea', shadows: 'shadows', things: 'trees and houses', leaves: '- leaves of that', grass: 'grass', riders: 'riders and cars', rest: 'glass, wires, sparks', empty: 'sky and passes' }, HELD = { screen: 'only the screen', card: 'the graphics chip', page: 'the processor', driver: 'the driver or by corners', other: 'something else' } as const;
 /** Android's share sheet takes no more (App.java). */
 export const LETTER = 2000;
 /** For whoever works on the game: all that was measured, and nothing about the person. */

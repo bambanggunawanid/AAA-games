@@ -3,11 +3,11 @@
  *  is left out. It goes by the names of passes and pipelines: whoever draws something new into the picture gives its pipeline a name that is found here, or it counts as the rest. */
 
 /** Shadows are all that is drawn into shadow boxes; the others are what the lens sees. `leaves`: things that stand still and have holes, `riders`: whatever moves, cars and gulls included.
- *  `rest`: sea, glass, wires, sparks, lamps. `passes`: nothing of what every picture does anew, not even the sky, though everything is prepared as if it were. */
-export type Part = 'shadows' | 'things' | 'leaves' | 'riders' | 'ground' | 'grass' | 'rest' | 'passes';
+ *  `sea`: also what of it comes to light where the land is gone. `rest`: glass, wires, sparks, lamps. `passes`: nothing of what every picture does anew, not even the sky, though everything is prepared as if it were. */
+export type Part = 'shadows' | 'things' | 'leaves' | 'riders' | 'ground' | 'sea' | 'grass' | 'rest' | 'passes';
 export type Parts = ReadonlySet<Part>;
 
-const KINDS: readonly [RegExp, Part | null][] = [[/^objects instg?c/, 'leaves'], [/^objects inst/, 'things'], [/^objects (dyn|skin)/, 'riders'], [/^(terrain|road|marks|ground|ring)/, 'ground'], [/^grass/, 'grass'], [/^sky/, null], [/./, 'rest']];
+const KINDS: readonly [RegExp, Part | null][] = [[/^objects instg?c/, 'leaves'], [/^objects inst/, 'things'], [/^objects (dyn|skin)/, 'riders'], [/^(terrain|road|marks|ground|ring)/, 'ground'], [/^ocean/, 'sea'], [/^grass/, 'grass'], [/^sky/, null], [/./, 'rest']];
 /** Passes that draw the world itself. All the others work on whole pictures and belong to every one of them. */
 const WORLD = /^(picture|surfaces|forward|over)$/, SHADOWS = /shadow/, SCREEN = /^(to the screen|final)$/, DARK = { r: 0.082, g: 0.071, b: 0.102, a: 1 };
 /** What is done anew for every picture, so that one may lack it and the next one is whole again. Work with any other name may be done once and for all, and whoever dropped that would leave a hole in the land. */

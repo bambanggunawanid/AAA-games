@@ -4,10 +4,10 @@ import { type Part, partOf, without } from '../../src/engine/without.ts';
 import { STEPS } from '../../src/engine/quality.ts';
 import { type Bench, bench, canServe } from './webgl.ts';
 
-const PARTS: readonly Part[] = ['shadows', 'things', 'leaves', 'riders', 'ground', 'grass', 'rest'];
+const PARTS: readonly Part[] = ['shadows', 'things', 'leaves', 'riders', 'ground', 'sea', 'grass', 'rest'];
 describe('the names of what is drawn', () => {
   it('tell the parts from each other', () => {
-    for (const [name, part] of [['objects instg', 'things'], ['objects instgr', 'things'], ['objects instg2', 'things'], ['objects instgc', 'leaves'], ['objects instgc2', 'leaves'], ['objects dyng', 'riders'], ['objects skingc2', 'riders'], ['terrain', 'ground'], ['road', 'ground'], ['marks', 'ground'], ['grass', 'grass'], ['ocean', 'rest'], ['glass vs_dyn', 'rest'], ['leaves', 'rest'], ['glows', 'rest'], ['something new', 'rest'], ['sky', null]] as const) expect(partOf(name), name).toBe(part);
+    for (const [name, part] of [['objects instg', 'things'], ['objects instgr', 'things'], ['objects instg2', 'things'], ['objects instgc', 'leaves'], ['objects instgc2', 'leaves'], ['objects dyng', 'riders'], ['objects skingc2', 'riders'], ['terrain', 'ground'], ['road', 'ground'], ['marks', 'ground'], ['grass', 'grass'], ['ocean', 'sea'], ['glass vs_dyn', 'rest'], ['leaves', 'rest'], ['glows', 'rest'], ['something new', 'rest'], ['sky', null]] as const) expect(partOf(name), name).toBe(part);
   });
 });
 
@@ -50,7 +50,7 @@ describe.skipIf(!canServe)('the engine without parts', () => {
   /** Two pictures, because the second shadow box is drawn in every other one. */
   const look = (out: readonly Part[] | null) => { b.engine.without = out && new Set(out); drawn.clear(); b.fake.reset(); b.frame(302.4); b.frame(302.4); const all = new Map(drawn); b.engine.without = null; return all; };
   it('leaves out exactly the parts it is told to', () => {
-    const all = look(null); expect(look([])).toEqual(all); const kinds = new Set([...all.keys()].filter(k => k.startsWith('picture')).map(k => partOf(k.slice(9)))); expect(kinds).toEqual(new Set(['things', 'leaves', 'riders', 'ground', 'grass', 'rest', null]));
+    const all = look(null); expect(look([])).toEqual(all); const kinds = new Set([...all.keys()].filter(k => k.startsWith('picture')).map(k => partOf(k.slice(9)))); expect(kinds).toEqual(new Set(['things', 'leaves', 'riders', 'ground', 'sea', 'grass', 'rest', null]));
     for (const p of PARTS) { const some = look([p]), gone = [...all.keys()].filter(k => !some.has(k)); expect(gone.length, p).toBeGreaterThan(0); for (const k of all.keys()) expect(some.get(k) ?? 0, `${k} without ${p}`).toBe((p === 'shadows' ? k.startsWith('shadow') : k.startsWith('picture') && partOf(k.slice(9)) === p) ? 0 : all.get(k)); }
     expect(look(null)).toEqual(all); expect(b.errors).toEqual([]);
   });

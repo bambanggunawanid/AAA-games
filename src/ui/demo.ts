@@ -44,13 +44,13 @@ Screen 2400 x 1080, 60 a second. Drawn 1600 x 720, picture low, detail 2 of 4
 ms for a picture, graphics chip / processor
 everything 24.4 / 14.1, at the end 25.0 / 14.3
 half of the pixels 15.1 / 14.0
-road and land 9.8 / 0.4
+ground and sea 9.8 / 0.4
 shadows 3.1 / 1.7
 trees and houses 6.1 / 2.2
 - leaves of that 4.4 / 0.8
 grass 2.6 / 0.9
 riders and cars 0.9 / 0.5
-sea, glass, sparks 1.1 / 0.4
+glass, wires, sparks 1.1 / 0.4
 sky and passes 2.2 / 0.6
 processor: ride 1.9, figures 2.2, choosing 3.1, telling the chip 5.6, interface 1.3
 (chip by fences, slowest of all with driver and corners 24.9; processor for the parts: only telling the chip)
