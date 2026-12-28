@@ -7,7 +7,7 @@ import { openTranslator } from '../../src/engine/gl/naga.ts';
 import { openFiles, parseGltf } from '../../src/engine/files.ts';
 import { opacity, packCode, packerOf } from '../../src/engine/gl/pack.ts';
 import { TABLE_WIDTH, patchGl } from '../../src/engine/gl/patch.ts';
-import { FULLSCREEN, T, U, Unsupported, createGpu, screenPass } from '../../src/engine/gpu.ts';
+import { FULLSCREEN, T, U, Unsupported, bind, createGpu, layout, screenPass } from '../../src/engine/gpu.ts';
 import { farCards } from '../../src/engine/models.ts';
 import { patch } from '../../src/engine/surface.ts';
 import { BC, MOBILE } from '../../src/engine/textures.ts';
@@ -44,6 +44,16 @@ describe.skipIf(!canServe)('pipelines with the same shaders', () => {
     const turns: [GPURenderPipeline, number][] = [[one, 0], [two, 1], [one, 2], [other, 0], [two, 1], [one, 2], [one, 2], [two, 2], [two, 0], [one, 0], [two, 5], [other, 0], [one, 4], [two, 5]]; f.reset(); f.loud = true;
     for (let picture = 0; picture < 2; picture++) { const p = D.createCommandEncoder().beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }] }); for (const [pipe, first] of turns) { p.setPipeline(pipe); p.draw(3, 1, 0, first); } p.end(); }
     expect(f.drawn).toEqual([...turns, ...turns].map(t => t[1])); expect(errors).toEqual([]); expect(new Set(f.log.filter(([k]) => k === 'useProgram').map(([, a]) => a[0])).size).toBe(2); expect(() => make('back', 'nobody')).toThrow(/^WebGL: /);
+  });
+  it('never find two of their uniform buffers in one slot, however many programs there are', async () => {
+    const f = fakeGl(), g = createGl({ getContext: () => f.gl, addEventListener() { /* never lost */ } } as unknown as HTMLCanvasElement, m => { throw new Error(m); })!, D = g.device, uniform = () => D.createBuffer({ size: 16, usage: U.uniform | U.copyDst }), frame = layout(g, 'frame', ['uniform']), shared = uniform(), all = bind(g, frame, [shared]);
+    await g.gl!.open(new Uint8Array(readFileSync(join(assets, 'gl/naga.wasm'))).buffer); const many = Array.from({ length: 60 }, (_, i) => {
+      const own = layout(g, `own ${i}`, ['uniform']), b = uniform(), module = D.createShaderModule({ code: `@group(0) @binding(0) var<uniform> frame: vec4f; @group(1) @binding(0) var<uniform> own: vec4f; @vertex fn vs() -> @builtin(position) vec4f { return frame; } @fragment fn fs() -> @location(0) vec4f { return own * ${i}.5 + frame; }` });
+      return { b, group: bind(g, own, [b]), pipe: D.createRenderPipeline({ layout: D.createPipelineLayout({ bindGroupLayouts: [frame, own] }), vertex: { module, entryPoint: 'vs' }, fragment: { module, entryPoint: 'fs', targets: [{ format: 'rgba8unorm' }] }, primitive: { topology: 'triangle-list' } }) };
+    }); await g.gl!.settled(); f.loud = true; const held = (b: GPUBuffer) => (b as unknown as { gl: unknown }).gl, at = new Map<unknown, unknown>(), view = D.createTexture({ size: [4, 4], format: 'rgba8unorm', usage: 16 }).createView();
+    for (let picture = 0; picture < 2; picture++) { const p = D.createCommandEncoder().beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }] }); p.setBindGroup(0, all); for (const { b, group, pipe } of many) {
+      f.log.length = 0; p.setPipeline(pipe); p.setBindGroup(1, group); p.draw(3); const o = (pipe as unknown as { own: { gl: { slots: Map<string, number> } } }).own.gl; for (const [k, a] of f.log) if (k === 'bindBufferBase') at.set(a[1], a[2]); expect(new Set([...o.slots.values()].map(s => at.get(s)))).toEqual(new Set([held(shared), held(b)]));
+    } p.end(); }
   });
 });
 
