@@ -35,6 +35,12 @@ const SOFT = (t: string) => /* wgsl */`fn soft_${t}(uv: vec2f) -> vec3f {
 }
 `;
 
+/** What of the interface lies over the whole picture: the dark edges on which the numbers of a ride stand, and the red one after a hit (ui/edges.ts, `.hurt` in ui.css). Here they cost a few sums a pixel, as layers of the page a second and third blending of the whole screen. */
+const EDGES = { room: 'struct Last { x: f32, y: f32, z: f32, w: f32, edge: vec4f, start: vec4f, steep: vec4f, more: vec4f }\n', lay: /* wgsl */`
+  s = mix(s, vec3f(22.0, 13.0, 7.0) / 255.0, o.edge.z * (o.edge.x + dot(o.more, saturate((vec4f(uv.y) - o.start) * o.steep))));
+  if (o.edge.y > 0.0) { let t = length((uv - vec2f(0.5, 0.48)) / vec2f(0.76, 0.78)); s = mix(s, vec3f(190.0, 15.0, 7.0) / 255.0, o.edge.y * (0.34 * sat((t - 0.58) / 0.20) + 0.48 * sat((t - 0.78) / 0.22))); }
+` };
+
 /** The last pass of the full way with another beginning: colour comes encoded, glow in three pieces, and at speed the edges of the picture rush past. */
 function finalCode(): string {
   let c = FINAL.replace('@group(1) @binding(1) var bloomTex: texture_2d<f32>;\n@group(1) @binding(2) var gDepth: texture_depth_2d;\n@group(1) @binding(3) var<uniform> o: vec4f;',
@@ -44,6 +50,8 @@ function finalCode(): string {
   // the light way keeps smooth noise where the full one has blue noise, so the grain comes from a few shuffled bits
   const g = /textureLoad\(blueNoise, [^;]*?\)\.rg - 0\.5;/; if (!g.test(c)) throw new Error('the grain has changed, see lite.ts');
   c = c.replace(g, 'grain(vec2u(i.pos.xy), u32(frame.lens.z)) - 0.5;').replace('struct V {', `fn grain(p: vec2u, t: u32) -> vec2f { var h = p.x * 1664525u + p.y * 22695477u + t * 1013904223u; h = (h ^ (h >> 16u)) * 0x45d9f3bu; h = (h ^ (h >> 16u)) * 0x45d9f3bu; h = h ^ (h >> 16u); return vec2f(f32(h & 0xffffu), f32(h >> 16u)) / 65535.0; }\nstruct V {`);
+  const end = '  return vec4f(s, 1.0);\n}'; if (!c.endsWith(end)) throw new Error('the end of the last pass has changed, see lite.ts');
+  c = c.replace('var<uniform> o: vec4f;', 'var<uniform> o: Last;').replace('struct V {', `${EDGES.room}struct V {`).slice(0, -end.length) + EDGES.lay + end;
   const a = c.indexOf('  var c = textureSampleLevel(src, sLinear, uv, 0.0).rgb;'), b = c.indexOf('  let bl = textureSampleLevel(bloomTex'), e = c.indexOf('\n', b);
   if (a < 0 || b < 0) throw new Error('the last pass has changed, see lite.ts');
   return `${c.slice(0, a)}  var c = dec(textureSampleLevel(src, sLinear, uv, 0.0).rgb); let rush = smoothstep(0.10, 0.60, length(q * vec2f(1.0, 1.35))) * o.z;

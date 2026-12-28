@@ -23,6 +23,7 @@ import { Gear, characterOf, isAlien, usualLook } from '../game/roster.ts';
 import { USUAL } from '../net/protocol.ts';
 import { cleanName, cleanRoomCode, createMultiplayer, makeRoomCode, onlineAvailability } from '../net/index.ts';
 import { RiderFlags, type Appearance, type Multiplayer, type RaceSettings, type RiderNetState } from '../net/types.ts';
+import { edges } from '../ui/edges.ts';
 import type { GameUi, ResultRow, Settings, UiActions, UiModel } from '../ui/types.ts';
 import { cleanAddress, type Nearby } from './nearby.ts';
 import { createClip, type Clip } from './clip.ts';
@@ -50,15 +51,17 @@ interface Ride {
   clock: number; count: number; intro: number; over: number; shown: boolean; /** The race ended before this rider did: rolling on over the line counts no more. */ closed: boolean; best: boolean; slow: number; crash: UiModel['crash'];
   /** What this ride takes for solid. */ firm: Hazards; /** Who is or was in it, also after leaving. */ who: Map<string, number>; people: Map<string, OtherRider>; /** Finishers, kept in the results also when they have left. */ done: Map<string, ResultRow>; list: OtherRider[]; rows: ResultRow[]; rowsAt: number;
 }
-/** Width of the window / its height. */
-const shape = () => (globalThis.innerWidth || 16) / (globalThis.innerHeight || 9);
+/** The window. It is asked again only when it has changed: on a phone the browser lays out the page before it answers. */
+const view = { w: 16, h: 9 }, measure = () => { view.w = globalThis.innerWidth || 16; view.h = globalThis.innerHeight || 9; }; measure(); globalThis.addEventListener?.('resize', measure);
+/** Its width / its height. */
+const shape = () => view.w / view.h;
 const FEET = 3.2808, IDLE: Controls = { steer: 0, tuck: false, brake: false, slide: false }, EMOTES = ['waves', 'cheers', 'points down the road', 'laughs'];
 const RIVALS = 3, LATE = 60000, LAST_CALL = 150000, FULL = 16;
 
 export function createGame(p: Parts): Game {
   const { ui, audio, input, model: m, store, nearby } = p, saved = store.data, net = createMultiplayer({ lead: true, stragglersMs: LAST_CALL, transport: nearby?.transport }), coach = createCoach(saved.learned, store.save), times = createTimes(() => { m.fastest = times.top; }, nearby ? c => served(c, nearby.times, true) : undefined), calm = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
   let w: World, film: Film | null = null, ride: Ride | null = null, spectator: { camera: ChaseCamera; state: RiderState; id: string } | null = null, seat: { id: string; race: Watch } | null = null;
-  let time = 30, now = performance.now(), last = 0, hudOn = true, held = false, stood = 0, skipped = '', notice = '', joining = false, inRoom = false, soundT = 0, fade = 0, cut = true, sea = 0.3, trees = 0, mood = '';
+  let time = 30, now = performance.now(), last = 0, told = 0, hudOn = true, held = false, stood = 0, skipped = '', notice = '', joining = false, inRoom = false, soundT = 0, fade = 0, cut = true, sea = 0.3, trees = 0, mood = '';
   const pose: CameraPose = { x: 0, y: 0, z: 0, tx: 0, ty: 0, tz: 1, roll: 0, fov: 1, focus: 6, aperture: 0 }, views: RiderView[] = [], hero: V3 = [0, 0, 0]; let cars: readonly CarView[] = [], pace = 0, frameDt = 0;
   const clip: Clip = createClip(p.canvas, 30, r => ui.toast(r.text)), page = document.querySelector<HTMLMetaElement>('meta[name="duskline-page"]')?.content;
 
@@ -286,7 +289,7 @@ export function createGame(p: Parts): Game {
   function studio(dt: number): void {
     // light from the side: the camera stands sixty degrees off the sun and lets the rider fill the right half
     const v = person('me', saved.look, { s: w.track.start + 26, d: 1.6 }), sun = Math.atan2(-0.932, 0.303), a = sun + 1.05 + 0.32 * Math.sin(stood * 0.22), d = 3.5; stood += dt;
-    v.state.yaw = a + 0.55; const x = v.state.x, y = v.state.y, z = v.state.z, ex = x + Math.sin(a) * d, ez = z + Math.cos(a) * d, side = innerWidth > innerHeight ? 0.95 : 0, rx = Math.cos(a) * side, rz = -Math.sin(a) * side;
+    v.state.yaw = a + 0.55; const x = v.state.x, y = v.state.y, z = v.state.z, ex = x + Math.sin(a) * d, ez = z + Math.cos(a) * d, side = shape() > 1 ? 0.95 : 0, rx = Math.cos(a) * side, rz = -Math.sin(a) * side;
     views.length = 0; views.push({ ...v, hero: true }); cars = []; set(ex, Math.max(y + 1.25, w.engine.shared.land.height(ex, ez) + 0.4), ez, x - rx, y + 0.92, z - rz, 0.62, d, 0.55); place(x, y, z);
   }
   function waiting(dt: number): void {
@@ -327,6 +330,14 @@ export function createGame(p: Parts): Game {
     frame.cars.length = 0; for (const c of cars) { const g = Math.sin(c.yaw), e = Math.cos(c.yaw); frame.cars.push({ id: `c${c.id}`, kind: c.kind, x: c.x, y: c.y + 0.6, z: c.z, vx: g * c.speed, vy: 0, vz: e * c.speed }); }
     frame.riders.length = 0; for (const v of views) if (v.state !== me) { const q = v.state, d = Math.hypot(q.x - pose.x, q.z - pose.z); if (d < 80) frame.riders.push({ id: v.id, x: q.x, y: q.y, z: q.z, vx: q.vx, vy: q.vy, vz: q.vz, slide: q.slide, speed: Math.hypot(q.vx, q.vz), gear: v.look.gear }); }
     if (m.paused) { frame.speed = 0; frame.slide = 0; } audio.update(frame);
+  }
+
+  /* ---------- the dark edges behind the numbers ---------- */
+  const rim = new Float32Array(16); let dark = 0, rimmed = [-1, 0, 0, 0];
+  /** They come and go in a third of a second. A film has none: it shows no numbers either. */
+  function edging(dt: number): void {
+    m.drawn = w.engine.quality.lite && !clip.on; const riding = m.drawn && m.screen === 'ride' && !m.paused, hurt = riding ? m.hud.fight?.hurt ?? 0 : 0; dark = clip.on ? 0 : clamp(dark + (riding ? dt : -dt) / 0.3, 0, 1);
+    if (rimmed[0] !== dark || rimmed[1] !== hurt || rimmed[2] !== view.w || rimmed[3] !== view.h) { rimmed = [dark, hurt, view.w, view.h]; w.engine.edges(edges(view.w, view.h, dark * (2 - dark), hurt, rim)); }
   }
 
   /* ---------- what the interface asks for ---------- */
@@ -389,7 +400,8 @@ export function createGame(p: Parts): Game {
       const busy = w.stage.riders?.prepare(ride ? 2 : 4, !ride) || practise(ride ? 2 : 4);                    // characters that have just arrived are measured in small pieces
       if (ride) rideStep(ride, dt, input.controls, commands); else { time += dt; if (!busy && (idle += dt) > 1.2) { idle = 0; firm(); } if (m.screen === 'rider') studio(dt); else if (m.screen === 'lobby') waiting(dt); else filmStep(dt); }
       fade = Math.min(1, fade + dt / (cut ? 0.6 : 0.45)); if ((soundT += dt) > 0) { hear(soundT); soundT = 0; }
-      m.touch = input.device === 'touch' || (p.mobile && input.device !== 'pad'); m.stats = m.settings.showStats ? `${dt ? Math.round(1 / Math.max(last = last ? last * 0.95 + dt * 0.05 : dt, 1e-4)) : 0} fps, ${w.engine.stats()}` : '';
+      edging(dt); m.touch = input.device === 'touch' || (p.mobile && input.device !== 'pad');
+      if (dt) last = last ? last * 0.95 + dt * 0.05 : dt; if (!m.settings.showStats) m.stats = ''; else if (!m.stats || at - told > 400 || at < told) { told = at; m.stats = `${last ? Math.round(1 / last) : 0} fps, ${w.engine.stats()}`; }          // nobody reads faster
     },
     /** The blur of motion goes by the time that passes on the road. Slow motion is a slower camera, not a longer shutter, and whoever falls over a car is meant to be seen and not to melt into it. */
     paint() {

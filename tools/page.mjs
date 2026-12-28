@@ -43,6 +43,7 @@ await page.addInitScript(() => {
   for (const k of Object.getOwnPropertyNames(real.prototype)) if (k !== 'constructor' && typeof Object.getOwnPropertyDescriptor(real.prototype, k).value === 'function') G[k] = /^(create|fenceSync|getUniformLocation)/.test(k) ? () => ({}) : () => undefined;
   const EXT = { EXT_color_buffer_float: {}, KHR_parallel_shader_compile: { COMPLETION_STATUS_KHR: 1 }, EXT_texture_filter_anisotropic: {}, WEBGL_compressed_texture_astc: {}, WEBGL_compressed_texture_etc: {} }, yes = () => true; let blocks = 0;
   Object.assign(G, { getExtension: n => EXT[n] ?? null, checkFramebufferStatus: () => G.FRAMEBUFFER_COMPLETE, getParameter: p => (p === G.RENDERER ? 'nothing' : 16), getShaderParameter: yes, getProgramParameter: yes, getUniformBlockIndex: () => blocks++ % 8, clientWaitSync: () => G.CONDITION_SATISFIED, getError: () => 0, isContextLost: () => false, getShaderInfoLog: () => '', getProgramInfoLog: () => '' });
+  Element.prototype.setPointerCapture = () => {};              // the fingers of this tool are no real ones
   const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...a) { return kind === 'webgl2' ? G : get.call(this, kind, ...a); };
 });
 await page.goto(`http://localhost:${port}/?test&gl=1`); await page.waitForFunction(() => window.duskline || window.dusklineFailed, null, { timeout: limit * 1000 }); const failed = await page.evaluate(() => window.dusklineFailed); if (failed) { console.log(failed); await end(1); }
@@ -54,9 +55,16 @@ await page.evaluate(({ hide }) => {
   if (hide) document.head.append(Object.assign(document.createElement('style'), { textContent: `${hide} { display: none !important; }` }));
   P.drive = () => {                                             // follows the racing line, brakes by sliding where the bend comes too fast, uses what there is
     const s = D.game.state.ride; if (!s) return; const r = s.rider, n = P.now, p = D.track.at(r.s + 5 + r.speed * 0.5), d = p.line * 0.75, e = wrap(Math.atan2(p.x + p.rx * d - r.x, p.z + p.rz * d - r.z) - r.yaw), heat = Math.max(...D.model.hud.roadHeat.slice(0, 26)), blink = Math.floor(n / 250) % 2 === 0;
-    D.input.touch(P.off ? { steer: 1, tuck: true, slide: false, brake: false } : { steer: Math.max(-1, Math.min(1, -e * 3.4)), skill: s.arena.energy >= 1 && blink, fire: (s.arena.lock?.hold ?? 0) >= 1 && blink, tuck: r.speed < 5 || (heat < 0.05 && Math.abs(e) < 0.12), brake: heat > 0.3 && heat < 0.6, slide: heat > 0.6 || (r.crash !== null && blink) });
+    P.want = P.off ? { steer: 1, tuck: true, slide: false, brake: false } : { steer: Math.max(-1, Math.min(1, -e * 3.4)), skill: s.arena.energy >= 1 && blink, fire: (s.arena.lock?.hold ?? 0) >= 1 && blink, tuck: r.speed < 5 || (heat < 0.05 && Math.abs(e) < 0.12), brake: heat > 0.3 && heat < 0.6, slide: heat > 0.6 || (r.crash !== null && blink) };
   };
-  P.go = sec => { for (let i = 0; i < Math.round(sec / DT); i++) { P.drive(); P.now += 1000 * DT; D.game.step(P.now, DT); } }; P.until = test => { for (let i = 0; i < 40000 && !test(); i++) P.go(DT); };
+  /** The same with two thumbs on the glass, as on a phone: there the knob goes with the left one in every picture. */
+  const touch = (type, id, on, x, y) => on.dispatchEvent(new PointerEvent(type, { pointerId: id, clientX: x, clientY: y, pointerType: 'touch', isPrimary: id === 1, bubbles: true, cancelable: true })), find = q => document.querySelector(q); let pressed = '';
+  P.thumbs = () => {
+    const c = P.want, area = find('.touch .steer'), line = find('.touch .line'); if (!c || !area?.offsetParent) return; const x0 = innerWidth * 0.2, y = innerHeight * 0.72; if (!line.classList.contains('on')) { pressed = ''; touch('pointerdown', 1, area, x0, y); }
+    touch('pointermove', 1, area, x0 + (c.steer ? Math.sign(c.steer) * (0.07 + 0.93 * Math.abs(c.steer)) : 0) * line.clientWidth / 2, y); const key = ['fire', 'skill', 'slide', 'brake', 'tuck'].find(k => c[k] && find(`.touch .ring.${k}`)?.offsetParent) ?? ''; if (key === pressed) return; const pad = find('.touch .thumb'); if (pressed) touch('pointerup', 2, pad, 0, 0); pressed = key;
+    if (key) { const b = find(`.touch .ring.${key}`).getBoundingClientRect(); touch('pointerdown', 2, pad, b.x + b.width / 2, b.y + b.height / 2); }
+  };
+  P.go = sec => { for (let i = 0; i < Math.round(sec / DT); i++) { P.drive(); if (P.want) D.input.touch(P.want); P.now += 1000 * DT; D.game.step(P.now, DT); } }; P.until = test => { for (let i = 0; i < 40000 && !test(); i++) P.go(DT); };
   const render = D.engine.render, hear = D.audio.update; let scene = null; D.engine.render = f => { scene = f; };
   new MutationObserver(l => { P.writes += l.length; }).observe(document.querySelector('.dk'), { subtree: true, childList: true, characterData: true, attributes: true });
   /** Runs `n` pictures as the page does, every part in a call of its own, so that the browser's own record tells them apart. */
@@ -64,14 +72,14 @@ await page.evaluate(({ hide }) => {
     let left = n, frame = null; P.count = n; P.writes = 0; D.audio.update = f => { frame = f; };
     const part = (name, f) => { const me = () => { if (left > 0) P.part[requestAnimationFrame(me)] = name; f(); }; P.part[requestAnimationFrame(me)] = name; };
     part('tool', () => { P.drive(); each?.(n - left); P.now += 1000 * DT; left--; if (gl) { gl.clearColor(left % 2, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); } if (left <= 0) { D.audio.update = hear; setTimeout(done, 60); } });
-    part('step', () => D.game.step(P.now, DT)); part('sound', () => { if (frame) hear(frame); frame = null; }); part('stage', () => D.game.paint()); part('render', () => { if (scene) render(scene); scene = null; });
+    part('ui', () => P.thumbs()); part('step', () => D.game.step(P.now, DT)); part('sound', () => { if (frame) hear(frame); frame = null; }); part('stage', () => D.game.paint()); part('render', () => { if (scene) render(scene); scene = null; });
   });
   /** What leads up to each scene, and what happens in it. */
   const begin = (mode = 0, night = 0) => { D.game.actions.ride(mode, night); P.off = false; }, clock = s => () => D.game.state.clock > s * 1000, L = D.track;
   P.scenes = {
     ride: [() => { begin(); P.until(clock(20)); }], night: [() => { begin(0, 1); P.until(clock(20)); }],
     fight: [() => { begin(1); P.until(clock(38)); }], start: [() => { begin(); P.go(1.2); }],
-    crash: [() => { begin(); P.until(clock(18)); P.off = true; P.until(() => D.game.state.ride.rider.crash); P.off = false; D.input.touch({ steer: 0, tuck: false, slide: false, brake: false }); const was = P.drive; P.drive = () => {}; P.back = () => { P.drive = was; }; }],
+    crash: [() => { begin(); P.until(clock(18)); P.off = true; P.until(() => D.game.state.ride.rider.crash); P.off = false; P.want = null; D.input.touch({ steer: 0, tuck: false, slide: false, brake: false }); const was = P.drive; P.drive = () => {}; P.back = () => { P.drive = was; }; }],
     finish: [() => { begin(); P.until(clock(18)); D.game.state.ride.put(L.finish - 14, 0.5, 14); P.go(0.2); }], pause: [() => { begin(); P.until(clock(20)); }, i => { if (i === 30) for (const type of ['keydown', 'keyup']) document.body.dispatchEvent(new KeyboardEvent(type, { key: 'Escape', code: 'Escape', bubbles: true })); }],
     many: [async () => {                                        // a room with fifteen others, who ride all around
       const g = D.game, n = g.state.net; g.actions.open('friends'); g.actions.createRoom(); for (let i = 0; i < 400 && D.model.screen !== 'lobby'; i++) { await new Promise(ok => setTimeout(ok, 50)); P.now = performance.now(); g.step(P.now, DT); } if (D.model.screen !== 'lobby') throw new Error('no room opened');

@@ -89,6 +89,8 @@ export interface Engine {
   /** Exposure as it would be after looking at the last picture for a while. For stills, which have no time to adapt. */
   settle(): Promise<number>;
   project(p: V3): { x: number; y: number; visible: boolean; dist: number };
+  /** The dark edges for the numbers of a ride and the red one after a hit: sixteen numbers of ui/edges.ts for the last pass of the light way. The full way leaves them to the page. */
+  edges(list: Float32Array): void;
   stats(): string; destroy(): void;
 }
 
@@ -215,7 +217,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
     const finalSlots = ['tex', 'tex', 'depth', 'uniform'] as const, finalPass = screenPass(g, 'final', FINAL, [g.format], [...finalSlots], [frameLayout], { vertexEntry: 'vsFinal' }), stillPass = screenPass(g, 'still', FINAL, ['rgba8unorm'], [...finalSlots], [frameLayout], { vertexEntry: 'vsFinal' });
     return { taa, tile1, tile2, blurPass, down0, down, up, finalPass, stillPass };
   }, { taa, tile1, tile2, blurPass, down0, down, up, finalPass, stillPass } = lite ? {} as ReturnType<typeof fixed> : fixed();
-  const blurU = buffer(g, 'blur options', 16, U.uniform), finalU = buffer(g, 'final options', 16, U.uniform);
+  const blurU = buffer(g, 'blur options', 16, U.uniform), finalU = buffer(g, 'final options', 80, U.uniform);
   const layers: Layer[] = [];
   const shared: Shared = { g, surface, files, frameLayout, viewLayout: scene.viewLayout, terrain, land, lib, scene, sky, quality: q, track: tr, maps: gl ? { control: kept.get('world/control.png')!, light: kept.get('world/light.png')! } : null, tex: { skyLut, clouds: cl, pano, sunvis, light, control, shadow, shadowSampler: sShadow, tilesA: tA, tilesN: tN }, targets: { depth: null as any, vol: null as any, hdrFormat: hdr, behind: null as any, hist: [] }, need };
   progress(0.96, 'Filling the sea'); const effects = createEffects(shared, lite ? 220 : 700), glows = createGlows(shared); layers.push(createOcean(shared), createGrass(shared), createWires(shared), createGlass(shared), createAir(shared), effects, glows); await shadersReady(); await gl?.settled(/^(marks|vs_puff|vs_mote|glows|ocean|grass|wires|glass|to a file)/);
@@ -377,6 +379,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
     late, placed, solids, shapes, get enriched() { return enriched; }, enrich, get night() { return night; }, set night(on) { if (on !== night) { daylight(on); valid = false; } },
     lamps(list, count) { const n = Math.min(count, MAX_LAMPS); if (spots) { burning.set(list.subarray(0, n * 12)); burnt = n; } else { fu.set(list.subarray(0, n * 12), F.lamps); fu[F.night + 1] = n; } },
     project(p) { const c = m4.clip(clean, p); return { x: (c[0] / c[3] * 0.5 + 0.5) * canvas.clientWidth, y: (0.5 - c[1] / c[3] * 0.5) * canvas.clientHeight, visible: c[3] > 0.1 && Math.abs(c[0]) < c[3] * 1.05 && Math.abs(c[1]) < c[3] * 1.05, dist: c[3] }; },
+    edges(list) { if (light1) write(g, finalU, 16, list); },
     stats: () => `${W}x${H} at ${Math.round(scale * 100)} % · gpu ${gpuMs.toFixed(1)} ms · cpu ${cpuMs.toFixed(1)} ms · ${terrain.patches} patches · ${scene.count} objects · textures ${(bank.bytes() / 1048576).toFixed(0)} MB · ${g.adapter}`,
     destroy() { dev.destroy(); },
   };

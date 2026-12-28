@@ -20,7 +20,7 @@ html { --safe-l: max(env(safe-area-inset-left, 0px), var(--cut-l, 0px)); --safe-
   --side: max(clamp(1.4rem, 5.4vw, 6.4rem), var(--safe-l) + .8rem, var(--in)); --right: max(clamp(1.4rem, 5.4vw, 6.4rem), var(--safe-r) + .8rem, var(--in));
   --top: max(clamp(1rem, 6vh, 4rem), var(--safe-t) + .6rem); --foot: max(clamp(1rem, 4.6vh, 3rem), var(--safe-b) + .5rem);
   --ease: cubic-bezier(.2, .75, .25, 1);
-  --halo: 0 0 .13rem rgb(var(--dark) / .6), 0 .05rem .26rem rgb(var(--dark) / .6), 0 0 .7rem rgb(var(--dark) / .4), 0 0 1.7rem rgb(var(--dark) / .4);
+  --near: 0 0 .13rem rgb(var(--dark) / .6), 0 .05rem .26rem rgb(var(--dark) / .6), 0 0 .7rem rgb(var(--dark) / .4); --wide: 0 0 1.7rem rgb(var(--dark) / .4); --halo: var(--near), var(--wide);
   --deep: 0 0 .11rem rgb(var(--dark) / .75), 0 0 .26rem rgb(var(--dark) / .6), 0 .06rem .7rem rgb(var(--dark) / .55), 0 0 1.4rem rgb(var(--dark) / .45), 0 0 2.8rem rgb(var(--dark) / .4);
   --shade: radial-gradient(closest-side, rgb(112 60 18 / .35), rgb(112 60 18 / .29) 25%, rgb(112 60 18 / .17) 50%, rgb(112 60 18 / .055) 75%, transparent);
   --cast: drop-shadow(0 0 .06rem rgb(var(--dark) / .5)) drop-shadow(0 .06rem .2rem rgb(var(--dark) / .45)) drop-shadow(0 0 1rem rgb(var(--dark) / .34));
@@ -41,6 +41,8 @@ html { --safe-l: max(env(safe-area-inset-left, 0px), var(--cut-l, 0px)); --safe-
   /* during the ride the picture darkens a little at the top and bottom edge, where the numbers stand */
   &::before { content: ''; position: absolute; inset: 0; z-index: -1; opacity: 0; transition: opacity .3s ease-out; background: linear-gradient(rgb(var(--dark) / .34), rgb(var(--dark) / .16) 9%, transparent 22%, transparent 78%, rgb(var(--dark) / .16) 91%, rgb(var(--dark) / .36)); }
   &[data-view=ride]::before { opacity: 1; }
+  /* the light way of drawing has this edge and the red one in its last pass (edges.ts): a layer over the whole picture is work for every pixel once more */
+  &.drawn::before, &.drawn .hurt { display: none; }
 }
 
 /* Menus stand on the dark side of a tobacco filter, the kind once slid in front of the lens for a sunset. It multiplies,
@@ -309,27 +311,34 @@ html { --safe-l: max(env(safe-area-inset-left, 0px), var(--cut-l, 0px)); --safe-
 
 /* ---------- the ride ---------- */
 
+/* What lies over the moving picture is cut into small pieces, each a surface of its own and as large as what is seen of it. Left alone the browser makes one or two surfaces of the whole screen out of
+   them, and a phone blends every pixel of those over the picture again, sixty times a second. What moves with a thumb moves without being painted anew */
+.dk :is(.race, .speed, .score, .hint, .arms, .skillring, .lampsign, .warn, .rings, .energy, .pause, .lampkey) { will-change: transform; } .dk .line, .dk .line i { will-change: translate; }
+
 .dk .hud {
   position: absolute; inset: 0; opacity: 0; visibility: hidden; transition: opacity .25s ease-out, visibility 0s .25s;
   &.on { opacity: 1; visibility: visible; transition-delay: 0s; }
   .race, .speed, .score, .hint, .ahead { position: absolute; }
 }
 .dk .race { left: var(--x); top: var(--y); width: 14.5rem; display: grid; grid-template-columns: 1fr auto; align-items: baseline; contain: layout; }
-.dk .clock { font: 600 1.85rem/1 Barlow, sans-serif; &.before { opacity: .7; } }
+.dk .clock { position: relative; font: 600 1.85rem/1 Barlow, sans-serif; &.before { opacity: .7; } }
+/* what changes all the time is copied figure by figure from a sheet that has the near shadows on it (figures.ts); the text itself only holds the place and throws the wide one */
+.dk .hold { color: transparent; text-shadow: var(--wide); }
+.dk :is(.hold, .figures) { font-variant-numeric: tabular-nums lining-nums; }          /* `font` above has forgotten it: figures of one width keep the others still while one changes */
+.dk :is(.figures, .dots) { position: absolute; z-index: 1; left: 0; top: 0; }
+.dk .figures { text-shadow: var(--near); }
 .dk .place { font: 600 1.85rem/1 Barlow, sans-serif; small { font-size: 1.25rem; } }
 .dk .course {
   grid-column: 1 / -1; position: relative; height: .12rem; margin: .95rem 0 .85rem; background: rgb(255 255 255 / .8); box-shadow: 0 0 .35rem rgb(var(--dark) / .6);
   &::after { content: ''; position: absolute; right: 0; top: -.32rem; width: .12rem; height: .76rem; background: #fff; }
-  .dot { position: absolute; inset: 0; will-change: translate; }
-  .dot::before { content: ''; position: absolute; left: -.28rem; top: 50%; width: .56rem; height: .56rem; margin-top: -.28rem; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 .09rem rgb(255 255 255 / .9), 0 0 .3rem rgb(var(--dark) / .8); }
-  .self { z-index: 1; } .self::before { left: -.42rem; width: .84rem; height: .84rem; margin-top: -.42rem; background: var(--line); }
+  .dots { top: 50%; }
 }
 .dk .section { grid-column: 1 / -1; font: 400 1.5rem/1.2 'Young Serif', serif; letter-spacing: -.01em; text-shadow: var(--deep); opacity: 0; transform: translateY(.4rem); transition: opacity .3s ease-out, transform .3s var(--ease); &.on { opacity: 1; transform: none; } }
 .dk .ahead { right: var(--xr); top: var(--y); width: 10.5rem; height: 11rem; }
 .dk .speed {
   left: var(--x); bottom: var(--yb); display: flex; align-items: baseline; gap: .55rem; contain: layout;
   /* an unseen "00" keeps the width, so the last digit and the unit never move */
-  b { font: 600 6rem/.72 Barlow, sans-serif; letter-spacing: -.02em; text-align: right; &::before { content: '00'; display: block; height: 0; visibility: hidden; } &.wide::before { content: '000'; } }
+  b { position: relative; font: 600 6rem/.72 Barlow, sans-serif; letter-spacing: -.02em; text-align: right; .figures { left: auto; right: 0; } &::before { content: '00'; display: block; height: 0; visibility: hidden; } &.wide::before { content: '000'; } }
   small { font-size: 1.35rem; line-height: 1; }
 }
 .dk .draft { font-size: 1.2rem; line-height: 1; color: var(--line); margin-left: .5rem; opacity: 0; transition: opacity .25s; &.on { opacity: 1; } }
@@ -365,7 +374,7 @@ html { --safe-l: max(env(safe-area-inset-left, 0px), var(--cut-l, 0px)); --safe-
 .dk .lit .lamp { path { fill: var(--line); stroke: var(--line); } .beam { opacity: 1; } }
 
 .dk .lock {
-  position: absolute; left: 0; top: 0; width: 0; height: 0; opacity: 0; transition: opacity .12s; will-change: translate, transform; --c: #fff; &.on { opacity: 1; } &.locked { --c: var(--line); }
+  position: absolute; left: 0; top: 0; width: 0; height: 0; opacity: 0; transition: opacity .12s; will-change: transform; --c: #fff; &.on { opacity: 1; } &.locked { --c: var(--line); }
   svg { position: absolute; left: -2.7rem; top: -2.7rem; width: 5.4rem; height: 5.4rem; overflow: visible; filter: drop-shadow(0 0 .2rem rgb(var(--dark) / .85)); }
   path, circle { fill: none; stroke: var(--c); stroke-width: 3.4; } .arc { stroke-dasharray: 1; stroke-dashoffset: 1; opacity: .9; } .point { fill: var(--c); stroke: none; opacity: 0; }
   &.locked { .point { opacity: 1; } .corners { stroke-width: 5; } } span { position: absolute; left: 0; top: 2.9rem; translate: -50%; white-space: nowrap; font-weight: 600; font-size: 1.15rem; color: var(--c); }
@@ -391,7 +400,7 @@ html { --safe-l: max(env(safe-area-inset-left, 0px), var(--cut-l, 0px)); --safe-
   text-shadow: 0 0 1px rgb(var(--dark)), 0 0 .14rem rgb(var(--dark) / .95), 0 0 .24rem rgb(var(--dark) / .85), 0 0 .45rem rgb(var(--dark) / .7), 0 .05rem .8rem rgb(var(--dark) / .55);
 }
 .dk .tag {
-  position: absolute; left: 0; top: 0; width: 0; height: 0; will-change: transform, translate; transition: opacity .2s linear;
+  position: absolute; left: 0; top: 0; width: 0; height: 0; will-change: transform; transition: opacity .2s linear;
   span { position: absolute; left: 0; bottom: .3rem; transform: translateX(-50%); transform-origin: 0 100%; white-space: nowrap; line-height: 1; padding-bottom: .5rem; }
   .alien { width: .85em; margin-left: .4em; }
   span::after { content: ''; position: absolute; left: 50%; bottom: 0; width: 1.3rem; height: .19rem; margin-left: -.65rem; background: var(--c); box-shadow: 0 0 .3rem rgb(var(--dark) / .7); }
@@ -424,7 +433,7 @@ html { --safe-l: max(env(safe-area-inset-left, 0px), var(--cut-l, 0px)); --safe-
 .dk .tap { position: absolute; inset: 0; pointer-events: auto; touch-action: none; }
 .dk .touch {
   position: absolute; inset: 0; --u: 1rem; --d: calc(5.6 * var(--u));
-  .steer, .thumb { position: absolute; inset: 0 50% 0 0; pointer-events: auto; touch-action: none; }
+  .steer, .thumb { position: absolute; inset: 0 50% 0 0; pointer-events: auto; touch-action: none; } .rings { position: absolute; inset: 0; pointer-events: none; }
   .thumb { left: min(50%, 100% - 14.6 * var(--u)); right: 0; }
   &.idle :is(.steer, .thumb) { display: none; }
   .line {
@@ -470,7 +479,7 @@ html { --safe-l: max(env(safe-area-inset-left, 0px), var(--cut-l, 0px)); --safe-
 /* ---------- phones: small letters need a closer, denser shadow and the numbers take up more of the picture ---------- */
 
 @media (max-height: 480px), (orientation: portrait) {
-  .dk { --halo: 0 0 2px rgb(var(--dark) / .75), 0 0 4px rgb(var(--dark) / .55), 0 1px 10px rgb(var(--dark) / .5), 0 0 26px rgb(var(--dark) / .4); --deep: 0 0 2px rgb(var(--dark) / .9), 0 0 4px rgb(var(--dark) / .7), 0 1px 9px rgb(var(--dark) / .6), 0 0 20px rgb(var(--dark) / .5), 0 0 40px rgb(var(--dark) / .4); }
+  .dk { --near: 0 0 2px rgb(var(--dark) / .75), 0 0 4px rgb(var(--dark) / .55), 0 1px 10px rgb(var(--dark) / .5); --wide: 0 0 26px rgb(var(--dark) / .4); --deep: 0 0 2px rgb(var(--dark) / .9), 0 0 4px rgb(var(--dark) / .7), 0 1px 9px rgb(var(--dark) / .6), 0 0 20px rgb(var(--dark) / .5), 0 0 40px rgb(var(--dark) / .4); }
   .dk::before { background: linear-gradient(rgb(var(--dark) / .4), rgb(var(--dark) / .26) 5rem, rgb(var(--dark) / .1) 9rem, transparent 13rem, transparent calc(100% - 9rem), rgb(var(--dark) / .3)); }
 }
 
@@ -581,4 +590,4 @@ html { --safe-l: max(env(safe-area-inset-left, 0px), var(--cut-l, 0px)); --safe-
   .dk *, .dk *::before, .dk *::after { animation: none !important; transition-property: opacity !important; }
   .dk-shade { transition-property: opacity, visibility; transition-delay: 0s, .3s; }
 }
-@media (prefers-contrast: more) { .dk { --halo: 0 0 .1rem #000, 0 .06rem .3rem #000, 0 0 1rem rgb(0 0 0 / .8); --deep: var(--halo); } }
+@media (prefers-contrast: more) { .dk { --near: 0 0 .1rem #000, 0 .06rem .3rem #000; --wide: 0 0 1rem rgb(0 0 0 / .8); --deep: var(--halo); } }

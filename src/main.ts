@@ -27,7 +27,7 @@ const none = new Float32Array(0);
 const model: UiModel = {
   screen: 'loading', app: host.app, version: host.version, loading: { progress: 0, label: '' }, unsupported: { title: '', text: '' }, canPlayOnline: true, onlineNote: '', name: saved.name, look: saved.look, settings: { ...saved.settings }, best: { ...saved.best },
   hud: { visible: false, speed: 0, clockMs: 0, score: 0, place: 0, of: 0, road: none, roadHeat: none, progress: 0, others: [], section: '', slide: 0, tuck: 0, draft: 0, hint: '', recording: false, tags: [], fight: null, lamp: null },
-  lobby: null, results: null, fastest: [], crash: null, paused: false, mode: 0, time: 0, unlocks: saved.unlocks, rooms: { list: [], busy: false }, touch: mobile, lite: false, plain: false, stats: '',
+  lobby: null, results: null, fastest: [], crash: null, paused: false, mode: 0, time: 0, unlocks: saved.unlocks, rooms: { list: [], busy: false }, touch: mobile, lite: false, plain: false, drawn: false, stats: '',
 };
 let game: Game | null = null, engine: Engine | null = null, failed = false;
 const actions = new Proxy({} as UiActions, { get: (_, key: keyof UiActions) => (...a: unknown[]) => (game?.actions[key] as ((...x: unknown[]) => void) | undefined)?.(...a) });
@@ -45,7 +45,9 @@ addEventListener('keydown', e => { if (e.key.toLowerCase() === 'f' && !e.ctrlKey
 const phone = openNative().then(n => n && createNearby(n));                     // only the Android app has one
 let still = 0; addEventListener('pointermove', () => { still = 0; document.body.classList.remove('riding'); });
 
-function size(): void { const k = Math.min(devicePixelRatio || 1, 2); engine?.resize(Math.round(innerWidth * k), Math.round(innerHeight * k)); }
+// asked for only when it has changed: on a phone the browser lays out the page before it answers
+let wide = innerWidth, high = innerHeight; addEventListener('resize', () => { wide = innerWidth; high = innerHeight; });
+function size(): void { const k = Math.min(devicePixelRatio || 1, 2); engine?.resize(Math.round(wide * k), Math.round(high * k)); }
 let last = performance.now(), screen = ''; const gaps: number[] = [];
 function show(): void { if (model.screen !== screen) { screen = model.screen; document.body.dataset.screen = screen; } ui.render(model); host.watch(model, audio.muted); }
 function loop(t: number): void {

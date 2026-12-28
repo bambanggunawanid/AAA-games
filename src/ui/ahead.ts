@@ -1,4 +1,5 @@
-/** The thin line at the top right: the next 220 m of road, white where the speed is fine, yellow and red where it is not. */
+/** The thin line at the top right: the next 220 m of road, white where the speed is fine, yellow and red where it is not.
+ *  Strokes on a canvas are the most expensive thing of the whole display, so it is drawn anew only when its line has moved by more than an eye can see, and never more than fifteen times a second. */
 import { h } from './dom.ts';
 
 const STEPS = 24, REACH = 220;
@@ -11,12 +12,14 @@ const COLORS = Array.from({ length: STEPS + 1 }, (_, i) => {
 
 /** Canvas units per pixel. Whole numbers go into the canvas calls as they are, fractions would leave 7 KB of garbage a frame. */
 const FINE = 32;
+/** Shortest time between two drawings, ms, and how far a point of the line has to be from where it was drawn, in pixels. */
+export const OFTEN = 66, MOVED = 0.6;
 
 export function createAhead() {
   const el = h('canvas', { class: 'ahead' }), g = el.getContext('2d')!;
-  let w = 0, hgt = 0, dpr = 1, unit = 16, x0 = 0, y0 = 0, scale = 0, last = 0, xs = new Int32Array(64), ys = new Int32Array(64);
+  let w = 0, hgt = 0, dpr = 1, unit = 16, x0 = 0, y0 = 0, scale = 0, last = 0, xs = new Int32Array(64), ys = new Int32Array(64), drawn = -1e9, count = 0, wasX = new Int32Array(64), wasY = new Int32Array(64), wasTone = new Uint8Array(64);
   const size = new ResizeObserver(() => {
-    dpr = Math.min(3, devicePixelRatio || 1); w = el.clientWidth; hgt = el.clientHeight; unit = hgt / 11; scale = 0;
+    dpr = Math.min(3, devicePixelRatio || 1); w = el.clientWidth; hgt = el.clientHeight; unit = hgt / 11; scale = 0; count = 0;
     el.width = Math.round(w * dpr); el.height = Math.round(hgt * dpr);
   });
   size.observe(el);
@@ -25,9 +28,10 @@ export function createAhead() {
 
   return {
     el,
-    draw(road: Float32Array, heat: Float32Array, now: number): void {
+    /** Returns whether it has drawn. */
+    draw(road: Float32Array, heat: Float32Array, now: number): boolean {
       const n = road.length >> 1;
-      if (!w || n < 2) return;
+      if (!w || n < 2 || now - drawn < OFTEN && now >= drawn) return false;
       // the picture of the road slides and shrinks gently so that hairpins stay inside, the rider's dot goes with it
       let minX = 0, maxX = 0, minY = 0, maxY = 0;
       for (let i = 0; i < n; i++) { const x = road[2 * i], y = road[2 * i + 1]; if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y; }
@@ -35,19 +39,22 @@ export function createAhead() {
       const wantX = Math.min(w - pad - maxX * fit, Math.max(pad - minX * fit, w * .62)), wantY = hgt - pad + minY * fit;
       const k = scale ? 1 - Math.exp(-Math.min(.1, (now - last) / 1000) * 3.5) : 1;
       last = now; scale += (fit - scale) * k; x0 += (wantX - x0) * k; y0 += (wantY - y0) * k;
-      if (xs.length < n) { xs = new Int32Array(n); ys = new Int32Array(n); }
+      if (xs.length < n) { xs = new Int32Array(n); ys = new Int32Array(n); wasX = new Int32Array(n); wasY = new Int32Array(n); wasTone = new Uint8Array(n); count = 0; }
       for (let i = 0; i < n; i++) { xs[i] = Math.round((x0 + road[2 * i] * scale) * FINE); ys[i] = Math.round((y0 - road[2 * i + 1] * scale) * FINE); }
+      let same = count === n; const far = MOVED * FINE; for (let i = 0; i < n && same; i++) same = Math.abs(xs[i] - wasX[i]) < far && Math.abs(ys[i] - wasY[i]) < far && wasTone[i] === tone(heat[i]);
+      if (same) return false;
+      drawn = now; count = n; for (let i = 0; i < n; i++) { wasX[i] = xs[i]; wasY[i] = ys[i]; wasTone[i] = tone(heat[i]); }
 
       g.setTransform(dpr / FINE, 0, 0, dpr / FINE, 0, 0);
       g.clearRect(0, 0, (w + 1) * FINE, (hgt + 1) * FINE);
-      g.lineCap = g.lineJoin = 'round';
+      g.lineCap = 'round'; g.lineJoin = 'bevel';                  // the points lie so close together that nobody sees a corner, and round ones cost most of all
       // a soft dark bed first, so that white holds on a white sky. It ends before the line does, like the line it fades
-      g.strokeStyle = 'rgba(24,14,6,.1)';
-      for (let pass = 0; pass < 5; pass++) {
-        const end = Math.round(n * (.96 - pass * .05));
-        wide(.62 - pass * .09);
+      g.strokeStyle = 'rgba(24,14,6,.16)';
+      for (let pass = 0; pass < 3; pass++) {
+        const end = Math.round(n * (.95 - pass * .08));
+        wide(.60 - pass * .15);
         g.beginPath(); g.moveTo(xs[0], ys[0]);
-        for (let i = 1; i < end; i++) g.lineTo(xs[i], ys[i]);
+        for (let i = 2; i < end; i += 2) g.lineTo(xs[i], ys[i]);
         g.stroke();
       }
       // then runs of one colour, thinner and fainter with distance like a real road
@@ -60,7 +67,7 @@ export function createAhead() {
         g.stroke();
       }
       g.globalAlpha = 1;
-      spot(.4, 'rgba(24,14,6,.35)'); spot(.28, '#fff');
+      spot(.4, 'rgba(24,14,6,.35)'); spot(.28, '#fff'); return true;
     },
     dispose: () => size.disconnect(),
   };
