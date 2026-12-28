@@ -8,6 +8,7 @@ import type { Surface } from './surface.ts';
 import { MAX_SPOTS } from './wgsl/common.ts';
 import { type Mat4, type V3, quat, rng } from './math.ts';
 import { LISTS, createCull } from './gl/cull.ts';
+import type { Chores } from './chores.ts';
 
 export const VIEW_SLOTS: Slot[] = ['uniform', 'read', 'read', 'read'];
 export const CASCADES = 4;
@@ -56,7 +57,7 @@ export interface Scene {
   setFrame(group: GPUBindGroup, lit?: GPUBindGroup): void;
   readonly count: number;
   /** Replaces everything that stands still, a little at a time while the game goes on; the picture changes at the very end. What is hidden stays hidden. */
-  fill(file: InstanceFile): Promise<void>;
+  fill(file: InstanceFile, chores?: Pick<Chores, 'turn' | 'over'>): Promise<void>;
   /** Compiles what may be needed later. */
   warm(): Promise<void>;
   /** Takes one standing thing out of the picture or puts it back; `index` counts through the whole list. */
@@ -165,9 +166,9 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
   };
   /** Every kind of surface there can be, compiled beside the running pictures, so that the first car, rider or rock of its kind does not hold up the ride. */
   const warm = async (): Promise<void> => {
-    for (const kind of ['inst', 'dyn', 'skin'] as const) for (const shadow of [false, true]) for (const cutout of [false, true]) for (const twoSided of shadow ? [false] : [false, true]) for (const rock of shadow || kind !== 'inst' ? [false] : [false, true]) {
-      const m = { cutout, twoSided, rock }, key = named(kind, m, shadow); if (cache.has(key)) continue; try { const p = await g.device.createRenderPipelineAsync(recipe(kind, m, shadow)); if (!cache.has(key)) cache.set(key, p); } catch { return; }
-    }
+    const all: Promise<void>[] = []; for (const kind of ['inst', 'dyn', 'skin'] as const) for (const shadow of [false, true]) for (const cutout of [false, true]) for (const twoSided of shadow ? [false] : [false, true]) for (const rock of shadow || kind !== 'inst' ? [false] : [false, true]) {
+      const m = { cutout, twoSided, rock }, key = named(kind, m, shadow); if (cache.has(key)) continue; all.push(g.device.createRenderPipelineAsync(recipe(kind, m, shadow)).then(p => { if (!cache.has(key)) cache.set(key, p); }, () => { /* it is compiled when it is needed, and says then what is wrong */ }));
+    } await Promise.all(all);
   };
   /** The GPU decides about every single thing that stands still, but asking it about hundreds of empty draws costs time, most of all on tablets.
    *  So a rolling survey finds out which kinds can show up at which level in which view at all, a few kinds each frame, with room for what
@@ -244,9 +245,9 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
     viewLayout, get instances() { return { file: S.file, buffer: S.instBuf, names: S.used }; }, get count() { return S.n; },
     hide(i, away) { if (away) hidden.add(i); else hidden.delete(i); const k = S.slot.get(i); if (k !== undefined) { const o = k * 12, size = away ? 0 : S.sizes[o + 3]; g.queue.writeBuffer(S.instBuf, k * 48, new Float32Array([S.sizes[o], S.sizes[o + 1], S.sizes[o + 2], size])); S.cull?.hide(k, size); } },
     warm,
-    async fill(f) {
+    async fill(f, chores) {
       const it = place(f); let next: Placed | null = null;
-      while (!next) { const from = performance.now(); do { const r = it.next(); if (r.done) next = r.value; } while (!next && performance.now() - from < 4); if (!next) await new Promise(ok => setTimeout(ok, 12)); }
+      while (!next) { await chores?.turn(); do { const r = it.next(); if (r.done) next = r.value; } while (!next && !chores?.over); }
       const old = S; S = next; for (const i of hidden) this.hide(i, true); views.forEach((v, i) => { v.group = bind(g, viewLayout, [v.b, S.instBuf, dynBuf, jointBuf], `view ${i}`); }); forget(); S.fresh = true;
       void g.queue.onSubmittedWorkDone().then(() => { for (const b of old.gone) b.destroy(); });
     },

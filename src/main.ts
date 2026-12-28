@@ -56,7 +56,7 @@ function show(): void { if (model.screen !== screen) { screen = model.screen; do
 function loop(t: number): void {
   requestAnimationFrame(loop); if (game && engine && !test && !engine.due(t)) return;                    // the light way leaves refreshes out, evenly
   const dt = Math.max(0, (t - last) / 1000); last = t; if (!game && dt > 0 && gaps.length < 600) gaps.push(dt * 1000);
-  if (game && engine && !test) { size(); game.step(t, dt); game.paint(); still += dt; if (still > 1.6 && model.screen === 'ride' && !model.paused) document.body.classList.add('riding'); else if (model.screen !== 'ride' || model.paused) document.body.classList.remove('riding'); keep(t); }
+  if (game && engine && !test) { engine.riding = model.screen === 'ride' && !model.paused; size(); game.step(t, dt); game.paint(); still += dt; if (still > 1.6 && model.screen === 'ride' && !model.paused) document.body.classList.add('riding'); else if (model.screen !== 'ride' || model.paused) document.body.classList.remove('riding'); keep(t); }
   show();
 }
 /** The pace that has proven right for this device, for the next visit; WebGL and WebGPU each have one. Only a ride tells, the title has less to draw. */

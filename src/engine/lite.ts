@@ -48,12 +48,13 @@ ${SOFT('glowB')}${SOFT('glowC')}
 
 /** Between two marks of the last pass of the full way. */
 const piece = (from: string, to: string): string => { const a = FINAL.indexOf(from), b = FINAL.indexOf(to, a); if (a < 0 || b < 0) throw new Error(`the last pass has changed, see lite.ts: ${from.trim()}`); return FINAL.slice(a, b); };
-const FILM = '// toe, straight middle', FS = '@fragment fn fs(i: V)', GRADE = '  // grade: ', GRAIN = '  let bn = ', TONES = 32;
-/** What the grade of the full way makes of every colour, looked up instead of worked out for every pixel of the screen: `TONES` steps of red, green and blue each, the slices for blue side by side. */
+const FILM = '// toe, straight middle', FS = '@fragment fn fs(i: V)', GRADE = '  // grade: ', GRAIN = '  let bn = ', TONES = 64, SLICES = 8;
+/** What the grade of the full way makes of every colour, looked up instead of worked out for every pixel of the screen: `TONES` steps of red, green and blue each, the slices for blue in rows of `SLICES`.
+ *  With half as many steps strong colours of leaves were off by five of 255, with these by less than two. */
 const TABLE = /* wgsl */`${FRAME}${MATHS}
 ${piece(FILM, 'fn flare(')}
 @fragment fn fs(i: FS) -> @location(0) vec4f {
-  let p = vec2u(i.pos.xy); let e = vec3f(f32(p.x % ${TONES}u), f32(p.y), f32(p.x / ${TONES}u)) / ${TONES - 1}.0; let y = min(e * e, vec3f(0.996)); var c = y / (1.0 - y);
+  let p = vec2u(i.pos.xy); let e = vec3f(f32(p.x % ${TONES}u), f32(p.y % ${TONES}u), f32(p.x / ${TONES}u + p.y / ${TONES}u * ${SLICES}u)) / ${TONES - 1}.0; let y = min(e * e, vec3f(0.996)); var c = y / (1.0 - y);
 ${piece(GRADE, GRAIN).replace(' * o.x;', ';')}  return vec4f(s, 1.0);
 }`;
 
@@ -101,7 +102,8 @@ fn grain(p: vec2u, t: u32) -> vec2f { var h = p.x * 1664525u + p.y * 22695477u +
 ${piece('struct V {', FILM).replace('select(0.0, 1.0 / 24.0, textureLoad(gDepth, vec2i(q * frame.res.xy), 0) == 0.0)', 'seen(textureLoad(src, vec2i(q * frame.res.xy), 0).g) / 24.0')}${piece('fn flare(', FS)}${KEEN}
 fn light(e: vec3f) -> vec3f { let y = min(e * e, vec3f(0.985)); return y / (1.0 - y); }
 fn look(uv: vec2f) -> vec3f { return light(textureSampleLevel(src, sLinear, inPart(uv), 0.0).rgb); }
-fn toned(e: vec3f) -> vec3f { let p = e * ${TONES - 1}.0; let z = min(floor(p.z), ${TONES - 2}.0); let u = vec2f((p.x + 0.5) / ${TONES}.0 + z, p.y + 0.5) / ${TONES}.0; return mix(textureSampleLevel(tones, sLinear, u, 0.0).rgb, textureSampleLevel(tones, sLinear, u + vec2f(${1 / TONES}, 0.0), 0.0).rgb, p.z - z); }
+fn slice(p: vec2f, z: f32) -> vec3f { let y = floor(z / ${SLICES}.0); return textureSampleLevel(tones, sLinear, (p + 0.5 + vec2f(z - y * ${SLICES}.0, y) * ${TONES}.0) / ${TONES * SLICES}.0, 0.0).rgb; }
+fn toned(e: vec3f) -> vec3f { let p = e * ${TONES - 1}.0; let z = min(floor(p.z), ${TONES - 2}.0); return mix(slice(p.xy, z), slice(p.xy, z + 1.0), p.z - z); }
 ${FS} -> @location(0) vec4f {
   let uv = i.uv; let q = uv - 0.5; let rush = q * smoothstep(0.10, 0.60, length(q * vec2f(1.0, 1.35))) * o.z * 0.016; var c: vec3f;
   // what rushes past by more than a pixel is smeared anyway
@@ -130,7 +132,7 @@ export function createLite(g: Gpu, frameLayout: GPUBindGroupLayout, tex: { skyLu
   const sky = screenPass(g, 'sky', SKY_BEHIND, [LITE_FORMAT], ['tex', 'tex'], [frameLayout], { multisample: { count: SAMPLES }, depthStencil: { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: false } });
   const first = screenPass(g, 'glow first', SHRINK(true), [g.hdr], ['tex'], [frameLayout]), next = screenPass(g, 'glow next', SHRINK(false), [g.hdr], ['tex'], [frameLayout]), sum = screenPass(g, 'glow sum', GLOW, [g.hdr], ['tex', 'tex', 'tex'], [frameLayout]), table = screenPass(g, 'glow tones', TABLE, ['rgba8unorm'], [], [frameLayout]), slots = ['tex', 'tex', 'tex', 'uniform'] as const;
   const last = screenPass(g, 'to the screen', LAST, [g.format], [...slots], [frameLayout], { vertexEntry: 'vsFinal' }), stillPass = screenPass(g, 'to a file', LAST, ['rgba8unorm'], [...slots], [frameLayout], { vertexEntry: 'vsFinal' });
-  const tones = target(g, 'tones', TONES * TONES, TONES, 'rgba8unorm'); let light: boolean | null = null, width = 0, height = 0, pw = 0, ph = 0;
+  const tones = target(g, 'tones', TONES * SLICES, TONES * SLICES, 'rgba8unorm'); let light: boolean | null = null, width = 0, height = 0, pw = 0, ph = 0;
   let many: GPUTexture | null = null, deep: GPUTexture | null = null, one: GPUTexture | null = null, glow: GPUTexture[] = [], gs: Record<'sky' | 'first' | 'b' | 'c' | 'sum' | 'last' | 'still', GPUBindGroup>;
   const small = (enc: GPUCommandEncoder, label: string, view: GPUTextureView, pass: typeof first, frameGroup: GPUBindGroup, b?: GPUBindGroup, timestampWrites?: GPURenderPassTimestampWrites) => { const q = enc.beginRenderPass({ label, colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }], timestampWrites }); pass.draw(q, ...(b ? [frameGroup, b] : [frameGroup])); q.end(); };
   return {

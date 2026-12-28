@@ -1,4 +1,5 @@
 /** Downloads with one honest progress value, and decoders for the few formats the game uses. */
+import type { Chores } from './chores.ts';
 
 export interface Files {
   has(path: string): boolean;
@@ -94,9 +95,9 @@ export interface Gltf {
 const SIZE: Record<string, number> = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
 const TYPE = { 5120: Int8Array, 5121: Uint8Array, 5122: Int16Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array } as const;
 
-/** Reads binary .glb, or .gltf with one embedded buffer and images beside the file. */
-export async function parseGltf(files: Files, path: string): Promise<Gltf> {
-  const buf = await files.bytes(path), dir = path.slice(0, path.lastIndexOf('/') + 1), head = new DataView(buf);
+/** Reads binary .glb, or .gltf with one embedded buffer and images beside the file. `chores`: other things go on meanwhile, so its numbers are unpacked in slices. */
+export async function parseGltf(files: Files, path: string, chores?: Pick<Chores, 'turn'>): Promise<Gltf> {
+  const buf = await files.bytes(path); await chores?.turn(); const dir = path.slice(0, path.lastIndexOf('/') + 1), head = new DataView(buf);
   let j: any, bin: Uint8Array;
   if (head.getUint32(0, true) === 0x46546c67) {
     const n = head.getUint32(12, true); j = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 20, n)));
@@ -125,16 +126,16 @@ export async function parseGltf(files: Files, path: string): Promise<Gltf> {
   };
   const nodes: GNode[] = (j.nodes ?? []).map((n: any) => ({ name: n.name ?? '', mesh: n.mesh ?? -1, skin: n.skin ?? -1, parent: -1, children: n.children ?? [], t: n.translation ?? [0, 0, 0], r: n.rotation ?? [0, 0, 0, 1], s: n.scale ?? [1, 1, 1] }));
   nodes.forEach((n, i) => n.children.forEach(c => { nodes[c].parent = i; }));
+  const meshes: Gltf['meshes'] = []; for (const m of j.meshes ?? []) {
+    const prims: GPrim[] = []; for (const p of m.primitives) {
+      const attrs: Record<string, Accessor> = {}; for (const k in p.attributes) { await chores?.turn(); attrs[k] = acc(p.attributes[k]); }
+      const n = attrs.POSITION.count; let indices: Uint32Array; await chores?.turn();
+      if (p.indices === undefined) { indices = new Uint32Array(n); for (let i = 0; i < n; i++) indices[i] = i; } else indices = Uint32Array.from(acc(p.indices).data);
+      prims.push({ attrs, indices, material: p.material ?? -1 });
+    } meshes.push({ name: m.name ?? '', prims });
+  }
   return {
-    nodes,
-    meshes: (j.meshes ?? []).map((m: any) => ({
-      name: m.name ?? '', prims: m.primitives.map((p: any) => {
-        const attrs: Record<string, Accessor> = {}; for (const k in p.attributes) attrs[k] = acc(p.attributes[k]);
-        const n = attrs.POSITION.count; let indices: Uint32Array;
-        if (p.indices === undefined) { indices = new Uint32Array(n); for (let i = 0; i < n; i++) indices[i] = i; } else indices = Uint32Array.from(acc(p.indices).data);
-        return { attrs, indices, material: p.material ?? -1 };
-      }),
-    })),
+    nodes, meshes,
     materials: (j.materials ?? []).map((m: any) => {
       const p = m.pbrMetallicRoughness ?? {}, x = m.extras ?? {};
       return {

@@ -29,9 +29,9 @@ interface Vao { vao: WebGLVertexArrayObject; b: (Buf | null)[]; ib: Buf | null; 
 /** Pipelines with the same shaders share one of these, so whatever a program holds is remembered here and never with a pipeline. */
 interface Program {
   gl: WebGLProgram; vs: WebGLShader; fs: WebGLShader; stages: (Stage | null)[]; /** The driver took it; null before it was asked. */ works: boolean | null; /** What the driver said against it. */ why: string;
-  images: { unit: number; group: number; sb: number }[]; /** By group. */ uses: Use[][]; first: WebGLUniformLocation | null; /** The number of the first instance that it holds now. */ from: number;
+  images: { unit: number; group: number; sb: number; /** The kind of sampler, as GLSL calls it. */ like?: string }[]; /** By group. */ uses: Use[][]; first: WebGLUniformLocation | null; /** The number of the first instance that it holds now. */ from: number;
 }
-interface Pipe { label: string; own: Program; arrays: Arrays; mode: number; test: number; mask: boolean; cull: boolean; ccw: boolean; bias: number; slope: number; blend: number[] | null; colour: number; cover: boolean }
+interface Pipe { label: string; own: Program; arrays: Arrays; mode: number; test: number; mask: boolean; cull: boolean; ccw: boolean; bias: number; slope: number; blend: number[] | null; colour: number; cover: boolean; /** Draws into the picture itself, or into a shadow map. */ into?: 'picture' | 'shadow' }
 /** What the engine may ask beyond WebGPU. */
 export interface Extra {
   /** Loads the translator; nothing can be compiled before. */
@@ -44,6 +44,7 @@ export interface Extra {
   /** Whether textures can have this format. */ knows(format: GPUTextureFormat): boolean;
   /** Takes a picture of four whole numbers a pixel for the blocks of one level of a compressed texture. */ blocks(from: GPUTexture, to: GPUTexture, level: number): void;
   /** The pixels of an rgba8 picture or a piece of it, at once. The card has to finish everything first, so this is for tests while loading. */ read(t: GPUTexture, x?: number, y?: number, w?: number, h?: number): Uint8Array;
+  /** The same without waiting for the card. */ readLater(t: GPUTexture, x: number, y: number, w: number, h: number): Promise<Uint8Array>;
   readonly gl: GL; readonly names: string;
 }
 
@@ -201,6 +202,7 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
       label: d.label ?? '', own, arrays: a, mode: d.primitive?.topology === 'triangle-strip' ? gl.TRIANGLE_STRIP : gl.TRIANGLES, test: z ? COMPARE[z.depthCompare ?? 'always'] : 0, mask: z?.depthWriteEnabled ?? false, cull: d.primitive?.cullMode === 'back', ccw: d.primitive?.frontFace !== 'cw', bias: z?.depthBias ?? 0, slope: z?.depthBiasSlopeScale ?? 0,
       blend: b ? [BLEND[b.color.srcFactor ?? 'one'], BLEND[b.color.dstFactor ?? 'zero'], BLEND[b.alpha.srcFactor ?? 'one'], BLEND[b.alpha.dstFactor ?? 'zero']] : null, colour: to ? to.writeMask ?? 15 : 0, cover: d.multisample?.alphaToCoverageEnabled ?? false,
     };
+    if (d.multisample?.count) p.into = 'picture'; else if (z && !to) p.into = 'shadow';
     opening.push(p); return p;
   }
   /** Asks a linked program where everything is. The first question waits for the compiler. */
@@ -209,14 +211,14 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
     const was = program, one: number[] = []; if (program !== o.gl) gl.useProgram(program = o.gl);
     for (const s of o.stages.splice(0)) { if (!s) continue;
       for (const b of s.blocks) { if ((one[b.group] ??= b.binding) !== b.binding) throw new Error(`WebGL: ${label}: a group can hold only one uniform buffer`); const i = gl.getUniformBlockIndex(o.gl, b.name); if (i === gl.INVALID_INDEX) continue; gl.uniformBlockBinding(o.gl, i, b.group); if (!o.uses[b.group].some(x => x.at === b.binding)) o.uses[b.group].push({ at: b.binding, to: b.group }); }
-      for (const m of s.images) { const u = UNITS[m.group] + m.binding, at = gl.getUniformLocation(o.gl, m.name); if (!at) continue; gl.uniform1i(at, u); const had = o.images.find(x => x.unit === u); if (!had) { o.images.push({ unit: u, group: m.sg, sb: m.sb }); o.uses[m.group].push({ at: m.binding, to: u }); } else if (had.group < 0) { had.group = m.sg; had.sb = m.sb; } }
+      for (const m of s.images) { const u = UNITS[m.group] + m.binding, at = gl.getUniformLocation(o.gl, m.name); if (!at) continue; gl.uniform1i(at, u); const had = o.images.find(x => x.unit === u); if (!had) { o.images.push({ unit: u, group: m.sg, sb: m.sb, like: new RegExp(`(\\w+) ${m.name};`).exec(s.code)?.[1] }); o.uses[m.group].push({ at: m.binding, to: u }); } else if (had.group < 0) { had.group = m.sg; had.sb = m.sb; } }
       if (s.first) o.first = gl.getUniformLocation(o.gl, 'naga_vs_first_instance');
     }
     if (was && was !== o.gl) gl.useProgram(program = was); o.works = true;
   }
   const works = ({ own, label }: Pipe): boolean => { if (own.works === null) ask(own, label); return own.works === true; };
   const pause = (ms: number) => new Promise<void>(ok => setTimeout(ok, ms)), compiled = ({ own }: Pipe) => own.works !== null || !beside || gone || !!gl.getProgramParameter(own.gl, beside.COMPLETION_STATUS_KHR);
-  async function createRenderPipelineAsync(d: GPURenderPipelineDescriptor): Promise<Pipe> { await pause(0); const p = createRenderPipeline(d); while (!compiled(p)) await pause(16); if (!works(p)) throw new Error(`WebGL: ${p.label}: ${p.own.why || 'the context is lost'}`); return p; }
+  async function createRenderPipelineAsync(d: GPURenderPipelineDescriptor): Promise<Pipe> { await pause(0); const p = createRenderPipeline(d); while (!compiled(p)) await pause(16); if (!works(p)) throw new Error(`WebGL: ${p.label}: ${p.own.why || 'the context is lost'}`); rehearse(p); return p; }
 
   /* ---------- drawing ---------- */
   let pipe: Pipe | null = null, live: Pipe | null = null, stale = true, blending: number[] | null = null, blendOn = false, testOn = false, test = 0, maskOn = true, cullOn = false, face = 0, biasOn = false, bias = 0, slope = 0, colour = 15, coverOn = false, ib: Buf | null = null, ibType = 0, ibSize = 4;
@@ -291,6 +293,17 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
     if (bits) gl.clear(bits); open = { into: c?.resolveTarget ?? null, depth: !!z, keep: z?.depthStoreOp === 'store' }; pipe = live = null; stale = true; wanted.fill(null); return pass;
   }
 
+  /** Many drivers finish a program only when something is drawn with it, and for the very kind of picture, corners and blending it is drawn with. That takes longer than a picture may, and the first slide or the first puff
+   *  of dust held up the ride for it. So whatever draws into the picture or a shadow map does it once beforehand, unseen: a triangle without size, out of buffers full of zeros. */
+  let stage_: { frames: Record<'picture' | 'shadow', WebGLFramebuffer>; block: Buf; corners: Buf; like: Record<string, { t: Tex; s: Samp | null }> } | null = null;
+  function rehearse(p: Pipe): void {
+    if (!p.into || !p.own.works || gone) return; const tex = (format: GPUTextureFormat, n = 1, sampleCount = 1) => createTexture({ label: 'rehearsal', size: [4, 4, n], format, sampleCount, usage: 16 });
+    if (!stage_) { const shade = tex('depth32float', 2); stage_ = { frames: { picture: frameOf(tex('rgba8unorm', 1, 4).createView(), tex('depth32float', 1, 4).createView()), shadow: frameOf(shade.createView({ baseArrayLayer: 1, arrayLayerCount: 1 }), null) }, block: createBuffer({ size: 8192, usage: UNIFORM }), corners: createBuffer({ size: 1024, usage: VERTEX }),
+      like: { sampler2D: { t: tex('rgba8unorm'), s: null }, sampler2DArray: { t: tex('rgba8unorm', 2), s: null }, usampler2D: { t: tex('r16uint'), s: null }, sampler2DArrayShadow: { t: tex('depth32float', 2), s: createSampler({ compare: 'less' }) } } }; }
+    const { frames, block, corners, like } = stage_, was = [vb[0], vb[1], vbAt[0], vbAt[1]] as const; target(frames[p.into]); gl.viewport(0, 0, 4, 4); settle(p); for (let i = 0; i < 4; i++) if (blocks[i] !== block.gl || blockAt[i]) { gl.bindBufferBase(gl.UNIFORM_BUFFER, i, block.gl); blocks[i] = block.gl; blockAt[i] = 0; }
+    for (const m of p.own.images) { const l = like[m.like ?? ''] ?? like.sampler2D; texture(m.unit, l.t.target, l.t.gl); sampler(m.unit, l.s?.sampler ?? null); } vb[0] = vb[1] = corners; vbAt[0] = vbAt[1] = 0; vertices(p.arrays, false, 0); gl.drawArraysInstanced(p.mode, 0, 3, 1); [vb[0], vb[1], vbAt[0], vbAt[1]] = was; live = null; stale = true; bound.fill(null);
+  }
+
   /* ---------- copies, and waiting for the card ---------- */
   const side = { read: null as WebGLFramebuffer | null };
   /** Whatever can be read as a frame: a level and layer of a texture. Nothing stays in that frame: a texture that is deleted while it hangs there lives on, the next one often gets its number, and then a driver that
@@ -352,10 +365,14 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
   const extra: Extra = {
     gl, names, memory: () => ({ ...memory }), knows: f => f in FORMAT, blocks: ferryBlocks, read(t, x = 0, y = 0, w = t.width, h = t.height) { const px = new Uint8Array(w * h * 4); readFrom(t as unknown as Tex, 0, 0, () => { gl.readPixels(x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px); }); return px; }, context: { configure() { /* nothing to set */ }, getCurrentTexture: () => sheet } as unknown as GPUCanvasContext,
     patch: patchGl,
+    async readLater(t, x, y, w, h) {
+      const b = gl.createBuffer(), px = new Uint8Array(w * h * 4); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, b); gl.bufferData(gl.PIXEL_PACK_BUFFER, px.length, gl.STREAM_READ); readFrom(t as unknown as Tex, 0, 0, () => { gl.readPixels(x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, 0); }); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      await done(); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, b); gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, px); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); gl.deleteBuffer(b); return px;
+    },
     async open(file) {
       if (new DataView(file).getUint32(0) !== 0x0061736d) throw new Error('gl/naga.wasm: this is another file'); try { naga ??= await openTranslator(file); } catch (e) { throw new Error(`WebGL: the translator does not start: ${(e as Error).message}`); }
     },
-    async settled(spare) { const all: string[] = []; for (let p; (p = opening.shift());) { while (!compiled(p)) await pause(8); if (!works(p) && p.own.why && !spare?.test(p.label)) all.push(`${p.label}: ${p.own.why}`); } const e = gl.getError(); if (e === gl.OUT_OF_MEMORY) onError('out of memory', true); else if (e && e !== gl.CONTEXT_LOST_WEBGL) onError(`WebGL error 0x${e.toString(16)}`, false); if (all.length) throw new Error(`WebGL: ${all.join('\n')}`); },
+    async settled(spare) { const all: string[] = []; for (let p; (p = opening.shift());) { while (!compiled(p)) await pause(8); if (!works(p) && p.own.why && !spare?.test(p.label)) all.push(`${p.label}: ${p.own.why}`); rehearse(p); } const e = gl.getError(); if (e === gl.OUT_OF_MEMORY) onError('out of memory', true); else if (e && e !== gl.CONTEXT_LOST_WEBGL) onError(`WebGL error 0x${e.toString(16)}`, false); if (all.length) throw new Error(`WebGL: ${all.join('\n')}`); },
   };
   const device = {
     features: new Set<string>(), limits: {}, queue, lost, addEventListener() { /* errors go to onError */ }, createBuffer, createTexture, createSampler, createBindGroup, createShaderModule, createRenderPipeline, createRenderPipelineAsync,
