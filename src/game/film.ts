@@ -45,7 +45,7 @@ export function createFilm(given: Track, ground: Ground, seed = 5, shots?: reado
       q.t += Math.min(dt, 0.25); q.clock += Math.min(dt, 0.25) * 1000;
       if (q.t >= list[q.index].seconds) begin();
       q.cut = q.fresh; q.fresh = false;
-      for (let i = 0; i < from.length; i++) bots.at(i, from[i] + q.t * 1000, bots.views[i].state);
+      bots.more(4); for (let i = 0; i < from.length; i++) bots.at(i, from[i] + q.t * 1000, bots.views[i].state);
       traffic.sample(q.clock); manners.give(states, q.clock);
       q.light = smooth(0, DIP, q.t) * (1 - smooth(list[q.index].seconds - DIP, list[q.index].seconds, q.t));
       const star = states[q.star], shot = list[q.index]; shot.pose(q.t, star, pose);

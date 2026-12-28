@@ -105,6 +105,15 @@ describe('rivals', () => {
     expect(near).toBeGreaterThan(0.6); expect(push).toBeGreaterThan(n * 10); expect(hand).toBeGreaterThan(100); expect(tuck).toBeGreaterThan(1000);
     expect(b.views[0].name).toBe('Nico'); expect(t[0]).toBe(Math.max(...t)); expect(t[0] / t[n - 1]).toBeGreaterThan(1.1);
   });
+  it('are worked out only as far as somebody asks, and come out the same however he does', () => {
+    let asked = 0; const track = Object.assign(Object.create(made) as typeof made, { at(at: number, o?: Parameters<typeof made.at>[1]) { asked++; return made.at(at, o); } }), n = 11, o = newNetState(), q = newNetState(); createBots(track, 1, n); asked = 0;
+    for (const aliens of [false, true]) {
+      asked = 0; const b = createBots(track, 21, n, aliens); b.at(0, 0, o); expect(asked).toBeLessThan(made.length + 100);                      // the whole race would ask for every place twenty times a second, for eleven riders
+      const all = createBots(made, 21, n, aliens), end = Array.from({ length: n }, (_, i) => all.finishMs(i)), late = createBots(made, 21, n, aliens); late.at(3, 200_000, o); expect(late.clockAt(2, 900)).toBe(all.clockAt(2, 900));
+      for (let ms = 0; ms < 330_000; ms += 1370) { b.more(2); for (let i = 0; i < n; i++) { all.at(i, ms, o); expect(ms >= b.finishBy(i, ms)).toBe(ms >= end[i]); expect(b.at(i, ms, q)).toEqual(o); expect(late.at(i, ms, q)).toEqual(o); } }
+      for (let i = 0; i < n; i++) expect(b.finishMs(i)).toBe(end[i]);
+    }
+  });
   it('leave a finished rider alone in the parking lot, and no car appears out of nowhere in front of him', () => {
     const s = open({ bots: 11, traffic: 2 }), drive = createDriver(made, EXPERT); let close = 99, known = new Set<number>(), done = 0;
     for (let i = 1; i < 60 * 320; i++) {

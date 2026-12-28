@@ -101,7 +101,7 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
   let aside = 0;                                               // m/s at which he goes out of the way of a car just now
 
   const arena = createArena({
-    track, ground, opt, rider, bots, near, lineOf: i => rivals.finishMs(i), lean: i => lean[i], emit, score(points) { q.score += points; },
+    track, ground, opt, rider, bots, near, lineBy: (i, own) => rivals.finishBy(i, own), lean: i => lean[i], emit, score(points) { q.score += points; },
     clear(s, d, v, now, seconds) {
       for (let i = 0; i < cars.length; i++) { const at = traffic.where(i, now); if (at < s - 6 || at > s + 6 + (v + 16) * seconds || !traffic.pose(i, now, car)) continue; if (Math.abs(d - car.d) < 1.65 && car.s - s < 4.5 + (v + car.speed) * seconds) return false; }
       return true;
@@ -129,12 +129,12 @@ export function createSession(given: Track, ground: Ground, obstacles: Obstacle[
   }
 
   function advance(controls: Controls, people: readonly OtherRider[], clock: number): void {
-    const now = (n + 1) * STEP_MS, was = live.s, ago = (now - clock) / 1000;
+    const now = (n + 1) * STEP_MS, was = live.s, ago = (now - clock) / 1000; rivals.more();
     for (let i = 0; i < bots.length; i++) {
-      const f = arena.fates[i], hit = f.hits.length > 0, line = rivals.finishMs(i);
+      const f = arena.fates[i], hit = f.hits.length > 0;
       if (opt.solo && now > 0) lean[i] += STEP_MS * (q.rate - 1) * (hit ? f.pace(now) : 1);                 // online nothing may add up: the clock itself
       const at = (hit ? f.own(now) : now) + lean[i]; ownWas[i] = own[i]; own[i] = at + arena.slip[i];
-      rivals.at(i, at, near[i]); arena.mark(i, now, near[i]); bots[i].hp = f.hp(now);
+      const line = rivals.finishBy(i, at); rivals.at(i, at, near[i]); arena.mark(i, now, near[i]); bots[i].hp = f.hp(now);
       if (bots[i].finishMs === null && at >= line) bots[i].finishMs = hit ? f.when(line - lean[i]) : now - (at - line) / q.rate;
       if (now >= f.goneAt) blownOff(i, now - f.goneAt, now);
     }

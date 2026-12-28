@@ -1,5 +1,6 @@
-/** Rivals. Their whole run is worked out when the session starts, all of them together, from nothing but road and seed,
- *  then stored at 20 Hz and played back by the race clock: the same on every client, whatever its frame rate. */
+/** Rivals. Their run is worked out ahead of the race clock, all of them together, from nothing but road and seed,
+ *  stored at 20 Hz and played back by that clock: the same on every client, whatever its frame rate and however far
+ *  ahead it is. The whole race at once would take a phone half a second, just when somebody has pressed "Ride". */
 import { RiderFlags, type RiderNetState } from '../net/types.ts';
 import type { BotView } from './types.ts';
 import { clamp, clamp01, lerp, noise, random, smooth, wrap } from './math.ts';
@@ -19,7 +20,6 @@ export { gridSpot };
 
 const enum C { x, y, z, vx, vy, vz, yaw, board, lean, crouch, slide, steer, s, flags, size }
 
-interface Run { data: Float32Array; n: number; finishMs: number }
 interface Pilot {
   skill: number; corner: number; brake: number; low: number; wait: number; bias: number; seed: number; react: number;
   errors: { s: number; kind: 'wide' | 'wobble'; done: boolean }[];
@@ -34,7 +34,12 @@ export interface Bots {
   sample(ms: number): void;
   /** One rival at one moment. */
   at(i: number, ms: number, out: RiderNetState): RiderNetState;
+  /** Rival clock at which rival i crosses the line, or Infinity when it has not by `ms`: so far the run has to be known. */
+  finishBy(i: number, ms: number): number;
+  /** The same for good, which takes the whole run. */
   finishMs(i: number): number;
+  /** Works a little ahead, so that nobody has to wait for much at once. */
+  more(steps?: number): void;
   /** Rival clock at which rival i passes s, for the title film. */
   clockAt(i: number, s: number): number;
 }
@@ -53,11 +58,10 @@ export function createBots(track: Road, seed: number, count: number, aliens = fa
     views.push({ id: `bot${i}`, name: aliens ? names[i] : i === 0 ? 'Nico' : names[i - 1], bot: true, skill, look: i, who: aliens ? 6 + i % 2 : 0, gear: aliens ? 3 : 0, hp: aliens ? LIVES : 0, maxHp: aliens ? LIVES : 0, finishMs: null, state: newNetState() });
     pilots.push(pilot(track, seed + 977 * i, skill, n - 1 - i));             // the quickest stand in front, so nobody has to climb over the others
   }
-  const runs = n ? race(track, pilots) : [];
-  if (aliens) for (const r of runs) hover(r);
+  const all = race(track, pilots, aliens), { runs } = all;
 
   function at(i: number, ms: number, o: RiderNetState): RiderNetState {
-    const { data: a, n: len } = runs[i], p = clamp(ms / 1000 * RATE, 0, len - 1), k = Math.min(p | 0, len - 2), f = p - k, h = 1 / RATE;
+    all.to(ms); const { data: a, n: len } = runs[i], p = clamp(ms / 1000 * RATE, 0, len - 1), k = Math.min(p | 0, len - 2), f = p - k, h = 1 / RATE;
     const q = k * C.size, r = q + C.size, g = 1 - f;
     const h00 = (1 + 2 * f) * g * g, h10 = f * g * g * h, h01 = f * f * (3 - 2 * f), h11 = -f * f * g * h;       // Hermite, slopes are the stored velocities
     const e0 = 6 * f * f - 6 * f, d10 = 3 * f * f - 4 * f + 1, d11 = 3 * f * f - 2 * f;
@@ -77,9 +81,11 @@ export function createBots(track: Road, seed: number, count: number, aliens = fa
   return {
     views, at,
     sample(ms) { for (let i = 0; i < n; i++) at(i, ms, views[i].state); },
-    finishMs: i => runs[i].finishMs,
+    finishBy(i, ms) { all.to(ms); return pilots[i].finish || (all.over ? 0 : Infinity); },
+    finishMs(i) { all.to(Infinity); return pilots[i].finish; },
+    more(steps = 1) { for (; steps > 0 && !all.over; steps--) all.step(); },
     clockAt(i, s) {
-      const { data, n: len } = runs[i]; let lo = 0, hi = len - 1;
+      while (!all.over && runs[i].at < s) all.step(); const { data, n: len } = runs[i]; let lo = 0, hi = len - 1;
       while (hi - lo > 1) { const m = (lo + hi) >> 1; if (data[m * C.size + C.s] < s) lo = m; else hi = m; }
       const a = data[lo * C.size + C.s], b = data[hi * C.size + C.s];
       return (lo + (b > a ? clamp01((s - a) / (b - a)) : 0)) / RATE * 1000;
@@ -99,13 +105,8 @@ function pilot(track: Road, seed: number, skill: number, slot: number): Pilot {
   };
 }
 
-/** The same run on a hoverboard: no foot and no glove on the road, and a wide drift where a longboard stands across. */
-function hover({ data: a, n }: Run): void {
-  for (let o = 0; o < n * C.size; o += C.size) { a[o + C.flags] &= ~(RiderFlags.Pushing | RiderFlags.HandDown); a[o + C.board] *= 0.62; }
-}
-
 /** Everybody's run, step by step. Each rider is a point on the road (s, d) with the same forces as the player. */
-function race(track: Road, pilots: Pilot[]): Run[] {
+function race(track: Road, pilots: Pilot[], aliens: boolean) {
   const line = ridingLine(track), len = line.d.length, n = pilots.length;
   const kappa = new Float64Array(len), grade = new Float64Array(len), wide = new Float64Array(len);
   for (let s = 0; s < len; s++) { kappa[s] = track.kappaAt(s); wide[s] = track.halfWidth(s, 1); }
@@ -125,19 +126,19 @@ function race(track: Road, pilots: Pilot[]): Run[] {
     limit.push(c); slideFrom.push(b); riseFrom.push(r);
   }
 
-  const rec = pilots.map(() => [] as number[]), order = pilots.map((_, i) => i);
-  const steps = 420 / DT; let parked = 0, down = 0;
+  const runs = pilots.map(() => newRun(track, aliens)), order = pilots.map((_, i) => i);
+  const steps = 420 / DT; let step = 0, parked = 0, down = 0, over = !n;
   const save = (i: number) => {
     const p = pilots[i], over = p.phase === 2;
-    rec[i].push(p.s, p.d, p.v, -p.ang + 0.1 * p.wobble * Math.sin(p.s * 1.7), p.phase === 2 || p.phase === 1 ? lerp(p.lean, p.dir * 0.95, smooth(0.05, 0.35, p.slideT)) : p.lean, p.crouch,
+    runs[i].add(p.s, p.d, -p.ang + 0.1 * p.wobble * Math.sin(p.s * 1.7), p.phase === 2 || p.phase === 1 ? lerp(p.lean, p.dir * 0.95, smooth(0.05, 0.35, p.slideT)) : p.lean, p.crouch,
       smooth(4 * RAD, 42 * RAD, Math.abs(p.ang)), p.steer,
       (p.stride >= 0 ? RiderFlags.Pushing : 0) | (over && p.slideT > 0.18 ? RiderFlags.HandDown : 0) | (p.arms > 0.4 ? RiderFlags.Braking : 0)
       | (p.finish > 0 ? RiderFlags.Finished : 0) | (p.draft > 0.25 ? RiderFlags.Drafting : 0));
   };
   for (let i = 0; i < n; i++) save(i);
 
-  for (let step = 1; step <= steps && parked < n; step++) {
-    const time = step * DT; parked = 0;
+  function next(): void {
+    const time = ++step * DT; parked = 0;
     order.sort((a, b) => pilots[b].s - pilots[a].s);
     for (const i of order) {
       const p = pilots[i];
@@ -154,6 +155,7 @@ function race(track: Road, pilots: Pilot[]): Run[] {
       }
     }
     if (step % KEEP === 0) for (let i = 0; i < n; i++) save(i);
+    if (step >= steps || parked >= n) { over = true; for (const r of runs) r.end(); }
   }
 
   function drive(p: Pilot, i: number, time: number): void {
@@ -234,27 +236,35 @@ function race(track: Road, pilots: Pilot[]): Run[] {
     p.lean += (lean - p.lean) * 0.2; p.steer += (clamp(lean * 1.1 + (lean - p.lean) * 1.5, -1, 1) - p.steer) * 0.3;
   }
 
-  return pilots.map((p, i) => bake(track, rec[i], p.finish));
+  return {
+    runs, step: next, get over() { return over; },
+    /** Goes on until everything is known that a rival does at `ms`. */
+    to(ms: number) { const last = ms < 1e7 ? Math.max(0, ms / 1000 * RATE | 0) + 2 : Infinity; while (!over && runs[0].n < last) next(); },
+  };
 }
 
-const FIELDS = 9;
-/** Road coordinates to world space, with velocities that match the positions so that playback is smooth. */
-function bake(track: Road, r: number[], finishMs: number): Run {
-  const n = r.length / FIELDS + 1, a = new Float32Array(n * C.size), road = newSample();
-  let yaw = 0;
-  for (let i = 0; i < n; i++) {
-    const q = Math.min(i, n - 2) * FIELDS, o = i * C.size, s = r[q], d = r[q + 1];                          // the last sample is held
-    track.at(s, road);
-    const l = 1 / Math.hypot(road.tx, road.tz);
-    a[o] = road.x - road.tz * l * d; a[o + C.y] = track.surfaceY(s, d); a[o + C.z] = road.z + road.tx * l * d; a[o + C.s] = s;
-    a[o + C.board] = r[q + 3]; a[o + C.lean] = r[q + 4]; a[o + C.crouch] = r[q + 5]; a[o + C.slide] = r[q + 6]; a[o + C.steer] = r[q + 7]; a[o + C.flags] = r[q + 8];
-    if (i === 0) yaw = Math.atan2(road.tx, road.tz);
-  }
-  for (let i = 0; i < n; i++) {
-    const o = i * C.size, p = Math.max(0, i - 1) * C.size, q = Math.min(n - 1, i + 1) * C.size, k = RATE / ((q - p) / C.size);
+/** One rival's run as it is kept: road coordinates turned to world space, with velocities that match the positions so that playback is smooth. A sample is only complete when the one after it is known. */
+function newRun(track: Road, alien: boolean) {
+  const road = newSample(), size = C.size; let a = new Float32Array(1200 * size), made = 0, n = 0, yaw = 0;
+  /** Velocity and heading of sample i; `last` is the last one that has a place. */
+  function close(i: number, last: number): void {
+    const o = i * size, p = Math.max(0, i - 1) * size, q = Math.min(last, i + 1) * size, k = RATE / ((q - p) / size);
     const vx = (a[q] - a[p]) * k, vy = (a[q + C.y] - a[p + C.y]) * k, vz = (a[q + C.z] - a[p + C.z]) * k;
     if (vx * vx + vz * vz > 0.04) yaw += wrap(Math.atan2(vx, vz) - yaw);                                     // keeps looking the same way when standing
-    a[o + C.vx] = vx; a[o + C.vy] = vy; a[o + C.vz] = vz; a[o + C.yaw] = yaw;
+    a[o + C.vx] = vx; a[o + C.vy] = vy; a[o + C.vz] = vz; a[o + C.yaw] = yaw; n = i + 1;
   }
-  return { data: a, n, finishMs };
+  return {
+    get data() { return a; }, /** Samples that are complete. */ get n() { return n; }, /** How far down the road they reach. */ get at() { return n > 1 ? a[(n - 1) * size + C.s] : -Infinity; },
+    add(s: number, d: number, board: number, lean: number, crouch: number, slide: number, steer: number, flags: number): void {
+      if ((made + 2) * size > a.length) { const more = new Float32Array(a.length * 2); more.set(a); a = more; }
+      track.at(s, road); const o = made * size, l = 1 / Math.hypot(road.tx, road.tz);
+      a[o] = road.x - road.tz * l * d; a[o + C.y] = track.surfaceY(s, d); a[o + C.z] = road.z + road.tx * l * d; a[o + C.s] = s;
+      a[o + C.board] = board; a[o + C.lean] = lean; a[o + C.crouch] = crouch; a[o + C.slide] = slide; a[o + C.steer] = steer; a[o + C.flags] = flags;
+      // on a hoverboard: no foot and no glove on the road, and a wide drift where a longboard stands across
+      if (alien) { a[o + C.flags] &= ~(RiderFlags.Pushing | RiderFlags.HandDown); a[o + C.board] *= 0.62; }
+      if (!made) yaw = Math.atan2(road.tx, road.tz); if (made++) close(made - 2, made - 1);
+    },
+    /** The last sample is held. */
+    end(): void { a.copyWithin(made * size, (made - 1) * size, made * size); made++; close(made - 2, made - 1); close(made - 1, made - 1); },
+  };
 }
