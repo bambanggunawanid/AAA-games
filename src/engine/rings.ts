@@ -33,12 +33,15 @@ export interface Field {
 export function createField(size: number, texels = TEXELS): Field {
   const n = size / STEP, use = new Float32Array(texels.length * 4), look: V3 = [0, 0, 1], at: V3 = [0, 0, 0], rings = texels.map(t => ({ t, b: t * STEP, /** Window that is wanted, in steps. */ ox: 0, oz: 0, /** What there is of it. */ x0: 0, z0: 0, x1: 0, z1: 0 }));
   const empty = (r: (typeof rings)[0]) => r.x1 <= r.x0 || r.z1 <= r.z0, follow = (o: number, w: number) => (Math.abs(o - w) <= LEAD ? o : Math.round(w));
-  const show = () => rings.forEach((r, k) => {
-    const rim = RIM * r.t, half = ((n / 2 - SLACK) * STEP - RIM) * r.t, side = (c: number, a: number, b: number, i: number) => { const lo = Math.max(c - half, a * r.b + rim), hi = Math.min(c + half, b * r.b - rim); use[k * 4 + i] = (lo + hi) / 2; use[k * 4 + i + 2] = empty(r) ? -1 : (hi - lo) / 2; };
-    const flat = Math.max(Math.hypot(look[0], look[2]), 0.35), go = AHEAD * size * r.t / flat; side(at[0] + look[0] * go, r.x0, r.x1, 0); side(at[2] + look[2] * go, r.z0, r.z1, 1);
-  });
+  /** One side of what can be shown: `c` its middle if all were there, a to b what there is of it, in steps. */
+  const side = (at: number, c: number, half: number, rim: number, a: number, b: number) => { const lo = Math.max(c - half, a + rim), hi = Math.min(c + half, b - rim); use[at] = (lo + hi) / 2; use[at + 2] = (hi - lo) / 2; };
+  const show = (): void => {
+    const flat = Math.max(Math.hypot(look[0], look[2]), 0.35); for (let k = 0; k < rings.length; k++) {
+      const r = rings[k], rim = RIM * r.t, half = ((n / 2 - SLACK) * STEP - RIM) * r.t, go = AHEAD * size * r.t / flat; side(k * 4, at[0] + look[0] * go, half, rim, r.x0 * r.b, r.x1 * r.b); side(k * 4 + 1, at[2] + look[2] * go, half, rim, r.z0 * r.b, r.z1 * r.b); if (empty(r)) use[k * 4 + 2] = use[k * 4 + 3] = -1;
+    }
+  };
   return {
-    use, get missing() { return rings.reduce((a, r) => a + (n * n - (empty(r) ? 0 : (r.x1 - r.x0) * (r.z1 - r.z0))) * STEP * STEP, 0); },
+    use, get missing() { let m = 0; for (const r of rings) m += n * n - (empty(r) ? 0 : (r.x1 - r.x0) * (r.z1 - r.z0)); return m * STEP * STEP; },
     place(eye, ahead) {
       at[0] = eye[0]; at[1] = eye[1]; at[2] = eye[2]; look[0] = ahead[0]; look[1] = ahead[1]; look[2] = ahead[2]; const flat = Math.max(Math.hypot(ahead[0], ahead[2]), 0.35);
       for (const r of rings) {
@@ -204,14 +207,14 @@ export function createRings(g: Gpu, size: number, big: GroundTiles, bridge: { s0
     pipe(d) { const p = { it: null as GPURenderPipeline | null }; pipes.push(D.createRenderPipelineAsync(d).then(x => { p.it = x; }, e => { off ||= String(e); })); return p; }, async ready() { await Promise.all(pipes); if (off) { console.warn('the ground goes without its rings:', off); field.forget(); } },
     paint(enc, eye, ahead, dt, draw) {
       painted = 0; if (off) { for (let k = 0; k < COUNT; k++) ru[k * 8 + 2] = -1; write(g, rb, 0, ru); return; }
-      field.place(eye, ahead); const strips = field.next(all ? Infinity : budget(field.missing, dt)), list: { ring: number; px: number; pz: number; w: number; h: number; at: [number, number, number, number]; slot: number }[] = []; all = false;
+      field.place(eye, ahead); const missing = field.missing, strips = missing ? field.next(all ? Infinity : budget(missing, dt)) : [], list: { ring: number; px: number; pz: number; w: number; h: number; at: [number, number, number, number]; slot: number }[] = []; all = false;
       for (const s of strips) for (const q of pieces(s, size)) {
         const t = TEXELS[s.ring], x0 = q.x * t, z0 = q.z * t, W = q.w * t, H = q.h * t, i = list.length, o = (i + 1) * SLOT / 4; painted += q.w * q.h * 1.328;
         // from straight above: rows from north to south, as the maps lie
         su.set([2 / W, 0, 0, 0, 0, 0, 0, 0, 0, -2 / H, 0, 0, -2 * x0 / W - 1, 2 * z0 / H + 1, 0.5, 1, 0, 0, 0, 0, x0, z0, x0 + W, z0 + H, ...LOOK[s.ring], s.ring ? 1 : 0, s.ring, Math.min(3, Math.max(0, s.ring - 1)), Math.max(1, ROCK / t)], o); list.push({ ring: s.ring, px: q.px, pz: q.pz, w: q.w, h: q.h, at: [x0, z0, x0 + W, z0 + H], slot: i });
       }
       if (list.length) write(g, sb, 0, su, (list.length + 1) * SLOT);
-      for (let k = 0; k < COUNT; k++) { const mine = list.filter(q => q.ring === k); if (mine.length) for (let m = 0; m < LEVELS; m++) {
+      if (list.length) for (let k = 0; k < COUNT; k++) { const mine = list.filter(q => q.ring === k); if (mine.length) for (let m = 0; m < LEVELS; m++) {
         const p = enc.beginRenderPass({ label: 'rings', colorAttachments: views[k][m].map(view => ({ view, loadOp: 'load' as const, storeOp: 'store' as const })) }); for (const q of mine) { p.setViewport(q.px >> m, q.pz >> m, q.w >> m, q.h >> m, 0, 1); p.setBindGroup(1, slots[q.slot]); draw(p, ...q.at); } p.end();
       } }
       for (let k = 0; k < COUNT; k++) for (let i = 0; i < 4; i++) ru[k * 8 + i] = field.use[k * 4 + i]; write(g, rb, 0, ru);
