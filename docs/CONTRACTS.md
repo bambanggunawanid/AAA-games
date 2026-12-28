@@ -65,6 +65,7 @@ Texel (i, j) of an N x N raster covers `x = -half + (i + 0.5) * size / N`, `z = 
 | `control.png` | 1024 x 1024 RGBA | R grass density/height, G scrub, B bare dirt, A exposed rock |
 | `light.png` | 1024 x 1024 RGBA | R sky visibility, G tree shadow/occlusion, B sand (beach), A green tint (creeks, shaded slopes) |
 | `world.json` | | `{ "near": {"min","max"}, "far": {"min","max"}, "seaLevel": 0, "coast": [[x,z],...], "landmarks": [...] }` |
+| `sight.png` | 1024 wide, 8-bit grey, no picture of anything | which things, land, road, grass and sea can be seen from where on the road (`src/engine/sight.ts`), made by `tools/bake-sight.mjs`: **run it again when heights, road, things or the shape of a model change**; `--check` says whether it fits. Without the file, or with one for other things, everything is drawn |
 
 ## 4. Instances: `public/assets/world/instances.json`
 
