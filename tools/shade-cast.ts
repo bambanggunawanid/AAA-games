@@ -118,12 +118,12 @@ export async function createCast(assets: string): Promise<Cast> {
 
     for (let k = 0; k < L.views; k++) {
       const turn = k * 2.39996323, off = Math.sqrt((k + 0.5) / L.views) * DISC, w = basis(v3.norm(v3.add(to, v3.add(v3.mul(m.r, Math.cos(turn) * off), v3.mul(m.u, Math.sin(turn) * off))))), { lo, hi } = seen(w), sx = W / (hi[0] - lo[0]), sy = H / (hi[1] - lo[1]);
-      const rows = [[w.r[0] * sx, 0, w.r[2] * sx, -lo[0] * sx], [w.u[0] * sy, w.u[1] * sy, w.u[2] * sy, -lo[1] * sy], [-w.d[0], -w.d[1], -w.d[2], 0]]; floats(atM, 12).set(rows.flat()); floats(atQ, 12).set(rows.flatMap(([x, y, z, c]) => [x * ACROSS[0] + z * ACROSS[1], y, x * AWAY[0] + z * AWAY[1], c]));
-      wasm.see(atV, nv, atM, atS); wasm.draw(atI, atO, nt, atS, atT, atZ, W, H, k, table, lots);
+      const rows = [[w.u[0] * sy, w.u[1] * sy, w.u[2] * sy, -lo[1] * sy], [w.r[0] * sx, 0, w.r[2] * sx, -lo[0] * sx], [-w.d[0], -w.d[1], -w.d[2], 0]]; floats(atM, 12).set(rows.flat()); floats(atQ, 12).set(rows.flatMap(([x, y, z, c]) => [x * ACROSS[0] + z * ACROSS[1], y, x * AWAY[0] + z * AWAY[1], c]));
+      wasm.see(atV, nv, atM, atS); wasm.draw(atI, atO, nt, atS, atT, atZ, H, W, k, table, lots);
       // places spread evenly over a texel, and over the thickness of a layer of air
       for (let l = 0; l < L.looks; l++) {
-        const i = k + l * L.views, s0 = (0.5 + 0.7548776662 * i) % 1, s1 = (0.5 + 0.5698402909 * i) % 1, s2 = (0.5 + 0.6180339887 * i) % 1; wasm.ask(atSoil, 1, PAGE_U, PAGE_V, s0 * L.u, s1 * L.v, L.u, L.v, 0.01, atH, GRID, 1 / step, wide / 2, atQ, atZ, W, H);
-        if (airy) { const [au, av] = L.air!; for (let c = 0; c < AIR.length; c++) wasm.ask(atAir + c * 4, AIR.length, AIR_U, AIR_V, (s0 + c * 0.37) % 1 * au, (s1 + c * 0.71) % 1 * av, au, av, LOW[c] + (TOP[c] - LOW[c]) * ((s2 + c * 0.13) % 1), atH, GRID, 1 / step, wide / 2, atQ, atZ, W, H); }
+        const i = k + l * L.views, s0 = (0.5 + 0.7548776662 * i) % 1, s1 = (0.5 + 0.5698402909 * i) % 1, s2 = (0.5 + 0.6180339887 * i) % 1; wasm.ask(atSoil, 1, PAGE_U, PAGE_V, s0 * L.u, s1 * L.v, L.u, L.v, 0.01, atH, GRID, 1 / step, wide / 2, atQ, atZ, H, W);
+        if (airy) { const [au, av] = L.air!; for (let c = 0; c < AIR.length; c++) wasm.ask(atAir + c * 4, AIR.length, AIR_U, AIR_V, (s0 + c * 0.37) % 1 * au, (s1 + c * 0.71) % 1 * av, au, av, LOW[c] + (TOP[c] - LOW[c]) * ((s2 + c * 0.13) % 1), atH, GRID, 1 / step, wide / 2, atQ, atZ, H, W); }
       }
     }
     const share = (at: number, n: number) => Uint8Array.from(floats(at, n), x => Math.round(x / (L.views * L.looks) * 255)); return { soil: share(atSoil, nSoil), air: airy ? share(atAir, nAir) : null };

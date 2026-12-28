@@ -98,7 +98,7 @@ describe('the maps of what moves', () => {
 
 describe('the shaders of the light way', () => {
   it('ask the layers where they asked for all things in the shadow maps, and only then', () => {
-    const was = patch(OBJECTS), now = patch(OBJECTS, true); expect(was).not.toContain('shadeOver'); expect(was).toContain('fn z_sunAt('); expect(now).toContain('shadeOn(q, n, at, px, leaf, land.g)'); expect(now).not.toContain('fn z_sunAt('); expect(now).not.toContain('prevViewProj *'); expect(patchGl(now)).toContain('fn insts_at(');
+    const was = patch(OBJECTS), now = patch(OBJECTS, true); expect(was).not.toContain('shadeOver'); expect(was).toContain('fn z_sunAt('); expect(now).toContain('shadeOn(q, select(n, v, leaf), at, px, leaf, land.g)'); expect(now).not.toContain('fn z_sunAt('); expect(now).not.toContain('prevViewProj *'); expect(patchGl(now)).toContain('fn insts_at(');
     expect(() => shaded('fn other() {}', true)).toThrow(/shade\.ts/);
   });
   it('leave out what can be carried away, what turns, and what lies flat', () => { for (const n of ['cone', 'windpump_rotor', 'turbine_rotor', 'pebbles_a']) expect(stays(n), n).toBe(false); for (const n of ['oak_a', 'guardrail', 'delineator', 'haybale', 'wagon', 'wagon/wheel_fl', 'fan_a', 'bridge', 'farmhouse']) expect(stays(n), n).toBe(true); });

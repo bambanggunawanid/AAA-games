@@ -213,19 +213,20 @@ const FALLS = (ground: boolean) => /* wgsl */`  let uv = p.xz / 4096.0 + 0.5; va
   let open = select(land.r, 1.0, leaf); let q = shadeXY(p.xz); let px = d * frame.lens.y * 2.0 * frame.res.w; ${ground
     // what one pixel covers of the ground: a long piece along the view
     ? 'let w = shadeXY(v.xz / max(length(v.xz), 1e-3)); var vis = shadeOver(q, vec2f(-w.y, w.x) * px, w * min(px / max(v.y, 0.03), px * 10.0));'
-    : 'var vis = shadeOn(q, n, at, px, leaf, land.g);'}
+    : 'var vis = shadeOn(q, select(n, v, leaf), at, px, leaf, land.g);'}
   if (vis > 0.01 && (nl0 > -0.6 || mat.y > 0.0 || model == M_CLOTH)) { vis *= shadeMoved(p, select(n, frame.sun.xyz, leaf || model == M_GRASS)); }
 `, THINGS = /* wgsl */`
-fn shadeOn(q: vec2f, n: vec3f, at: vec4f, px: f32, leaf: bool, dark: f32) -> f32 {
+fn shadeOn(q: vec2f, face: vec3f, at: vec4f, px: f32, leaf: bool, dark: f32) -> f32 {
   // a ray that passes something that moves, or a blade of grass, comes down farther along: what lies there in the light has it all along the ray
   if (at.z > 1.5) {
     let s = shadeOver(q + vec2f(0.0, max(at.x, 0.0) * at.y), vec2f(px, 0.0), vec2f(0.0, px * at.y)); if (at.z > 2.5) { return s; }
     // but a rail or a trunk behind him that stands in its way there does not darken him. The air around him knows that
     let w = shadeIn(q, 1); if (w <= 0.0) { return s; } return max(s, w * smoothstep(0.78, 0.96, shadeHigh(q, at.x, 0)));
   }
-  // whatever stands is asked a little before its face and towards the light, or it would lie in its own shadow. Leaves have no face: in a crown that shadow makes one side bright and the inside dark
-  let out = select(vec3f(shadeXY(n.xz), n.y), vec3f(0.0), leaf); let w1 = shadeIn(q, 1); var s = 0.0; if (w1 > 0.0) { s = w1 * shadeHigh(q + out.xy * 1.2 - vec2f(0.0, 0.9), at.x + out.z * 1.2, 0); }
-  let w2 = (1.0 - w1) * shadeIn(q, 2); if (w2 > 0.0) { s += w2 * shadeHigh(q + out.xy * 3.0 - vec2f(0.0, 4.0), at.x + out.z * 1.5, 1); } let r = 1.0 - w1 - w2; if (r > 0.0) { s += r * shadeFar(q.x * ${pair(ACROSS)} + q.y * ${pair(AWAY)}) / max(1.0 - 0.8 * select(0.0, dark, leaf), 0.2); }
+  // whatever stands is asked a little before its face and towards the light, or it would lie in its own shadow. Of a crown one sees the leaves on the near side: they are asked a little towards
+  // the eye, so that the crown is dark against the sun and bright with the sun behind the lens; how deep they lie in it the air knows
+  let o = vec3f(shadeXY(face.xz), face.y); let to = select(0.9, 0.0, leaf); let w1 = shadeIn(q, 1); var s = 0.0; if (w1 > 0.0) { s = w1 * shadeHigh(q + o.xy * 1.2 - vec2f(0.0, to), at.x + o.z * 1.2, 0); }
+  let w2 = (1.0 - w1) * shadeIn(q, 2); if (w2 > 0.0) { s += w2 * shadeHigh(q + o.xy * 3.5 - vec2f(0.0, to * 4.0), at.x + o.z * 1.5, 1); } let r = 1.0 - w1 - w2; if (r > 0.0) { s += r * shadeFar(q.x * ${pair(ACROSS)} + q.y * ${pair(AWAY)}) / max(1.0 - 0.8 * select(0.0, dark, leaf), 0.2); }
   // half of the light in a crown means that every second leaf has all of it
   if (leaf) { let r = 0.28 + 0.44 * at.w; return smoothstep(r - 0.24, r + 0.24, s); } return s;
 }
