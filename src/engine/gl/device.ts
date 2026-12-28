@@ -10,8 +10,8 @@ import { TABLE_WIDTH, finishGl, patchGl } from './patch.ts';
 
 type GL = WebGL2RenderingContext;
 const INDEX = 16, VERTEX = 32, UNIFORM = 64, STORAGE = 128, READ = 1;                    // bits of GPUBufferUsage
-/** First texture unit of each bind group: 10 + 5 + 9 + 3 of the 32 that every device has. */
-const UNITS = [0, 10, 15, 24], RING = 3;
+/** First texture unit of each bind group: 12 + 5 + 9 + 3 of the 32 that every device has. */
+const UNITS = [0, 12, 17, 26], RING = 3;
 
 export interface Buf { label: string; size: number; gl: WebGLBuffer | null; target: number; /** A table: one texture, or a few in turn for those that are written every frame. */ table: WebGLTexture[] | null; now: number; rows: number; stream: boolean; /** Read back: pixels on their way, then their bytes. */ pbo: WebGLBuffer | null; way: Way | null; bytes: ArrayBuffer | null; dead: boolean; destroy(): void; mapAsync(): Promise<void>; getMappedRange(): ArrayBuffer; unmap(): void }
 interface Way { w: number; h: number; row: number; /** Brighter than white: squeezed into bytes on the way. */ bright: boolean; format: string }

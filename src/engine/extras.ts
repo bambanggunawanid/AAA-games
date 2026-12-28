@@ -6,6 +6,7 @@ import { BLENDED, DEPTH } from './wgsl/gbuffer.ts';
 import { BRDF, SEEN, SHADOW, TRACE } from './wgsl/light.ts';
 import { OBJECTS } from './wgsl/objects.ts';
 import { SKIN_LAYOUT, VERTEX_LAYOUT } from './models.ts';
+import { MOVED, SHADE } from './shade.ts';
 import { quat, type V3 } from './math.ts';
 
 const SKY_ONLY = SKY.replace(/fn cloudUv[^\n]*\n/, ''), OVER: GPUBlendState = { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } };
@@ -74,7 +75,10 @@ export function createWires(s: Shared): Layer {
 }
 
 /* ---------- smoke, dust, grit, pollen ---------- */
-const PUFFS = (lite: boolean) => /* wgsl */`${FRAME}${MATHS}
+/** Where shadows of what stands still come from files: the air knows them, as high above the road as the rider's place tells; and close to the ground what moves counts as well. */
+const BAKED_SUN = `@group(0) @binding(7) var zSunvis: texture_2d<f32>;\n@group(0) @binding(10) var zLand: texture_2d<f32>;${SHADE('@group(0) @binding(8)', '@group(0) @binding(9)', 'zSunvis', 'zLand')}${MOVED('shadowMap', 'sShadow')}
+fn sunAt(p: vec3f, d: f32) -> f32 { let q = shadeXY(p.xz); let w = shadeIn(q, 1); if (w <= 0.0) { return 1.0; } return mix(1.0, shadeHigh(q, p.y - frame.hero.y, 0), w); }`;
+const PUFFS = (lite: boolean, baked: boolean) => /* wgsl */`${FRAME}${MATHS}
 @group(1) @binding(0) var shadowMap: texture_depth_2d_array;
 @group(1) @binding(1) var sShadow: sampler_comparison;
 @group(1) @binding(2) var skyLut: texture_2d<f32>;
@@ -85,7 +89,7 @@ ${POSITION}${SKY_ONLY}${SHADOW}${BLENDED}
 // how far away the surface behind this pixel is; the light way has it tested by the hardware
 fn sceneZ(frag: vec4f) -> f32 { ${lite ? 'return 1e6;' : 'return viewDist(textureLoad(gDepth, vec2i(frag.xy), 0));'} }
 struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) @interpolate(flat) light: vec3f, @location(2) @interpolate(flat) amb: vec3f, @location(3) @interpolate(flat) color: vec4f, @location(4) @interpolate(flat) look: vec4f, @location(5) @interpolate(flat) dist: f32 }
-fn sunAt(p: vec3f, d: f32) -> f32 { let c = cascadeOf(d); if (c > 3) { return 1.0; } return shadowTap(c, p); }
+${baked ? BAKED_SUN : 'fn sunAt(p: vec3f, d: f32) -> f32 { let c = cascadeOf(d); if (c > 3) { return 1.0; } return shadowTap(c, p); }'}
 @vertex fn vs_puff(@builtin(vertex_index) v: u32, @builtin(instance_index) id: u32) -> VO {
   let o = puffs[id]; let q = vec2f(f32(v & 1u), f32(v >> 1u)) * 2.0 - 1.0; let to = frame.cam.xyz - o.at.xyz; let d = length(to);
   if (o.look.x > 3.5) { let a = normalize(cross(o.look.yzw, vec3f(0.0, 0.0, 1.0))); let b = cross(o.look.yzw, a); return VO(frame.viewProj * vec4f(o.at.xyz + (a * q.x + b * q.y) * o.at.w, 1.0), q * o.at.w, o.at.xyz, a, vec4f(o.color.xy, o.at.w, 1.0), o.look, d); }        // flat on the ground
@@ -97,7 +101,7 @@ fn sunAt(p: vec3f, d: f32) -> f32 { let c = cascadeOf(d); if (c > 3) { return 1.
 @fragment fn fs_puff(i: VO) -> @location(0) vec4f {
   let r = length(i.uv); let z = sceneZ(i.pos); let mine = viewDist(i.pos.z); var a = i.color.a; var c = i.color.rgb;
   if (i.look.x > 3.5) { // how much of the sky a ball hides from the ground below it; where the sun shines that is only a small part of the light
-    let sun = sunAt(i.light + i.amb * i.uv.x + cross(i.look.yzw, i.amb) * i.uv.y, i.dist); let h = c.y; let hides = c.x * c.x * h * pow(h * h + r * r, -1.5) * smoothstep(1.0, 0.55, r / c.z);
+    let sun = ${baked ? 'min(sunAt(i.light, i.dist), shadeMoved(i.light + i.amb * i.uv.x + cross(i.look.yzw, i.amb) * i.uv.y, i.look.yzw))' : 'sunAt(i.light + i.amb * i.uv.x + cross(i.look.yzw, i.amb) * i.uv.y, i.dist)'}; let h = c.y; let hides = c.x * c.x * h * pow(h * h + r * r, -1.5) * smoothstep(1.0, 0.55, r / c.z);
     return over(vec4f(vec3f(0.0), min(hides, 0.85) * mix(0.62, 0.22, sun)));
   }
   if (i.look.x < 1.5) { // smoke and dust: a soft ball eaten away by noise as it ages
@@ -135,7 +139,7 @@ const MAX = 900, SPOTS = 60, MOST = MAX + SPOTS, KIND: Record<PuffKind, { look: 
   spark: { look: 3, color: [9, 4.6, 1.5], alpha: 1, size: [0.006, 0.004], life: 0.45, drag: 0.8, fall: 9.8, stretch: 0.02 },
 };
 export function createEffects(s: Shared, motes = 700): Effects {
-  const { g } = s, D = g.device, lite = s.surface.lite, l = layout(g, 'puffs', ['depth-array', 'samp-cmp', 'tex', 'read', ...(lite ? [] : ['depth'] as const)], 1 | 2), module = shader(g, 'puffs', PUFFS(lite)), data = new Float32Array(MOST * 16), buf = buffer(g, 'puffs', data.byteLength, U.storage);
+  const { g } = s, D = g.device, lite = s.surface.lite, l = layout(g, 'puffs', ['depth-array', 'samp-cmp', 'tex', 'read', ...(lite ? [] : ['depth'] as const)], 1 | 2), module = shader(g, 'puffs', PUFFS(lite, s.surface.baked)), data = new Float32Array(MOST * 16), buf = buffer(g, 'puffs', data.byteLength, U.storage);
   const make = (vs: string, fs: string) => D.createRenderPipeline({
     label: vs, layout: D.createPipelineLayout({ bindGroupLayouts: [s.surface.layout, l] }), ...s.surface.samples(), vertex: { module, entryPoint: vs }, fragment: { module, entryPoint: fs, targets: s.surface.last(OVER) }, primitive: { topology: 'triangle-strip' },
     ...(lite ? { depthStencil: { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: false } as const } : {}),

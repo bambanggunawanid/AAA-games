@@ -8,6 +8,7 @@ import type { Surface } from './surface.ts';
 import { MAX_SPOTS } from './wgsl/common.ts';
 import { type Mat4, type V3, quat, rng } from './math.ts';
 import { LISTS, createCull } from './gl/cull.ts';
+import { standsOn, stays } from './shade.ts';
 
 export const VIEW_SLOTS: Slot[] = ['uniform', 'read', 'read', 'read'];
 export const CASCADES = 4;
@@ -45,6 +46,8 @@ export interface Scene {
   /** Draw calls for things that stand still, all views together. */
   readonly calls: number;
   setView(slot: number, m: Mat4, opts?: number[]): void;
+  /** With baked shadows: whoever throws one that no file knows, as spheres; those that move, and light things that somebody could carry away. */ casters(): readonly { c: V3; r: number }[];
+  /** With baked shadows: height of the ground below a place, and how far a shadow grows along the ground with every metre of height. */ footing: ((x: number, y: number, z: number) => readonly [number, number]) | null;
   viewGroup(slot: number): GPUBindGroup;
   draw(p: GPURenderPassEncoder): void;
   drawShadow(p: GPURenderPassEncoder, cascade: number): void;
@@ -68,7 +71,7 @@ export interface Scene {
 export async function loadInstances(files: Files): Promise<InstanceFile> { return files.json<InstanceFile>('world/instances.json'); }
 
 /** Parked cars stand on wheels too: four more objects for each of them, at its hubs. */
-function onWheels(f: InstanceFile, lib: Library): InstanceFile {
+export function onWheels(f: InstanceFile, lib: Library): InstanceFile {
   const out = { types: f.types.slice(), count: f.count, pos: f.pos.slice(), quat: f.quat.slice(), scale: f.scale.slice(), type: f.type.slice(), tint: f.tint.slice() };
   const hubs = f.types.map(n => ['wheel_fl', 'wheel_fr', 'wheel_rl', 'wheel_rr'].map(w => `${n}/${w}`).filter(w => lib.models.has(w)));
   for (let i = 0; i < f.count; i++) for (const name of hubs[f.type[i]]) {
@@ -113,7 +116,7 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
   const items: Item[][] = [[], [], [], [], []], draws: number[] = [], glass: Item[] = [], facts: Fact[] = [];
   for (let k = 0; k < used.length; k++) {
     yield; const name = used[k], m = models[k], [, r, sh] = RANGES.find(([re]) => re.test(name))!, L = Math.min(4, m.lods.length), lod = [1e9, 1e9, 1e9, r[r.length - 1]]; for (let i = 0; i < L - 1; i++) lod[i] = r[Math.min(i, r.length - 2)];
-    const small = m.radius < 1 && /^(rock|pebbles)/.test(name), flat = (small && name === 'pebbles_a') || (look_.lite && /^(weed|leaf_litter|branch_litter|iceplant|pebbles)/.test(name)), groups = new Map<number, Item[]>(), few = /^(shrub|pebbles|rock_[a-f]$|agave|pampas|iceplant|ceanothus|manzanita|fern|reeds|weed|branch|leaf|driftwood|fan_)/.test(name); let all = 0;
+    const small = m.radius < 1 && /^(rock|pebbles)/.test(name), flat = (small && name === 'pebbles_a') || (look_.lite && /^(weed|leaf_litter|branch_litter|iceplant|pebbles)/.test(name)) || (look_.baked && stays(name)), groups = new Map<number, Item[]>(), few = /^(shrub|pebbles|rock_[a-f]$|agave|pampas|iceplant|ceanothus|manzanita|fern|reeds|weed|branch|leaf|driftwood|fan_)/.test(name); let all = 0;
     kf.set([...m.center, m.radius, ...lod], k * 12); ku[k * 12 + 8] = L; ku[k * 12 + 9] = (flat ? 0 : 1) | (few ? 2 : 0); kf[k * 12 + 10] = sh;
     for (let v = 0; v < 5; v++) for (let l = 0; l < 4; l++) {
       const s = k * 20 + v * 4 + l; base[s] = total; if (l >= L) continue; total += per[k];
@@ -122,7 +125,8 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
     }
     facts.push({ ...squares(own[k], f, m.radius + Math.hypot(m.center[0], m.center[1], m.center[2])), reach: m.radius, off: Math.hypot(m.center[0], m.center[1], m.center[2]), lod, levels: L, casts: !flat, stretch: sh, groups, bits: 0, all, center: m.center, radius: m.radius, small: few });
   }
-  const facts_ = { file, used, n, instBuf, items, facts, glass, fresh: true, slot: new Map(keep.map((i, k) => [i, k])), sizes: f, draws: draws.length / 4 };
+  const loose: { c: V3; r: number }[] = []; if (look_.baked) for (const [k, F] of facts.entries()) if (F.casts) for (const i of F.members) loose.push({ c: [f[i * 12], f[i * 12 + 1] + F.center[1], f[i * 12 + 2]], r: models[k].radius });
+  const facts_ = { file, used, n, instBuf, items, facts, glass, loose, fresh: true, slot: new Map(keep.map((i, k) => [i, k])), sizes: f, draws: draws.length / 4 };
   // solid before cut-out, then everything of one material: with WebGL a change of material costs more than what a better order would hide
   const looks = new Map<Material, number>(); if (soft) for (const it of items[0]) if (!looks.has(it.prim.mat)) looks.set(it.prim.mat, looks.size); const nth = (it: Item) => it.prim.mat.order * 4096 + (looks.get(it.prim.mat) ?? 0);
   if (soft) return { ...facts_, cull: createCull(facts, f, n), order: items.slice(0, 3).map(v => v.slice().sort((a, b) => nth(a) - nth(b) || a.list - b.list)), gone: [instBuf], list: null!, counts: null!, args: null!, zero: null!, cg: null!, ag: null! };
@@ -232,6 +236,8 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
       p.setBindGroup(2, it.prim.mat.group); p.drawIndexed(it.prim.count, 1, it.prim.first, it.prim.base, it.at);
     }
   };
+  /** With baked shadows: whoever throws one into the maps, noted as a sphere; nothing that is smaller than a hand's width, and of everything the coarsest form: its outline is all that arrives. */
+  const throwing: { c: V3; r: number }[] = [], shadowed = (c: V3, r: number): boolean => { if (r < 0.2) return false; throwing.push({ c, r }); return true; }, coarse = (m: Model, L: Model['lods'][0]) => (look_.baked ? m.lods[Math.min(2, m.lods.length - 1)] : L);
   const putMatrix = (o: number, m: ArrayLike<number>) => { for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) dyn[o + r * 4 + c] = m[c * 4 + r]; };
   let frameGroup: GPUBindGroup | null = null, litGroup: GPUBindGroup | null = null;
   /** For tests: the arguments of all draws as they were for the last picture. */
@@ -250,17 +256,18 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
       const old = S; S = next; for (const i of hidden) this.hide(i, true); views.forEach((v, i) => { v.group = bind(g, viewLayout, [v.b, S.instBuf, dynBuf, jointBuf], `view ${i}`); }); forget(); S.fresh = true;
       void g.queue.onSubmittedWorkDone().then(() => { for (const b of old.gone) b.destroy(); });
     },
-    begin() { nd = 0; nj = 0; dynItems.length = 0; },
+    begin() { nd = 0; nj = 0; dynItems.length = 0; throwing.length = 0; }, footing: null, casters: () => (S.loose.length ? [...throwing, ...S.loose] : throwing),
     add(d) {
       const m = lib.models.get(d.model); if (!m || nd >= MAX_DYN) return; const o = nd * 32;
       putMatrix(o, d.m); putMatrix(o + 12, d.prev); dyn.set(d.tint ?? [1, 1, 1], o + 24); dyn[o + 27] = 1; dyn.set(d.extra ?? [0, 0, 0, 0], o + 28);
       const c: V3 = [0, 1, 2].map(a => d.m[a] * m.center[0] + d.m[a + 4] * m.center[1] + d.m[a + 8] * m.center[2] + d.m[a + 12]) as V3, r = m.radius * 1.05;
-      const L = m.lods[Math.min(d.lod ?? 0, m.lods.length - 1)]; for (const prim of L.prims) dynItems.push({ prim, at: nd, cast: false, skin: false, c, r }); if (d.shadow !== false) for (const prim of L.casts) dynItems.push({ prim, at: nd, cast: true, skin: false, c, r }); nd++;
+      if (this.footing) dyn[o + 27] = standsOn(...this.footing(c[0], c[1], c[2])); const throws = d.shadow !== false && (!look_.baked || shadowed(c, r));
+      const L = m.lods[Math.min(d.lod ?? 0, m.lods.length - 1)]; for (const prim of L.prims) dynItems.push({ prim, at: nd, cast: false, skin: false, c, r }); if (throws) for (const prim of coarse(m, L).casts) dynItems.push({ prim, at: nd, cast: true, skin: false, c, r }); nd++;
     },
     addSkinned(d) {
       const m = lib.models.get(d.model), k = d.joints.length / 4; if (!m || nj + k * 2 > MAX_JOINTS) return; jt.set(d.joints, nj * 4); jt.set(d.prev, (nj + k) * 4);
-      const L = m.lods[Math.min(d.lod, m.lods.length - 1)]; if (d.shadow !== false && nd < MAX_DYN) for (const prim of L.casts) dynItems.push({ prim, at: nd, cast: true, skin: true, c: d.center, r: 1.5 });
-      for (const prim of L.prims) { if (nd >= MAX_DYN) break; const o = nd * 32; dyn.set(d.tints(prim.mat.name), o + 24); dyn[o + 27] = 1; dyn.set([d.flutter, nj, k, 0], o + 28); dynItems.push({ prim, at: nd, cast: false, skin: true, c: d.center, r: 1.5 }); nd++; }
+      const L = m.lods[Math.min(d.lod, m.lods.length - 1)], ground = this.footing ? standsOn(...this.footing(...d.center)) : 1; if (d.shadow !== false && nd < MAX_DYN && (!look_.baked || shadowed(d.center, 1.5))) for (const prim of coarse(m, L).casts) dynItems.push({ prim, at: nd, cast: true, skin: true, c: d.center, r: 1.5 });
+      for (const prim of L.prims) { if (nd >= MAX_DYN) break; const o = nd * 32; dyn.set(d.tints(prim.mat.name), o + 24); dyn[o + 27] = ground; dyn.set([d.flutter, nj, k, 0], o + 28); dynItems.push({ prim, at: nd, cast: false, skin: true, c: d.center, r: 1.5 }); nd++; }
       nj += k * 2;
     },
     setView(slot, m, opts) { const v = views[slot]; v.d.set(m); if (opts) v.d.set(opts, 16); write(g, v.b, 0, v.d); },
