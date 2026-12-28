@@ -273,7 +273,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
     for (let i = 0; i < CASCADES; i++) if (active[i]) { fitBox(i, c.eye, fwd, fu[F.lens], fu[F.lens + 1]); scene.setView(i + 1, boxes[i]); }
     if (spots) { spots.place(fu, burning, burnt, q.lampShadows, c.eye, fwd, f.hero, f.dt, fresh); scene.spots(night ? Math.min(MAX_SPOTS, q.lampShadows) : 0); for (let i = 0; i < MAX_SPOTS; i++) if (spots.on[i]) scene.setView(CASCADES + 1 + i, spots.views[i], ONE); }
     scene.setView(0, vp); write(g, fb, 0, fu);
-    terrain.select(c.eye, planes); scene.prepare(enc, planes, boxes, active, c.eye, q.lod * 0.577 / fu[F.lens + 1], q.density, fwd); for (const l of layers) l.compute?.(enc, c);
+    terrain.select(c.eye, planes, H / 2 / fu[F.lens + 1]); scene.prepare(enc, planes, boxes, active, c.eye, q.lod * 0.577 / fu[F.lens + 1], q.density, fwd); for (const l of layers) l.compute?.(enc, c);
     for (let i = 0; i < CASCADES; i++) if (active[i]) {
       const p = enc.beginRenderPass({ label: `shadow ${i}`, colorAttachments: [], depthStencilAttachment: { view: shadowViews[i], depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' }, ...(i === 0 && ts && !ts.busy ? { timestampWrites: { querySet: ts.set, beginningOfPassWriteIndex: 0 } } : {}) });
       p.setBindGroup(0, frameGroup); p.setBindGroup(1, scene.viewGroup(i + 1)); scene.drawShadow(p, i); p.setBindGroup(0, frameGroup); p.setBindGroup(1, scene.viewGroup(i + 1)); for (const l of layers) l.shadow?.(p, i, c); p.end();
@@ -289,7 +289,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
       const both = (p: GPURenderPassEncoder, group: GPUBindGroup) => { p.setBindGroup(0, group); p.setBindGroup(1, scene.viewGroup(0)); };
       write(g, finalU, 0, new Float32Array([f.fade, 0.028, f.cut ? 0 : f.motionBlur * f.speed * q.rush, 0.30]));
       light1.encode(enc, frameGroup, {
-        solid(p) { both(p, litGroup); scene.draw(p); both(p, groundGroup); p.setBindGroup(2, terrain.ground); road.draw(p, planes); terrain.draw(p); road.drawMarks(p); both(p, litGroup); for (const l of layers) l.opaque?.(p, c); },
+        solid(p) { both(p, litGroup); scene.draw(p); both(p, groundGroup); p.setBindGroup(2, terrain.ground); road.draw(p, planes, c.eye, H / 2 / fu[F.lens + 1]); terrain.draw(p); road.drawMarks(p); both(p, litGroup); for (const l of layers) l.opaque?.(p, c); },
         over(p) { for (const l of layers) { both(p, litGroup); l.forward?.(p, c); } for (const l of layers) l.over?.(p, c); },
       }); light1.show(enc, out, frameGroup, still, ts && !ts.busy ? { querySet: ts.set, endOfPassWriteIndex: 1 } : undefined); return;
     }
