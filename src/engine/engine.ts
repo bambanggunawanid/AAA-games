@@ -352,7 +352,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   /** Before a picture of the light way: does what the pace has decided. False if there is nothing new to see: while a ride is paused every eighth picture is enough, and the phone cools down. */
   let riding = false; const FREE = 12;
   let held = 0, stands = -1, looking = false; function follow(f: FrameInput): boolean {
-    if (q.name === 'fixed') return true; const black = f.cut && f.fade < 0.1; if (f.cut) { rhythm.cut(black); stands = -1; } unseen = black || (looking && !rhythm.looking); looking = rhythm.looking;
+    if (q.name === 'fixed') return true; const black = f.cut && f.fade < 0.1; if (f.cut) { if (began) rhythm.cut(black); stands = -1; } unseen = black || (looking && !rhythm.looking); looking = rhythm.looking;
     if (began && f.time === stands && f.fade >= 1 && ++held % 8) { began = 0; return false; } stands = f.time;
     // the grass stands in a lattice that belongs to the step: another one is a meadow planted anew, so it waits for a cut. While a richer land is only being tried it stays, too
     const { step } = rhythm, grass = f.cut ? STEPS[rhythm.found.step].grass : q.grass; if (step !== step1 || grass !== q.grass) { step1 = step; q = { ...q, ...STEPS[step], grass }; shared.quality = q; } room(black); return true;
