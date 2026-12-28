@@ -386,11 +386,14 @@ export function createRiders(s: Shared, atOnce = false): Riders | null {
     }
   }
 
+  /** Clips that a ride comes to sooner or later. They are read and measured once all characters are, or the first slide and the first fall would cost a picture. */
+  const later = ['push', 'slide_heel', 'slide_toe', 'bail', 'idle', 'sk_stride', 'sk_brake', 'sk_stop_l', 'sk_stop_r', 'sk_idle', 'hv_drift', 'leap', 'struck', 'stomp', 'cheer'];
   const actors = new Map<string, Actor>(), get = <T,>(id: string, f: (o: Actor) => T | null): T | null => { const o = actors.get(id); return o ? f(o) : null; };
   return {
     prepare(ms = 4, all = true) {
       for (const until = performance.now() + ms; ;) {
-        if (!making.size) { const c = all && CHARACTERS.find(q => !kits.has(q.model) && lib.gltf.get(q.model)?.skins.length); if (c) known(c.model, false); if (!making.size) return false; }
+        if (!making.size) { const c = all && CHARACTERS.find(q => !kits.has(q.model) && lib.gltf.get(q.model)?.skins.length); if (c) known(c.model, false); }
+        if (!making.size) { const n = later.shift(); if (n === undefined) return false; const m = real(n); stepsOf(m); for (const k of kits.values()) k?.clip(m); if (performance.now() >= until) return true; continue; }
         const [model, it] = making.entries().next().value!, r = it.next(); if (r.done) { making.delete(model); kits.set(model, r.value); }
         if (performance.now() >= until) return true;
       }

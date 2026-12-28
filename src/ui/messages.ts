@@ -18,21 +18,24 @@ export function createMessages() {
   const speak = (t: string) => { live.textContent = t; };
   /** What stands in the middle of the picture just now: how far down, how wide in letters, until when. */
   const spot = { until: 0, bottom: 0, letters: 0 };
+  // how far down is told once the page is laid out anyway; asked at once it would be laid out twice in this picture
+  const size = new ResizeObserver(([e]) => { spot.bottom = e.target.getBoundingClientRect().bottom; });
+  /** What moves each of them now. Kept here, because a browser works out the style of the page before it hands out such a list. */
+  const moving = new WeakMap<HTMLElement, Animation[]>(), halt = (e: HTMLElement) => { for (const a of moving.get(e) ?? []) a.cancel(); moving.delete(e); };
 
   /** In quickly, stay, out softly. A new message simply takes the place of the old one. */
   function show(e: HTMLElement, ms: number, from: Keyframe, letters = 0): void {
-    if (letters) { spot.until = performance.now() + ms - 150; spot.bottom = e.getBoundingClientRect().bottom; spot.letters = letters; }
-    for (const a of e.getAnimations()) a.cancel();
+    if (letters) { spot.until = performance.now() + ms - 150; spot.letters = letters; size.disconnect(); size.observe(e); }
+    halt(e);
     const start = calm.matches ? { opacity: 0 } : { opacity: 0, ...from }, still = { opacity: 1, transform: 'none', scale: '1' };
-    e.animate([{ ...start, easing: 'cubic-bezier(.16,.8,.3,1)' }, { ...still, offset: Math.min(.4, 200 / ms) }, { ...still, offset: Math.max(.5, 1 - 260 / ms), easing: 'ease-out' }, { opacity: 0 }], { duration: ms });
+    moving.set(e, [e.animate([{ ...start, easing: 'cubic-bezier(.16,.8,.3,1)' }, { ...still, offset: Math.min(.4, 200 / ms) }, { ...still, offset: Math.max(.5, 1 - 260 / ms), easing: 'ease-out' }, { opacity: 0 }], { duration: ms })]);
   }
 
   /** Something more important comes up: what still stands there leaves at once. */
   function clear(e: HTMLElement): void {
-    const opacity = Number(getComputedStyle(e).opacity);
-    spot.until = 0;
-    for (const a of e.getAnimations()) a.cancel();
-    if (opacity) e.animate({ opacity: [opacity, 0] }, { duration: 140, easing: 'ease-out' });
+    spot.until = 0; const on = moving.get(e); if (!on?.some(a => a.playState === 'running')) return halt(e);
+    // laid over the movement that goes on below it, so it starts from whatever can be seen just now
+    const out = e.animate({ opacity: 0 }, { duration: 140, easing: 'ease-out', fill: 'forwards' }); on.push(out); out.onfinish = () => { if (moving.get(e) === on) halt(e); };
   }
 
   let was = '', wasHint = '', wasBy: Input = 'keys';
