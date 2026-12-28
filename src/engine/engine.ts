@@ -72,6 +72,8 @@ export interface Engine {
   readonly step: number;
   /** All of that: how often a picture is drawn, how many pixels, which step. Null in the full way, and before there was time to find out. */
   readonly found: Found | null;
+  /** Refreshes a second with which the screen could show more pictures than now, evenly; 0 when it is good as it is. */
+  readonly faster: number;
   /** The screen refreshes: is it time for a picture? To be asked first thing at every refresh, `t` as the browser says it. The full way always draws, the light way leaves some out, evenly. */
   due(t: number): boolean;
   /** Night instead of the golden hour. The moon stands where the sun stood, so everything baked stays true. */
@@ -357,6 +359,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   }
   const engine: Engine = {
     shared, road, effects, glows, layers, g, loaded: quality, get step() { return step1; }, get quality() { return q; }, get struggling() { return !wanted && (lite ? rhythm.slow && step1 === 0 : pacer.slow); },
+    get faster() { return lite && q.name !== 'fixed' ? rhythm.faster : 0; },
     get found() { return lite && rhythm.known ? rhythm.found : null; }, due(t) { if (!lite || q.name === 'fixed') return true; const yes = rhythm.due(t); if (yes) began = performance.now(); return yes; },
     setQuality(n) {
       if (n.lite !== lite || (wanted?.name === n.name && n.name !== 'fixed')) return;                                 // the way of drawing is chosen once, when the page loads

@@ -64,6 +64,14 @@ describe('the rest', () => {
     const y = ride(fresh(60), { hz: 60, page: 4, driver: 4, fixed: 3, pixel: 7.5, dearer: 1.8 }, 160, [0, 50, 100, 150]); expect(y.end.step).toBe(1); expect(y.end.pixels).toBeGreaterThan(1); expect(y.changes.filter(c => c.step === 2)).toHaveLength(1);
   });
   it('makes it poorer when even thirty with the fewest pixels is too much', () => { const r = fresh(60), x = ride(r, { hz: 60, page: 11, driver: 14, fixed: 20, pixel: 55 }, 60, [0]); expect(x.end.step).toBe(0); expect(x.end.fps).toBe(30); expect(x.end.pixels).toBe(0.3); });
+  it('asks for a screen with more refreshes where thirty is less than need be, and rides faster once it has it', () => {
+    for (const [phone, want, fps] of [[{ hz: 60, page: 5, driver: 5, fixed: 5, pixel: 14 }, 90, 45], [{ ...PHONES.slow, pixel: 16.5 }, 120, 40], [PHONES.slower, 0, 30], [PHONES.fast, 0, 60], [{ hz: 60, page: 21, driver: 6, fixed: 3, pixel: 6 }, 0, 30]] as const) {
+      const r = fresh(60); expect(r.faster).toBe(0); ride(r, phone, 30); expect(r.faster).toBe(want); if (!want) { expect(Math.round(1000 / (r.every * r.refresh))).toBe(fps); continue; }
+      // the app has asked, the phone has switched over: the next cut shows whether it was worth it
+      const x = ride(r, { ...phone, hz: want }, 60, [10], 40000); expect(x.at(9).fps, `${want}`).toBe(30); expect(x.end.fps, `${want}`).toBe(fps); expect(x.late, `${want}`).toBeLessThan(0.01); expect(r.faster).toBe(0); expect(fresh(60, r.found).found.fps).toBe(30);
+    }
+    const calm = fresh(60); calm.aim(30); ride(calm, PHONES.slow, 30); expect(calm.faster).toBe(0);          // who wants thirty has them
+  });
   it('listens to what the player wants', () => { const r = fresh(120); r.aim(30); const x = ride(r, { ...PHONES.fast, hz: 120 }, 20); expect(x.end.fps).toBe(30); r.aim(120); expect(ride(r, { ...PHONES.fast, hz: 120 }, 20, [0], 30000).end.fps).toBe(120); });
   it('stays calm when nobody asks, and after the page was hidden', () => {
     const r = fresh(60), was = r.found; for (let i = 0; i < 500; i++) r.drew(90, 90, true); expect(r.found).toEqual(was);

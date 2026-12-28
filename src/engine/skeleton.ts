@@ -1,6 +1,6 @@
 /** Skeletons without a scene graph: sampled clips, blending, forward kinematics and two-bone reaches. Unit scale throughout. */
 import type { Gltf } from './files.ts';
-import { type Mat4, type Quat, type V3, clamp, quat, smooth, v3 } from './math.ts';
+import { type Mat4, type Quat, type V3, clamp, quantiles, quat, smooth, v3 } from './math.ts';
 
 export interface Rig {
   n: number; names: string[]; at: Map<string, number>; parent: Int16Array; order: number[];
@@ -138,7 +138,7 @@ export function makeBody(src: Gltf, rig: Rig): Body {
     const P = p.attrs.POSITION, J = p.attrs.JOINTS_0, W = p.attrs.WEIGHTS_0; if (!P || !J || !W) continue;
     for (let i = 0; i < P.count; i++) { let k = 0; for (let c = 1; c < 4; c++) if (W.data[i * 4 + c] > W.data[i * 4 + k]) k = c; near[J.data[i * 4 + k]]?.push([P.data[i * 3], P.data[i * 3 + 1], P.data[i * 3 + 2]]); }
   }
-  const at = (n: string) => rig.at.get(n) ?? 0, pos = (n: string) => posOf({ p: rig.restP, q: rig.restQ }, at(n)), of = (...n: string[]) => n.flatMap(x => (rig.at.has(x) ? near[at(x)] : [])), rank = (a: number[], f: number, none: number) => (a.length > 5 ? a.sort((x, y) => x - y)[Math.round((a.length - 1) * f)] : none);
+  const at = (n: string) => rig.at.get(n) ?? 0, pos = (n: string) => posOf({ p: rig.restP, q: rig.restQ }, at(n)), of = (...n: string[]) => n.flatMap(x => (rig.at.has(x) ? near[at(x)] : [])), rank = quantiles();
   const o: Body = { bone: new Int16Array(PARTS * 2), at: new Float32Array(PARTS * 6), r: new Float32Array(PARTS * 2), upper: 0, fore: [0, 0], hand: 0 };
   const put = (part: number, end: number, bone: string, p: V3, r: number) => { const j = at(bone), k = part * 2 + end; o.bone[k] = j; o.at.set(quat.rot(quat.inv(rig.restQ.subarray(j * 4, j * 4 + 4)), v3.sub(p, pos(bone))), k * 3); o.r[k] = r; };
   /** Thickness around the line a to b, in its first and its second half. */

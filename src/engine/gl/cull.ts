@@ -22,7 +22,8 @@ export function createCull(kinds: readonly Kind[], sizes: Float32Array, n: numbe
 /** The same, with a stop now and then: fifty thousand things take longer than a picture may wait. */
 export function* cullInPieces(kinds: readonly Kind[], sizes: Float32Array, n: number): Generator<void, Cull> {
   // groups: the things of one kind in one square, all groups of a square one after the other
-  const groups: { square: number; kind: number; c: number }[] = []; kinds.forEach((k, kind) => { for (let c = 0; c < k.cells.length; c += 8) { const o = k.members[k.cells[c + 6]] * 12; groups.push({ square: Math.floor(sizes[o] / 80 + 512) * 1024 + Math.floor(sizes[o + 2] / 80 + 512), kind, c }); } }); groups.sort((a, b) => a.square - b.square || a.kind - b.kind);
+  const groups: { square: number; kind: number; c: number }[] = []; kinds.forEach((k, kind) => { for (let c = 0; c < k.cells.length; c += 8) { const o = k.members[k.cells[c + 6]] * 12; groups.push({ square: Math.floor(sizes[o] / 80 + 512) * 1024 + Math.floor(sizes[o + 2] / 80 + 512), kind, c }); } }); yield; groups.sort((a, b) => a.square - b.square || a.kind - b.kind);
+  yield;
   const total = kinds.reduce((a, k) => a + k.members.length, 0), at = new Uint32Array(n), P = new Float32Array(total * 4), S = new Float32Array(total), seed = new Float32Array(total), who = new Uint32Array(total);
   const G = new Float32Array(groups.length * 6), first = new Uint32Array(groups.length), last = new Uint32Array(groups.length), end = new Uint32Array(groups.length), kindOf = new Uint16Array(groups.length), boxes_: number[] = [], from: number[] = []; let t = 0;
   yield; for (let i = 0; i < groups.length; i++) { const g = groups[i]; if (i % 48 === 47) yield;

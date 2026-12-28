@@ -100,7 +100,8 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
   function* place(file: InstanceFile) {
   file = yield* onWheels(file, lib);
   yield; const used = [...new Set(file.type)].map(t => file.types[t]).filter(n => lib.models.has(n)), index = new Map(used.map((n, i) => [n, i])), models = used.map(n => lib.models.get(n)!), kindOf = file.types.map(n => index.get(n) ?? -1);
-  const keep: number[] = []; for (let i = 0; i < file.count; i++) if (kindOf[file.type[i]] >= 0) keep.push(i);
+  yield; const keep: number[] = []; for (let i = 0; i < file.count; i++) if (kindOf[file.type[i]] >= 0) keep.push(i);
+  yield;
   const n = keep.length, data = new ArrayBuffer(Math.max(1, n) * 48), f = new Float32Array(data), u = new Uint32Array(data), per = new Uint32Array(Math.max(1, used.length)), rnd = rng(11), sways = used.map(n => (/^(oak|cypress|shrub|agave|pine|euca|palm|pampas|ceanothus|manzanita|fern|reeds|weed|bunting|flag)/.test(n) ? 1 : 0)), own: number[][] = used.map(() => []);
   for (let k = 0; k < n; k++) {
     if (k % 500 === 499) yield; const i = keep[k], o = k * 12, t = kindOf[file.type[i]]; per[t]++; own[t].push(k);
@@ -124,9 +125,11 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
     facts.push({ ...squares(own[k], f, m.radius + Math.hypot(m.center[0], m.center[1], m.center[2])), reach: m.radius, off: Math.hypot(m.center[0], m.center[1], m.center[2]), lod, levels: L, casts: !flat, stretch: sh, groups, bits: 0, all, center: m.center, radius: m.radius, small: few });
   }
   const facts_ = { file, used, n, instBuf, items, facts, glass, fresh: true, slot: new Map(keep.map((i, k) => [i, k])), sizes: f, draws: draws.length / 4 };
+  yield;
   // solid before cut-out, then everything of one material: with WebGL a change of material costs more than what a better order would hide
   const looks = new Map<Material, number>(); if (soft) for (const it of items[0]) if (!looks.has(it.prim.mat)) looks.set(it.prim.mat, looks.size); const nth = (it: Item) => it.prim.mat.order * 4096 + (looks.get(it.prim.mat) ?? 0);
-  if (soft) return { ...facts_, cull: yield* cullInPieces(facts, f, n), order: items.slice(0, 3).map(v => v.slice().sort((a, b) => nth(a) - nth(b) || a.list - b.list)), gone: [instBuf], list: null!, counts: null!, args: null!, zero: null!, cg: null!, ag: null! };
+  const order: Item[][] = []; if (soft) for (const v of items.slice(0, 3)) { yield; order.push(v.slice().sort((a, b) => nth(a) - nth(b) || a.list - b.list)); }
+  if (soft) return { ...facts_, cull: yield* cullInPieces(facts, f, n), order, gone: [instBuf], list: null!, counts: null!, args: null!, zero: null!, cg: null!, ag: null! };
   const list = buffer(g, 'visible', Math.max(4, total * 4), U.storage | U.vertex), counts = buffer(g, 'counts', slots * 4, U.storage), args = buffer(g, 'args', Math.max(20, draws.length / 4 * 20), U.storage | U.indirect | U.copySrc), zero = new Uint32Array(slots);
   const cg = cullPass.bind([cub, instBuf, buffer(g, 'kinds', new Uint8Array(kinds), U.storage), buffer(g, 'bases', base, U.storage), counts, list]), ag = argPass.bind([buffer(g, 'draws', new Uint32Array(draws.length ? draws : [0, 0, 0, 0]), U.storage), counts, args]);
   return { ...facts_, cull: null!, order: null!, list, counts, args, zero, cg, ag, gone: [instBuf, list, counts, args] };

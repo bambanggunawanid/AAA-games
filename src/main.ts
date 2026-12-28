@@ -61,7 +61,7 @@ function loop(t: number): void {
 }
 /** The pace that has proven right for this device, for the next visit; WebGL and WebGPU each have one. Only a ride tells, the title has less to draw. */
 let rode = 0; function keep(t: number): void {
-  const now = game!.state.ride && !model.paused ? engine!.found : null; if (!now) { rode = t; return; } if (t - rode < 25000) return; rode = t - 20000;
+  const now = game!.state.ride && !model.paused ? engine!.found : null; if (!now) { rode = t; host.refresh(engine!.faster); return; } if (t - rode < 25000) return; rode = t - 20000;
   const way = engine!.g.gl ? 'gl' : 'gpu', was = saved.pace[way]; if (was?.fps === now.fps && was.step === now.step && Math.abs(was.pixels - now.pixels) < 0.02) return; saved.pace[way] = now; saved.step = now.step; store.save();
 }
 requestAnimationFrame(loop);
@@ -84,7 +84,7 @@ async function load(): Promise<void> {
   let names: readonly string[] = [], solid: Solid[] = []; const obstacles = () => { const now = world.shared.scene.instances.names; if (now !== names) { names = now; const there = new Set(now), list = all.filter(o => there.has(kindOf[o.id!]) && (world.enriched || o.id! < early)); if (solid.length) void sorted(list); else solid = list; } return solid; };
   // where it all stands is sorted beforehand, or whoever rides just then would have to wait for it
   const sorted = async (list: Solid[]) => { const { chores } = world, it = hazardsInPieces(list); for (let r = it.next(); !r.done; r = it.next()) if (chores.over) await chores.turn(); solid = list; };
-  const made = createGame({ canvas, ui, audio, input, model, store, mobile, nearby: await phone }); if (failed) return; size(); made.enter({ engine, stage, track, get obstacles() { return obstacles(); } }, invited);
+  const made = createGame({ canvas, ui, audio, input, model, store, mobile, nearby: await phone }); if (failed) return; size(); const { fps } = engine.found ?? { fps: 0 }; host.refresh(fps === 45 ? 90 : fps === 40 ? 120 : 0); made.enter({ engine, stage, track, get obstacles() { return obstacles(); } }, invited);
   gaps.sort((a, b) => a - b); if (gaps.length > 40) engine.tune({ screen: gaps[Math.floor(gaps.length * 0.25)] });                          // while loading the screen showed how fast it is
   game = made; canvas.classList.add('on'); if (query.has('light')) ui.toast('The memory was full: a part of the land is missing. Settings, Picture brings it back.'); if (host.app) void audio.unlock();                          // in the app nobody has to touch the page before it may sound
   if (test) Object.assign(window, { duskline: { game, engine, model, ui, input, audio, host, track, stage, get obstacles() { return obstacles(); }, size } });

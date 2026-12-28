@@ -18,6 +18,7 @@ export interface Rhythm {
   /** Nothing in this picture was in the one before. `dark`: and nobody sees it yet. Only here the land gets richer or poorer, unless it is urgent. */
   cut(dark: boolean): void;
   /** The most pixels at each step, the fewest there may be, and those that are worth looking at; all in millions. */ limits(most: readonly number[], least: number, good: number): void;
+  /** A screen with 60 refreshes a second knows nothing between 60 and 30. How many it would need for a rate between them that this phone can keep; 0 when that is of no use. */ readonly faster: 0 | 90 | 120;
   /** Pictures a second that the player wants. */ aim(fps: number): void;
   /** The time between two refreshes, measured while there was little to do. */ screen(ms: number): void;
 }
@@ -35,7 +36,7 @@ function memory() {
 /** `start`: what was found last time, or only the step to begin with. */
 export function createRhythm(from: Found | number | null = null): Rhythm {
   const start = typeof from === 'object' ? from : null; let most: readonly number[] = [0.85, 1.15, 1.6, 2.3], least = 0.3, good = 0.55, smooth = 60, refresh = RATES[0];
-  let step = start?.step ?? (typeof from === 'number' ? from : 1), pixels = start?.pixels ?? 1.15, every = Math.max(1, Math.round((start ? 1000 / start.fps : 0) / refresh)), first = 1, last = 2;
+  let step = start?.step ?? (typeof from === 'number' ? from : 1), pixels = start?.pixels ?? 1.15, every = 1, first = 1, last = 2;
   /** The time for a picture grows like `rest` + pixels: what does not depend on them, in millions of them. Large when the processor is what is slow. */ let rest = start?.rest ?? 0.5;
   let now = 0, tick = -1e9, drawn = 0, ticked = 0, asked = false, quiet = 3, known = !!start, slow = false;
   /** Gaps between pictures; whether the page itself was too busy for the one before; what the page and the card needed. */
@@ -48,11 +49,11 @@ export function createRhythm(from: Found | number | null = null): Rhythm {
   const cap = () => most[step] ?? most[most.length - 1], span = (n: number) => n * refresh, goal = (n: number) => (1000 / span(n) > smooth * 1.2 ? 0.62 : AIM) * span(n);
   const forget = () => { gaps.clear(); own.clear(); pages.clear(); cards.clear(); quiet = 3; }, move = (n: number, p: number) => { every = n; pixels = Math.min(cap(), Math.max(least, p)); calm = now; forget(); };
   /** Which rates there are: from the slowest one that is as fast as wanted down to thirty. */
-  function rates(ms: number): void { const was = span(every); refresh = ms; first = Math.max(1, Math.floor(1000 / smooth / ms + 0.06)); last = Math.max(first, Math.floor(33.9 / ms + 0.06)); every = Math.min(last, Math.max(first, Math.round(was / ms))); if (look) look.every = Math.min(last, Math.max(first, Math.round(look.every * was / span(every)))); }
+  function rates(ms: number): void { const was = span(every); refresh = ms; first = Math.max(1, Math.floor(1000 / smooth / ms + 0.06)); last = Math.max(first, Math.floor(33.9 / ms + 0.06)); every = Math.min(last, Math.max(first, Math.ceil(was / ms - 0.2))); if (look) look.every = Math.min(last, Math.max(first, Math.ceil(look.every * was / span(every) - 0.2))); }
   /** The screen shows what the shortest usual gaps say. A gap that is no multiple of one sixtieth, and always the same, is a slow screen; a longer one may as well be a page that is late. */
   function screen(): void {
     if (ticks.n < 30 || ++ticked % 20) return; const ms = ticks.low(KEEP, 0.15), same = Math.abs(ticks.low(KEEP, 0.9) / ms - 1) < 0.06 && ms > 17.6 && ms < 30, r = same ? ms : ms > 17.6 ? RATES[0] : RATES.find(x => Math.abs(x / ms - 1) < 0.06) ?? refresh;
-    if (Math.abs(r / refresh - 1) > 0.02) { rates(r); forget(); }
+    if (Math.abs(r / refresh - 1) > 0.02) { rates(r); forget(); looked = -1e9; }                       // other rates than before: the next cut shows whether one of them is better
   }
 
   const lateBy = (i: number) => gaps.at(i) > span(every) + refresh * 0.5, late = (m: number) => { let k = 0; m = Math.min(m, gaps.n); for (let i = 0; i < m; i++) if (lateBy(i) && !own.at(i)) k++; return k; };
@@ -63,9 +64,10 @@ export function createRhythm(from: Found | number | null = null): Rhythm {
     const p = pixels, was = seen; seen = { p, T, at: now }; const c = cards.n > 2 ? cards.low(KEEP, sure ? 0.5 : 0.25) : T; if (c < T * 0.5) { rest = 20; return; }                    // the card is done long before the next picture comes
     if (!was || now - was.at > 8000 || Math.abs(Math.log(p / was.p)) < 0.13) return; const [a, b] = p > was.p ? [seen, was] : [was, seen], r = a.T <= b.T * 1.02 ? 20 : (b.T * a.p - a.T * b.p) / (a.T - b.T), k = Math.min(20, Math.max(0.1, r)); rest = k > 8 ? 20 : rest > 8 ? k : rest + (k - rest) * 0.7;
   }
+  /** What was needed last, and for how many pixels. */ const newest = { T: 0, p: 0 };
   /** Where a phone belongs that needs T ms for the pixels it draws now. `from`: the rate it had; a faster one has to be worth it. */
   function place(T: number, from: number): { n: number; p: number; ok: boolean } {
-    const page = pages.low(30, 0.6), tied = now < roof.until; let p = 0;
+    newest.T = T; newest.p = pixels; const page = pages.low(30, 0.6), tied = now < roof.until; let p = 0;
     for (let n = first; n <= last; n++) {
       p = goal(n) * (rest + pixels) / T - rest; if (tied && n < roof.every) continue; if (tied && n === roof.every) p = Math.min(p, roof.pixels);
       if (page < 0.85 * span(n) && p >= good * (n < from ? 1.3 : 1) * (1000 / span(n) > smooth * 1.2 ? 1.3 : 1)) return { n, p: Math.min(cap(), p), ok: true };
@@ -99,13 +101,16 @@ export function createRhythm(from: Found | number | null = null): Rhythm {
     rose = now; move(to.n, to.n < every ? to.p : Math.min(to.p, pixels * 1.5));
   }
 
-  if (start) every = Math.max(1, Math.round(1000 / start.fps / refresh)); rates(refresh);
+  if (start) every = Math.max(1, Math.ceil(1000 / start.fps / refresh - 0.2)); rates(refresh);
   return {
     get every() { return every; }, get pixels() { return Math.min(pixels, cap()); }, get step() { return step; }, get refresh() { return refresh; }, get slow() { return slow; }, get known() { return known; }, get looking() { return look !== null; },
     get found() { const f = look ?? { every, pixels, step }; return { fps: Math.round(1000 / span(f.every)), pixels: Math.round(f.pixels * 1000) / 1000, step: f.step, rest: Math.round(rest * 100) / 100 }; },
+    get faster() {
+      if (!known || look || !newest.T || every !== last || span(every) < 30 || refresh < 16 || smooth > 60 || smooth < 45) return 0; const fits = (ms: number) => AIM * ms * (rest + newest.p) / newest.T - rest >= good * 1.2 && pages.low(30, 0.6) < 0.8 * ms; return fits(1000 / 45) ? 90 : fits(25) ? 120 : 0;
+    },
     limits(m, l, g) { most = m; least = l; good = g; pixels = Math.min(cap(), Math.max(l, pixels)); },
     aim(fps) { if (fps === smooth) return; smooth = fps; every = Math.max(1, Math.round(1000 / fps / refresh)); roof.until = -1e9; rates(refresh); forget(); if (known) looked = -1e9; },
-    screen(ms) { const r = RATES.find(x => Math.abs(x / ms - 1) < 0.07); if (r) rates(r); },
+    screen(ms) { const r = RATES.find(x => Math.abs(x / ms - 1) < 0.07); if (r && r !== refresh) { rates(r); looked = -1e9; } },
     due(t) {
       const d = t - tick; tick = t; if (d > 1000 || d <= 0) { drawn = now = t; calm = t; ticks.clear(); forget(); if (look) look.from = t; return asked = true; }                       // the page was hidden
       ticks.push(d); screen(); const gap = t - drawn; if (gap < span(every) - refresh * 0.4) return false;

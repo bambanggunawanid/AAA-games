@@ -12,7 +12,7 @@
  *  drawn bones all the same; the difference shows as a jump in the first frame, nothing else. */
 import { PARTS, type Measures, type P3, type Plan, type Pose, makePlan, newPose } from '../game/body.ts';
 import type { Gltf } from './files.ts';
-import { type Mat4, type Quat, type V3, m4, quat, v3 } from './math.ts';
+import { type Mat4, type Quat, type V3, m4, quat, quantiles, v3 } from './math.ts';
 import { type Rig, type World, posOf, rotOf } from './skeleton.ts';
 
 /** The bone that carries each part. */
@@ -22,7 +22,7 @@ const SHARED: Record<string, readonly [number, number, number]> = { spine_01: [0
 
 /** Bones of a braid from the head down, if there is one. */
 const braidOf = (rig: Rig): number[] => rig.names.flatMap((n, j) => (/^hair_\d+$/.test(n) ? [j] : [])).sort((a, b) => (rig.names[a] < rig.names[b] ? -1 : 1)), clampR = (r: number) => Math.min(0.05, Math.max(0.01, r));
-const rank = (a: number[], f: number, none: number) => (a.length > 5 ? a.sort((x, y) => x - y)[Math.round((a.length - 1) * f)] : none);
+const rank = quantiles();
 
 /** Measures a character: joints from the rig, thickness slice by slice from the drawn mesh, loose clothes and helmet included. `skates`: height of the wheel frames below the soles, 0 = none. */
 export function planOf(src: Gltf, rig: Rig, skates = 0): Plan {

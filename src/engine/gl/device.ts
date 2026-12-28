@@ -277,10 +277,12 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
       if (part) { gl.disable(gl.SCISSOR_TEST); part = null; }
     },
   };
-  function frameOf(v: View, depth: View | null): WebGLFramebuffer {
+  const sound = new Set<string>(); function frameOf(v: View, depth: View | null): WebGLFramebuffer {
     const home = v.mips === v.tex.mipLevelCount && v.layer === 0 ? v.tex.createView() : v; home.fbos ??= new Map(); let f = home.fbos.get(depth); if (f) return f; f = gl.createFramebuffer()!; home.fbos.set(depth, f); target(f); if (!brief(v)) v.tex.frames.push(f);
     const put = (at: number, x: View) => { const t = x.tex; if (t.rb) gl.framebufferRenderbuffer(gl.FRAMEBUFFER, at, gl.RENDERBUFFER, t.rb); else if (t.target === gl.TEXTURE_2D) gl.framebufferTexture2D(gl.FRAMEBUFFER, at, gl.TEXTURE_2D, t.gl, x.mip); else gl.framebufferTextureLayer(gl.FRAMEBUFFER, at, t.gl, x.mip, x.layer); }, deepOnly = v.tex.format.startsWith('depth');
     put(deepOnly ? gl.DEPTH_ATTACHMENT : gl.COLOR_ATTACHMENT0, v); if (depth) put(gl.DEPTH_ATTACHMENT, depth); if (deepOnly) { gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE); }
+    // the question is asked once for each kind of frame: the page has to wait for the answer, and somebody may be riding
+    const kind = `${v.tex.format} ${v.tex.sampleCount} ${v.tex.target} ${depth?.tex.format}`; if (sound.has(kind)) return f; sound.add(kind);
     const s = gl.checkFramebufferStatus(gl.FRAMEBUFFER); if (s !== gl.FRAMEBUFFER_COMPLETE && !gl.isContextLost()) onError(`WebGL cannot draw into ${v.tex.label} (${v.tex.format}, 0x${s.toString(16)})`, false); return f;
   }
   /** Levels of a picture are drawn into once, while it is made. */
