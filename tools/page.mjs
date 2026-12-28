@@ -3,7 +3,7 @@
  *    node tools/page.mjs [ride night many fight crash start finish pause] [--pictures 240] [--w 800] [--h 360] [--dpr 2] [--of DIR] [--slow 5] [--profile 30] [--garbage 30] [--hide .dk] [--json out.json] [--port 5930]
  *  Times are those of this computer in ms, counted as work of the thread, so that a busy machine disturbs them little; a common phone needs four to six times as long.
  *    all      everything on the main thread for one picture, without `render`, which is the engine's own part (and here without a driver)
- *    step     simulation, camera, model of the interface    sound   what is told to the sound    stage   people, cars, lamps, dust
+ *    step     simulation, camera, model of the interface (and in the lines about single pictures `press`: what a pressed button does at once)    sound   what is told to the sound    stage   people, cars, lamps, dust
  *    ui       the interface's own JavaScript    page   what the browser makes of it: style, layout, paint, layers, commit    raster   painting itself, on another thread
  *    over     how often the whole screen is blended with something of the interface    writes   changes of the document in a picture
  *  --slow 5: the same with a processor that is five times slower by order of the browser, in time as it passes; then it is counted how many pictures come too late for 60 a second.
@@ -72,15 +72,15 @@ await page.evaluate(({ hide }) => {
   P.run = (n, each) => new Promise(done => {
     let left = n, frame = null; P.count = n; P.writes = 0; D.audio.update = f => { frame = f; };
     const part = (name, f) => { const me = () => { if (left > 0) P.part[requestAnimationFrame(me)] = name; f(); }; P.part[requestAnimationFrame(me)] = name; };
-    part('tool', () => { P.drive(); each?.(n - left); P.now += 1000 * DT; left--; if (left <= 0) { D.audio.update = hear; setTimeout(done, 60); } });
-    part('ui', () => P.thumbs()); part('step', () => D.game.step(P.now, DT)); part('sound', () => { if (frame) hear(frame); frame = null; }); part('stage', () => D.game.paint()); part('render', () => { if (scene) { render(scene); if (gl) { gl.clearColor(left % 2, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); } } scene = null; });
+    part('tool', () => { P.drive(); P.now += 1000 * DT; left--; if (left <= 0) { D.audio.update = hear; setTimeout(done, 60); } });
+    part('press', () => each?.(n - left - 1)); part('ui', () => P.thumbs()); part('step', () => D.game.step(P.now, DT)); part('sound', () => { if (frame) hear(frame); frame = null; }); part('stage', () => D.game.paint()); part('render', () => { if (scene) { render(scene); if (gl) { gl.clearColor(left % 2, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); } } scene = null; });
   });
   /** What leads up to each scene, and what happens in it. Chance is the same every time: the same rivals, cars and crates. */
   const chance = seed => () => { seed = (seed + 0x6d2b79f5) >>> 0; let t = Math.imul(seed ^ (seed >>> 15), seed | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
   const begin = (mode = 0, night = 0) => { Math.random = chance(11); D.game.actions.ride(mode, night); P.off = false; }, clock = s => () => D.game.state.clock > s * 1000, L = D.track;
   P.scenes = {
     ride: [() => { begin(); P.until(clock(20)); }], night: [() => { begin(0, 1); P.until(clock(20)); }],
-    fight: [() => { begin(1); P.until(clock(38)); }], start: [() => { begin(); P.go(1.2); }],
+    fight: [() => { begin(1); P.until(clock(38)); }], start: [() => { if (D.game.state.ride) D.game.actions.quit(); P.want = null; for (let i = 0; i < 90; i++) D.game.step(P.now += 1000 * DT, DT); }, i => { if (i === 20) begin(); }],
     crash: [() => { begin(); P.until(clock(18)); P.off = true; P.until(() => D.game.state.ride.rider.crash); P.off = false; P.want = null; D.input.touch({ steer: 0, tuck: false, slide: false, brake: false }); const was = P.drive; P.drive = () => {}; P.back = () => { P.drive = was; }; }],
     finish: [() => { begin(); P.until(clock(18)); D.game.state.ride.put(L.finish - 14, 0.5, 14); P.go(0.2); }], pause: [() => { begin(); P.until(clock(20)); }, i => { if (i === 30) for (const type of ['keydown', 'keyup']) document.body.dispatchEvent(new KeyboardEvent(type, { key: 'Escape', code: 'Escape', bubbles: true })); }],
     many: [async () => {                                        // a room with fifteen others, who ride all around
