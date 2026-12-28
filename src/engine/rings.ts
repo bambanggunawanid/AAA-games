@@ -99,7 +99,7 @@ struct Rings { ring: array<Ring, ${COUNT}>, bridge: vec4f, deck: vec4f }        
 @group(3) @binding(3) var ringC: texture_2d_array<f32>;
 @group(3) @binding(4) var ringM: texture_2d_array<f32>;
 @group(3) @binding(1) var grainRoad: texture_2d<f32>;              // way it faces x y, brightness (see bright), roughness
-@group(3) @binding(5) var grainLand: texture_2d_array<f32>;       // the same of blades, soil, rock and gravel
+@group(3) @binding(5) var grainLand: texture_2d_array<f32>;       // the same of blades, soil, rock, gravel and sand
 @group(3) @binding(2) var crackTex: texture_2d<f32>;
 struct Ground { c: vec4f, m: vec4f, fine: f32, left: f32 }          // both pictures, the share of the finest ring in them, and the share for which there is no ring
 fn ground(x: vec2f, gx: vec2f, gy: vec2f, both: bool) -> Ground {
@@ -114,14 +114,17 @@ fn ground(x: vec2f, gx: vec2f, gy: vec2f, both: bool) -> Ground {
 fn bright(g: f32) -> f32 { return 4.0 * g * g; }                    // bright stones have up to four times what is there on average
 struct Stuff { n: vec3f, rough: f32, grass: f32, open: f32 }
 fn stuff(m: vec4f) -> Stuff { let q = (m.xy - 0.50196) / 0.498; return Stuff(vec3f(q.x, sqrt(max(0.02, 1.0 - dot(q, q))), q.y), 0.2 + 1.6 * min(m.z, 0.5) - 0.4 * max(m.z - 0.5, 0.0), sat(m.z * 2.0 - 1.0), m.w); }
+// which grain flat land has, by what grows there and how bright it is, and how much of it: wet sand is smooth
+fn grainOf(grass: f32, col: vec3f) -> i32 { return select(select(1, 4, luma(col) > 0.33), 0, grass > 0.12); }
+fn grainy(rough: f32) -> f32 { return smoothstep(0.3, 0.6, rough); }
 // fields look like straw from afar: how much brighter than the thatch between the stems. big, mid: as in cover()
 fn strawy(big: f32, mid: f32) -> vec3f { return mix(vec3f(1.074, 1.202, 1.340), vec3f(1.545, 1.787, 2.155), big) * mix(0.80, 1.14, mid); }
 `;
 
 /* ---------- pictures made while loading ---------- */
 
-/** Kinds of the tiles (TILE in wgsl/gbuffer.ts) whose grain is seen close by: thatch, soil, rock, gravel. */
-const KINDS = [0, 2, 3, 5], /** Level of a tile with texels of this size. */ blurAt = (width: number, metres: number, size: number) => Math.max(0, Math.log2(size * width / metres));
+/** Kinds of the tiles (TILE in wgsl/gbuffer.ts) whose grain is seen close by: thatch, soil, rock, gravel, sand. */
+const KINDS = [0, 2, 3, 5, 4], /** Level of a tile with texels of this size. */ blurAt = (width: number, metres: number, size: number) => Math.max(0, Math.log2(size * width / metres));
 const TILE_METRES = [3, 4, 3, 6, 3, 2, 3];
 /** One level of a picture out of another one: the same smaller, or its grain, which is what a ring does not show: brightness in parts of that of a ring's texel, and bumps finer than that. Where the grain is
  *  as coarse as a texel nothing is left of it, so it ends by itself where the ring is sharp enough. `own`: the ring does not tell how the ground faces (the road is flat), so all of the bumps stay. */

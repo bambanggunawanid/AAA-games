@@ -62,8 +62,13 @@ describe('rings of painted ground', () => {
 describe.skipIf(!canServe)('the painter on WebGL', () => {
   let b: Bench; const ride = (from: number, to: number, step: number, cut = false) => { for (let s = from, i = 0; s < to; s += step, i++) b.frame(s, cut && !i); };
   beforeAll(async () => { b = await bench(['rider_a', 'rider_anim', 'board', 'wagon', 'van', 'pickup', 'grass', 'oak_a', 'rocks', 'props']); }, 60000); afterAll(() => b?.engine.destroy());
+  it('has a frame with both pictures for every ring and level', () => {
+    b.fake.loud = true; b.engine.rings!.rush(); b.frame(690, true); b.fake.loud = false; const G = b.fake.gl, frames = new Map<unknown, { at: Map<number, unknown[]>; draws: unknown }>(); let now: unknown = null;
+    for (const [k, a] of b.fake.log) { if (k === 'bindFramebuffer' && a[0] === G.FRAMEBUFFER) now = a[1]; if (k === 'framebufferTextureLayer') { let f = frames.get(now); if (!f) frames.set(now, f = { at: new Map(), draws: null }); f.at.set(a[1] as number, a.slice(2)); } if (k === 'drawBuffers' && frames.has(now)) frames.get(now)!.draws = a[0]; }
+    const both = [...frames.values()].filter(f => f.at.has(G.COLOR_ATTACHMENT1)); expect(both.length).toBe(TEXELS.length * LEVELS); const places = new Set<string>(); for (const f of both) { const [t0, m0, l0] = f.at.get(G.COLOR_ATTACHMENT0)!, [t1, m1, l1] = f.at.get(G.COLOR_ATTACHMENT1)!; expect(t0).not.toBe(t1); expect([m0, l0]).toEqual([m1, l1]); expect(f.draws).toEqual([G.COLOR_ATTACHMENT0, G.COLOR_ATTACHMENT1]); places.add(`${m0} ${l0}`); } expect(places.size).toBe(both.length);
+  });
   it('fills the rings after a jump over a few pictures, and then paints strips only', () => {
-    const r = b.engine.rings!; b.frame(700, true); const first = r.painted; expect(first).toBeGreaterThan(300e3); expect(first).toBeLessThan(420e3 * 1.34); let n = 1; for (; r.missing > 0 && n < 20; n++) { b.frame(700 + n * 0.4); expect(r.painted).toBeLessThan(420e3 * 1.34); } expect(n).toBeLessThan(12);
+    const r = b.engine.rings!; r.forget(); b.frame(700, true); const first = r.painted; expect(first).toBeGreaterThan(300e3); expect(first).toBeLessThan(420e3 * 1.34); let n = 1; for (; r.missing > 0 && n < 20; n++) { b.frame(700 + n * 0.4); expect(r.painted).toBeLessThan(420e3 * 1.34); } expect(n).toBeLessThan(12);
     let sum = 0, most = 0; for (let i = 0; i < 120; i++) { b.frame(706 + i * 0.4); sum += r.painted; most = Math.max(most, r.painted); } expect(sum / 120).toBeLessThan(35e3); expect(most).toBeLessThanOrEqual(110e3 * 1.34); expect(b.errors).toEqual([]);
   });
   it('draws both pictures at once into frames that stay, never reads what it paints, and says so itself', () => {
@@ -72,7 +77,7 @@ describe.skipIf(!canServe)('the painter on WebGL', () => {
     let frame: unknown = null; const at: number[][][] = []; for (const [k, a] of b.fake.log) { if (k === 'bindFramebuffer') { frame = a[1]; at.push([]); } if (k === 'viewport') at[at.length - 1]?.push(a as number[]); } void frame;
     const strips = at.filter(v => v.length > 1).map(v => v.slice(1)); expect(strips.length).toBeGreaterThan(20); expect(strips.length % LEVELS).toBe(0); for (let i = 0; i < strips.length; i += LEVELS) for (let m = 1; m < LEVELS; m++) expect(strips[i + m]).toEqual(strips[i].map(v => v.map(x => x / 2 ** m))); expect(G).toBeTruthy();
   });
-  it('paints everything at once for stills, and all of it anew when the light changes', () => { const r = b.engine.rings!; b.frame(2000, true); expect(r.missing).toBeGreaterThan(0); r.rush(); b.frame(2000); expect(r.missing).toBe(0); b.engine.night = true; expect(r.missing).toBe(768 * 768 * TEXELS.length); b.engine.night = false; });
+  it('paints everything at once for stills, and all of it anew when the light changes', async () => { const r = b.engine.rings!; b.frame(2000, true); expect(r.missing).toBeGreaterThan(0); await b.engine.settle(); b.frame(2000); expect(r.missing).toBe(0); b.engine.night = true; expect(r.missing).toBe(768 * 768 * TEXELS.length); b.engine.night = false; });
   it('looks the ground up instead of working it out: whoever draws it has no tiles, and most of its reads lie behind a question', () => {
     const all = b.fake.shaders.map(s => s.code), reads = (c: string) => (c.match(/\btexture(Grad|Lod)?\(|texelFetch\(/g) ?? []).length, drawn = all.filter(c => c.includes('GOut groundLight(') && !c.includes('gl_Position')), painted = all.filter(c => /out vec4 _fs2p_location1;/.test(c));
     expect(drawn.length).toBe(2); expect(painted.length).toBe(2); for (const c of drawn) { expect(c).not.toMatch(/_group_2_binding_[78]_fs/); expect(reads(c)).toBeLessThan(18); }                       // tilesA, tilesN

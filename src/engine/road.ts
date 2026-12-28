@@ -97,18 +97,18 @@ struct View { viewProj: mat4x4f, opts: vec4f }
 @group(1) @binding(0) var<uniform> view: View;
 ${maps}${light}
 struct VI { @location(0) p: vec3f, @location(1) n: vec4f, @location(2) uv: vec2f, @location(3) e: vec2f }
-struct VO { @builtin(position) pos: vec4f, @location(0) wp: vec3f, @location(1) n: vec3f, @location(2) t: vec3f, @location(3) at: vec4f, @location(4) age: vec4f, @location(5) air: vec3f, @location(6) sky: vec4f, @location(7) soft: vec2f }
-// at: d, s, metres beyond the asphalt, half its width. age: wear, sealant, patches, openness to the sky. sky: what a flat road mirrors, and how the painter's hand shook
+struct VO { @builtin(position) pos: vec4f, @location(0) wp: vec3f, @location(1) n: vec4f, @location(2) t: vec3f, @location(3) at: vec4f, @location(4) age: vec4f, @location(5) air: vec4f, @location(6) sky: vec4f, @location(7) soft: vec2f }
+// n: also the blurred shade of the trees. at: d, s, metres beyond the asphalt, half its width. age: wear, sealant, patches, openness to the sky. sky: what a flat road mirrors, and how the painter's hand shook
 @vertex fn vs(i: VI) -> VO {
   let a = i.n.z * PI; let t = vec3f(sin(a), 0.0, cos(a)); let n = octDecode(i.n.xy); let d = i.uv.x; let s = i.uv.y; let v = normalize(frame.cam.xyz - i.p); let r = reflect(-v, n); let l = textureSampleLevel(lightTex, sLinear, i.p.xz / NEAR + 0.5, 0.0);
   let age = vec4f(fbm2(vec2f(d * 0.35 + 9.0, s * 0.045)), smoothstep(0.42, 0.52, fbm2(vec2f(3.0, s * 0.02))), smoothstep(0.55, 0.62, fbm2(vec2f(floor(d / 4.0), floor(s / 23.0)) * 3.7)), 0.97 * mix(0.25, 1.0, l.r) * mix(1.0, 0.62, l.g));
-  return VO(view.viewProj * vec4f(i.p, 1.0), i.p, n, normalize(t - n * dot(n, t)), vec4f(i.uv, i.e), age, airOf(i.p), vec4f(z_skyRadiance(normalize(vec3f(r.x, max(r.y, 0.02), r.z))), (vnoise(vec2f(s * 0.35, 4.0)) - 0.5) * 0.02), vec2f(fbm2(i.p.xz / 90.0), fbm2(i.p.xz / 13.0 + 40.0)));
+  return VO(view.viewProj * vec4f(i.p, 1.0), i.p, vec4f(n, 1.0 - 0.8 * l.g), normalize(t - n * dot(n, t)), vec4f(i.uv, i.e), age, airOf(i.p), vec4f(z_skyRadiance(normalize(vec3f(r.x, max(r.y, 0.02), r.z))), (vnoise(vec2f(s * 0.35, 4.0)) - 0.5) * 0.02), vec2f(fbm2(i.p.xz / 90.0), fbm2(i.p.xz / 13.0 + 40.0)));
 }
 ${CODE.slice(CODE.indexOf('// a painted stripe'), CODE.indexOf('@fragment'))}
 @fragment fn fs(i: VO) -> GOut {
   let d = i.at.x; let e = i.at.z; let hw = i.at.w; let gx = dpdx(i.wp); let gy = dpdy(i.wp); let ux = dpdx(i.at.xy); let uy = dpdy(i.at.xy); let aa = abs(ux.x) + abs(uy.x); let to = frame.cam.xyz - i.wp; let far = length(to); let v = to / far;
   // on the asphalt the first picture is enough: the road is flat, and what it is made of is known
-  let verge = e > -0.45; let g = ground(i.wp.xz, gx.xz, gy.xz, verge); var col = g.c.rgb; var sun = g.c.a; let n0 = normalize(i.n); var n = n0; var rough = 0.67; var open = i.age.w; var grass = 0.0; let hard = 1.0 - smoothstep(0.3, 1.6, e);
+  let verge = e > -0.45; let g = ground(i.wp.xz, gx.xz, gy.xz, verge); var col = g.c.rgb; var sun = g.c.a; let n0 = normalize(i.n.xyz); var n = n0; var rough = 0.67; var open = i.age.w; var grass = 0.0; let hard = 1.0 - smoothstep(0.6, 2.2, e);
   if (g.left > 0.0) { // no ring has it (yet)
     col += mix(vec3f(0.110, 0.104, 0.096), mix(vec3f(0.27, 0.21, 0.14), vec3f(0.25, 0.185, 0.095), smoothstep(0.6, 1.9, e)), smoothstep(-0.1, 0.1, e)) * g.left; sun += textureSampleLevel(zSunvis, sLinear, i.wp.xz / NEAR + 0.5, 0.0).r * g.left;
   }
@@ -117,7 +117,7 @@ ${CODE.slice(CODE.indexOf('// a painted stripe'), CODE.indexOf('@fragment'))}
   if (far < 18.0) {
     let f = smoothstep(18.0, 14.0, far); var q = vec4f(0.0);
     if (e < 0.0) { q = textureSampleGrad(grainRoad, sAniso, i.at.xy / 3.0, ux / 3.0, uy / 3.0); rough = mix(rough, q.w, f); }
-    else if (hard > 0.5) { q = textureSampleGrad(grainLand, sAniso, i.at.xy / 2.0, 3, ux / 2.0, uy / 2.0); } else { q = textureSampleGrad(grainLand, sAniso, i.wp.xz / 3.0, select(1, 0, grass > 0.12), gx.xz / 3.0, gy.xz / 3.0); }
+    else if (hard > 0.5) { q = textureSampleGrad(grainLand, sAniso, i.at.xy / 2.0, 3, ux / 2.0, uy / 2.0); } else { q = textureSampleGrad(grainLand, sAniso, i.wp.xz / 3.0, grainOf(grass, col), gx.xz / 3.0, gy.xz / 3.0); }
     let shine = bright(q.z); stones = (shine - 1.0) * f; col *= 1.0 + stones; bump = (q.xy - 0.50196) * 2.0 * f; if (hard <= 0.5) { n = normalize(n + vec3f(bump.x, 0.0, -bump.y) * (1.0 - 0.4 * grass)); bump = vec2f(0.0); }
   }
   if (e < 0.1) {
@@ -138,7 +138,7 @@ ${CODE.slice(CODE.indexOf('// a painted stripe'), CODE.indexOf('@fragment'))}
   n = normalize(n + (b * -bump.x + i.t * bump.y) * 0.9); var sky = i.sky.rgb;
   // against the light every stone mirrors another piece of the sky
   if (far < 18.0 && dot(frame.sun.xyz, v) < -0.2 && hard > 0.0) { let r = reflect(-v, n); sky = mix(sky, z_skyRadiance(normalize(vec3f(r.x, max(r.y, 0.02), r.z))) * sat(1.0 + 1.2 * dot(r, n)), smoothstep(18.0, 14.0, far)); }
-  return groundLight(i.wp, v, far, n, col, sun, open, rough, grass, hard, sky, i.air, i.pos);
+  return groundLight(i.wp, v, far, n, col, sun, mix(1.0, i.n.w, g.fine), open, rough, grass, hard, sky, i.air, i.pos);
 }`;
 
 const MARKS = /* wgsl */`${FRAME}${MATHS}

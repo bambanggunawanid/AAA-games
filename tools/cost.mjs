@@ -62,8 +62,6 @@ const out = await page.evaluate(async ({ places, only, night, bots, step }) => {
   const paint = mode => { C.mode = mode; D.game.paint(); const px = new Uint8Array(4); C.raw.readPixels.call(gl, 0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); };
   for (const s of places) {
     const ride = D.game.state.ride, r = { s }; ride.put(s, 0.6, 15); go(0.7); D.engine.rings?.rush(); for (let i = 0; i < 3; i++) { go(DT); paint(''); } r.size = D.engine.stats().split(' at ')[0];
-    // what the ride has painted anew of the ground around the lens (rings.ts), all levels together
-    if (D.engine.rings) { let sum = 0, most = 0; for (let i = 0; i < 24; i++) { go(DT); paint('none'); sum += D.engine.rings.painted; most = Math.max(most, D.engine.rings.painted); } C.mode = ''; D.engine.rings.forget(); D.engine.rings.rush(); paint(''); r.ground = { mean: sum / 24, most, speed: D.game.state.ride.rider.speed }; }
     // two pictures, because the second shadow box is drawn in every other one
     if (only.includes('calls') || only.includes('area') || only.includes('time')) { C.rows = {}; C.passes = {}; C.calls = {}; C.bytes = 0; for (let i = 0; i < 2; i++) { go(DT); paint('count'); } C.mode = ''; const half = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === 'number' ? v / 2 : Object.fromEntries(Object.entries(v).map(([a, b]) => [a, a === 'w' || a === 'h' ? b : b / 2]))])); r.rows = half(C.rows); r.passes = half(C.passes); r.calls = half(C.calls); r.bytes = C.bytes / 2; }
     const kinds = Object.keys(r.rows ?? {}).filter(k => !/shadow|glow|to the screen|^ring /.test(k));
@@ -76,6 +74,8 @@ const out = await page.evaluate(async ({ places, only, night, bots, step }) => {
       const N = C.nodes; let patches = 0, dark = 0; for (let i = 0; i < N.count; i++) { const [x, z, size] = N.sorted.subarray(i * 4, i * 4 + 4); let see = false; for (let a = 0; a <= 8 && !see; a++) for (let b = 0; b <= 8 && !see; b++) { const u = x + size * a / 8, v = z + size * b / 8; see = clear(e, u, height(u, v) + 0.5, v); } patches++; if (!see) dark++; } r.land = { patches, hidden: dark };
     }
     if (only.includes('cpu')) { const steps = [], paints = []; for (let i = 0; i < 90; i++) { now += DT * 1000; const a = performance.now(); D.game.step(now, DT); const b = performance.now(); C.mode = 'none'; D.game.paint(); const c = performance.now(); C.mode = ''; steps.push(b - a); paints.push(c - b); if (i % 10 === 9) await sleep(); } const mid = a => a.sort((x, y) => x - y)[a.length >> 1]; r.cpu = { step: mid(steps), paint: mid(paints), worst: Math.max(...steps) + Math.max(...paints) }; }
+    // what the ride paints anew of the ground around the lens (rings.ts), all levels together; last, because it goes on for a while
+    if (D.engine.rings) { let sum = 0, most = 0; for (let i = 0; i < 24; i++) { go(DT); paint('none'); sum += D.engine.rings.painted; most = Math.max(most, D.engine.rings.painted); } C.mode = ''; D.engine.rings.forget(); r.ground = { mean: sum / 24, most, speed: D.game.state.ride.rider.speed }; }
     done.push(r); await sleep();
   } return { step: D.engine.step, quality: D.engine.quality, places: done };
 }, { places, only: [...only], night, bots, step });

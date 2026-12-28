@@ -88,9 +88,9 @@ const DRAW = (light: string): string => {
 struct View { viewProj: mat4x4f, opts: vec4f }
 @group(1) @binding(0) var<uniform> view: View;
 ${GROUND.slice(0, GROUND.indexOf('struct Cover'))}${HEIGHT}${light}
-struct VO { @builtin(position) pos: vec4f, @location(0) wp: vec3f, @location(1) air: vec4f, @location(2) soft: vec2f }        // air: its light in this direction; 1 below the bridge. soft: the wide noises of cover()
+struct VO { @builtin(position) pos: vec4f, @location(0) wp: vec3f, @location(1) air: vec4f, @location(2) soft: vec4f }        // air: see airOf. soft: the wide noises of cover(), 1 below the bridge, blurred shade of the trees
 ${corners.replace(end, `let q = p.xz - rings.bridge.xy; let along = dot(q, rings.bridge.zw); let under = abs(q.x * rings.bridge.w - q.y * rings.bridge.z) < rings.deck.y && along > -1.0 && along < rings.deck.x + 1.0 && p.y < rings.deck.z + rings.deck.w * along - 1.5;
-  return VO(view.viewProj * vec4f(p, 1.0), p, vec4f(airOf(p), select(0.0, 1.0, under)), vec2f(fbm2(p.xz / 90.0), fbm2(p.xz / 13.0 + 40.0)));`)}
+  return VO(view.viewProj * vec4f(p, 1.0), p, airOf(p), vec4f(fbm2(p.xz / 90.0), fbm2(p.xz / 13.0 + 40.0), select(0.0, 1.0, under), 1.0 - 0.8 * textureSampleLevel(lightTex, sLinear, p.xz / NEAR + 0.5, 0.0).g));`)}
 // Ground that no ring holds: far hills, what lies below the bridge, and all of it in the first picture after a jump. As cover(), but out of the middle colours of the tiles
 fn bare(wp: vec3f, gx: vec2f, gy: vec2f, big: f32, mid: f32) -> Ground {
   let near = max(abs(wp.x), abs(wp.z)) < NEAR * 0.5 - 2.0; let size = select(FAR, NEAR, near); let uv = wp.xz / size + 0.5; var xy: vec2f; var c: vec4f; var l: vec4f; var sun = 1.0;
@@ -106,7 +106,7 @@ fn bare(wp: vec3f, gx: vec2f, gy: vec2f, big: f32, mid: f32) -> Ground {
   let stand = grass * c.r * (1.0 - wet); return Ground(vec4f(col, sun), vec4f(base.xz * 0.498 + 0.50196, select(mix(0.40, 0.02, wet * 0.8), 0.5 + 0.5 * stand, stand > 0.02), mix(0.25, 1.0, l.r) * mix(1.0, 0.62, l.g)), 0.0, 0.0);
 }
 @fragment fn fs(i: VO) -> GOut {
-  let gx = dpdx(i.wp); let gy = dpdy(i.wp); let to = frame.cam.xyz - i.wp; let d = length(to); var g = Ground(vec4f(0.0), vec4f(0.0), 0.0, 1.0); if (i.air.w <= 0.0) { g = ground(i.wp.xz, gx.xz, gy.xz, true); }
+  let gx = dpdx(i.wp); let gy = dpdy(i.wp); let to = frame.cam.xyz - i.wp; let d = length(to); var g = Ground(vec4f(0.0), vec4f(0.0), 0.0, 1.0); if (i.soft.z <= 0.0) { g = ground(i.wp.xz, gx.xz, gy.xz, true); }
   if (g.left > 0.0) { let f = bare(i.wp, gx.xz, gy.xz, i.soft.x, i.soft.y); g.c += f.c * g.left; g.m += f.m * g.left; }
   let q = stuff(g.m); var col = g.c.rgb * mix(vec3f(1.0), strawy(i.soft.x, i.soft.y), sat(q.grass * 2.2) * smoothstep(25.0, 130.0, d) * 0.85); var n = q.n;
   // rock on walls, from the side; blades and crumbs close by
@@ -115,9 +115,9 @@ fn bare(wp: vec3f, gx: vec2f, gy: vec2f, big: f32, mid: f32) -> Ground {
     let k = smoothstep(-0.12, 0.12, abs(n.x) - abs(n.z)); if (k > 0.0) { e += textureSampleGrad(grainLand, sAniso, i.wp.zy / 6.0, 2, gx.zy / 6.0, gy.zy / 6.0) * k; } if (k < 1.0) { e += textureSampleGrad(grainLand, sAniso, i.wp.xy / 6.0, 2, gx.xy / 6.0, gy.xy / 6.0) * (1.0 - k); }
     col *= mix(1.0, bright(e.z), steep); n = normalize(n + vec3f(e.x - 0.50196, 0.0, 0.50196 - e.y) * 2.0 * steep);
   } else if (g.fine > 0.0 && d < 18.0) {
-    e = textureSampleGrad(grainLand, sAniso, i.wp.xz / 3.0, select(1, 0, q.grass > 0.12), gx.xz / 3.0, gy.xz / 3.0); let f = g.fine * smoothstep(18.0, 14.0, d); col *= mix(1.0, bright(e.z), f); n = normalize(n + vec3f(e.x - 0.50196, 0.0, 0.50196 - e.y) * 2.0 * f * (1.0 - 0.4 * q.grass));
+    e = textureSampleGrad(grainLand, sAniso, i.wp.xz / 3.0, grainOf(q.grass, col), gx.xz / 3.0, gy.xz / 3.0); let f = g.fine * smoothstep(18.0, 14.0, d) * grainy(q.rough); col *= mix(1.0, bright(e.z), f); n = normalize(n + vec3f(e.x - 0.50196, 0.0, 0.50196 - e.y) * 2.0 * f * (1.0 - 0.4 * q.grass));
   }
-  return groundLight(i.wp, to / d, d, n, col, g.c.a, q.open, q.rough, q.grass, 0.0, vec3f(0.0), i.air.xyz, i.pos);
+  return groundLight(i.wp, to / d, d, n, col, g.c.a, mix(1.0, i.soft.w, g.fine), q.open, q.rough, q.grass, 0.0, vec3f(0.0), i.air, i.pos);
 }`;
 };
 

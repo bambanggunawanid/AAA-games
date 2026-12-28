@@ -124,16 +124,19 @@ fn gOut(albedo: vec3f, ao: f32, n: vec3f, rough: f32, mat: vec4f, frag: vec4f, p
   if (view.more.y > 0.0) { sun *= 1.0 - 0.8 * land.g; } if (mat.z == M_FIELD) { sun *= mix(1.0, ao, 0.35); }
   // one number for two things that never meet: how rough bare ground and asphalt are, and above a half how much grass stands there
   let stuff = select(clamp((rough - 0.2) / 1.6, 0.0, 0.49), 0.5 + 0.5 * mat.y, mat.y > 0.02);
-  return GOut(vec4f(albedo, sun), vec4f(n.xz * 0.498 + 0.50196, stuff, ao * mix(0.25, 1.0, land.r) * mix(1.0, 0.62, land.g)));
+  // light that goes to and fro between bright stones, as in shade()
+  let l = luma(albedo); let deep = max(ao, ((ao * (2.0404 * l - 0.3324) + (-4.7951 * l + 0.6417)) * ao + (2.7552 * l + 0.6903)) * ao);
+  return GOut(vec4f(albedo, sun), vec4f(n.xz * 0.498 + 0.50196, stuff, deep * mix(0.25, 1.0, land.r) * mix(1.0, 0.62, land.g)));
 }
 `;
 /** Light on the ground, which fills most of the picture: as `radiance` for its two kinds, but without what nobody misses there. The light of the air and what the road mirrors of the sky
- *  come from the corners of the mesh, haze is only worked out where there is any, and what is baked comes with the ground. `hard`: road, not land; `sky`: mirrored from the way it goes. */
+ *  come from the corners of the mesh, and what is baked comes with the ground. `hard`: road, not land; `sky`: what it mirrors; `trees`: their blurred shade, where the ring does not hold it and the shadow map ends. */
 export const GROUND_LIGHT = `${LIT_GROUND}
-fn airOf(p: vec3f) -> vec3f { return z_airLight(normalize(p - frame.cam.xyz)); }
-fn groundLight(p: vec3f, v: vec3f, d: f32, n: vec3f, col: vec3f, share: f32, open: f32, rough: f32, grass: f32, hard: f32, sky: vec3f, air: vec3f, frag: vec4f) -> GOut {
+// light of the air in this direction, and how much thinner it is at this height
+fn airOf(p: vec3f) -> vec4f { return vec4f(z_airLight(normalize(p - frame.cam.xyz)), exp(-max(0.5 * (frame.cam.y + p.y), 0.0) / 1400.0)); }
+fn groundLight(p: vec3f, v: vec3f, d: f32, n: vec3f, col: vec3f, share: f32, trees: f32, open: f32, rough: f32, grass: f32, hard: f32, sky: vec3f, air: vec4f, frag: vec4f) -> GOut {
   let S = frame.sun.xyz; let nl0 = dot(n, S); let nl = sat(nl0); let nv = clamp(dot(n, v), 0.03, 1.0); let lv = dot(S, v); let a = rough * rough; var vis = share;
-  if (d < frame.splits.y && vis > 0.01 && nl0 > -0.6) { vis *= mix(z_sunAt(p, n, d), 1.0, smoothstep(frame.splits.y * 0.8, frame.splits.y, d)); }
+  if (d < frame.splits.y) { let f = smoothstep(frame.splits.y * 0.8, frame.splits.y, d); if (vis > 0.01 && nl0 > -0.6 && f < 1.0) { vis *= mix(z_sunAt(p, n, d), trees, f); } }
   // rough ground; and countless upright stems catch a low sun that flat ground would only graze
   let s = lv - nl * nv; let o = mix(0.832, 0.874, hard); let k = grass * mix(0.35, 0.8, smoothstep(25.0, 130.0, d)); var sun = col * nl * o * (1.0 + mix(0.7, 0.5, hard) * s / max(select(1.0, max(nl, nv), s > 0.0), 1e-3));
   if (k > 0.0) {
@@ -142,9 +145,9 @@ fn groundLight(p: vec3f, v: vec3f, d: f32, n: vec3f, col: vec3f, share: f32, ope
   }
   let h = normalize(S + v); let shine = z_ggx(sat(dot(n, h)), a) * z_smith(nl, nv, a) * nl; let k5 = pow(1.0 - sat(dot(v, h)), 5.0); let gloss = mix((0.03 + 0.97 * k5) * (1.0 - 0.8 * k), (0.04 + 0.96 * k5) * select(${EVENING.gloss.toFixed(3)}, 1.0, frame.night.x > 0.5), hard);
   var c = (sun / PI + vec3f(shine * gloss)) * frame.sunE.rgb * vis + col * open * (z_shIrradiance(n) + frame.ground.rgb * mix(0.35, 1.0, vis) * (0.5 - 0.45 * n.y));
-  if (hard > 0.0) { c += sky * z_envBrdf(vec3f(0.04), rough, nv).x * open * hard; } if (frame.night.y > 0.0) { c += z_lampLight(p, n, v, col, rough, 0.0, k) * max(open, 0.35); }
-  if (d > 40.0) { let t = z_airExtinction(frame.cam.y, p.y, d); c = c * t + air * (1.0 - t); }
-  return GOut(vec4f(lenc(c) + (ign(frag.xy, 0.0) - 0.5) / 255.0, 1.0));
+  // land mirrors a little of the sky behind it, which at such angles is the light of the air
+  c += mix(air.xyz * 0.45, sky, hard) * z_envBrdf(vec3f(0.04), rough, nv).x * open; if (frame.night.y > 0.0) { c += z_lampLight(p, n, v, col, rough, 0.0, k) * max(open, 0.35); }
+  let t = exp(-frame.fogBeta.xyz * (d * air.w)); return GOut(vec4f(lenc(c * t + air.xyz * (1.0 - t)) + (ign(frag.xy, 0.0) - 0.5) / 255.0, 1.0));
 }
 `;
 
