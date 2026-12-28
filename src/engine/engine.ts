@@ -288,7 +288,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
         if (fu[F.spot + i * 4 + 1] < 1) { groups(); for (const l of layers) l.shadow?.(p, 0, c); }      // grass in the beams, not under the street lamps
       } p.end();
     }
-    rings?.paint(enc, c.eye, fwd, (p, ...at) => { p.setBindGroup(0, groundGroup); terrain.paint(p); road.paint(p, ...at); });
+    rings?.paint(enc, c.eye, fwd, f.dt, (p, ...at) => { p.setBindGroup(0, groundGroup); terrain.paint(p); road.paint(p, ...at); });
     if (light1) {
       const both = (p: GPURenderPassEncoder, group: GPUBindGroup) => { p.setBindGroup(0, group); p.setBindGroup(1, scene.viewGroup(0)); };
       write(g, finalU, 0, new Float32Array([f.fade, 0.028, f.cut ? 0 : f.motionBlur * f.speed * q.rush, 0.30]));

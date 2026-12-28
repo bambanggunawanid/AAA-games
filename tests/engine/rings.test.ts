@@ -1,10 +1,12 @@
 /** Ground that is painted once (src/engine/rings.ts): the right strips at the right time, and what the shaders ask for. */
+import { join } from 'node:path';
+import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { LEVELS, STEP, TEXELS, type Field, createField, painter, pieces } from '../../src/engine/rings.ts';
+import { LEVELS, MIDDLE, STEP, TEXELS, type Field, budget, createField, painter, pieces } from '../../src/engine/rings.ts';
 import { type V3, v3 } from '../../src/engine/math.ts';
 import { GBUFFER, GROUND } from '../../src/engine/wgsl/gbuffer.ts';
 import { real } from '../game/world.ts';
-import { type Bench, bench, canServe } from './webgl.ts';
+import { type Bench, assets, bench, canServe } from './webgl.ts';
 
 const SIZE = 768, RIM = 24;
 /** What a graphics card would hold: for every place of a picture the texel of the world that was painted there last. */
@@ -26,28 +28,32 @@ function card(size = SIZE) {
     },
   };
 }
-/** The lens of a ride at `v` m/s along the real road, looking a little ahead. */
+/** The lens of a ride along the real road, looking a little ahead. */
 const lens = (s: number): { eye: V3; ahead: V3 } => { const a = real!.at(s - 2.8), b = real!.at(s + 9); return { eye: [a.x, a.y + 1.2, a.z], ahead: v3.norm([b.x - a.x, b.y - a.y - 0.4, b.z - a.z]) }; };
 
 describe('rings of painted ground', () => {
   it.skipIf(!real)('show nothing that was not painted for that very place, at full speed and through the hairpins', () => {
     const f = createField(SIZE), c = card(); let first = true;
-    for (const [from, to] of [[700, 760], [1540, 1580], [1660, 1690], [2500, 2560]]) for (let s = from; s < to; s += 30 / 60) { const { eye, ahead } = lens(s); f.place(eye, ahead); if (first) expect(c.paint(f, Infinity)).toBe(SIZE * SIZE * TEXELS.length); else c.paint(f, 110e3); first = false; expect(c.wrong(f), `at ${s}`).toBe(0); }
+    for (const [from, to] of [[700, 760], [1540, 1580], [1660, 1690], [2500, 2560]]) for (let s = from; s < to; s += 30 / 60) { const { eye, ahead } = lens(s); f.place(eye, ahead); if (first) expect(c.paint(f, Infinity)).toBe(SIZE * SIZE * TEXELS.length); else c.paint(f, budget(f.missing, 1 / 60)); first = false; expect(c.wrong(f), `at ${s}`).toBe(0); }
   });
-  it.skipIf(!real)('paint few texels while one rides, and nothing twice', () => {
-    const f = createField(SIZE), c = card(); let sum = 0, most = 0, n = 0; { const { eye, ahead } = lens(1000); f.place(eye, ahead); f.next(Infinity); }
-    for (let s = 1000; s < 1900; s += 25 / 60) { const { eye, ahead } = lens(s); f.place(eye, ahead); const p = c.paint(f, 110e3); sum += p; most = Math.max(most, p); n++; expect(f.missing).toBeLessThan(3 * SIZE * STEP * 2); } expect(sum / n).toBeLessThan(24e3); expect(most).toBeLessThanOrEqual(110e3);
+  it.skipIf(!real)('paint few texels while one rides, never many at once, and always in time', () => {
+    for (const [v, fps, mean, peak] of [[25, 60, 18e3, 55e3], [25, 30, 36e3, 110e3]]) {
+      const f = createField(SIZE); { const { eye, ahead } = lens(60); f.place(eye, ahead); f.next(Infinity); } const wide = f.use[2]; let sum = 0, most = 0, n = 0, less = 0;
+      for (let s = 60; s < 4100; s += v / fps) { const { eye, ahead } = lens(s); f.place(eye, ahead); let p = 0; for (const q of f.next(budget(f.missing, 1 / fps))) p += (q.x1 - q.x0) * (q.z1 - q.z0); sum += p; most = Math.max(most, p); n++; TEXELS.forEach((t, k) => { if (Math.min(f.use[k * 4 + 2], f.use[k * 4 + 3]) / t < wide / TEXELS[0] - 0.5) less++; }); }
+      expect(sum / n).toBeLessThan(mean); expect(most).toBeLessThanOrEqual(peak); expect(less / n).toBeLessThan(fps > 30 ? 0.0001 : 0.01);
+    }
+    const f = createField(SIZE);
     // standing still, also with a trembling hand at the border of a step, costs nothing
     const { eye, ahead } = lens(1000); f.place(eye, ahead); f.next(Infinity); let idle = 0; for (let i = 0; i < 200; i++) { f.place([eye[0] + Math.sin(i) * 0.05, eye[1], eye[2] + Math.cos(i * 1.7) * 0.05], v3.norm([ahead[0] + Math.sin(i * 0.9) * 0.006, ahead[1], ahead[2]])); idle += f.next(Infinity).length; } expect(idle).toBeLessThanOrEqual(TEXELS.length);
   });
   it.skipIf(!real)('move with the lens and not in steps, so that no border jumps', () => {
-    const f = createField(SIZE); let was: Float32Array | null = null; for (let s = 1500; s < 1720; s += 0.25) { const { eye, ahead } = lens(s); f.place(eye, ahead); f.next(Infinity); if (was) TEXELS.forEach((t, k) => { for (let i = 0; i < 2; i++) expect(Math.abs(f.use[k * 4 + i] - was![k * 4 + i]), `ring ${k} at ${s}`).toBeLessThan(0.3 + 0.36 * SIZE * t * 0.05); for (let i = 2; i < 4; i++) expect(f.use[k * 4 + i]).toBeCloseTo(((SIZE / STEP / 2 - 1.25) * STEP - RIM) * t, 3); }); was = f.use.slice(); }
+    const f = createField(SIZE); let was: Float32Array | null = null; for (let s = 1500; s < 1720; s += 0.25) { const { eye, ahead } = lens(s); f.place(eye, ahead); f.next(Infinity); if (was) TEXELS.forEach((t, k) => { for (let i = 0; i < 2; i++) expect(Math.abs(f.use[k * 4 + i] - was![k * 4 + i]), `ring ${k} at ${s}`).toBeLessThan(0.3 + 0.36 * SIZE * t * 0.05); for (let i = 2; i < 4; i++) { expect(f.use[k * 4 + i]).toBeCloseTo(was![k * 4 + i], 3); expect(f.use[k * 4 + i]).toBeGreaterThan(0.42 * SIZE * t); } }); was = f.use.slice(); }
   });
   it('lie ahead of the lens, wherever it looks, and still hold what is right behind it', () => {
     for (let a = 0; a < 6.28; a += 0.13) { const f = createField(SIZE), d: V3 = [Math.sin(a), -0.1, Math.cos(a)]; f.place([123.4, 50, -987.6], d); f.next(Infinity); TEXELS.forEach((t, k) => { const [x, z, w, h] = f.use.subarray(k * 4, k * 4 + 4), inside = (r: number, side: number) => Math.abs(123.4 + Math.sin(a + side) * r - x) < w && Math.abs(-987.6 + Math.cos(a + side) * r - z) < h; for (const side of [-0.7, 0, 0.7]) expect(inside(SIZE * t * 0.55, side), `ring ${k}, ${a.toFixed(2)}, ${side}`).toBe(true); expect(inside(SIZE * t * 0.04, Math.PI)).toBe(true); }); }
   });
   it('fill up within a few pictures after a jump, never too much at once, what lies ahead first', () => {
-    const f = createField(SIZE), c = card(); f.place([0, 0, 0], [0, 0, 1]); let n = 0; for (; f.missing > 0; n++) { f.place([0, 0, 0], [0, 0, 1]); expect(c.paint(f, 420e3)).toBeLessThanOrEqual(420e3); expect(c.wrong(f)).toBe(0); if (!n) { const [, z, , h] = f.use; expect(z + h).toBeGreaterThan(20); } } expect(n).toBeLessThanOrEqual(9);
+    const f = createField(SIZE), c = card(); f.place([0, 0, 0], [0, 0, 1]); let n = 0; for (; f.missing > 0; n++) { f.place([0, 0, 0], [0, 0, 1]); const p = budget(f.missing, 1 / 60); expect(c.paint(f, p)).toBeLessThanOrEqual(p); expect(c.wrong(f)).toBe(0); if (!n) { const [, z, , h] = f.use; expect(z + h).toBeGreaterThan(20); } } expect(n).toBeLessThanOrEqual(12);
     // twenty metres farther on most of it is still good
     f.place([12, 0, 16], [0, 0, 1]); expect(f.missing).toBeLessThan(SIZE * SIZE * TEXELS.length * 0.35); f.next(Infinity); f.forget(); expect(f.missing).toBe(SIZE * SIZE * TEXELS.length); expect([...f.use].filter((_, i) => i % 4 > 1).every(v => v < 0)).toBe(true);
   });
@@ -68,8 +74,8 @@ describe.skipIf(!canServe)('the painter on WebGL', () => {
     const both = [...frames.values()].filter(f => f.at.has(G.COLOR_ATTACHMENT1)); expect(both.length).toBe(TEXELS.length * LEVELS); const places = new Set<string>(); for (const f of both) { const [t0, m0, l0] = f.at.get(G.COLOR_ATTACHMENT0)!, [t1, m1, l1] = f.at.get(G.COLOR_ATTACHMENT1)!; expect(t0).not.toBe(t1); expect([m0, l0]).toEqual([m1, l1]); expect(f.draws).toEqual([G.COLOR_ATTACHMENT0, G.COLOR_ATTACHMENT1]); places.add(`${m0} ${l0}`); } expect(places.size).toBe(both.length);
   });
   it('fills the rings after a jump over a few pictures, and then paints strips only', () => {
-    const r = b.engine.rings!; r.forget(); b.frame(700, true); const first = r.painted; expect(first).toBeGreaterThan(300e3); expect(first).toBeLessThan(420e3 * 1.34); let n = 1; for (; r.missing > 0 && n < 20; n++) { b.frame(700 + n * 0.4); expect(r.painted).toBeLessThan(420e3 * 1.34); } expect(n).toBeLessThan(12);
-    let sum = 0, most = 0; for (let i = 0; i < 120; i++) { b.frame(706 + i * 0.4); sum += r.painted; most = Math.max(most, r.painted); } expect(sum / 120).toBeLessThan(35e3); expect(most).toBeLessThanOrEqual(110e3 * 1.34); expect(b.errors).toEqual([]);
+    const r = b.engine.rings!; r.forget(); b.frame(700, true); const first = r.painted; expect(first).toBeGreaterThan(300e3); expect(first).toBeLessThan(budget(1e9, 0) * 1.34); let n = 1; for (; r.missing > 0 && n < 20; n++) { b.frame(700 + n * 0.4); expect(r.painted).toBeLessThan(budget(1e9, 0) * 1.34); } expect(n).toBeLessThan(12);
+    let sum = 0, most = 0; for (let i = 0; i < 120; i++) { b.frame(706 + i * 0.4); sum += r.painted; most = Math.max(most, r.painted); } expect(sum / 120).toBeLessThan(35e3); expect(most).toBeLessThanOrEqual(budget(0, 1 / 60) * 1.34); expect(b.errors).toEqual([]);
   });
   it('draws both pictures at once into frames that stay, never reads what it paints, and says so itself', () => {
     const G = b.fake.gl; ride(760, 772, 0.4); b.fake.reset(); b.fake.loud = true; ride(772, 800, 0.4); b.fake.loud = false; const calls = b.fake.calls; expect(calls.get('createFramebuffer') ?? 0).toBe(0); expect(b.fake.made).toBe(0); expect(b.fake.loops).toBe(0);
@@ -87,6 +93,10 @@ describe.skipIf(!canServe)('the painter on WebGL', () => {
 });
 
 describe('the shaders of the ground', () => {
+  it.skipIf(!canServe)('know the middle colours of the tiles as they are in their files', async () => {
+    const linear = Float64Array.from({ length: 256 }, (_, v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+    for (const [name, want] of Object.entries(MIDDLE)) { const { data, info } = await sharp(join(assets, `tex/${name}_a.webp`)).removeAlpha().raw().toBuffer({ resolveWithObject: true }), n = info.width * info.height, sum = [0, 0, 0]; for (let i = 0; i < n * 3; i += 3) for (let c = 0; c < 3; c++) sum[c] += linear[data[i + c]]; sum.forEach((v, c) => expect(Math.abs(v / n / want[c] - 1), `${name} ${c}`).toBeLessThan(0.03)); }
+  });
   it('are rewritten for the painter or refused, never half', () => {
     const code = `struct View { viewProj: mat4x4f, opts: vec4f }\n${GBUFFER}${GROUND}`, c = painter(code); expect(c).not.toMatch(/\bframe\.cam\b/); expect(c).toContain('let near = view.look.x;'); expect(c).not.toContain('grass * far * 0.85'); expect(() => painter(code.replace('let far = smoothstep(25.0, 130.0, dist);', 'let far = smoothstep(20.0, 130.0, dist);'))).toThrow(/rings\.ts/); expect(() => painter(code, [['not there', '']])).toThrow(/not there/);
   });

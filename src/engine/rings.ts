@@ -15,8 +15,9 @@ import type { V3 } from './math.ts';
 export const STEP = 32, LEVELS = 4;
 /** Metres a texel. Close to the lens a pixel is smaller, but there `grain` takes over; on the road, which one sees at a slant, more would be lost again in the reading. */
 export const TEXELS: readonly number[] = [0.05, 0.11, 0.24, 0.53, 1.17];
-/** How far ahead of the lens the middle of a ring lies, in parts of its width; how many steps a ring may lag behind; and the texels at its rim that only a slanted look touches. */
-const AHEAD = 0.36, SLACK = 1.25, RIM = 24;
+/** How far ahead of the lens the middle of a ring lies, in parts of its width. A ring moves on when it is LEAD steps off its place, so that a trembling hand moves nothing, and shows only what lies SLACK steps within:
+ *  the difference is the time a strip has to be painted. RIM: texels at its border that only a slanted look touches. */
+const AHEAD = 0.36, LEAD = 0.65, SLACK = 1.1, RIM = 24;
 
 /* ---------- where the rings lie, and what of them is missing ---------- */
 
@@ -31,7 +32,7 @@ export interface Field {
 }
 export function createField(size: number, texels = TEXELS): Field {
   const n = size / STEP, use = new Float32Array(texels.length * 4), look: V3 = [0, 0, 1], at: V3 = [0, 0, 0], rings = texels.map(t => ({ t, b: t * STEP, /** Window that is wanted, in steps. */ ox: 0, oz: 0, /** What there is of it. */ x0: 0, z0: 0, x1: 0, z1: 0 }));
-  const empty = (r: (typeof rings)[0]) => r.x1 <= r.x0 || r.z1 <= r.z0, follow = (o: number, w: number) => (o >= w - SLACK && o <= w + SLACK - 1 ? o : Math.round(w - 0.5));
+  const empty = (r: (typeof rings)[0]) => r.x1 <= r.x0 || r.z1 <= r.z0, follow = (o: number, w: number) => (Math.abs(o - w) <= LEAD ? o : Math.round(w));
   const show = () => rings.forEach((r, k) => {
     const rim = RIM * r.t, half = ((n / 2 - SLACK) * STEP - RIM) * r.t, side = (c: number, a: number, b: number, i: number) => { const lo = Math.max(c - half, a * r.b + rim), hi = Math.min(c + half, b * r.b - rim); use[k * 4 + i] = (lo + hi) / 2; use[k * 4 + i + 2] = empty(r) ? -1 : (hi - lo) / 2; };
     const flat = Math.max(Math.hypot(look[0], look[2]), 0.35), go = AHEAD * size * r.t / flat; side(at[0] + look[0] * go, r.x0, r.x1, 0); side(at[2] + look[2] * go, r.z0, r.z1, 1);
@@ -73,7 +74,7 @@ export function pieces(s: Strip, size: number): { x: number; z: number; w: numbe
 const COUNT = TEXELS.length;
 /** What a ring is painted as, because the distance it is seen from is not known then: strength of the bumps, how far the scrub greys the fields, how much the tufts of standing grass show, and metres a pixel there.
  *  It comes to the painter as `view.look`. `view.rect`: the strip in metres; `view.more`: 1 where cracks are painted (close by they are drawn, and sharp), number of the ring, level of the heights, and how much coarser rock is painted on walls. ROCK: metres; what is finer than that is drawn from the side. */
-const ROCK = 0.35, LOOK = [[1, 0, 0.6, 0.04], [1, 0.25, 0.9, 0.06], [1, 0.6, 0.7, 0.10], [0.6, 0.9, 0.4, 0.2], [0.15, 1, 0.2, 0.4]];
+const ROCK = 0.35, LOOK = [[1, 0, 0.6, 0.04], [1, 0.25, 1, 0.06], [1, 0.6, 0.85, 0.11], [0.6, 0.9, 0.55, 0.2], [0.15, 1, 0.3, 0.4]];
 /** How much of a wall it is, 0..1, by how far the ground looks up. */
 const WALL = 'fn wall(up: f32) -> f32 { return smoothstep(0.76, 0.64, up); }\n';
 /** What asks for the distance in `cover` of wgsl/gbuffer.ts, and what the painter has instead. */
@@ -91,6 +92,11 @@ export function painter(code: string, more: readonly [string, string][] = []): s
 
 /** The rings come after what the painter of the road has in its own group at the same places: a texture unit that still holds them must not be read while they are painted. */
 export const RING_SLOTS: Slot[] = ['uniform', 'tex', 'tex', 'array', 'array', 'array'];
+/** Middle colours of the tiles, in linear light: what is left of them far away, and where there is no ring (yet). tests/engine/rings.test.ts compares them with the files. */
+export const MIDDLE = { drygrass: [0.3039, 0.1883, 0.0780], scrub: [0.2147, 0.1332, 0.0661], dirt: [0.2877, 0.1684, 0.0805], rock: [0.4331, 0.2887, 0.1500], sand: [0.5510, 0.4139, 0.2459], gravel: [0.3050, 0.2466, 0.1745], asphalt: [0.1219, 0.1170, 0.1069] } as const;
+const v3f = (c: readonly number[]) => `vec3f(${c.map(v => v.toFixed(4)).join(', ')})`, faded = (c: readonly number[]) => { const l = c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722; return c.map(v => l + (v - l) * 0.86); };
+/** How much brighter straw is than the thatch between its stems, for both of its colours in cover(). */
+const STRAW = [[0.300, 0.250, 0.126], [0.430, 0.372, 0.208]].map(c => { const thatch = faded(MIDDLE.drygrass.map((v, i) => v * [0.93, 1.10, 1.15][i])); return v3f(faded(c).map((v, i) => v / thatch[i])); });
 /** Group 3 of road and land in the light way, and how a place is looked up. */
 export const RINGS = /* wgsl */`${WALL}
 struct Ring { mid: vec2f, half: vec2f, per: f32, soft: f32, most: f32, none: f32 }           // what can be shown of it, one through its width, one through the width of the border, one through the square of the longest pixel
@@ -111,14 +117,15 @@ fn ground(x: vec2f, gx: vec2f, gy: vec2f, both: bool) -> Ground {
   }
   return g;
 }
-fn bright(g: f32) -> f32 { return 4.0 * g * g; }                    // bright stones have up to four times what is there on average
+fn bright(g: f32) -> f32 { return 3.0 * g; }                        // a third is as bright as all around; not coded as a root, because pictures are averaged when they are read
 struct Stuff { n: vec3f, rough: f32, grass: f32, open: f32 }
-fn stuff(m: vec4f) -> Stuff { let q = (m.xy - 0.50196) / 0.498; return Stuff(vec3f(q.x, sqrt(max(0.02, 1.0 - dot(q, q))), q.y), 0.2 + 1.6 * min(m.z, 0.5) - 0.4 * max(m.z - 0.5, 0.0), sat(m.z * 2.0 - 1.0), m.w); }
+fn stuff(m: vec4f) -> Stuff { let q = (m.xy - 0.50196) / 0.498; return Stuff(vec3f(q.x, sqrt(max(0.02, 1.0 - dot(q, q))), q.y), clamp(1.0 - (0.5 - m.z) / 0.3, 0.15, 0.95), sat(m.z * 2.0 - 1.0), m.w); }
 // which grain flat land has, by what grows there and how bright it is, and how much of it: wet sand is smooth
 fn grainOf(grass: f32, col: vec3f) -> i32 { return select(select(1, 4, luma(col) > 0.33), 0, grass > 0.12); }
 fn grainy(rough: f32) -> f32 { return smoothstep(0.3, 0.6, rough); }
-// fields look like straw from afar: how much brighter than the thatch between the stems. big, mid: as in cover()
-fn strawy(big: f32, mid: f32) -> vec3f { return mix(vec3f(1.074, 1.202, 1.340), vec3f(1.545, 1.787, 2.155), big) * mix(0.80, 1.14, mid); }
+// fields look like straw from afar. big, mid: as in cover()
+fn strawy(big: f32, mid: f32) -> vec3f { return mix(${STRAW[0]}, ${STRAW[1]}, big) * mix(0.80, 1.14, mid); }
+${Object.entries(MIDDLE).map(([k, c]) => `const OF_${k.toUpperCase()} = ${v3f(c)};`).join(' ')}
 `;
 
 /* ---------- pictures made while loading ---------- */
@@ -140,7 +147,7 @@ ${grain ? `fn way(uv: vec2f, lod: f32) -> vec3f { return textureSampleLevel(n, s
 @fragment fn fs(i: FS) -> @location(0) vec4f {
   ${grain ? `let b = max(make.lod, make.blur); let o = exp2(b) / vec2f(textureDimensions(a).xy) * 0.35; var m = 0.0; var wide = vec2f(0.0);
   for (var k = 0; k < 4; k++) { let q = i.uv + o * vec2f(f32(k & 1) * 2.0 - 1.0, f32(k >> 1u) * 2.0 - 1.0); m += light(q, b) * 0.25; wide += way(q, b).xy * 0.25; }
-  let e = way(i.uv, make.lod); return vec4f(clamp(mix(e.xy - wide + 0.50196, e.xy, make.own), vec2f(0.0), vec2f(1.0)), clamp(sqrt(light(i.uv, make.lod) / max(m, 1e-3)) * 0.5, 0.0, 1.0), e.z);` : 'return see(i.uv, make.lod);'}
+  let e = way(i.uv, make.lod); return vec4f(clamp(mix(e.xy - wide + 0.50196, e.xy, make.own), vec2f(0.0), vec2f(1.0)), clamp(light(i.uv, make.lod) / max(m, 1e-3) / 3.0, 0.0, 1.0), e.z);` : 'return see(i.uv, make.lod);'}
 }`;
 interface Job { pass: ScreenPass; into: GPUTexture; layer: number; level: number; with: Res[]; more: Res[]; what: number[] }
 /** All in one go: each job has its place in one uniform buffer. */
@@ -158,13 +165,15 @@ export interface Rings {
   /** Group 3 of whoever draws the ground, and group 1 of whoever paints it. */ readonly layout: GPUBindGroupLayout; readonly group: GPUBindGroup; readonly strip: GPUBindGroupLayout; readonly targets: GPUColorTargetState[];
   /** Shaders: group 3 with `ground` and `groundLight` for whoever draws, and the rewriting for whoever paints. They come along here because the file they are in needs the land first. */ readonly light: string; readonly painter: typeof painter;
   /** Paints what is missing for this lens. `draw` puts the ground into the open pass: x0, z0, x1, z1 in metres, group 1 is bound. */
-  paint(enc: GPUCommandEncoder, eye: V3, ahead: V3, draw: (p: GPURenderPassEncoder, x0: number, z0: number, x1: number, z1: number) => void): void;
+  paint(enc: GPUCommandEncoder, eye: V3, ahead: V3, dt: number, draw: (p: GPURenderPassEncoder, x0: number, z0: number, x1: number, z1: number) => void): void;
   /** The next picture paints everything, however long it takes. For stills. */ rush(): void;
   /** Everything is painted anew: the light has changed. */ forget(): void;
   /** Texels painted for the last picture, all levels together, and how many are missing. */ readonly painted: number; readonly missing: number; readonly field: Field;
 }
-/** Texels of the largest level that one picture may paint: while one rides, and after a jump, when nearly all is missing and the picture fades in anyway. */
-const RIDE = 110e3, JUMP = 420e3, BEHIND = 300e3, SLOT = 256;
+/** Texels of the largest level that one picture may paint: two strips while one rides, twice as many where a picture lasts twice as long; and much more after a jump, when nearly all is missing and the picture
+ *  fades in anyway. `dt`: seconds since the picture before. */
+export const budget = (missing: number, dt: number): number => (missing > 300e3 ? 420e3 : Math.min(110e3, Math.max(55e3, 3.3e6 * dt)));
+const SLOT = 256;
 
 export function createRings(g: Gpu, size: number, big: GroundTiles, bridge: { s0: number; s1: number; x: number; y: number; z: number; yaw: number; pitch: number } | undefined): Rings {
   const D = g.device, smooth = D.createSampler({ addressModeU: 'repeat', addressModeV: 'repeat', minFilter: 'linear', magFilter: 'linear', mipmapFilter: 'linear' }), jobs: Job[] = [], tex = (label: string, w: number, h: number, layers: number, format: GPUTextureFormat, levels: number, kept = false) => D.createTexture({ label, size: [w, h, layers], format, usage: T.sampled | T.target, mipLevelCount: levels, kept } as GPUTextureDescriptor);          // the last one is for gl/device.ts
@@ -190,8 +199,8 @@ export function createRings(g: Gpu, size: number, big: GroundTiles, bridge: { s0
   let painted = 0, all = false;
   return {
     light: GROUND_LIGHT + RINGS, painter, tiles, layout: own, group, strip, targets: [{ format: 'rgba8unorm-srgb' }, { format: 'rgba8unorm' }], field, get painted() { return painted; }, get missing() { return field.missing; }, rush() { all = true; }, forget() { field.forget(); },
-    paint(enc, eye, ahead, draw) {
-      field.place(eye, ahead); const strips = field.next(all ? Infinity : field.missing > BEHIND ? JUMP : RIDE), list: { ring: number; px: number; pz: number; w: number; h: number; at: [number, number, number, number]; slot: number }[] = []; all = false; painted = 0;
+    paint(enc, eye, ahead, dt, draw) {
+      field.place(eye, ahead); const strips = field.next(all ? Infinity : budget(field.missing, dt)), list: { ring: number; px: number; pz: number; w: number; h: number; at: [number, number, number, number]; slot: number }[] = []; all = false; painted = 0;
       for (const s of strips) for (const q of pieces(s, size)) {
         const t = TEXELS[s.ring], x0 = q.x * t, z0 = q.z * t, W = q.w * t, H = q.h * t, i = list.length, o = i * SLOT / 4; painted += q.w * q.h * 1.328;
         // from straight above: rows from north to south, as the maps lie

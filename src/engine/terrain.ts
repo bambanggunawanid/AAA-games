@@ -100,10 +100,10 @@ fn bare(wp: vec3f, gx: vec2f, gy: vec2f, big: f32, mid: f32) -> Ground {
   else { let shade = sat(0.5 - 0.9 * dot(base.xz, vec2f(0.6, 0.8)) + (big - 0.5) * 1.6); c = vec4f(sat(1.0 - shade), shade * 0.9, 0.12, smoothstep(0.34, 0.55, slope)); l = vec4f(1.0, 0.0, smoothstep(9.0, 3.0, wp.y) * step(slope, 0.2), 0.2); }
   let rock = max(c.a, smoothstep(0.30, 0.46, slope + (mid - 0.5) * 0.12)); let sand = l.b * 1.3; var w = vec4f(c.r * 0.95 + 0.06, c.g * 0.95, c.b, rock); if (rock > 0.5) { w.x *= 0.6; w.y *= 0.6; }
   let top = max(max(max(w.x, w.y), max(w.z, w.w)), sand); let q = max(w - top + 0.18, vec4f(0.0)); let r = max(sand - top + 0.18, 0.0); let sum = q.x + q.y + q.z + q.w + r; let grass = q.x / sum;
-  var col = (vec3f(0.3039, 0.1883, 0.0780) * q.x + vec3f(0.2147, 0.1332, 0.0661) * q.y + vec3f(0.2877, 0.1684, 0.0805) * q.z + vec3f(0.4331, 0.2887, 0.1500) * q.w + vec3f(0.5510, 0.4139, 0.2459) * r) / sum;
+  var col = (OF_DRYGRASS * q.x + OF_SCRUB * q.y + OF_DIRT * q.z + OF_ROCK * q.w + OF_SAND * r) / sum;
   col = mix(col * vec3f(0.93, 1.10, 1.15), col, sat(rock + l.b)); col = mix(col, vec3f(0.105, 0.11, 0.055), w.y / (w.x + w.y + 0.3) * 0.45); col *= mix(0.80, 1.18, big) * mix(0.9, 1.1, mid); col = mix(vec3f(luma(col)), col, 0.86);
   col = mix(col, col * vec3f(0.72, 0.95, 0.55), l.a * 0.6 * (1.0 - rock)); let wet = smoothstep(1.7, 0.35, wp.y + (mid - 0.5) * 0.7) * step(0.02, l.b + step(wp.y, 0.5)); col *= mix(1.0, 0.42, wet);
-  let stand = grass * c.r * (1.0 - wet); return Ground(vec4f(col, sun), vec4f(base.xz * 0.498 + 0.50196, select(mix(0.40, 0.02, wet * 0.8), 0.5 + 0.5 * stand, stand > 0.02), mix(0.25, 1.0, l.r) * mix(1.0, 0.62, l.g)), 0.0, 0.0);
+  let stand = grass * c.r * (1.0 - wet); return Ground(vec4f(col, sun), vec4f(base.xz * 0.498 + 0.50196, select(mix(0.46, 0.27, wet), 0.5 + 0.5 * stand, stand > 0.02), mix(0.25, 1.0, l.r) * mix(1.0, 0.62, l.g)), 0.0, 0.0);
 }
 @fragment fn fs(i: VO) -> GOut {
   let gx = dpdx(i.wp); let gy = dpdy(i.wp); let to = frame.cam.xyz - i.wp; let d = length(to); var g = Ground(vec4f(0.0), vec4f(0.0), 0.0, 1.0); if (i.soft.z <= 0.0) { g = ground(i.wp.xz, gx.xz, gy.xz, true); }

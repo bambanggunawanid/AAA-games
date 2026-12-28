@@ -101,7 +101,7 @@ struct VO { @builtin(position) pos: vec4f, @location(0) wp: vec3f, @location(1) 
 // n: also the blurred shade of the trees. at: d, s, metres beyond the asphalt, half its width. age: wear, sealant, patches, openness to the sky. sky: what a flat road mirrors, and how the painter's hand shook
 @vertex fn vs(i: VI) -> VO {
   let a = i.n.z * PI; let t = vec3f(sin(a), 0.0, cos(a)); let n = octDecode(i.n.xy); let d = i.uv.x; let s = i.uv.y; let v = normalize(frame.cam.xyz - i.p); let r = reflect(-v, n); let l = textureSampleLevel(lightTex, sLinear, i.p.xz / NEAR + 0.5, 0.0);
-  let age = vec4f(fbm2(vec2f(d * 0.35 + 9.0, s * 0.045)), smoothstep(0.42, 0.52, fbm2(vec2f(3.0, s * 0.02))), smoothstep(0.55, 0.62, fbm2(vec2f(floor(d / 4.0), floor(s / 23.0)) * 3.7)), 0.97 * mix(0.25, 1.0, l.r) * mix(1.0, 0.62, l.g));
+  let age = vec4f(fbm2(vec2f(d * 0.35 + 9.0, s * 0.045)), smoothstep(0.42, 0.52, fbm2(vec2f(3.0, s * 0.02))), smoothstep(0.55, 0.62, fbm2(vec2f(floor(d / 4.0), floor(s / 23.0)) * 3.7)), mix(0.25, 1.0, l.r) * mix(1.0, 0.62, l.g));
   return VO(view.viewProj * vec4f(i.p, 1.0), i.p, vec4f(n, 1.0 - 0.8 * l.g), normalize(t - n * dot(n, t)), vec4f(i.uv, i.e), age, airOf(i.p), vec4f(z_skyRadiance(normalize(vec3f(r.x, max(r.y, 0.02), r.z))), (vnoise(vec2f(s * 0.35, 4.0)) - 0.5) * 0.02), vec2f(fbm2(i.p.xz / 90.0), fbm2(i.p.xz / 13.0 + 40.0)));
 }
 ${CODE.slice(CODE.indexOf('// a painted stripe'), CODE.indexOf('@fragment'))}
@@ -110,9 +110,9 @@ ${CODE.slice(CODE.indexOf('// a painted stripe'), CODE.indexOf('@fragment'))}
   // on the asphalt the first picture is enough: the road is flat, and what it is made of is known
   let verge = e > -0.45; let g = ground(i.wp.xz, gx.xz, gy.xz, verge); var col = g.c.rgb; var sun = g.c.a; let n0 = normalize(i.n.xyz); var n = n0; var rough = 0.67; var open = i.age.w; var grass = 0.0; let hard = 1.0 - smoothstep(0.6, 2.2, e);
   if (g.left > 0.0) { // no ring has it (yet)
-    col += mix(vec3f(0.110, 0.104, 0.096), mix(vec3f(0.27, 0.21, 0.14), vec3f(0.25, 0.185, 0.095), smoothstep(0.6, 1.9, e)), smoothstep(-0.1, 0.1, e)) * g.left; sun += textureSampleLevel(zSunvis, sLinear, i.wp.xz / NEAR + 0.5, 0.0).r * g.left;
+    col += mix(OF_ASPHALT * 0.92, mix(OF_GRAVEL, OF_DRYGRASS, smoothstep(0.6, 1.9, e)) * 0.95, smoothstep(-0.1, 0.1, e)) * g.left; sun += textureSampleLevel(zSunvis, sLinear, i.wp.xz / NEAR + 0.5, 0.0).r * g.left;
   }
-  if (verge) { let q = stuff(g.m + vec4f(n0.xz * 0.498 + 0.50196, 0.35, open) * g.left); n = q.n; rough = q.rough; open = q.open; grass = q.grass; col *= mix(vec3f(1.0), strawy(i.soft.x, i.soft.y), sat(grass * 2.2) * smoothstep(25.0, 130.0, far) * 0.85); }
+  if (verge) { let q = stuff(g.m + vec4f(n0.xz * 0.498 + 0.50196, 0.44, open) * g.left); n = q.n; rough = q.rough; open = q.open; grass = q.grass; col *= mix(vec3f(1.0), strawy(i.soft.x, i.soft.y), sat(grass * 2.2) * smoothstep(25.0, 130.0, far) * 0.85); }
   var bump = vec2f(0.0); var stones = 0.0; let b = cross(n0, i.t);
   if (far < 18.0) {
     let f = smoothstep(18.0, 14.0, far); var q = vec4f(0.0);
@@ -129,9 +129,9 @@ ${CODE.slice(CODE.indexOf('// a painted stripe'), CODE.indexOf('@fragment'))}
       let seal = cr.g * i.age.y; col = mix(col, vec3f(0.018, 0.0175, 0.017), seal * 0.88); rough = mix(rough, 0.60, seal); bump *= (1.0 - 0.5 * crack) * (1.0 - 0.45 * seal); col *= 1.0 - 0.22 * cr.a * (0.4 + 0.6 * wheel);
     }
     // lines, sharp at every distance. Paint sits on the stones and wears off where tyres cross it
-    let yellow = stripe(d, -0.105 + i.sky.w, 0.05, aa) + stripe(d, 0.105 + i.sky.w, 0.05, aa); let white = stripe(abs(d), hw - 0.22 + i.sky.w, 0.05, aa);
-    if (yellow + white > 0.0) {
-      let chips = vnoise(i.at.xy * vec2f(31.0, 23.0)) * 0.55 + vnoise(i.at.xy * vec2f(9.0, 2.7) + 7.0) * 0.45; let keep = smoothstep(0.24, 0.46, chips + stones * 0.25 + 0.17 - 0.16 * smoothstep(0.42, 0.75, i.age.x) - 0.5 * crack); let py = yellow * keep; let pw = white * keep;
+    let side = hw - 0.22; if (min(abs(d), abs(abs(d) - side)) < 0.17 + aa) {
+      let yellow = stripe(d, -0.105 + i.sky.w, 0.05, aa) + stripe(d, 0.105 + i.sky.w, 0.05, aa); let white = stripe(abs(d), side + i.sky.w, 0.05, aa);
+      let chips = vnoise(i.at.xy * vec2f(31.0, 23.0)) * 0.55 + vnoise(i.at.xy * vec2f(9.0, 2.7) + 7.0) * 0.45; let keep = smoothstep(0.24, 0.46, chips + stones * 0.06 + 0.17 - 0.16 * smoothstep(0.42, 0.75, i.age.x) - 0.5 * crack); let py = yellow * keep; let pw = white * keep;
       col = mix(col, vec3f(0.60, 0.335, 0.028) * mix(0.72, 1.0, chips), py * 0.94); col = mix(col, vec3f(0.60, 0.575, 0.52) * mix(0.72, 1.0, chips), pw * 0.92); bump *= 1.0 - 0.55 * (py + pw); rough = mix(rough, 0.55, py + pw);
     }
   }

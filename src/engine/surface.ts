@@ -122,8 +122,8 @@ fn gOut(albedo: vec3f, ao: f32, n: vec3f, rough: f32, mat: vec4f, frag: vec4f, p
   let uv = here.xz / 4096.0 + 0.5; var land = vec4f(1.0, 0.0, 0.0, 0.0); var sun = shadeAt(here).x; if (max(abs(here.x), abs(here.z)) < 2046.0) { land = textureSampleLevel(lightTex, sLinear, uv, 0.0); sun *= textureSampleLevel(zSunvis, sLinear, uv, 0.0).r; }
   // the finest ring lies within reach of the shadow map; behind that the blurred shade of the trees has to do
   if (view.more.y > 0.0) { sun *= 1.0 - 0.8 * land.g; } if (mat.z == M_FIELD) { sun *= mix(1.0, ao, 0.35); }
-  // one number for two things that never meet: how rough bare ground and asphalt are, and above a half how much grass stands there
-  let stuff = select(clamp((rough - 0.2) / 1.6, 0.0, 0.49), 0.5 + 0.5 * mat.y, mat.y > 0.02);
+  // one number for two things that never meet: how rough bare ground is, and above a half how much grass stands there. Bare ground lies close below, so that thin grass is not lost when both are averaged
+  let stuff = select(0.5 - 0.3 * (1.0 - clamp(rough, 0.0, 1.0)), 0.5 + 0.5 * mat.y, mat.y > 0.02);
   // light that goes to and fro between bright stones, as in shade()
   let l = luma(albedo); let deep = max(ao, ((ao * (2.0404 * l - 0.3324) + (-4.7951 * l + 0.6417)) * ao + (2.7552 * l + 0.6903)) * ao);
   return GOut(vec4f(albedo, sun), vec4f(n.xz * 0.498 + 0.50196, stuff, deep * mix(0.25, 1.0, land.r) * mix(1.0, 0.62, land.g)));
@@ -138,12 +138,12 @@ fn groundLight(p: vec3f, v: vec3f, d: f32, n: vec3f, col: vec3f, share: f32, tre
   let S = frame.sun.xyz; let nl0 = dot(n, S); let nl = sat(nl0); let nv = clamp(dot(n, v), 0.03, 1.0); let lv = dot(S, v); let a = rough * rough; var vis = share;
   if (d < frame.splits.y) { let f = smoothstep(frame.splits.y * 0.8, frame.splits.y, d); if (vis > 0.01 && nl0 > -0.6 && f < 1.0) { vis *= mix(z_sunAt(p, n, d), trees, f); } }
   // rough ground; and countless upright stems catch a low sun that flat ground would only graze
-  let s = lv - nl * nv; let o = mix(0.832, 0.874, hard); let k = grass * mix(0.35, 0.8, smoothstep(25.0, 130.0, d)); var sun = col * nl * o * (1.0 + mix(0.7, 0.5, hard) * s / max(select(1.0, max(nl, nv), s > 0.0), 1e-3));
-  if (k > 0.0) {
-    sun = mix(sun, max(sun, col * 0.52 * sqrt(max(0.0, 1.0 - S.y * S.y)) * (0.72 + 0.28 * lv) * smoothstep(-0.35, 0.12, nl0)), k);
+  let s = lv - nl * nv; let o = mix(0.832, 0.874, hard); var k = 0.0; var sun = col * nl * o * (1.0 + mix(0.7, 0.5, hard) * s / max(select(1.0, max(nl, nv), s > 0.0), 1e-3));
+  if (grass > 0.0) {
+    k = grass * mix(0.35, 0.8, smoothstep(25.0, 130.0, d)); sun = mix(sun, max(sun, col * 0.52 * sqrt(max(0.0, 1.0 - S.y * S.y)) * (0.72 + 0.28 * lv) * smoothstep(-0.35, 0.12, nl0)), k);
     let through = sq(sq(sat(-lv))) * 0.55 * k; if (through > 0.002) { sun += pow(col, vec3f(0.8, 0.85, 1.0)) * through; }
   }
-  let h = normalize(S + v); let shine = z_ggx(sat(dot(n, h)), a) * z_smith(nl, nv, a) * nl; let k5 = pow(1.0 - sat(dot(v, h)), 5.0); let gloss = mix((0.03 + 0.97 * k5) * (1.0 - 0.8 * k), (0.04 + 0.96 * k5) * select(${EVENING.gloss.toFixed(3)}, 1.0, frame.night.x > 0.5), hard);
+  let h = normalize(S + v); let shine = z_ggx(sat(dot(n, h)), a) * z_smith(nl, nv, a) * nl; let k5 = pow(1.0 - sat(dot(v, h)), 5.0); let gloss = mix((0.03 + 0.97 * k5) * (1.0 - 0.8 * k), (0.04 + 0.96 * k5) * mix(1.0, select(${EVENING.gloss.toFixed(3)}, 1.0, frame.night.x > 0.5), smoothstep(0.7, 0.95, n.y)), hard);
   var c = (sun / PI + vec3f(shine * gloss)) * frame.sunE.rgb * vis + col * open * (z_shIrradiance(n) + frame.ground.rgb * mix(0.35, 1.0, vis) * (0.5 - 0.45 * n.y));
   // land mirrors a little of the sky behind it, which at such angles is the light of the air
   c += mix(air.xyz * 0.45, sky, hard) * z_envBrdf(vec3f(0.04), rough, nv).x * open; if (frame.night.y > 0.0) { c += z_lampLight(p, n, v, col, rough, 0.0, k) * max(open, 0.35); }
