@@ -4,7 +4,7 @@
  *  --near 0,450 only the pages around this piece of the road; --light sun; --work folder; --out folder. All of it takes some twenty minutes on two cores ($DK_THREADS).
  *  Run it again after a change of what stands where, of the models of trees and houses, of the heights or of the light (evening.ts). */
 import { createHash } from 'node:crypto';
-import { deflateSync } from 'node:zlib';
+import { constants, deflateSync } from 'node:zlib';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -75,7 +75,7 @@ async function main() {
   const cast = await createCast(assets), hills = await createHills(assets, cast.surface); mkdirSync(out, { recursive: true });
   for (const l of ['sun', 'moon']) {
     const list = mend(todo.filter(p => p[0] === l).map(([, level, i, j]) => { const b = readFileSync(name([l, level, i, j])), n = PAGE_U * PAGE_V; return finish(hills, level, i, j, new Uint8Array(b.subarray(0, n)), LEVELS[level].air ? new Uint8Array(b.subarray(n)) : null); })); if (!list.length) continue;
-    const file = packPages(now, list, b => deflateSync(b, { level: 9, memLevel: 9 })); writeFileSync(join(out, `shade-${l}.bin`), file); console.log(`shade-${l}.bin: ${list.length} pages, ${(file.length / 1048576).toFixed(2)} MB, ${at()}`);
+    const file = packPages(now, list, b => deflateSync(b, { level: 9, memLevel: 9, strategy: constants.Z_FILTERED })); writeFileSync(join(out, `shade-${l}.bin`), file); console.log(`shade-${l}.bin: ${list.length} pages, ${(file.length / 1048576).toFixed(2)} MB, ${at()}`);
   }
 }
 if (!isMainThread) { const cast = await createCast(workerData); parentPort.on('message', page => { const { soil, air } = cast.page(...page); parentPort.postMessage({ page, soil, air }); }); parentPort.postMessage({}); }

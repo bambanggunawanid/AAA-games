@@ -19,9 +19,9 @@ const soilOf = (f: (x: number, y: number) => number) => Uint8Array.from({ length
 
 describe('files of shadows', () => {
   const pages = [{ level: 0, i: -8, j: 71, soil: soilOf((x, y) => (x * 7 + y * 31) % 256), air: null }, { level: 1, i: 3, j: -4, soil: soilOf(x => x), air: airOf((x, y, c) => (x * 3 + y * 5 + c * 60) % 256) }, { level: 2, i: 0, j: 0, soil: soilOf(() => 255), air: airOf(() => 255) }];
-  it('give back every page, in 48 shades from dark to light', async () => {
+  it('give back every page to one shade of 64, and light and dark as they were', async () => {
     const p = openPages(packPages('0123456789abcdef', pages, b => deflateSync(b)).buffer as ArrayBuffer); expect(p.fit).toBe('0123456789abcdef'); expect(p.at.size).toBe(3); expect(p.at.get(keyOf(2, 0, 0))![1]).toBe(0);                 // all in the light: not a byte
-    for (const q of pages) { const r = (await readPage(p, q.level, q.i, q.j))!; for (const [a, b] of [[q.soil, r.soil], [q.air, r.air]] as const) { expect(b === null).toBe(a === null); if (a) { expect(b!.length).toBe(a.length); let worst = 0; for (let k = 0; k < a.length; k++) worst = Math.max(worst, Math.abs(a[k] - b![k])); expect(worst).toBeLessThanOrEqual(3); } } }
+    for (const q of pages) { const r = (await readPage(p, q.level, q.i, q.j))!; for (const [a, b] of [[q.soil, r.soil], [q.air, r.air]] as const) { expect(b === null).toBe(a === null); if (a) { expect(b!.length).toBe(a.length); let worst = 0; for (let k = 0; k < a.length; k++) worst = Math.max(worst, a[k] === 0 || a[k] === 255 ? Math.abs(a[k] - b![k]) * 9 : Math.abs(a[k] - b![k])); expect(worst).toBeLessThanOrEqual(6); } } }
     expect(await readPage(p, 0, 0, 0)).toBeNull();
   });
   it('are refused when they are something else or not whole', () => { const b = packPages('0123456789abcdef', pages, x => deflateSync(x)); expect(() => openPages(new ArrayBuffer(10))).toThrow(); expect(() => openPages(new TextEncoder().encode('<!doctype html><title>Not found</title>').buffer as ArrayBuffer)).toThrow(); expect(() => openPages(b.slice(0, b.length - 5).buffer as ArrayBuffer)).toThrow(/short/); });
@@ -54,8 +54,8 @@ describe('the layers around the lens', () => {
       v += 0.09; u += 0.04; const before = c.writes.length; s.update(frame, eyeAt(u, v), look, 1 / 60, n < 3); if (n > 120) most = Math.max(most, c.writes.length - before); if (n % 3 === 0) await later();
       for (let q = 0; q < 14; q++) {
         const a = u + (q * 37 % 90) - 45, b = v + (q * 53 % 110) - 45, r = c.read(frame, a, b); if (!r) continue; seen[r[0]]++; const L = LEVELS[r[0]], i = Math.floor(a / (PAGE_U * L.u)), j = Math.floor(b / (PAGE_V * L.v)); let k = r[0]; const has = (k: number, i: number, j: number) => book.at.has(keyOf(k, i, j));
-        let x = i, y = j; while (!has(k, x, y)) { k++; x = Math.floor(x / 4); y = Math.floor(y / 4); expect(k).toBeLessThan(3); } if (k === r[0]) expect(Math.abs(r[1] - shadeOf(k, x, y))).toBeLessThanOrEqual(3);
-        else { const G = LEVELS[k], du = (a / (PAGE_U * G.u) % 1 + 1) % 1, dv = (b / (PAGE_V * G.v) % 1 + 1) % 1; if (Math.min(du, dv, 1 - du, 1 - dv) > 0.05) expect(Math.abs(r[1] - shadeOf(k, x, y))).toBeLessThanOrEqual(3); }
+        let x = i, y = j; while (!has(k, x, y)) { k++; x = Math.floor(x / 4); y = Math.floor(y / 4); expect(k).toBeLessThan(3); } if (k === r[0]) expect(Math.abs(r[1] - shadeOf(k, x, y))).toBeLessThanOrEqual(6);
+        else { const G = LEVELS[k], du = (a / (PAGE_U * G.u) % 1 + 1) % 1, dv = (b / (PAGE_V * G.v) % 1 + 1) % 1; if (Math.min(du, dv, 1 - du, 1 - dv) > 0.05) expect(Math.abs(r[1] - shadeOf(k, x, y))).toBeLessThanOrEqual(6); }
       }
     }
     expect(most).toBe(1); expect(seen[0]).toBeGreaterThan(1500); expect(seen[1]).toBeGreaterThan(300); expect(s.news().length).toBeGreaterThan(40); expect(s.news()).toEqual([]);

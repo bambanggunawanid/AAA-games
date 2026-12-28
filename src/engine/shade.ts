@@ -22,15 +22,16 @@ export const LEVELS: readonly Level[] = [
 ];
 /** Texels of a page of ground, and of the air above it; the heights at which the air is known, metres. */
 export const PAGE_U = 256, PAGE_V = 64, AIR_U = 64, AIR_V = 32, AIR = [1, 2.5, 4.5, 7, 10, 14, 20] as const;
-/** Pages that a layer holds each way, and how many shades there are between dark and light. */
-const SIDE = 4, SHADES = 48;
+/** Pages that a layer holds each way, how many shades there are between dark and light, and in what steps of them a file tells the difference to what was to be expected: so nothing is off by more than
+ *  one shade, and the files are a third smaller. */
+const SIDE = 4, SHADES = 64, STEP = 3;
 
 /** What throws a baked shadow. Not what a rider can carry away, what turns in the wind, and what lies flat. */
 export const stays = (name: string): boolean => !/^(cone|pebbles|leaf_litter)|_rotor$/.test(name);
 
 /* ---------- the files ---------- */
 
-const MAGIC = 0x48534b44, VERSION = 1, HEAD = 28;
+const MAGIC = 0x48534b44, VERSION = 2, HEAD = 28;
 export const keyOf = (level: number, i: number, j: number) => level << 20 | (i + 512) << 10 | (j + 512);
 const soilSize = PAGE_U * PAGE_V, airSize = AIR_U * AIR_V * AIR.length;
 /** Where in a file each page lies; those without bytes are all in the light. */
@@ -39,20 +40,28 @@ export function openPages(b: ArrayBuffer): Pages {
   const d = new DataView(b); if (b.byteLength < HEAD || d.getUint32(0, true) !== MAGIC || d.getUint32(4, true) !== VERSION) throw new Error('these are no pages of shadows, or of another time'); const n = d.getUint32(8, true), at = new Map<number, [number, number]>(); let from = HEAD + n * 8;
   for (let i = 0; i < n; i++) { const bytes = d.getUint32(HEAD + i * 8 + 4, true); at.set(d.getUint32(HEAD + i * 8, true), [from, bytes]); from += bytes; } if (from !== b.byteLength) throw new Error('the pages of shadows are cut short'); return { fit: String.fromCharCode(...new Uint8Array(b, 12, 16)), at, file: new Uint8Array(b) };
 }
+/** What the texels to the left, above and above to the left let expect: the one or the other of the first two beyond an edge, and on a slope that it goes on. */
+const expected = (a: number, b: number, c: number) => (c >= (a > b ? a : b) ? (a < b ? a : b) : c <= (a < b ? a : b) ? (a > b ? a : b) : a + b - c);
 /** Puts pages into a file. `squeeze` packs bytes as a zlib stream; that is left to Node. */
 export function packPages(fit: string, pages: { level: number; i: number; j: number; soil: Uint8Array; air: Uint8Array | null }[], squeeze: (b: Uint8Array) => Uint8Array): Uint8Array {
   const packed = pages.map(p => {
-    const all = new Uint8Array(soilSize + (p.air ? airSize : 0)); let light = true; const put = (from: Uint8Array, at: number, wide: number, step: number, skip: number) => { const n = from.length / step; let up = 0; for (let k = 0; k < n; k++) { const v = Math.round(from[k * step + skip] / 255 * (SHADES - 1)); if (v < SHADES - 1) light = false; up = k < wide ? 0 : Math.round(from[(k - wide) * step + skip] / 255 * (SHADES - 1)); all[at + k] = v - up; } };
-    put(p.soil, 0, PAGE_U, 1, 0); if (p.air) for (let c = 0; c < AIR.length; c++) put(p.air, soilSize + c * AIR_U * AIR_V, AIR_U, AIR.length, c); return light ? new Uint8Array() : squeeze(all);
+    const all = new Uint8Array(soilSize + (p.air ? airSize : 0)), top = SHADES - 1; let light = true; const put = (from: Uint8Array, at: number, wide: number, every: number, skip: number) => {
+      const n = from.length / every, r = new Uint8Array(n); for (let k = 0; k < n; k++) {
+        const v = Math.round(from[k * every + skip] / 255 * top), x = k % wide, a = x ? r[k - 1] : k ? r[k - wide] : 0, b = k >= wide ? r[k - wide] : a, e = expected(a, b, x && k >= wide ? r[k - wide - 1] : b), is = (s: number) => Math.max(0, Math.min(top, e + s * STEP)); if (v < top) light = false;
+        let s = Math.round((v - e) / STEP); if ((v === 0 || v === top) && is(s) !== v) s += Math.sign(v - is(s)); r[k] = is(s); all[at + k] = s;                                                             // all of the light and none of it stay what they are
+      }
+    }; put(p.soil, 0, PAGE_U, 1, 0); if (p.air) for (let c = 0; c < AIR.length; c++) put(p.air, soilSize + c * AIR_U * AIR_V, AIR_U, AIR.length, c); return light ? new Uint8Array() : squeeze(all);
   }), out = new Uint8Array(HEAD + pages.length * 8 + packed.reduce((a, b) => a + b.length, 0)), d = new DataView(out.buffer); d.setUint32(0, MAGIC, true); d.setUint32(4, VERSION, true); d.setUint32(8, pages.length, true); for (let i = 0; i < 16; i++) out[12 + i] = fit.charCodeAt(i);
   let at = HEAD + pages.length * 8; pages.forEach((p, i) => { d.setUint32(HEAD + i * 8, keyOf(p.level, p.i, p.j), true); d.setUint32(HEAD + i * 8 + 4, packed[i].length, true); out.set(packed[i], at); at += packed[i].length; }); return out;
 }
 const inflate = async (b: Uint8Array): Promise<Uint8Array> => new Uint8Array(await new Response(new Blob([b as BlobPart]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
 const TONE = Uint8Array.from({ length: 256 }, (_, i) => Math.min(255, Math.round(i / (SHADES - 1) * 255)));
-/** Every row holds only what changes from the one before. Back to shares of light, in place. */
-function unfold(a: Uint8Array): void {
-  const row = (from: number, n: number, w: number) => { for (let k = from + w, end = from + n; k < end; k++) a[k] += a[k - w]; for (let k = from, end = from + n; k < end; k++) a[k] = TONE[a[k]]; };
-  row(0, soilSize, PAGE_U); if (a.length > soilSize) for (let c = 0; c < AIR.length; c++) row(soilSize + c * AIR_U * AIR_V, AIR_U * AIR_V, AIR_U);
+/** From steps beside what was expected back to shares of light, in place. */
+function unfold(p: Uint8Array): void {
+  const top = SHADES - 1, plane = (at: number, n: number, w: number) => {
+    for (let y = at, end = at + n; y < end; y += w) { let a = y > at ? p[y - w] : 0, c = a; for (let k = y, stop = y + w; k < stop; k++) { const b = y > at ? p[k - w] : a, v = expected(a, b, y > at ? c : b) + (p[k] << 24 >> 24) * STEP; c = b; p[k] = a = v < 0 ? 0 : v > top ? top : v; } }
+    for (let k = at, end = at + n; k < end; k++) p[k] = TONE[p[k]];
+  }; plane(0, soilSize, PAGE_U); if (p.length > soilSize) for (let c = 0; c < AIR.length; c++) plane(soilSize + c * AIR_U * AIR_V, AIR_U * AIR_V, AIR_U);
 }
 /** One page as shares of light, 0 to 255: the ground, and the air above it, all heights of a place side by side. For tests and tools. */
 export async function readPage(p: Pages, level: number, i: number, j: number): Promise<{ soil: Uint8Array; air: Uint8Array | null } | null> {
@@ -225,8 +234,8 @@ fn shadeOn(q: vec2f, face: vec3f, at: vec4f, px: f32, leaf: bool, dark: f32) -> 
   }
   // whatever stands is asked a little before its face and towards the light, or it would lie in its own shadow. Of a crown one sees the leaves on the near side: they are asked a little towards
   // the eye, so that the crown is dark against the sun and bright with the sun behind the lens; how deep they lie in it the air knows
-  let o = vec3f(shadeXY(face.xz), face.y); let to = select(0.9, 0.0, leaf); let w1 = shadeIn(q, 1); var s = 0.0; if (w1 > 0.0) { s = w1 * shadeHigh(q + o.xy * 1.2 - vec2f(0.0, to), at.x + o.z * 1.2, 0); }
-  let w2 = (1.0 - w1) * shadeIn(q, 2); if (w2 > 0.0) { s += w2 * shadeHigh(q + o.xy * 3.5 - vec2f(0.0, to * 4.0), at.x + o.z * 1.5, 1); } let r = 1.0 - w1 - w2; if (r > 0.0) { s += r * shadeFar(q.x * ${pair(ACROSS)} + q.y * ${pair(AWAY)}) / max(1.0 - 0.8 * select(0.0, dark, leaf), 0.2); }
+  let o = vec3f(shadeXY(face.xz), face.y) * select(1.2, 2.2, leaf); let to = select(0.9, 0.0, leaf); let w1 = shadeIn(q, 1); var s = 0.0; if (w1 > 0.0) { s = w1 * shadeHigh(q + o.xy - vec2f(0.0, to), at.x + o.z, 0); }
+  let w2 = (1.0 - w1) * shadeIn(q, 2); if (w2 > 0.0) { s += w2 * shadeHigh(q + o.xy * 2.8 - vec2f(0.0, to * 4.0), at.x + o.z, 1); } let r = 1.0 - w1 - w2; if (r > 0.0) { s += r * shadeFar(q.x * ${pair(ACROSS)} + q.y * ${pair(AWAY)}) / max(1.0 - 0.8 * select(0.0, dark, leaf), 0.2); }
   // half of the light in a crown means that every second leaf has all of it
   if (leaf) { let r = 0.28 + 0.44 * at.w; return smoothstep(r - 0.24, r + 0.24, s); } return s;
 }
