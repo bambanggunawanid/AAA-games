@@ -56,12 +56,13 @@ export function createDraws(g: Gpu, lib: Library, views: number, most: number, p
     get table() { return lists.table; },
     settle(all, glass) {
       const found = new Map<number, number[]>(), runOf = new Map<number, number>(); const sort = (items: readonly Still[], view: number): Pack[] => {
-        const packs: Pack[] = []; for (const { prim, list } of items) {
-          const q = view * MESHES + prim.mesh!; let own = found.get(q); if (!own) { runOf.set(q, found.size); found.set(q, own = []); } if (!own.includes(list)) own.push(list);
-          const { stills } = packOf(packs, 'inst', prim.mat, view > 0); if (!stills.some(s => s.prim === prim)) stills.push({ prim, list, run: runOf.get(q)! });
+        const packs: Pack[] = [], home = new Map<Material, Pack>(), had = new Set<Prim>(); for (const { prim, list } of items) { // this comes while the game runs, when the rest of the models has arrived
+          const q = view * MESHES + prim.mesh!; let own = found.get(q), k = home.get(prim.mat); if (!own) { runOf.set(q, found.size); found.set(q, own = []); } if (!own.includes(list)) own.push(list);
+          if (had.has(prim)) continue; had.add(prim); if (!k) home.set(prim.mat, k = packOf(packs, 'inst', prim.mat, view > 0)); k.stills.push({ prim, list, run: runOf.get(q)! });
         }
         // near levels first: what is close by hides what is far away
-        for (const k of packs) { k.stills.sort((a, b) => a.list % 4 - b.list % 4 || a.list - b.list); k.row = Int32Array.from(k.stills.flatMap(({ prim, run }) => [run, prim.count, prim.first])); } return packs;
+        for (const { stills } of packs) stills.sort((a, b) => (a.list & 3) - (b.list & 3) || a.list - b.list);
+        for (const k of packs) { k.row = new Int32Array(k.stills.length * 3); let at = 0; for (const { prim, run } of k.stills) { k.row[at++] = run; k.row[at++] = prim.count; k.row[at++] = prim.first; } } return packs;
       };
       still = all.map(sort); panes = sort(glass, 0); const keys = [...found.keys()], own = [...found.values()], from = new Uint32Array(own.length + 1); own.forEach((l, i) => { from[i + 1] = from[i] + l.length; });
       runs = { view: Uint8Array.from(keys, q => q / MESHES), mesh: Uint16Array.from(keys, q => q % MESHES), from, lists: Uint32Array.from(own.flat()), often: new Uint32Array(own.length) };
