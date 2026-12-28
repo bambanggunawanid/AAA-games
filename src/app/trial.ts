@@ -4,15 +4,16 @@ import { createBench, type Bench, type Facts, type Hints, STEP, systemOf } from 
 import { createCard } from './card.ts';
 import type { Stage } from './stage.ts';
 
-export interface Trial extends Bench { /** The card is busy: this time nothing is painted. */ idle: boolean; /** Everything is again as it was. */ end(): void }
+export interface Trial extends Bench { /** Everything is again as it was. */ end(): void }
 /** From now on pictures are drawn when and as the test wants them. */
 export function createTrial(engine: Engine, stage: Stage): Trial {
-  const card = createCard(engine.g), before = { step: engine.step, scale: engine.scale }, { render } = engine, { draw } = stage, { port1, port2 } = new MessageChannel(), waiting: (() => void)[] = []; let all = false; void engine.enrich().then(() => { all = true; });
+  const card = createCard(engine.g), before = { step: engine.step, scale: engine.scale }, { render } = engine, { draw } = stage, { port1, port2 } = new MessageChannel(), waiting: (() => void)[] = []; let all = false, idle = false; void engine.enrich().then(() => { all = true; });
   // a message to oneself arrives when the browser is through with this refresh: after interface, layout and painting
   port1.onmessage = () => { for (const f of waiting.splice(0)) f(); };
-  const bench = createBench({ now: () => performance.now(), card, after(then) { waiting.push(then); port2.postMessage(0); }, change(s) { engine.without = s.out; engine.fix({ step: STEP, scale: Math.sqrt(s.pixels) }); }, ready: () => all || !engine.quality.whole });
-  stage.draw = c => { bench.mark(); draw(c); bench.mark(); }; engine.render = f => bench.draw(() => render(f));
-  const trial = Object.assign(bench, { idle: false, end() { stage.draw = draw; engine.render = render; engine.without = null; engine.fix(before); engine.fix(null); card.free(); port1.close(); waiting.length = 0; } });
+  const bench = createBench({ now: () => performance.now(), card, after(then) { waiting.push(then); port2.postMessage(0); }, change(s) { engine.without = s.out; engine.fix({ step: STEP, scale: Math.sqrt(s.pixels) }); }, ready: () => all || !engine.quality.whole }), { turn } = bench;
+  // while the card is busy with a row nothing else is painted
+  stage.draw = c => { if (idle) return; bench.mark(); draw(c); bench.mark(); }; engine.render = f => { if (!idle) bench.draw(() => render(f)); };
+  const trial = Object.assign(bench, { turn() { const go = turn(); idle = !go; return go; }, end() { stage.draw = draw; engine.render = render; engine.without = null; engine.fix(before); engine.fix(null); card.free(); port1.close(); waiting.length = 0; } });
   Object.assign((globalThis as { duskline?: object }).duskline ?? {}, { trial }); return trial;                 // tools/speed.mjs looks at the single times (?test, main.ts)
 }
 

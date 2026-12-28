@@ -27,13 +27,13 @@ export const createUi: CreateUi = (root, act) => {
     loading: loading(), unsupported: unsupported(), title: title(act, () => { choosing = true; }), choose: choose(act, () => { choosing = false; }), rider: rider(act), friends: friends(act), nearby: nearby(act), lobby: lobby(act), results: results(act),
     settings: settings(act, () => { if (inner) inner = false; else act.open('title'); }),
     paused: paused(act, () => { inner = true; }),
+    speed: speedDone(act),
   };
-  views.speed = speedDone(act); const speed = speedRun(act, root);
   const off = new AbortController(), hud = createHud(), touch = createTouch(act, off.signal), messages = createMessages(), turn = createTurn(), thumbs = flag(layer, 'thumbs');
   const lists = new Map(Object.values(views).map(v => [v, [...v.el.querySelectorAll<HTMLElement>(LISTS)].map(goesOn)]));
   // the messages lie under the numbers and names: the shade behind them must not dim those
   layer.append(messages.el, hud.el, touch.tap, touch.el, ...Object.values(views).map(v => v.el), turn.el);
-  layer.append(speed.el);
+  const speed = speedRun(act, root); layer.append(speed.el);
   root.append(layer, shade); createTaps(layer, off.signal);
   for (const font of ['400 1em "Young Serif"', '500 1em Barlow', '600 1em Barlow']) void document.fonts.load(font);
 

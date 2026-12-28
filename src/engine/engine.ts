@@ -19,6 +19,7 @@ import { textureBank } from './textures.ts';
 import { createOcean } from './ocean.ts';
 import { type Glows, createGlows } from './glow.ts';
 import { createGrass } from './grass.ts';
+import { type Parts, without } from './without.ts';
 import { createAir } from './air.ts';
 import { createLite, type Lite } from './lite.ts';
 import { type Surface, createSurface, litGroups, noisePicture, patch } from './surface.ts';
@@ -27,7 +28,6 @@ import { type Quality, STEPS } from './quality.ts';
 import { packerOf } from './gl/pack.ts';
 import { type Mode, createPacer, jitterSteps } from './pace.ts';
 import { createSpots } from './spots.ts';
-import { type Parts, without } from './without.ts';
 import { type Mat4, type V3, clamp, frustumPlanes, m4, v3 } from './math.ts';
 
 export { SUN };
@@ -69,9 +69,6 @@ export interface Engine {
   readonly loaded: Quality;
   /** Where the light way has settled, 0..3; a good start for the next visit. */
   readonly step: number;
-  /** For the speed test (src/app/bench.ts): what is left out of the picture, null for nothing. */ without: Parts | null;
-  /** Draws with this step of the light way and this share of each side, and the controller keeps still. null: it goes on from there. */ fix(at: { step: number; scale: number } | null): void;
-  /** Share of each side that is drawn just now. */ readonly scale: number;
   /** Night instead of the golden hour. The moon stands where the sun stood, so everything baked stays true. */
   night: boolean;
   /** What burns near the camera this frame: twelve numbers a lamp, see `lamps` in wgsl/common.ts. The nearest come first. */
@@ -88,6 +85,9 @@ export interface Engine {
   readonly shapes: Shapes;
   resize(width: number, height: number): void;
   render(f: FrameInput): void;
+  /** For the speed test (src/app/bench.ts): what is left out of the picture, null for nothing. */ without: Parts | null;
+  /** Draws with this step of the light way and this share of each side, and the controller keeps still. null: it goes on from there. */ fix(at: { step: number; scale: number } | null): void;
+  /** Share of each side that is drawn just now. */ readonly scale: number;
   /** The last picture as raw RGBA, for tests and stills. */
   capture(): Promise<{ w: number; h: number; data: Uint8ClampedArray }>;
   /** Exposure as it would be after looking at the last picture for a while. For stills, which have no time to adapt. */
@@ -271,7 +271,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const ts = g.timestamps ? { set: dev.createQuerySet({ type: 'timestamp', count: 2 }), res: buffer(g, 'ts', 16, U.query | U.copySrc), read: dev.createBuffer({ size: 16, usage: U.copyDst | U.mapRead }), busy: false } : null; let gpuMs = 0, cpuMs = 0, slow = 0, fast = 0, lastAt = 0, gap = 0, raised = -1e9, patience = 0, work = 0, timing = false, card = 0, sharp = 0.5, smooth = 60, mode: Mode = 'auto';
   const pacer = createPacer(q.minScale, q.scale);
   /** The speed test has said how to draw, see `fix`. */
-  let held = false;
+  let pinned = false;
 
   function encode(enc: GPUCommandEncoder, out: GPUTextureView, f: FrameInput, still: boolean) {
     if (engine.without) enc = without(enc, engine.without, !!gl);
@@ -343,6 +343,11 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
       if (lite || !(['soft', 'contact', 'aoSlices', 'aoSteps', 'volumeSteps', 'bounce', 'mirror', 'lampShadows'] as const).some(k => n[k] !== q[k])) return change();
       wanted = n; const m = make(n); Promise.all([screenPassLater(g, ...m.light), screenPassLater(g, ...m.ao), screenPassLater(g, ...m.vol), screenPassLater(g, ...m.aoBlur)]).then(([light, ao, vol, aoBlur]) => { if (wanted !== n) return; varied = { light, ao, aoBlur, vol }; change(); }, e => { console.warn('quality stays as it is:', String(e)); if (wanted === n) wanted = null; });
     },
+    without: null, get scale() { return scale; },
+    fix(at) {
+      pinned = at !== null; slow = fast = 0; if (!at) { if (!lite && Math.abs(pacer.scale - scale) > 1e-3) { scale = pacer.scale; if (W) allocate(true); } return; }
+      if (lite) { step1 = clamp(Math.round(at.step), 0, q.whole ? STEPS.length - 1 : 1); most = Math.max(most, step1); q = { ...q, ...STEPS[step1] }; shared.quality = q; } scale = clamp(at.scale, 0.3, 1); if (W) allocate(true);
+    },
     tune(o) {
       if (o.sharpness !== undefined) sharp = clamp(o.sharpness, 0, 1); if (o.smooth) smooth = o.smooth; if (o.screen) pacer.screen(o.screen); pacer.tune(mode = o.upscaling ?? mode, smooth);
       if (lite || (q.name === 'fixed' && mode === 'auto')) return; if (Math.abs(pacer.scale - scale) > 1e-3) { scale = pacer.scale; if (W) allocate(true); }
@@ -358,7 +363,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
       if (m) { m.busy = true; const lw = last.width, lh = last.height; m.b.mapAsync(1).then(() => { target0 = meter(new Uint32Array(m.b.getMappedRange()), lw, mc.h, lh, mc.row / 4, hdr, night); m.b.unmap(); m.busy = false; }, () => { m.busy = false; }); }
       if (timed) { ts!.busy = true; ts!.read.mapAsync(1).then(() => { const a = new BigUint64Array(ts!.read.getMappedRange()), ms = Number(a[1] - a[0]) / 1e6; if (ms > 0 && ms < 1000) card = ms; if (ms > 0 && ms < 1000) gpuMs = gpuMs ? gpuMs * 0.9 + ms * 0.1 : ms; ts!.read.unmap(); ts!.busy = false; }, () => { ts!.busy = false; }); }
       exposure += (target0 - exposure) * (f.cut || !valid ? 1 : 1 - Math.exp(-f.dt * 1.6)); prevVP.set(clean); prevEye[0] = f.camera.x; prevEye[1] = f.camera.y; prevEye[2] = f.camera.z; prevTime = f.time; pj = [fu[F.jitter], fu[F.jitter + 1]]; frame++; valid = true; cpuMs = cpuMs * 0.95 + (performance.now() - t0) * 0.05;
-      if (held) return;
+      if (pinned) return;
       // keep the frame time in range by trading resolution; without GPU timers the time until the work is reported done stands in for it
       const step = t0 - lastAt; lastAt = t0; if (step < 1000) gap = gap ? gap * 0.93 + step * 0.07 : step;
       if (!ts && !timing && frame % (lite ? 15 : 4) === 0) { timing = true; const from = performance.now(); void g.queue.onSubmittedWorkDone().then(() => { const ms = performance.now() - from; work = work ? work * 0.8 + ms * 0.2 : ms; card = ms; timing = false; }, () => { timing = false; }); }
@@ -381,11 +386,6 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
     async capture() {
       const tex = target(g, 'still', W, H, 'rgba8unorm', T.target | T.copySrc), row = Math.ceil(W * 4 / 256) * 256, b = dev.createBuffer({ size: row * H, usage: U.copyDst | U.mapRead }), e = dev.createCommandEncoder();
       if (light1) light1.show(e, tex.createView(), frameGroup, true); else { const p = e.beginRenderPass({ colorAttachments: [{ view: tex.createView(), loadOp: 'clear', storeOp: 'store' }] }); stillPass.draw(p, frameGroup, t!.groups.still[0]); p.end(); } e.copyTextureToBuffer({ texture: tex }, { buffer: b, bytesPerRow: row }, [W, H]); g.queue.submit([e.finish()]); await b.mapAsync(1); const s = new Uint8Array(b.getMappedRange()), o = new Uint8ClampedArray(W * H * 4); for (let y = 0; y < H; y++) o.set(s.subarray(y * row, y * row + W * 4), y * W * 4); b.unmap(); b.destroy(); tex.destroy(); return { w: W, h: H, data: o };
-    },
-    without: null, get scale() { return scale; },
-    fix(at) {
-      held = at !== null; slow = fast = 0; if (!at) { if (!lite && Math.abs(pacer.scale - scale) > 1e-3) { scale = pacer.scale; if (W) allocate(true); } return; }
-      if (lite) { step1 = clamp(Math.round(at.step), 0, q.whole ? STEPS.length - 1 : 1); most = Math.max(most, step1); q = { ...q, ...STEPS[step1] }; shared.quality = q; } scale = clamp(at.scale, 0.3, 1); if (W) allocate(true);
     },
     late, placed, solids, shapes, get enriched() { return enriched; }, enrich, get night() { return night; }, set night(on) { if (on !== night) { daylight(on); valid = false; } },
     lamps(list, count) { const n = Math.min(count, MAX_LAMPS); if (spots) { burning.set(list.subarray(0, n * 12)); burnt = n; } else { fu.set(list.subarray(0, n * 12), F.lamps); fu[F.night + 1] = n; } },

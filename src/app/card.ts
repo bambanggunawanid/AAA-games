@@ -51,13 +51,13 @@ export function withGl(gl: WebGL2RenderingContext, now: () => number, chew: Mill
   };
 }
 
-/** WebGPU writes the time down at the beginning and the end of a pass. Empty ones before and after every picture do that here. */
+/** WebGPU writes the time down at the beginning and the end of a pass. Empty ones before and after every picture do that here, and always their end: some cards begin with a pass before they are through with the last one. */
 export function withGpu(g: Gpu, now: () => number, chew: Mill): Card {
   const D = g.device, n = (ROW + 1) * 2, marks = g.timestamps ? { set: D.createQuerySet({ type: 'timestamp', count: n }), sum: D.createBuffer({ size: n * 8, usage: 0x200 | 4 }), read: D.createBuffer({ size: n * 8, usage: 8 | 1 }) } : null;          // 0x200: answers of queries, 4: copied from; 8: copied to, 1: read
   return {
     clock: !!marks, free() { marks?.set.destroy(); marks?.sum.destroy(); marks?.read.destroy(); },
     time(times, draw, done) {
-      let at = 0; const mark = () => { if (!marks || at >= n) return; const e = D.createCommandEncoder(), i = at++; e.beginComputePass({ timestampWrites: { querySet: marks.set, ...(i % 2 ? { beginningOfPassWriteIndex: i } : { endOfPassWriteIndex: i }) } }).end(); g.queue.submit([e.finish()]); };
+      let at = 0; const mark = () => { if (!marks || at >= n) return; const e = D.createCommandEncoder(), i = at++; e.beginComputePass({ timestampWrites: { querySet: marks.set, endOfPassWriteIndex: i } }).end(); g.queue.submit([e.finish()]); };
       const from = now(); if (times) chew(times); const start = now(); mark(); draw(() => { mark(); mark(); }); const told = now() - start; if (at % 2) mark(); const some = at;
       if (marks) { const e = D.createCommandEncoder(); e.resolveQuerySet(marks.set, 0, some, marks.sum, 0); e.copyBufferToBuffer(marks.sum, 0, marks.read, 0, some * 8); g.queue.submit([e.finish()]); }
       const finish = async () => {
