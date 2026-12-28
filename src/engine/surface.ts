@@ -130,13 +130,14 @@ fn gOut(albedo: vec3f, ao: f32, n: vec3f, rough: f32, mat: vec4f, frag: vec4f, p
 }
 `;
 /** Light on the ground, which fills most of the picture: as `radiance` for its two kinds, but without what nobody misses there. The light of the air and what the road mirrors of the sky
- *  come from the corners of the mesh, and what is baked comes with the ground. `hard`: road, not land; `sky`: what it mirrors; `trees`: their blurred shade, where the ring does not hold it and the shadow map ends. */
+ *  come from the corners of the mesh, and what is baked comes with the ground. `hard`: road, not land; `sky`: what it mirrors; `trees`: their blurred shade, `held`: how much of it is in `share` (both go when all shadows are baked). */
 export const GROUND_LIGHT = `${LIT_GROUND}
 // light of the air in this direction, and how much thinner it is at this height
 fn airOf(p: vec3f) -> vec4f { return vec4f(z_airLight(normalize(p - frame.cam.xyz)), exp(-max(0.5 * (frame.cam.y + p.y), 0.0) / 1400.0)); }
-fn groundLight(p: vec3f, v: vec3f, d: f32, n: vec3f, col: vec3f, share: f32, trees: f32, open: f32, rough: f32, grass: f32, hard: f32, sky: vec3f, air: vec4f, frag: vec4f) -> GOut {
-  let S = frame.sun.xyz; let nl0 = dot(n, S); let nl = sat(nl0); let nv = clamp(dot(n, v), 0.03, 1.0); let lv = dot(S, v); let a = rough * rough; var vis = share;
-  if (d < frame.splits.y) { let f = smoothstep(frame.splits.y * 0.8, frame.splits.y, d); if (vis > 0.01 && nl0 > -0.6 && f < 1.0) { vis *= mix(z_sunAt(p, n, d), trees, f); } }
+fn groundLight(p: vec3f, v: vec3f, d: f32, n: vec3f, col: vec3f, share: f32, trees: f32, held: f32, open: f32, rough: f32, grass: f32, hard: f32, sky: vec3f, air: vec4f, frag: vec4f) -> GOut {
+  let S = frame.sun.xyz; let nl0 = dot(n, S); let nl = sat(nl0); let nv = clamp(dot(n, v), 0.03, 1.0); let lv = dot(S, v); let a = rough * rough;
+  // near by the shadow map tells what keeps the sun away, behind it the blurred shade of the trees, which most rings hold already
+  var vis = share / mix(1.0, trees, held); var shadow = trees; let f = smoothstep(frame.splits.y * 0.8, frame.splits.y, d); if (f < 1.0 && vis > 0.01 && nl0 > -0.6) { shadow = mix(z_sunAt(p, n, d), trees, f); } vis *= shadow;
   // rough ground; and countless upright stems catch a low sun that flat ground would only graze
   let s = lv - nl * nv; let o = mix(0.832, 0.874, hard); var k = 0.0; var sun = col * nl * o * (1.0 + mix(0.7, 0.5, hard) * s / max(select(1.0, max(nl, nv), s > 0.0), 1e-3));
   if (grass > 0.0) {

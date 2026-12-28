@@ -111,7 +111,7 @@ ${CODE.slice(CODE.indexOf('// a painted stripe'), CODE.indexOf('@fragment'))}
   // on the asphalt the first picture is enough: the road is flat, and what it is made of is known
   let verge = e > -0.45; let g = ground(i.wp.xz, gx.xz, gy.xz, verge); var col = g.c.rgb; var sun = g.c.a; let n0 = normalize(i.n.xyz); var n = n0; var rough = 0.67; var open = i.age.w; var grass = 0.0; let hard = 1.0 - smoothstep(0.6, 2.2, e);
   if (g.left > 0.0) { // no ring has it (yet)
-    col += mix(OF_ASPHALT * 0.92, mix(OF_GRAVEL, OF_DRYGRASS, smoothstep(0.6, 1.9, e)) * 0.95, smoothstep(-0.1, 0.1, e)) * g.left; sun += textureSampleLevel(zSunvis, sLinear, i.wp.xz / NEAR + 0.5, 0.0).r * g.left;
+    col += mix(OF_ASPHALT * 0.92, mix(OF_GRAVEL, OF_DRYGRASS, smoothstep(0.6, 1.9, e)) * 0.95, smoothstep(-0.1, 0.1, e)) * g.left; sun += textureSampleLevel(zSunvis, sLinear, i.wp.xz / NEAR + 0.5, 0.0).r * i.n.w * g.left;
   }
   if (verge) { let q = stuff(g.m + vec4f(n0.xz * 0.498 + 0.50196, 0.44, open) * g.left); n = q.n; rough = q.rough; open = q.open; grass = q.grass; col *= mix(vec3f(1.0), strawy(i.soft.x, i.soft.y), sat(grass * 2.2) * smoothstep(25.0, 130.0, far) * 0.85); }
   var bump = vec2f(0.0); var stones = 0.0; let b = cross(n0, i.t);
@@ -141,7 +141,7 @@ ${CODE.slice(CODE.indexOf('// a painted stripe'), CODE.indexOf('@fragment'))}
   n = normalize(n + (b * -bump.x + i.t * bump.y) * 0.9); var sky = i.sky.rgb;
   // against the light every stone mirrors another piece of the sky
   if (far < 18.0 && dot(frame.sun.xyz, v) < -0.2 && hard > 0.0) { let r = reflect(-v, n); sky = mix(sky, z_skyRadiance(normalize(vec3f(r.x, max(r.y, 0.02), r.z))) * sat(1.0 + 1.2 * dot(r, n)), smoothstep(18.0, 14.0, far)); }
-  return groundLight(i.wp, v, far, n, col, sun, mix(1.0, i.n.w, g.fine), open, rough, grass, hard, sky, i.air, i.pos);
+  return groundLight(i.wp, v, far, n, col, sun, i.n.w, 1.0 - g.fine, open, rough, grass, hard, sky, i.air, i.pos);
 }`;
 
 const MARKS = /* wgsl */`${FRAME}${MATHS}

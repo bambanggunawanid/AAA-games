@@ -117,7 +117,7 @@ fn bare(wp: vec3f, gx: vec2f, gy: vec2f, big: f32, mid: f32) -> Ground {
   } else if (g.fine > 0.0 && d < 18.0) {
     e = textureSampleGrad(grainLand, sAniso, i.wp.xz / 3.0, grainOf(q.grass, col), gx.xz / 3.0, gy.xz / 3.0); let f = g.fine * smoothstep(18.0, 14.0, d) * grainy(q.rough); col *= mix(1.0, bright(e.z), f); n = normalize(n + vec3f(e.x - 0.50196, 0.0, 0.50196 - e.y) * 2.0 * f * (1.0 - 0.4 * q.grass));
   }
-  return groundLight(i.wp, to / d, d, n, col, g.c.a, mix(1.0, i.soft.w, g.fine), q.open, q.rough, q.grass, 0.0, vec3f(0.0), i.air, i.pos);
+  return groundLight(i.wp, to / d, d, n, col, g.c.a, i.soft.w, 1.0 - g.fine, q.open, q.rough, q.grass, 0.0, vec3f(0.0), i.air, i.pos);
 }`;
 };
 
