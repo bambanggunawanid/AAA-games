@@ -87,15 +87,13 @@ export interface Shade {
   /** Sunlight or moonlight, as soon as its file is there; until then it is as if there were none. */ light(name: 'sun' | 'moon'): Promise<void>; /** Gets that file, for later. */ fetch(name: 'sun' | 'moon'): Promise<Pages | null>;
   /** Once for every picture, before anything is drawn: writes a page at most, more after a leap, and tells the shaders in `frame` what they can read. */
   update(frame: Float32Array, eye: V3, ahead: V3, dt: number, leap: boolean): void;
-  /** Pieces of ground, first and last metre across and along the shadows, that are better known than when this was last asked: whoever has painted the light onto something has to do it again there. */ news(): number[][];
-  /** For whoever paints: what has arrived counts at once, instead of coming up slowly. */ sudden: boolean;
   /** Pages that are wanted and not there yet. */ readonly missing: number; /** For stills and tests: everything around the place of the last picture, at once. */ fill(): Promise<void>;
 }
 
 export function createShade(g: Gpu, files: Pick<Files, 'bytes'>, sun: Pages, clock = () => performance.now()): Shade {
   const D = g.device, soil = D.createTexture({ label: 'shade of the ground', size: [WIDE, HIGH, LEVELS.length], format: 'r8unorm', usage: T.sampled | T.copyDst, mipLevelCount: MIPS }), air = D.createTexture({ label: 'shade of the air', size: [SIDE * AIR_U, SIDE * AIR_V, 4], format: 'rgba8unorm', usage: T.sampled | T.copyDst });
   const tiers = LEVELS.map((l, level): Tier => ({ level, size: PAGE_U * l.u, held: new Float64Array(SIDE * SIDE).fill(-1), i: 1e9, j: 1e9, good: NOWHERE, shown: NOWHERE.slice(), soil: level ? new Uint8Array(WIDE * HIGH) : null, air: l.air ? [0, 1].map(() => new Uint8Array(SIDE * SIDE * AIR_U * AIR_V * 4)) : null }));
-  const steps = Array.from({ length: MIPS }, (_, m) => new Uint8Array(soilSize >> 2 * m)), above = [0, 1].map(() => new Uint8Array(AIR_U * AIR_V * 4)), books = new Map<string, Promise<Pages | null>>([['sun', Promise.resolve(sun)]]); let book: Pages | null = null, now = '', fresh: number[][] = [], missing = 0, busy = 0, since = 0, last: [Float32Array, V3, V3] | null = null;
+  const steps = Array.from({ length: MIPS }, (_, m) => new Uint8Array(soilSize >> 2 * m)), above = [0, 1].map(() => new Uint8Array(AIR_U * AIR_V * 4)), books = new Map<string, Promise<Pages | null>>([['sun', Promise.resolve(sun)]]); let book: Pages | null = null, now = '', missing = 0, busy = 0, since = 0, last: [Float32Array, V3, V3] | null = null;
   /** Pages of the file that are being unpacked (null), or lie here ready to be written. */
   const ready = new Map<number, Uint8Array | null>(), at = (a: number) => (a % SIDE + SIDE) % SIDE, has = (t: Tier, i: number, j: number) => t.held[at(j) * SIDE + at(i)] === keyOf(t.level, i, j);
 
@@ -118,7 +116,7 @@ export function createShade(g: Gpu, files: Pick<Files, 'bytes'>, sun: Pages, clo
     }
     if (t.soil) for (let q = 0; q < PAGE_V; q++) t.soil.set(s.subarray(q * PAGE_U, (q + 1) * PAGE_U), (y * PAGE_V + q) * WIDE + x * PAGE_U);
     if (t.air) for (let e = 0, w = AIR_U * 4; e < 2; e++) { for (let q = 0; q < AIR_V; q++) t.air[e].set(above[e].subarray(q * w, (q + 1) * w), ((y * AIR_V + q) * SIDE + x) * w); g.queue.writeTexture({ texture: air, origin: [x * AIR_U, y * AIR_V, (layer - 1) * 2 + e] }, above[e].buffer as ArrayBuffer, { offset: 0, bytesPerRow: w, rowsPerImage: AIR_V }, [AIR_U, AIR_V, 1]); }
-    t.held[y * SIDE + x] = keyOf(layer, i, j); const e = SPAN[layer] * SEAM; fresh.push([i * t.size - e, j * t.size - e, (i + 1) * t.size + e, (j + 1) * t.size + e]); if (fresh.length > 200) fresh.shift();
+    t.held[y * SIDE + x] = keyOf(layer, i, j);
   }
   /** Pages of the coarser layer that one made of it needs: all around it, a texel beyond its edge. */
   const below = (i: number, j: number): [number, number][] => { const o: [number, number][] = []; for (let a = Math.floor(i / 4 - 0.01); a <= Math.floor((i + 1) / 4 + 0.01); a++) for (let b = Math.floor(j / 4 - 0.01); b <= Math.floor((j + 1) / 4 + 0.01); b++) o.push([a, b]); return o; };
@@ -135,7 +133,7 @@ export function createShade(g: Gpu, files: Pick<Files, 'bytes'>, sun: Pages, clo
     for (let more = true; more;) { more = false; if (all(c + 1, c + 1, b, d)) { c++; more = true; } if (all(a - 1, a - 1, b, d)) { a--; more = true; } if (all(a, c, d + 1, d + 1)) { d++; more = true; } if (all(a, c, b - 1, b - 1)) { b--; more = true; } } t.good = [a * t.size, b * t.size, (c + 1) * t.size, (d + 1) * t.size];
   }
   return {
-    soil, air, sudden: false, get missing() { return missing; }, news() { const n = fresh; fresh = []; return n; },
+    soil, air, get missing() { return missing; },
     async light(name) {
       if (now === name) return; now = name; book = null; ready.clear(); missing = 0; for (const t of tiers) { t.held.fill(-1); t.good = NOWHERE; t.shown = NOWHERE.slice(); }
       const got = name === 'sun' ? sun : await this.fetch(name); if (now === name) { book = got; if (!got) now = ''; }
@@ -157,7 +155,7 @@ export function createShade(g: Gpu, files: Pick<Files, 'bytes'>, sun: Pages, clo
         }
       }
       for (const t of tiers) {
-        const { good, shown, size } = t, go = leap || this.sudden || shown[0] > shown[2] ? 1e9 : size * 3 * dt; if (good === NOWHERE) shown.splice(0, 4, ...NOWHERE); else for (let k = 0; k < 4; k++) shown[k] = k < 2 ? Math.max(good[k], shown[k] - go) : Math.min(good[k], shown[k] + go); frame.set(shown, F.shade + t.level * 4);
+        const { good, shown, size } = t, go = leap || shown[0] > shown[2] ? 1e9 : size * 3 * dt; if (good === NOWHERE) shown.splice(0, 4, ...NOWHERE); else for (let k = 0; k < 4; k++) shown[k] = k < 2 ? Math.max(good[k], shown[k] - go) : Math.min(good[k], shown[k] + go); frame.set(shown, F.shade + t.level * 4);
       }
     },
   };
@@ -167,7 +165,6 @@ export function createShade(g: Gpu, files: Pick<Files, 'bytes'>, sun: Pages, clo
 
 /** Heights of the air as the shaders need them: where each begins, one over the way to the next one, and how thick a layer stands for each of four. */
 const vec = (i: number) => `vec3f(${[0, 1, 2].map(k => AIR[i + k].toFixed(1)).join(', ')})`, gaps = (i: number) => `vec3f(${[0, 1, 2].map(k => (1 / (AIR[i + k + 1] - AIR[i + k])).toFixed(5)).join(', ')})`;
-const thick = (i: number) => [0, 1, 2, 3].map(k => { const n = i + k; return i && !k ? '0.0' : (((AIR[n + 1] ?? AIR[n] * 1.2) + AIR[n]) / 2 - (n ? (AIR[n - 1] + AIR[n]) / 2 : 0)).toFixed(2); }).join(', ');
 const pair = (a: readonly [number, number]) => `vec2f(${a[0].toFixed(7)}, ${a[1].toFixed(7)})`;
 /** Asks the layers. `soil` and `air` say where they are bound; `sun` and `land` are the names of sunvis and light.png, which know the rest of the land.
  *  Places on the ground are counted across and along the shadows here (`shadeXY`), because the layers lie that way. */
@@ -189,11 +186,6 @@ fn shadeOver(q: vec2f, a: vec2f, b: vec2f) -> f32 {
 fn shadeHigh(q: vec2f, h: f32, k: i32) -> f32 {
   let up = h > ${AIR[3].toFixed(1)}; let t = textureSampleLevel(shadeAir, sAniso, q * select(${(1 / SPAN[2]).toFixed(8)}, ${(1 / SPAN[1]).toFixed(8)}, k == 0), k * 2 + select(0, 1, up), 0.0);
   let f = clamp((vec3f(h) - select(${vec(0)}, ${vec(3)}, up)) * select(${gaps(0)}, ${gaps(3)}, up), vec3f(0.0), vec3f(1.0)); return mix(mix(mix(mix(t.x, t.y, f.x), t.z, f.y), t.w, f.z), 1.0, sat((h - ${AIR[6].toFixed(1)}) * 0.1));
-}
-// x: share of the light on the ground below p, past everything that stands still: hills, houses, trees, rails. y: how high the shadow reaches above it, metres
-fn shadeAt(p: vec3f) -> vec2f {
-  let q = shadeXY(p.xz); let near = shadeIn(q, 1) > 0.0; var y = 0.0; if (near || shadeIn(q, 2) > 0.0) { let k = select(2, 0, near); let e = q * select(${(1 / SPAN[2]).toFixed(8)}, ${(1 / SPAN[1]).toFixed(8)}, near); y = dot(1.0 - textureSampleLevel(shadeAir, sAniso, e, k, 0.0), vec4f(${thick(0)})) + dot(1.0 - textureSampleLevel(shadeAir, sAniso, e, k + 1, 0.0), vec4f(${thick(3)})); }
-  return vec2f(shadeOver(q, vec2f(1e-4, 0.0), vec2f(0.0, 1e-4)), y);
 }
 `;
 
@@ -218,13 +210,17 @@ fn shadeMoved(p: vec3f, n: vec3f) -> f32 { let w = p + n * 0.03 + frame.sun.xyz 
 export const SHADE_SLOTS: readonly Slot[] = ['array', 'array'];
 /** How much light falls on what is drawn, in place of the first lines of `radiance` in surface.ts. at: metres above the ground; metres along the ground until a ray has come down by one; what it is: 1 it
  *  stands, 2 it moves, 3 grass; and a number of its own for every leaf. */
-const FALLS = (ground: boolean) => /* wgsl */`  let uv = p.xz / 4096.0 + 0.5; var land = vec4f(1.0, 0.0, 0.0, 0.0); if (max(abs(p.x), abs(p.z)) < 2046.0) { land = textureSampleLevel(${ground ? 'lightTex' : 'zLand'}, sLinear, uv, 0.0); }
-  let open = select(land.r, 1.0, leaf); let q = shadeXY(p.xz); let px = d * frame.lens.y * 2.0 * frame.res.w; ${ground
-    // what one pixel covers of the ground: a long piece along the view
-    ? 'let w = shadeXY(v.xz / max(length(v.xz), 1e-3)); var vis = shadeOver(q, vec2f(-w.y, w.x) * px, w * min(px / max(v.y, 0.03), px * 10.0));'
-    : 'var vis = shadeOn(q, select(n, v, leaf), at, px, leaf, land.g);'}
+const FALLS = /* wgsl */`  let uv = p.xz / 4096.0 + 0.5; var land = vec4f(1.0, 0.0, 0.0, 0.0); if (max(abs(p.x), abs(p.z)) < 2046.0) { land = textureSampleLevel(zLand, sLinear, uv, 0.0); }
+  let open = select(land.r, 1.0, leaf); let q = shadeXY(p.xz); let px = d * frame.lens.y * 2.0 * frame.res.w; var vis = shadeOn(q, select(n, v, leaf), at, px, leaf, land.g);
   if (vis > 0.01 && (nl0 > -0.6 || mat.y > 0.0 || model == M_CLOTH)) { vis *= shadeMoved(p, select(n, frame.sun.xyz, leaf || model == M_GRASS)); }
-`, THINGS = /* wgsl */`
+`;
+/** The same for the ground, for `groundShade` in surface.ts. What one pixel covers of it is a long piece along the view. */
+export const GROUND_SHADE = `${SHADE('@group(0) @binding(8)', '@group(0) @binding(9)', 'zSunvis', 'lightTex')}${MOVED('zShadow', 'zCompare')}
+fn groundShade(p: vec3f, v: vec3f, d: f32, n: vec3f, nl: f32) -> f32 {
+  let q = shadeXY(p.xz); let px = d * frame.lens.y * 2.0 * frame.res.w; let w = shadeXY(v.xz / max(length(v.xz), 1e-3)); let vis = shadeOver(q, vec2f(-w.y, w.x) * px, w * min(px / max(v.y, 0.03), px * 10.0)); if (vis <= 0.01 || nl <= -0.6) { return vis; } return vis * shadeMoved(p, n);
+}
+`;
+const THINGS = /* wgsl */`
 fn shadeOn(q: vec2f, face: vec3f, at: vec4f, px: f32, leaf: bool, dark: f32) -> f32 {
   // a ray that passes something that moves, or a blade of grass, comes down farther along: what lies there in the light has it all along the ray
   if (at.z > 1.5) {
@@ -243,13 +239,13 @@ fn shadeOn(q: vec2f, face: vec3f, at: vec4f, px: f32, leaf: bool, dark: f32) -> 
 }
 `;
 /** Rewrites a shader that surface.ts has made for the light way: what stands still is asked of the layers, and the shadow maps know only what moves. */
-export function shaded(code: string, ground: boolean): string {
+export function shaded(code: string): string {
   let c = code; const swap = (a: string | RegExp, b: string) => { const n = c.replace(a, () => b); if (n === c) throw new Error(`the light way has changed, see shade.ts: ${String(a).slice(0, 80)}`); c = n; };
-  swap('struct GOut { @location(0) c: vec4f }\n', `struct GOut { @location(0) c: vec4f }\n${SHADE('@group(0) @binding(8)', '@group(0) @binding(9)', 'zSunvis', ground ? 'lightTex' : 'zLand')}${MOVED('zShadow', 'zCompare')}${ground ? '' : THINGS}`);
-  if (!ground) { swap('@group(0) @binding(8) var zLand', '@group(0) @binding(10) var zLand'); swap('@group(0) @binding(9) var zPano', '@group(0) @binding(11) var zPano'); }
+  swap('struct GOut { @location(0) c: vec4f }\n', `struct GOut { @location(0) c: vec4f }\n${SHADE('@group(0) @binding(8)', '@group(0) @binding(9)', 'zSunvis', 'zLand')}${MOVED('zShadow', 'zCompare')}${THINGS}`);
+  swap('@group(0) @binding(8) var zLand', '@group(0) @binding(10) var zLand'); swap('@group(0) @binding(9) var zPano', '@group(0) @binding(11) var zPano');
   swap(/fn z_sunAt\([\s\S]*?\n\}\n/, ''); swap('fn z_radiance(p: vec3f, albedo: vec3f, ao: f32, n: vec3f, rough: f32, mat: vec4f)', 'fn z_radiance(p: vec3f, albedo: vec3f, ao: f32, n: vec3f, rough: f32, mat: vec4f, at: vec4f)');
-  swap(/  let uv = p\.xz \/ 4096\.0 \+ 0\.5; let near = [\s\S]*?(?=  \/\/ far away the hollows)/, FALLS(ground)); swap('albedo, ao, n, rough, mat)) + (ign(', 'albedo, ao, n, rough, mat, prev)) + (ign(');
-  if (ground) return c; c = c.replace(/ let q = skin\(j, w, at \+ half\);/, '').replace(/ let pq = row3\(q\.a[^;]*;/, '');
+  swap(/  let uv = p\.xz \/ 4096\.0 \+ 0\.5; let near = [\s\S]*?(?=  \/\/ far away the hollows)/, FALLS); swap('albedo, ao, n, rough, mat)) + (ign(', 'albedo, ao, n, rough, mat, prev)) + (ign(');
+  c = c.replace(/ let q = skin\(j, w, at \+ half\);/, '').replace(/ let pq = row3\(q\.a[^;]*;/, '');
   // the light way does not ask how things move: where that was, corners now say where they are above the ground
   if (c.includes('fn vs_inst(')) {
     swap('frame.prevViewProj * vec4f(placed(i, id, frame.sunE.w), 1.0)', 'shadeUp(i.p.y * o.scale, p.y - o.pos.y, o.q, i.c.a)'); swap('frame.prevViewProj * vec4f(row3(o.p0, o.p1, o.p2, vec4f(lq, 1.0)), 1.0)', 'shadeStands(p.y, o.tint.w)'); swap('frame.prevViewProj * vec4f(pq, 1.0)', 'shadeStands(p.y, o.tint.w)');

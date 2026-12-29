@@ -3,6 +3,8 @@ import { type Gpu, type Slot, U, buffer, layout, shader, write } from './gpu.ts'
 import { FRAME, MATHS } from './wgsl/common.ts';
 import { DEPTH, DEPTHS, GBUFFER, GROUND } from './wgsl/gbuffer.ts';
 import type { Surface } from './surface.ts';
+import type { Rings } from './rings.ts';
+import type { Terrain } from './terrain.ts';
 import type { Land } from './land.ts';
 import type { Track } from '../game/types.ts';
 import { type V3, clamp, octahedral, v3 } from './math.ts';
@@ -84,6 +86,65 @@ fn stripe(d: f32, centre: f32, half: f32, aa: f32) -> f32 { let w = max(aa, 1e-4
   return gOut(col, occ, n, rough, vec4f(dark, 0.0, select(M_STANDARD, M_FIELD, loose), 0.0), i.pos, prev);
 }`;
 
+/** What the painter of the rings leaves out of all this (rings.ts): lines, which are always drawn, and close to the lens cracks, sealant, patches and stains; there the finest ring would not be sharp enough for them. */
+const PAINT: [string, string][] = [
+  ['@fragment fn fs(i: VO) -> GOut {', '@fragment fn fs(i: VO) -> GOut {\n  here = i.wp;'],
+  // the outermost strip dives under the land, which from above one would not know
+  ['let land = smoothstep(', 'if (e > 5.7) { discard; } let land = smoothstep('], ['let dist = distance(i.wp, frame.cam.xyz);', 'let dist = 100.0;'],
+  ['vec2f(ddy.y / 12.0, ddy.x / 8.0));\n', 'vec2f(ddy.y / 12.0, ddy.x / 8.0)) * view.more.x;\n'], ['let py = yellow * keep; let pw = white * keep;', 'let py = 0.0; let pw = 0.0;'],
+];
+/** The road in the light way: the ring, the grain of the stones, and on top whatever has to be sharp. What changes slowly comes from the corners. */
+const DRAW = (light: string, maps: string) => /* wgsl */`${FRAME}${MATHS}
+struct View { viewProj: mat4x4f, opts: vec4f }
+@group(1) @binding(0) var<uniform> view: View;
+${maps}${light}
+struct VI { @location(0) p: vec3f, @location(1) n: vec4f, @location(2) uv: vec2f, @location(3) e: vec2f }
+struct VO { @builtin(position) pos: vec4f, @location(0) wp: vec3f, @location(1) n: vec4f, @location(2) t: vec3f, @location(3) at: vec4f, @location(4) age: vec4f, @location(5) air: vec4f, @location(6) sky: vec4f, @location(7) soft: vec2f }
+// n: also the blurred shade of the trees. at: d, s, metres beyond the asphalt, half its width. age: wear, sealant, patches, openness to the sky. sky: what a flat road mirrors, and how the painter's hand shook
+@vertex fn vs(i: VI) -> VO {
+  let a = i.n.z * PI; let t = vec3f(sin(a), 0.0, cos(a)); let n = octDecode(i.n.xy); let d = i.uv.x; let s = i.uv.y; let v = normalize(frame.cam.xyz - i.p); let r = reflect(-v, n); let l = textureSampleLevel(lightTex, sLinear, i.p.xz / NEAR + 0.5, 0.0);
+  let age = vec4f(fbm2(vec2f(d * 0.35 + 9.0, s * 0.045)), smoothstep(0.42, 0.52, fbm2(vec2f(3.0, s * 0.02))), smoothstep(0.55, 0.62, fbm2(vec2f(floor(d / 4.0), floor(s / 23.0)) * 3.7)), mix(0.25, 1.0, l.r) * mix(1.0, 0.62, l.g));
+  return VO(view.viewProj * vec4f(i.p, 1.0), i.p, vec4f(n, 1.0 - 0.8 * l.g), normalize(t - n * dot(n, t)), vec4f(i.uv, i.e), age, airOf(i.p), vec4f(z_skyRadiance(normalize(vec3f(r.x, max(r.y, 0.02), r.z))), (vnoise(vec2f(s * 0.35, 4.0)) - 0.5) * 0.02), vec2f(fbm2(i.p.xz / 90.0), fbm2(i.p.xz / 13.0 + 40.0)));
+}
+${CODE.slice(CODE.indexOf('// a painted stripe'), CODE.indexOf('@fragment'))}
+@fragment fn fs(i: VO) -> GOut {
+  let d = i.at.x; let e = i.at.z; let hw = i.at.w; let gx = dpdx(i.wp); let gy = dpdy(i.wp); let ux = dpdx(i.at.xy); let uy = dpdy(i.at.xy); let aa = abs(ux.x) + abs(uy.x); let to = frame.cam.xyz - i.wp; let far = length(to); let v = to / far;
+  // on the asphalt the first picture is enough: the road is flat, and what it is made of is known
+  let verge = e > -0.45; let g = ground(i.wp.xz, gx.xz, gy.xz, verge); var col = g.c.rgb; var sun = g.c.a; let n0 = normalize(i.n.xyz); var n = n0; var rough = 0.67; var open = i.age.w; var grass = 0.0; let hard = 1.0 - smoothstep(0.6, 2.2, e);
+  if (g.left > 0.0) { // no ring has it (yet)
+    col += mix(OF_ASPHALT * 0.92, mix(OF_GRAVEL, OF_DRYGRASS, smoothstep(0.6, 1.9, e)) * 0.95, smoothstep(-0.1, 0.1, e)) * g.left; if (BAKED) { sun += g.left; } else { sun += textureSampleLevel(zSunvis, sLinear, i.wp.xz / NEAR + 0.5, 0.0).r * i.n.w * g.left; }
+  }
+  if (verge) { let q = stuff(g.m + vec4f(n0.xz * 0.498 + 0.50196, 0.44, open) * g.left); n = q.n; rough = q.rough; open = q.open; grass = q.grass; col *= mix(vec3f(1.0), strawy(i.soft.x, i.soft.y), sat(grass * 2.2) * smoothstep(25.0, 130.0, far) * 0.85); }
+  var bump = vec2f(0.0); var stones = 0.0; let b = cross(n0, i.t);
+  if (far < 18.0) {
+    let f = smoothstep(18.0, 14.0, far); var q = vec4f(0.0);
+    if (e < 0.0) { // either of the two copies that the painter mixes, or one would see the tile come again
+      let two = i.age.x > 0.48; let k = select(vec2f(1.0, 1.0), vec2f(-0.871, 0.871), two) / 3.0; q = textureSampleGrad(grainRoad, sAniso, i.at.xy * k + select(vec2f(0.0), vec2f(0.37, 0.21), two), ux * k, uy * k); if (two) { q.x = 1.0039 - q.x; } rough = mix(rough, q.w, f);
+    }
+    else if (hard > 0.5) { q = textureSampleGrad(grainLand, sAniso, i.at.xy / 2.0, 3, ux / 2.0, uy / 2.0); } else { q = textureSampleGrad(grainLand, sAniso, i.wp.xz / 3.0, grainOf(grass, col), gx.xz / 3.0, gy.xz / 3.0); }
+    let shine = bright(q.z); stones = (shine - 1.0) * f; col *= 1.0 + stones; bump = (q.xy - 0.50196) * 2.0 * f; if (hard <= 0.5) { n = normalize(n + vec3f(bump.x, 0.0, -bump.y) * (1.0 - 0.4 * grass)); bump = vec2f(0.0); }
+  }
+  if (e < 0.1) {
+    // wheel tracks, patches, cracks, sealant and stains as the painter has them farther away
+    let lane = abs(abs(d) - hw * 0.5); let wheel = exp(-sq((lane - 0.72) / 0.27)); rough = clamp(rough - 0.07 * wheel + 0.05 * smoothstep(0.42, 0.75, i.age.x), 0.3, 0.95); var crack = 0.0;
+    if (g.fine > 0.0) {
+      let k = vec2f(1.0 / 12.0, 1.0 / 8.0); let cr = textureSampleGrad(crackTex, sAniso, i.at.yx * k, ux.yx * k, uy.yx * k) * g.fine * smoothstep(0.1, -0.05, e);
+      let patchy = cr.b * i.age.z; col = mix(col, col * 0.62 + 0.004, patchy * 0.8); rough *= 1.0 - 0.08 * patchy; crack = cr.r * smoothstep(0.35, 0.6, i.age.x + 0.12); col *= 1.0 - 0.78 * crack; rough = mix(rough, 0.95, crack);
+      let seal = cr.g * i.age.y; col = mix(col, vec3f(0.018, 0.0175, 0.017), seal * 0.88); rough = mix(rough, 0.60, seal); bump *= (1.0 - 0.5 * crack) * (1.0 - 0.45 * seal); col *= 1.0 - 0.22 * cr.a * (0.4 + 0.6 * wheel);
+    }
+    // lines, sharp at every distance. Paint sits on the stones and wears off where tyres cross it
+    let side = hw - 0.22; if (min(abs(d), abs(abs(d) - side)) < 0.17 + aa) {
+      let yellow = stripe(d, -0.105 + i.sky.w, 0.05, aa) + stripe(d, 0.105 + i.sky.w, 0.05, aa); let white = stripe(abs(d), side + i.sky.w, 0.05, aa);
+      let chips = vnoise(i.at.xy * vec2f(31.0, 23.0)) * 0.55 + vnoise(i.at.xy * vec2f(9.0, 2.7) + 7.0) * 0.45; let keep = smoothstep(0.24, 0.46, chips + stones * 0.06 + 0.17 - 0.16 * smoothstep(0.42, 0.75, i.age.x) - 0.5 * crack); let py = yellow * keep; let pw = white * keep;
+      col = mix(col, vec3f(0.60, 0.335, 0.028) * mix(0.72, 1.0, chips), py * 0.94); col = mix(col, vec3f(0.60, 0.575, 0.52) * mix(0.72, 1.0, chips), pw * 0.92); bump *= 1.0 - 0.55 * (py + pw); rough = mix(rough, 0.55, py + pw);
+    }
+  }
+  n = normalize(n + (b * -bump.x + i.t * bump.y) * 0.9); var sky = i.sky.rgb;
+  // against the light every stone mirrors another piece of the sky
+  if (far < 18.0 && dot(frame.sun.xyz, v) < -0.2 && hard > 0.0) { let r = reflect(-v, n); sky = mix(sky, z_skyRadiance(normalize(vec3f(r.x, max(r.y, 0.02), r.z))) * sat(1.0 + 1.2 * dot(r, n)), smoothstep(18.0, 14.0, far)); }
+  return groundLight(i.wp, v, far, n, col, sun, i.n.w, 1.0 - g.fine, open, rough, grass, hard, sky, i.air, i.pos);
+}`;
+
 const MARKS = /* wgsl */`${FRAME}${MATHS}
 struct View { viewProj: mat4x4f, opts: vec4f }
 @group(1) @binding(0) var<uniform> view: View;
@@ -96,6 +157,8 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) 
 
 export interface Road {
   draw(p: GPURenderPassEncoder, planes: Float32Array, sight?: Sight | null): void;
+  /** Light way: what of the road lies in this strip of a ring, whose place is bound (rings.ts). Metres. */
+  paint(p: GPURenderPassEncoder, x0: number, z0: number, x1: number, z1: number): void;
   /** Dark urethane trail under a sliding wheel; `id` keeps the strip of one wheel together. Call with strength 0 to end a strip. */
   mark(id: string, at: V3, right: V3, strength: number): void;
   drawMarks(p: GPURenderPassEncoder): void;
@@ -104,7 +167,7 @@ export interface Road {
   relief(steps: number): void;
 }
 
-export function createRoad(g: Gpu, track: Track, land: Land, tex: { asphaltA: GPUTexture; asphaltN: GPUTexture; cracks: GPUTexture }, look: Surface, viewLayout: GPUBindGroupLayout, groundLayout: GPUBindGroupLayout, steps = 0): Road {
+export function createRoad(g: Gpu, track: Track, land: Land, tex: { asphaltA: GPUTexture; asphaltN: GPUTexture; cracks: GPUTexture }, look: Surface, viewLayout: GPUBindGroupLayout, groundLayout: GPUBindGroupLayout, steps = 0, rings: Rings | null = null, maps: Terrain['road'] = null): Road {
   const n = track.data.count, c = track.data.cols, pos = new Float32Array(n * ACROSS * 3), meta = new Float32Array(n * ACROSS * 4), yaw = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1), dx = c.x[b] - c.x[a], dz = c.z[b] - c.z[a], l = Math.hypot(dx, dz) || 1, tx = dx / l, tz = dz / l, bridge = (c.flags[i] & 4) !== 0; yaw[i] = Math.atan2(tx, tz);
@@ -137,12 +200,13 @@ export function createRoad(g: Gpu, track: Track, land: Land, tex: { asphaltA: GP
   }
   const vbuf = buffer(g, 'road', new Uint8Array(out), U.vertex), ibuf = buffer(g, 'road index', new Uint32Array(idx), U.index);
   const own = layout(g, 'road', ['tex', 'tex', 'tex'] as Slot[]), group = g.device.createBindGroup({ label: 'road', layout: own, entries: [tex.asphaltA, tex.asphaltN, tex.cracks].map((t, i) => ({ binding: i, resource: t.createView() })) });
-  const module = shader(g, 'road', CODE), plan = (relief: number): GPURenderPipelineDescriptor => ({
-    label: 'road', layout: g.device.createPipelineLayout({ bindGroupLayouts: [look.ground, viewLayout, groundLayout, own] }), ...look.samples(),
-    vertex: { module, entryPoint: 'vs', buffers: [{ arrayStride: VS, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'snorm16x4' }, { shaderLocation: 2, offset: 20, format: 'float32x2' }, { shaderLocation: 3, offset: 28, format: 'float32x2' }] }] },
-    fragment: { module, entryPoint: 'fs', targets: look.opaque, constants: { RELIEF: relief } }, primitive: { topology: 'triangle-list', cullMode: 'none' },
+  const corners: GPUVertexBufferLayout = { arrayStride: VS, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'snorm16x4' }, { shaderLocation: 2, offset: 20, format: 'float32x2' }, { shaderLocation: 3, offset: 28, format: 'float32x2' }] };
+  const module = shader(g, 'road', rings ? DRAW(rings.light, GROUND.slice(0, GROUND.indexOf('struct Cover'))) : CODE), plan = (relief: number): GPURenderPipelineDescriptor => ({
+    label: 'road', layout: g.device.createPipelineLayout({ bindGroupLayouts: [look.ground, viewLayout, maps?.drawn.layout ?? groundLayout, rings?.layout ?? own] }), ...look.samples(), vertex: { module, entryPoint: 'vs', buffers: [corners] },
+    fragment: { module, entryPoint: 'fs', targets: look.opaque, constants: rings ? {} : { RELIEF: relief } }, primitive: { topology: 'triangle-list', cullMode: 'none' },
     depthStencil: { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: true },
   }); let pipeline = g.device.createRenderPipeline(plan(steps));
+  const above = rings && shader(g, 'ring road', rings.painter(CODE, PAINT)), strip = above && rings.pipe({ label: 'ring road', layout: g.device.createPipelineLayout({ bindGroupLayouts: [look.ground, rings.strip, maps!.painted.layout, own] }), vertex: { module: above, entryPoint: 'vs', buffers: [corners] }, fragment: { module: above, entryPoint: 'fs', targets: rings.targets, constants: { RELIEF: 0 } }, primitive: { topology: 'triangle-list', cullMode: 'none' } });
 
   // tyre marks: a ring of quads that darken the albedo
   const MAX = 6000, STRIDE = 24, mdata = new Float32Array(MAX * 6 * 6), mbuf = buffer(g, 'marks', mdata.byteLength, U.vertex), last = new Map<string, { l: V3; r: V3; s: number; at: V3; k: number }>(); let head = 0, full = false, lo = Infinity, hi = -1;
@@ -155,10 +219,15 @@ export function createRoad(g: Gpu, track: Track, land: Land, tex: { asphaltA: GP
   const inside = (ch: { c: V3; r: number }, pl: Float32Array) => { for (let p = 0; p < 24; p += 4) if (pl[p] * ch.c[0] + pl[p + 1] * ch.c[1] + pl[p + 2] * ch.c[2] + pl[p + 3] < -ch.r) return false; return true; };
   return {
     draw(p, planes, sight) {
-      p.setPipeline(pipeline); p.setBindGroup(3, group); p.setVertexBuffer(0, vbuf); p.setIndexBuffer(ibuf, 'uint32');
+      p.setPipeline(pipeline); if (maps) p.setBindGroup(2, maps.drawn.group); p.setBindGroup(3, rings?.group ?? group); p.setVertexBuffer(0, vbuf); p.setIndexBuffer(ibuf, 'uint32');
       let a = -1, b = -1, gap = 0; const flush = () => { if (a >= 0) p.drawIndexed(b - a, 1, a); a = -1; };
       // one or two pieces that nobody sees between others cost less than another draw
       for (const ch of chunks) if (inside(ch, planes) && (!sight || sight.road(ch.from, ch.to))) { if (a < 0) a = ch.first; b = ch.first + ch.count; gap = 0; } else if (++gap > 2) flush();
+      flush();
+    },
+    paint(p, x0, z0, x1, z1) {
+      let a = -1, b = -1, first = true; const flush = () => { if (a < 0) return; if (first) { p.setPipeline(strip!.it!); p.setBindGroup(2, maps!.painted.group); p.setBindGroup(3, group); p.setVertexBuffer(0, vbuf); p.setIndexBuffer(ibuf, 'uint32'); first = false; } p.drawIndexed(b - a, 1, a); a = -1; };
+      for (const { c, r, first: f, count } of chunks) if (c[0] + r > x0 && c[0] - r < x1 && c[2] + r > z0 && c[2] - r < z1) { if (a < 0) a = f; b = f + count; } else flush();
       flush();
     },
     mark(id, at, right, strength) {
@@ -171,7 +240,7 @@ export function createRoad(g: Gpu, track: Track, land: Land, tex: { asphaltA: GP
       }
       last.set(id, { l, r, s, at: [...at], k });
     },
-    relief(n) { if (n === steps) return; steps = n; void g.device.createRenderPipelineAsync(plan(n)).then(p => { if (steps === n) pipeline = p; }, e => console.warn('the road stays as it is:', String(e))); },
+    relief(n) { if (n === steps || rings) return; steps = n; void g.device.createRenderPipelineAsync(plan(n)).then(p => { if (steps === n) pipeline = p; }, e => console.warn('the road stays as it is:', String(e))); },
     drawMarks(p) {
       if (hi >= lo) { write(g, mbuf, lo * 144, mdata.subarray(lo * 36, (hi + 1) * 36)); lo = Infinity; hi = -1; }
       const count = full ? MAX : head; if (!count) return; p.setPipeline(mp); p.setVertexBuffer(0, mbuf); p.draw(count * 6);

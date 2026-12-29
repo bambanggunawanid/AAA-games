@@ -8,7 +8,7 @@ import type { Gpu } from '../../src/engine/gpu.ts';
 import { patchGl } from '../../src/engine/gl/patch.ts';
 import type { V3 } from '../../src/engine/math.ts';
 import { ACROSS, AIR, AIR_U, AIR_V, AWAY, LEVELS, PAGE_U, PAGE_V, type Pages, type Shade, createFooting, createShade, fitBoxes, keyOf, openPages, packPages, readPage, shaded, standsOn, stays } from '../../src/engine/shade.ts';
-import { patch } from '../../src/engine/surface.ts';
+import { GROUND_LIGHT, PAINTED, patch } from '../../src/engine/surface.ts';
 import { F, FRAME_FLOATS } from '../../src/engine/wgsl/common.ts';
 import { OBJECTS } from '../../src/engine/wgsl/objects.ts';
 import { real } from '../game/world.ts';
@@ -58,7 +58,7 @@ describe('the layers around the lens', () => {
         else { const G = LEVELS[k], du = (a / (PAGE_U * G.u) % 1 + 1) % 1, dv = (b / (PAGE_V * G.v) % 1 + 1) % 1; if (Math.min(du, dv, 1 - du, 1 - dv) > 0.05) expect(Math.abs(r[1] - shadeOf(k, x, y))).toBeLessThanOrEqual(6); }
       }
     }
-    expect(most).toBe(1); expect(seen[0]).toBeGreaterThan(1500); expect(seen[1]).toBeGreaterThan(300); expect(s.news().length).toBeGreaterThan(40); expect(s.news()).toEqual([]);
+    expect(most).toBe(1); expect(seen[0]).toBeGreaterThan(1500); expect(seen[1]).toBeGreaterThan(300);
   });
   it('begin with the coarse ones after a leap, which are there for all of the picture at once', async () => {
     const c = card(), s = createShade(c.g, { bytes: NO }, made()), frame = new Float32Array(FRAME_FLOATS); await s.light('sun'); await settle(s, () => s.update(frame, eyeAt(10, 10), [1, 0, 0], 1 / 60, true)); c.writes.length = 0; const leap = () => s.update(frame, eyeAt(-90, 80), [-1, 0, 0], 1 / 60, true); expect(await settle(s, leap)).toBeLessThan(60);
@@ -99,7 +99,10 @@ describe('the maps of what moves', () => {
 describe('the shaders of the light way', () => {
   it('ask the layers where they asked for all things in the shadow maps, and only then', () => {
     const was = patch(OBJECTS), now = patch(OBJECTS, true); expect(was).not.toContain('shadeOver'); expect(was).toContain('fn z_sunAt('); expect(now).toContain('shadeOn(q, select(n, v, leaf), at, px, leaf, land.g)'); expect(now).not.toContain('fn z_sunAt('); expect(now).not.toContain('prevViewProj *'); expect(patchGl(now)).toContain('fn insts_at(');
-    expect(() => shaded('fn other() {}', true)).toThrow(/shade\.ts/);
+    expect(() => shaded('fn other() {}')).toThrow(/shade\.ts/);
+  });
+  it('tell the ground its shade where it is drawn, and what is painted of it then knows nothing of light', () => {
+    const was = patch(GROUND_LIGHT), now = patch(GROUND_LIGHT, true), painted = patch(PAINTED, true); expect(was).not.toContain('shadeOver'); expect(was).toContain('const BAKED = false;'); expect(now).toContain('let vis = shadeOver(q'); expect(now.match(/fn groundShade\(/g)!.length).toBe(1); for (const c of [now, painted]) { expect(c).toContain('const BAKED = true;'); expect(c).not.toContain('const BAKED = false;'); } expect(painted).toContain('if (!BAKED && view.more.y > 0.0)');
   });
   it('leave out what can be carried away, what turns, and what lies flat', () => { for (const n of ['cone', 'windpump_rotor', 'turbine_rotor', 'pebbles_a']) expect(stays(n), n).toBe(false); for (const n of ['oak_a', 'guardrail', 'delineator', 'haybale', 'wagon', 'wagon/wheel_fl', 'fan_a', 'bridge', 'farmhouse']) expect(stays(n), n).toBe(true); });
 });

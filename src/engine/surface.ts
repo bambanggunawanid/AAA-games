@@ -5,9 +5,10 @@
  *  The shaders are written once. For the light way `patch` swaps the few functions that differ. */
 import { type Gpu, type Res, type Slot, bind, dataTexture, layout } from './gpu.ts';
 import { SKY } from './wgsl/common.ts';
-import { BLENDED, GBUFFER, GROUND, G_FORMATS } from './wgsl/gbuffer.ts';
+import { BLENDED, GBUFFER, G_FORMATS } from './wgsl/gbuffer.ts';
 import { BRDF, LAMPS, SHADE } from './wgsl/light.ts';
-import { SHADE_SLOTS, shaded } from './shade.ts';
+import { GROUND_SHADE, SHADE_SLOTS, shaded } from './shade.ts';
+import { EVENING } from './evening.ts';
 
 export interface Surface {
   readonly lite: boolean;
@@ -110,29 +111,59 @@ fn share(f: f32, a: f32, frag: vec4f) -> u32 {
   ['return covered(gOut(', 'let out = gOut('], [', i.pos, i.prev), here);\n', ', i.pos, i.prev); return Shared(vec4f(out.c.rgb, 1.0), mask);\n'],
 ];
 
-/** After this line of `groundAt` the shares of all kinds of ground are known. */
-const SHARES = '  if (w[3] > 0.5) { w[0] *= 0.6; w[1] *= 0.6; }\n';
-/** Rewrites a shader for the light way. Noise comes from a small repeating picture instead of being computed. `baked` as in Surface. */
-export function patch(code: string, baked = false): string {
-  let c = code.replace(/fn vnoise\(p: vec2f\) -> f32 \{[\s\S]*?\n\}\n/, 'fn vnoise(p: vec2f) -> f32 { return textureSampleLevel(blueNoise, sAniso, p / 64.0, 0.0).r; }\n')
-    .replace(/fn fbm2\(p: vec2f\)[^\n]*\n/, 'fn fbm2(p: vec2f) -> f32 { return textureSampleLevel(blueNoise, sAniso, p / 64.0, 0.0).g; }\n')
-    // where a pixel covers a hand's width of ground or more, its colour is enough; and thin traces of a second kind of ground are left out
-    .replace(/fn tile\(layer: i32[\s\S]*?\n\}\n/, `fn tile(layer: i32, uv: vec2f, gx: vec2f, gy: vec2f) -> Tile {
-  let k = 1.0 / TILE[layer]; let a = textureSampleGrad(tilesA, sAniso, uv * k, layer, gx * k, gy * k);
-  if (min(dot(gx, gx), dot(gy, gy)) > 0.012) { return Tile(a, vec3f(0.5, 0.5, 0.88)); }
-  return Tile(a, textureSampleGrad(tilesN, sAniso, uv * k, layer, gx * k, gy * k).xyz);
-}\n`)
-    .replace(/fn tileFree\([\s\S]*?\n\}\n/, 'fn tileFree(layer: i32, uv: vec2f, gx: vec2f, gy: vec2f, mixer: f32) -> Tile { return tile(layer, uv, gx, gy); }\n');
-  // no history, no finer textures
-  c = c.replace(/textureSampleBias\((\w+), sAniso, i\.uv, frame\.wind\.w\)/g, 'textureSample($1, sAniso, i.uv)').replaceAll(' + frame.wind.w)', ')').replaceAll(' * exp2(frame.wind.w)', '');
-  if (c.includes('w[k] < 0.03')) {
-    if (!c.includes(SHARES)) throw new Error('the shares of the ground are not where they were');
-    // one kind always remains, or the ground would be black where all are thin
-    c = c.replace(SHARES, `${SHARES}  if (max(max(w[0], w[1]), max(w[2], max(w[3], w[4]))) < 0.11) { w[0] = 0.11; }\n`).replaceAll('w[k] < 0.03', 'w[k] < 0.11');
+/** Stands in all shaders of the ground: whether shadows come from files (shade.ts). `patch` changes it, and then the ground is asked for its shade where it is drawn and the rings know nothing of light. */
+const UNBAKED = 'const BAKED = false;\n';
+/** What the painter of the ground writes instead of light (rings.ts): colour and the share of the sun; the way it faces, what it is made of, how much of the sky it sees. Goes in the place of GBUFFER. */
+export const PAINTED = `
+${MODELS}
+@group(0) @binding(7) var zSunvis: texture_2d<f32>;
+struct GOut { @location(0) c: vec4f, @location(1) m: vec4f }
+var<private> here: vec3f;
+${UNBAKED}fn gOut(albedo: vec3f, ao: f32, n: vec3f, rough: f32, mat: vec4f, frag: vec4f, prev: vec4f) -> GOut {
+  let uv = here.xz / 4096.0 + 0.5; var land = vec4f(1.0, 0.0, 0.0, 0.0); var sun = 1.0; if (max(abs(here.x), abs(here.z)) < 2046.0) { land = textureSampleLevel(lightTex, sLinear, uv, 0.0); if (!BAKED) { sun = textureSampleLevel(zSunvis, sLinear, uv, 0.0).r; } }
+  // the finest ring lies within reach of the shadow map; behind that the blurred shade of the trees has to do
+  if (!BAKED && view.more.y > 0.0) { sun *= 1.0 - 0.8 * land.g; } if (mat.z == M_FIELD) { sun *= mix(1.0, ao, 0.35); }
+  // one number for two things that never meet: how rough bare ground is, and above a half how much grass stands there. Bare ground lies close below, so that thin grass is not lost when both are averaged
+  let stuff = select(0.5 - 0.3 * (1.0 - clamp(rough, 0.0, 1.0)), 0.5 + 0.5 * mat.y, mat.y > 0.02);
+  // light that goes to and fro between bright stones, as in shade()
+  let l = luma(albedo); let deep = max(ao, ((ao * (2.0404 * l - 0.3324) + (-4.7951 * l + 0.6417)) * ao + (2.7552 * l + 0.6903)) * ao);
+  return GOut(vec4f(albedo, sun), vec4f(n.xz * 0.498 + 0.50196, stuff, deep * mix(0.25, 1.0, land.r) * mix(1.0, 0.62, land.g)));
+}
+`;
+/** Light on the ground, which fills most of the picture: as `radiance` for its two kinds, but without what nobody misses there. The light of the air and what the road mirrors of the sky
+ *  come from the corners of the mesh, and what is baked comes with the ground. `hard`: road, not land; `sky`: what it mirrors; `trees`: their blurred shade, `held`: how much of it is in `share` (nobody asks for either when all shadows are baked). */
+export const GROUND_LIGHT = `${LIT_GROUND}
+${UNBAKED}fn groundShade(p: vec3f, v: vec3f, d: f32, n: vec3f, nl: f32) -> f32 { return 1.0; }
+// light of the air in this direction, and how much thinner it is at this height
+fn airOf(p: vec3f) -> vec4f { return vec4f(z_airLight(normalize(p - frame.cam.xyz)), exp(-max(0.5 * (frame.cam.y + p.y), 0.0) / 1400.0)); }
+fn groundLight(p: vec3f, v: vec3f, d: f32, n: vec3f, col: vec3f, share: f32, trees: f32, held: f32, open: f32, rough: f32, grass: f32, hard: f32, sky: vec3f, air: vec4f, frag: vec4f) -> GOut {
+  let S = frame.sun.xyz; let nl0 = dot(n, S); let nl = sat(nl0); let nv = clamp(dot(n, v), 0.03, 1.0); let lv = dot(S, v); let a = rough * rough;
+  // near by the shadow map tells what keeps the sun away, behind it the blurred shade of the trees, which most rings hold already
+  var vis = share; if (BAKED) { vis *= groundShade(p, v, d, n, nl0); } else { vis /= mix(1.0, trees, held); var shadow = trees; let f = smoothstep(frame.splits.y * 0.8, frame.splits.y, d); if (f < 1.0 && vis > 0.01 && nl0 > -0.6) { shadow = mix(z_sunAt(p, n, d), trees, f); } vis *= shadow; }
+  // rough ground; and countless upright stems catch a low sun that flat ground would only graze
+  let s = lv - nl * nv; let o = mix(0.832, 0.874, hard); var k = 0.0; var sun = col * nl * o * (1.0 + mix(0.7, 0.5, hard) * s / max(select(1.0, max(nl, nv), s > 0.0), 1e-3));
+  if (grass > 0.0) {
+    k = grass * mix(0.35, 0.8, smoothstep(25.0, 130.0, d)); sun = mix(sun, max(sun, col * 0.52 * sqrt(max(0.0, 1.0 - S.y * S.y)) * (0.72 + 0.28 * lv) * smoothstep(-0.35, 0.12, nl0)), k);
+    let through = sq(sq(sat(-lv))) * 0.55 * k; if (through > 0.002) { sun += pow(col, vec3f(0.8, 0.85, 1.0)) * through; }
   }
+  let h = normalize(S + v); let shine = z_ggx(sat(dot(n, h)), a) * z_smith(nl, nv, a) * nl; let k5 = pow(1.0 - sat(dot(v, h)), 5.0); let gloss = mix((0.03 + 0.97 * k5) * (1.0 - 0.8 * k), (0.04 + 0.96 * k5) * mix(1.0, select(${EVENING.gloss.toFixed(3)}, 1.0, frame.night.x > 0.5), smoothstep(0.7, 0.95, n.y)), hard);
+  let around = z_shIrradiance(n); var c = (sun / PI + vec3f(shine * gloss)) * frame.sunE.rgb * vis + col * open * (around + frame.ground.rgb * mix(0.35, 1.0, vis) * (0.5 - 0.45 * n.y));
+  // flat land mirrors a little of the sky behind it, which at such angles is the light of the air; walls and slopes what is around them
+  c += mix(mix(around, air.xyz, smoothstep(0.75, 0.97, n.y)) * 0.45, sky, hard) * z_envBrdf(vec3f(0.04), rough, nv).x * open; if (frame.night.y > 0.0) { c += z_lampLight(p, n, v, col, rough, 0.0, k) * max(open, 0.35); }
+  let t = exp(-frame.fogBeta.xyz * (d * air.w)); return GOut(vec4f(lenc(c * t + air.xyz * (1.0 - t)) + (ign(frag.xy, 0.0) - 0.5) / 255.0, 1.0));
+}
+`;
+
+/** What all shaders of the light way have in common: noise comes from a small repeating picture instead of being computed, and no finer levels of pictures, because there is no history that would add them up. */
+const calm = (code: string): string => code.replace(/fn vnoise\(p: vec2f\) -> f32 \{[\s\S]*?\n\}\n/, 'fn vnoise(p: vec2f) -> f32 { return textureSampleLevel(blueNoise, sAniso, p / 64.0, 0.0).r; }\n')
+  .replace(/fn fbm2\(p: vec2f\)[^\n]*\n/, 'fn fbm2(p: vec2f) -> f32 { return textureSampleLevel(blueNoise, sAniso, p / 64.0, 0.0).g; }\n')
+  .replace(/textureSampleBias\((\w+), sAniso, i\.uv, frame\.wind\.w\)/g, 'textureSample($1, sAniso, i.uv)').replaceAll(' + frame.wind.w)', ')').replaceAll(' * exp2(frame.wind.w)', '');
+/** Rewrites a shader for the light way. `baked` as in Surface. */
+export function patch(code: string, baked = false): string {
+  let c = calm(code); if (baked) c = c.replace(UNBAKED, UNBAKED.replace('false', 'true')).replace(/fn groundShade\([^\n]*\n/, () => GROUND_SHADE); if (code.includes(PAINTED)) return c;                                      // the ground is painted with everything the full way knows
   if (c.includes('fn fadeOut(')) for (const [a, b] of SWAPS) { if (!c.includes(a)) throw new Error(`the fading of objects is not where it was: ${a.trim()}`); c = c.replace(a, b); }
-  const surface = c.includes(GBUFFER); if (surface) c = c.replace(GBUFFER, code.includes(GROUND) ? LIT_GROUND : LIT_OBJECT);
-  if (surface && baked) c = shaded(c, code.includes(GROUND));
+  const surface = c.includes(GBUFFER); if (surface) c = c.replace(GBUFFER, LIT_OBJECT);
+  if (surface && baked) c = shaded(c);
   if (c.includes(BLENDED)) c = c.replace(BLENDED, (surface ? '' : ENCODE) + LITE_BLENDED);
   return c;
 }

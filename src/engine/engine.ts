@@ -13,6 +13,7 @@ import { AO, AO_BLUR, BLUR, BOUNCE_BLUR, DOWN, FINAL, TEMPORAL, TILE_MAX, TILE_N
 import { type Land, loadLand } from './land.ts';
 import { type Terrain, createTerrain } from './terrain.ts';
 import { type Road, createRoad } from './road.ts';
+import { type Rings, createRings } from './rings.ts';
 import { type Library, createLibrary, modelPath } from './models.ts';
 import { CASCADES, type InstanceFile, type Scene, createScene, joinInstances, loadInstances } from './scene.ts';
 import { textureBank } from './textures.ts';
@@ -67,6 +68,7 @@ export type LateFile = import('./scene.ts').InstanceFile & { lamps?: number[][];
 
 export interface Engine {
   shared: Shared; road: Road; effects: Effects; glows: Glows; layers: Layer[]; g: Gpu;
+  /** The ground of the light way, painted once. */ readonly rings: Rings | null;
   readonly quality: Quality; setQuality(q: Quality): void;
   /** What the player wants: how many pixels are drawn (the others are rebuilt from earlier pictures), how crisp the picture is, and the frames a second to aim for. */
   tune(o: { upscaling?: Mode; sharpness?: number; smooth?: number; /** Time between two refreshes of the screen, in ms. */ screen?: number }): void;
@@ -178,8 +180,9 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const sLinear = dev.createSampler({ minFilter: 'linear', magFilter: 'linear', mipmapFilter: 'linear' }), sShadow = dev.createSampler({ compare: 'less-equal', minFilter: 'linear', magFilter: 'linear' });
   let frameGroup = bind(g, frameLayout, [fb, sAniso, sLinear, noise], 'frame'), litGroup = frameGroup, groundGroup = frameGroup;
   const scene = createScene(g, lib, instances, frameLayout, SHADOW_FORMAT, surface, firm, sight);
-  const terrain = createTerrain(g, land, { control, light, tilesA: tA, tilesN: tN }, scene.viewLayout, surface, q.terrain, q.relief);
-  const road = createRoad(g, tr, land, { asphaltA: aA, asphaltN: aN, cracks: cr }, surface, scene.viewLayout, terrain.groundLayout, q.relief);
+  const rings = lite ? createRings(g, q.whole ? 768 : 512, { tilesA: tA, tilesN: tN, asphaltA: aA, asphaltN: aN, cracks: cr }, tr.data.bridge) : null, own = rings?.tiles ?? { tilesA: tA, tilesN: tN, asphaltA: aA, asphaltN: aN, cracks: cr };
+  const terrain = createTerrain(g, land, { control, light, tilesA: own.tilesA, tilesN: own.tilesN }, scene.viewLayout, surface, q.terrain, q.relief, rings);
+  const road = createRoad(g, tr, land, own, surface, scene.viewLayout, terrain.groundLayout, q.relief, rings, terrain.road);
   const skyLut = dataTexture(g, 'sky', SKY_W, SKY_H, 'rgba16float', halves(sky.lut), 8), pano = target(g, 'sky panorama', 1024, 512, 'rgba16float', T.sampled | T.target, 9);
   /** Shadow boxes around the camera, and one more layer that the lamps share. */
   const layers_ = () => (lite ? 2 : CASCADES + (q.lampShadows ? 1 : 0));
@@ -209,6 +212,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
     fu.set([...ALB.map((a, i) => a * (sunE[i] * 0.33 + zen[i]) / Math.PI), 0], F.ground); fu.set([...now.fogBeta, 0], F.fogBeta); for (let k = 0; k < 9; k++) fu.set(dim(now.sh, SKY, k * 3), F.sh + k * 4); if (on) for (let k = 0; k < 3; k++) fu[F.sh + k] += [0.0010, 0.0016, 0.0032][k];
     fu.set([...toLight, 0], F.sun); fu.set([...sunE, 0], F.sunE); fu.set([0.93, 0.37, 0.8, 0], F.wind); fu.set([on ? 1 : 0, 0, on ? 0.7 : 0.7 * EVENING.beam, 0], F.night); write(g, fb, 0, fu);
     const e = dev.createCommandEncoder(), r = e.beginRenderPass({ colorAttachments: [{ view: pano.createView({ baseMipLevel: 0, mipLevelCount: 1 }), loadOp: 'clear', storeOp: 'store' }] }); panoPass.draw(r, frameGroup, panoPass.bind([skyLut, cl])); r.end(); g.queue.submit([e.finish()]); generateMips(g, pano);
+    if (!shade) rings?.forget();                                                           // hills and trees throw their shade another way
   }
   regroup(); daylight(false);
 
@@ -254,7 +258,8 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const blurU = buffer(g, 'blur options', 16, U.uniform), finalU = buffer(g, 'final options', 80, U.uniform);
   const layers: Layer[] = [];
   const shared: Shared = { g, surface, files, frameLayout, viewLayout: scene.viewLayout, terrain, land, lib, scene, sky, quality: q, track: tr, shade, maps: gl ? { control: kept.get('world/control.png')!, light: kept.get('world/light.png')! } : null, tex: { skyLut, clouds: cl, pano, sunvis, light, control, shadow, shadowSampler: sShadow, tilesA: tA, tilesN: tN }, targets: { depth: null as any, vol: null as any, hdrFormat: hdr, behind: null as any, hist: [] }, need, sight };
-  progress(0.96, 'Filling the sea'); const effects = createEffects(shared, lite ? 220 : 700), glows = createGlows(shared); layers.push(createOcean(shared), createGrass(shared), createWires(shared), createGlass(shared), createAir(shared), effects, glows); await shadersReady(); await gl?.settled(/^(marks|vs_puff|vs_mote|glows|ocean|grass|wires|glass|to a file)/);
+  if (rings) { shared.tex.tilesA = own.tilesA; shared.tex.tilesN = own.tilesN; await rings.ready(); }
+  progress(0.96, 'Filling the sea'); const effects = createEffects(shared, lite ? 220 : 700), glows = createGlows(shared); layers.push(createOcean(shared), createGrass(shared), createWires(shared), createGlass(shared), createAir(shared), effects, glows); await shadersReady(); await gl?.settled(/^(ring |marks|vs_puff|vs_mote|glows|ocean|grass|wires|glass|to a file)/);
 
   /* ---- targets ---- */
   const ctx = offscreen ? null : gl?.context ?? canvas.getContext('webgpu')!; ctx?.configure({ device: dev, format: g.format, alphaMode: 'opaque' }); let screenTex: GPUTexture | null = null;
@@ -338,6 +343,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
         if (fu[F.spot + i * 4 + 1] < 1) { groups(); for (const l of layers) l.shadow?.(p, 0, c); }      // grass in the beams, not under the street lamps
       } p.end();
     }
+    rings?.paint(enc, c.eye, fwd, f.dt, (p, ...at) => { p.setBindGroup(0, groundGroup); terrain.paint(p); road.paint(p, ...at); });
     if (light1) {
       const both = (p: GPURenderPassEncoder, group: GPUBindGroup) => { p.setBindGroup(0, group); p.setBindGroup(1, scene.viewGroup(0)); };
       write(g, finalU, 0, new Float32Array([f.fade ** (1 / 2.4), 0.028, f.cut ? 0 : f.motionBlur * f.speed * q.rush, 0.30]));
@@ -390,6 +396,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
     const { step } = rhythm, grass = f.cut ? STEPS[rhythm.found.step].grass : q.grass; if (step !== step1 || grass !== q.grass) { step1 = step; q = { ...q, ...STEPS[step], grass }; shared.quality = q; } room(black); return true;
   }
   const engine: Engine = {
+    rings,
     shared, road, effects, glows, layers, g, loaded: quality, get step() { return step1; }, get quality() { return q; }, get struggling() { return !wanted && (lite ? rhythm.slow && step1 === 0 : pacer.slow); },
     get faster() { return lite && q.name !== 'fixed' ? rhythm.faster : 0; },
     get found() { return lite && rhythm.known ? rhythm.found : null; }, due(t) { if (!lite || q.name === 'fixed' || pinned) return true; const yes = rhythm.due(t); if (yes) began = performance.now(); return yes; },
@@ -435,6 +442,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
       const left = turn * 0.8 - (performance.now() - from); aside = chores.picture(lite && rhythm.looking ? 0 : riding ? clamp(left, 0.5, 2) * (stumbled ? 0.25 : 1) : clamp(left, 3, turn * 0.6));
     },
     async settle() {
+      rings?.rush();
       const last = light1?.meter ?? t!.bloom[5], mc = meterCopy(last), lw = last.width, lh = last.height, b = dev.createBuffer({ size: METER, usage: U.copyDst | U.mapRead }), e = dev.createCommandEncoder();
       e.copyTextureToBuffer({ texture: last }, { buffer: b, bytesPerRow: mc.row }, [lw, mc.h]); g.queue.submit([e.finish()]); await b.mapAsync(1); exposure = target0 = meter(new Uint32Array(b.getMappedRange()), lw, mc.h, lh, mc.row / 4, hdr, night); b.destroy(); return exposure;
     },
