@@ -2,8 +2,9 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { computeSky, skyInPieces, SKY_H, SKY_W } from '../../src/engine/atmosphere.ts';
-import { EVENING, MOON, SHADOW_LENGTH, SUN, dusk } from '../../src/engine/evening.ts';
+import { computeSky, halves, openSky, packSkies, skyInPieces, SKY_H, SKY_W } from '../../src/engine/atmosphere.ts';
+import { EVENING, MOON, NIGHT, SHADOW_LENGTH, SUN, dusk } from '../../src/engine/evening.ts';
+import { decodePng } from '../../src/engine/files.ts';
 
 /** Words that stand in a PNG beside the picture. */
 function notes(file: string): Record<string, string> {
@@ -20,6 +21,16 @@ describe('the evening', () => {
   it('colours the sky everywhere, without holes and without steps', () => {
     for (let el = -90; el <= 90; el += 3) for (let off = 0; off <= 180; off += 5) { const c = dusk(el, off), d = dusk(el + 1, off + 1); for (let k = 0; k < 3; k++) { expect(c[k]).toBeGreaterThan(0.4); expect(c[k]).toBeLessThan(1.3); expect(Math.abs(c[k] - d[k])).toBeLessThan(0.05); } }
     const [r, g, b] = dusk(2, 5); expect(r).toBeGreaterThan(g); expect(g).toBeGreaterThan(b);                                 // orange beside the sun
+  });
+  const baked = join(import.meta.dirname, '../../public/assets/world/sky.png');
+  it.skipIf(!existsSync(baked))('finds both skies in a file, as they come out of the formulas: after a change run tools/bake-sky.mjs', { timeout: 30000 }, async () => {
+    const b = readFileSync(baked), p = await decodePng(b.buffer.slice(b.byteOffset, b.byteOffset + b.length) as ArrayBuffer); for (const [sun, haze] of [[SUN, EVENING.haze], [MOON, NIGHT.haze]] as const) {
+      const a = computeSky(sun, { haze }), s = openSky(p, sun, haze)!; expect(s).not.toBeNull(); let worst = 0; for (let i = 0; i < a.lut.length; i++) worst = Math.max(worst, Math.abs(s.lut[i] - a.lut[i]) / Math.max(a.lut[i], 2 ** -16)); expect(worst).toBeLessThan(2e-4);
+      // the card keeps ten bits behind the point: it gets the same numbers, or the ones next to them
+      const x = halves(a.lut), y = halves(s.lut); let off = 0; for (let i = 0; i < x.length; i++) off = Math.max(off, Math.abs(x[i] - y[i])); expect(off).toBeLessThanOrEqual(1); for (const k of ['sh', 'sunE', 'zenithE', 'cloudE', 'fogBeta'] as const) for (let i = 0; i < a[k].length; i++) expect(s[k][i], k).toBeCloseTo(a[k][i], 5);
+    }
+    expect(openSky(p, SUN, EVENING.haze + 0.1)).toBeNull(); expect(openSky(p, [0, 1, 0], EVENING.haze)).toBeNull(); expect(openSky({ ...p, ch: 1 }, SUN, EVENING.haze)).toBeNull();
+    const own = computeSky([0, 1, 0], { haze: 1 }), again = openSky({ w: SKY_W, h: SKY_H + 1, ch: 3, data: packSkies([{ sun: [0, 1, 0], haze: 1, sky: own }]) }, [0, 1, 0], 1)!; expect(again.lut[SKY_W * SKY_H * 4 - 4]).toBeCloseTo(own.lut[SKY_W * SKY_H * 4 - 4], 3);
   });
   it('is the same whether the sky is worked out at once or in pieces', { timeout: 30000 }, () => {
     const a = computeSky(MOON, { haze: 2 }), w = skyInPieces(MOON, { haze: 2 }); let n = 0, longest = 0; for (;;) { const t = performance.now(), r = w.next(); longest = Math.max(longest, performance.now() - t); if (r.done) { expect(r.value.lut).toEqual(a.lut); expect(r.value.sunE).toEqual(a.sunE); expect(r.value.sh).toEqual(a.sh); break; } n++; }

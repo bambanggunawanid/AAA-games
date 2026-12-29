@@ -4,7 +4,7 @@
 export interface Chores {
   /** Before a slice of work: at once while there is time, else after one of the next pictures. */ turn(): void | Promise<void>;
   /** The same before a slice that cannot be cut smaller and is long, like a texture on its way to the card: it gets a picture of its own. */ whole(): Promise<void>;
-  /** Whether the time for this slice is over. */ readonly over: boolean;
+  /** Whether the time for this slice is over. */ readonly over: boolean; /** Whether somebody waits for a turn. */ readonly waiting: boolean;
   /** Before all this begins nobody waits: the loading screen is up. Set once the game runs. */ gentle: boolean;
   /** For what the game does itself in every picture, a little at a time: `work` runs if there is time, and hears how much. No more than `ms`, and half of it when somebody else waits, who then gets less, too.
    *  True while there is more to do, which `work` returns. */ also(ms: number, work: (ms: number) => boolean): boolean;
@@ -22,7 +22,7 @@ export function createChores(clock: () => number = () => performance.now()): Cho
   const wait = (): Promise<void> => { last = clock(); settle(); const p = new Promise<void>(ok => line.push(ok)); arm(); return p; };
   return {
     get gentle() { return gentle; }, set gentle(on) { gentle = on; if (!on) for (const ok of line.splice(0)) ok(); },
-    get over() { last = clock(); return gentle && last >= until; },
+    get over() { last = clock(); return gentle && last >= until; }, get waiting() { return line.length > 0; },
     turn() { last = clock(); if (gentle && last >= until) return wait(); },
     async whole() { if (gentle) { await wait(); until = 0; } },
     also(ms, work) { const room = Math.min(ms, able) * (line.length ? 0.5 : 1) - debt; wanted = true; if (room <= 0) return true; const t = clock(); wanted = work(room); mine += clock() - t; return wanted; },

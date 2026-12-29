@@ -4,8 +4,8 @@ import { type Solid, collectObstacles } from '../game/obstacles.ts';
 import { type Shapes, boxShapes, readNature, readShapes } from '../game/shapes.ts';
 import { type Gpu, type ScreenPass, T, U, bind, buffer, dataTexture, generateMips, layout, screenPass, screenPassLater, shadersReady, target, write } from './gpu.ts';
 import { type Files, decodePng, openFiles, program } from './files.ts';
-import { computeSky, halves, SKY_H, SKY_W, type SkyData, skyInPieces } from './atmosphere.ts';
-import { EVENING, MOON, SUN, dusk } from './evening.ts';
+import { computeSky, halves, openSky, SKY_H, SKY_W, type SkyData, skyInPieces } from './atmosphere.ts';
+import { EVENING, MOON, NIGHT, SUN, dusk } from './evening.ts';
 import { F, FRAME_FLOATS, MAX_LAMPS, MAX_SPOTS } from './wgsl/common.ts';
 import { DEPTH, G_FORMATS } from './wgsl/gbuffer.ts';
 import { LIGHT, PANORAMA } from './wgsl/light.ts';
@@ -131,7 +131,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   /** Smaller pictures where the chip cannot compress them. `keep`: skeletons and motion are asked for by name later. */
   const half = gl && !packerOf(g).able() ? 0.5 : 1; if (gl) coarser = Math.log2(1024 / (half * q.maxTexture));          // WebGL that cannot pack them either is an old phone with little memory
   const how = (m: string) => { const person = /^(rider|alien)/.test(m); return { maxTexture: half * (g.pack ? q.maxTexture : Math.min(q.maxTexture, person ? 1024 : 512)), keep: person || m === 'gear' || m === 'hover' || m === 'event' || m === 'street', fine: lite && person ? /shirt|skin/ : undefined, cut: gl && !person ? half * q.maxTexture : undefined, shrink: lite }; };
-  const sky = computeSky(SUN, { haze: EVENING.haze });
+  const skies = optional(files.bytes('world/sky.png').then(decodePng), () => null);
   const first = FIRST.map(m => optional(lib.add(m, how(m)), () => null));
   const bodies = optional(files.bytes('world/cars.png').then(decodePng).then(p => { const s = readShapes(p); if (!s) throw new Error('world/cars.png does not hold the shapes of the cars'); return s; }), boxShapes);
   const nature = optional(files.bytes('world/nature.png').then(decodePng).then(readNature), () => null);
@@ -149,6 +149,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   // without these there is no ride at all: they get another chance, and then the page says that the coast did not load
   const got = await Promise.all(first), away = new Set(FIRST.filter((f, i) => !got[i] && modelPath(files, f))), wait_ = (ms: number) => new Promise(ok => setTimeout(ok, ms));
   for (const f of ['rider_a', 'rider_anim', 'board', 'wagon', 'van', 'pickup']) for (let ms = 1000; away.has(f); ms *= 2) { if (ms > 4000) { clearInterval(tick); throw new Error(`${f} did not arrive`); } await wait_(ms); if (await optional(lib.add(f, how(f)), () => null)) away.delete(f); }
+  const made = await skies, sky = (made && openSky(made, SUN, EVENING.haze)) ?? computeSky(SUN, { haze: EVENING.haze });
   clearInterval(tick); progress(0.93, 'Laying the road'); lib.flush(); const shapes: Shapes = { ...await bodies, nature: await nature ?? undefined };
   /** The rest of the land, placed when its models are there, and what of everything a rider can run into: that is always drawn, however few small things a tablet shows. */
   const late = (await more).filter(f => f !== null), placed: InstanceFile[] = [instances, ...late], solids = collectObstacles(placed, tr), firm = new Set(solids.map(o => o.id!));
@@ -172,8 +173,8 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
     if (lite) { const q2 = litGroups(g, surface, [fb, sAniso, sLinear, noise], [shadow.createView({ dimension: '2d-array' }), sShadow, skyLut, sunvis], [light, pano]); litGroup = q2.lit; groundGroup = q2.ground; } scene.setFrame(frameGroup, litGroup);
   };
   const ALB = [0.30, 0.215, 0.125], panoPass = screenPass(g, 'panorama', PANORAMA, ['rgba16float'], ['tex', 'tex'], [frameLayout]); let night = false;
-  /** The sky under the moon is worked out on the side (enrichOnce), or at once if somebody is quicker. */
-  const sketch = skyInPieces(MOON, { haze: 2 }); let moonlit: SkyData | null = null; const more1 = (enough: () => boolean): SkyData | null => { while (!moonlit) { const r = sketch.next(); if (r.done) moonlit = r.value; if (enough()) break; } return moonlit; };
+  /** If the sky under the moon has not come as a file it is worked out on the side (enrichOnce), or at once if somebody is quicker. */
+  const sketch = skyInPieces(MOON, NIGHT); let moonlit = made && openSky(made, MOON, NIGHT.haze); const more1 = (enough: () => boolean): SkyData | null => { while (!moonlit) { const r = sketch.next(); if (r.done) moonlit = r.value; if (enough()) break; } return moonlit; };
   /** Where the light comes from, and what is right and up for somebody who looks from there. */
   let toLight: V3 = SUN, sr: V3 = [0, 0, 0], su: V3 = [0, 0, 0];
   /** Sun and sky, or moon and stars. Moonlight is sunlight once more, only blue to our eyes and faint: one matrix turns the day into the night. */
@@ -394,7 +395,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
       const got = card, from = began || t0, turn = lite ? rhythm.every * rhythm.refresh : pacer.budget, stumbled = step > turn * 1.4 && step < 1000; card = 0;
       if (q.name === 'fixed') { chores.picture(FREE); return; } if (lite) { if (began) rhythm.drew(performance.now() - began + aside, got, !!ts); began = 0; } else if (pacer.frame(step, got, !!ts)) { scale = pacer.scale; allocate(true); }
       // what is still arriving gets what is left of this picture's time, and while somebody rides two milliseconds at most, a quarter of that after a stumble; nothing for the third of a second in which the pace is found
-      const left = turn * 0.8 - (performance.now() - from); aside = chores.picture(lite && rhythm.looking ? 0 : riding ? clamp(left, 0.5, 2) * (stumbled ? 0.25 : 1) : clamp(left, 3, FREE));
+      const left = turn * 0.8 - (performance.now() - from); aside = chores.picture(lite && rhythm.looking ? 0 : riding ? clamp(left, 0.5, 2) * (stumbled ? 0.25 : 1) : clamp(left, 3, turn * 0.6));
     },
     async settle() {
       const last = light1?.meter ?? t!.bloom[5], mc = meterCopy(last), lw = last.width, lh = last.height, b = dev.createBuffer({ size: METER, usage: U.copyDst | U.mapRead }), e = dev.createCommandEncoder();

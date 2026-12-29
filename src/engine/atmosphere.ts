@@ -114,3 +114,24 @@ export function half(x: number): number {
   return e >= 31 ? s | 0x7bff : s | (e << 10) + ((m + 0x1000) >> 13);
 }
 export const halves = (a: ArrayLike<number>) => { const o = new Uint16Array(a.length); for (let i = 0; i < o.length; i++) o[i] = half(a[i]); return o; };
+
+/* ---------- skies that were worked out before ---------- */
+
+/** Working out a sky takes a computer half a second and a phone two or three, and there are only two of them. tools/bake-sky.mjs writes both into world/sky.png: three colours of sixteen bits, no picture of anything.
+ *  For each sky one row with what it was made for and its few numbers, then the rows of `lut` in steps of 1/2500 of an octave, which is finer than what the card keeps of them. */
+const HEAD = 43, DARKEST = -16, STEPS = 65534 / 26;
+export function packSkies(list: readonly { sun: V3; haze: number; sky: SkyData }[]): Uint16Array {
+  const row = SKY_W * 3, o = new Uint16Array(list.length * (SKY_H + 1) * row); list.forEach(({ sun, haze, sky: s }, n) => {
+    const at = n * (SKY_H + 1) * row; o.set(new Uint16Array(Float32Array.from([...sun, haze, ...s.sh, ...s.zenithE, ...s.sunE, ...s.cloudE, ...s.fogBeta]).buffer), at);
+    for (let i = 0; i < SKY_W * SKY_H; i++) for (let c = 0; c < 3; c++) { const x = s.lut[i * 4 + c]; o[at + row + i * 3 + c] = x > 0 ? 1 + Math.round(clamp((Math.log2(x) - DARKEST) * STEPS, 0, 65534)) : 0; }
+  }); return o;
+}
+/** The sky for this sun and this haze, or null if the file holds none: then somebody has changed the evening and it has to be worked out. */
+export function openSky(p: { w: number; h: number; ch: number; data: Uint8Array | Uint16Array }, sun: V3, haze: number): SkyData | null {
+  const row = SKY_W * 3, d = p.data; if (p.w !== SKY_W || p.ch !== 3 || !(d instanceof Uint16Array)) return null;
+  for (let at = 0; at + (SKY_H + 1) * row <= d.length; at += (SKY_H + 1) * row) {
+    const h = new Float32Array(d.slice(at, at + HEAD * 2).buffer), three = (k: number): V3 => [h[k], h[k + 1], h[k + 2]]; if (![...sun, haze].every((x, i) => Math.abs(x - h[i]) < 1e-5)) continue;
+    const lut = new Float32Array(SKY_W * SKY_H * 4); for (let i = 0; i < SKY_W * SKY_H; i++) { for (let c = 0; c < 3; c++) { const v = d[at + row + i * 3 + c]; lut[i * 4 + c] = v ? 2 ** ((v - 1) / STEPS + DARKEST) : 0; } lut[i * 4 + 3] = 1; }
+    return { lut, sh: h.slice(4, 31), zenithE: three(31), sunE: three(34), cloudE: three(37), fogBeta: three(40) };
+  } return null;
+}
