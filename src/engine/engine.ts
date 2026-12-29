@@ -278,8 +278,8 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   function encode(enc: GPUCommandEncoder, out: GPUTextureView, f: FrameInput, still: boolean) {
     const c: FrameContext = { time: f.time, dt: f.dt, eye: [f.camera.x, f.camera.y, f.camera.z], planes, viewProj: clean, speed: f.speed, frame, frameGroup, litGroup, quality: q, night, last: flip, boxes, active: [] };
     const fresh = f.cut || !valid, active = c.active = lite ? [true, frame % 2 === 0 || fresh, false, false] : [true, true, frame % 2 === 0 || fresh, frame % 4 === 1 || fresh], fwd = v3.norm(v3.sub([f.camera.tx, f.camera.ty, f.camera.tz], c.eye));
-    // with baked shadows the two boxes hold nothing but what moves, and grass throws none
-    if (shade) { shade.update(fu, c.eye, fwd, f.dt, fresh); const [near, far] = fitBoxes(scene.casters(), c.eye, fwd, toLight, boxes, fu, q.shadow, BOX, active[1]); active[0] = near; active[1] &&= far; c.active = [false, false, false, false]; for (let i = 0; i < 2; i++) if (active[i]) scene.setView(i + 1, boxes[i]); }
+    // with baked shadows the two boxes hold nothing but what moves, little enough to draw both for every picture, and grass throws none
+    if (shade) { shade.update(fu, c.eye, fwd, f.dt, fresh); const holds = fitBoxes(scene.casters(), c.eye, fwd, toLight, boxes, fu, q.shadow, BOX); active[0] = holds[0]; active[1] = holds[1]; c.active = [false, false, false, false]; for (let i = 0; i < 2; i++) if (active[i]) scene.setView(i + 1, boxes[i]); }
     else for (let i = 0; i < CASCADES; i++) if (active[i]) { fitBox(i, c.eye, fwd, fu[F.lens], fu[F.lens + 1]); scene.setView(i + 1, boxes[i]); }
     if (spots) { spots.place(fu, burning, burnt, q.lampShadows, c.eye, fwd, f.hero, f.dt, fresh); scene.spots(night ? Math.min(MAX_SPOTS, q.lampShadows) : 0); for (let i = 0; i < MAX_SPOTS; i++) if (spots.on[i]) scene.setView(CASCADES + 1 + i, spots.views[i], ONE); }
     scene.setView(0, vp); write(g, fb, 0, fu);

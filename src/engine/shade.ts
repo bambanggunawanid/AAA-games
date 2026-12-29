@@ -232,6 +232,8 @@ fn shadeOn(q: vec2f, face: vec3f, at: vec4f, px: f32, leaf: bool, dark: f32) -> 
     // but a rail or a trunk behind him that stands in its way there does not darken him. The air around him knows that
     let w = shadeIn(q, 1); if (w <= 0.0) { return s; } return max(s, w * smoothstep(0.78, 0.96, shadeHigh(q, at.x, 0)));
   }
+  // what lies level with the ground, as the deck of the bridge does beside the road, is the ground
+  if (abs(at.x + 0.06) < 0.07 && face.y > 0.8 && !leaf) { return shadeOver(q, vec2f(px, 0.0), vec2f(0.0, px * 4.0)); }
   // whatever stands is asked a little before its face and towards the light, or it would lie in its own shadow. Of a crown one sees the leaves on the near side: they are asked a little towards
   // the eye, so that the crown is dark against the sun and bright with the sun behind the lens; how deep they lie in it the air knows
   let o = vec3f(shadeXY(face.xz), face.y) * select(1.2, 2.2, leaf); let to = select(0.9, 0.0, leaf); let w1 = shadeIn(q, 1); var s = 0.0; if (w1 > 0.0) { s = w1 * shadeHigh(q + o.xy - vec2f(0.0, to), at.x + o.z, 0); }
@@ -250,7 +252,9 @@ export function shaded(code: string, ground: boolean): string {
   if (ground) return c; c = c.replace(/ let q = skin\(j, w, at \+ half\);/, '').replace(/ let pq = row3\(q\.a[^;]*;/, '');
   // the light way does not ask how things move: where that was, corners now say where they are above the ground
   if (c.includes('fn vs_inst(')) {
-    swap('frame.prevViewProj * vec4f(placed(i, id, frame.sunE.w), 1.0)', 'vec4f(p.y - o.pos.y, 0.0, 1.0, i.c.a)'); swap('frame.prevViewProj * vec4f(row3(o.p0, o.p1, o.p2, vec4f(lq, 1.0)), 1.0)', 'shadeStands(p.y, o.tint.w)'); swap('frame.prevViewProj * vec4f(pq, 1.0)', 'shadeStands(p.y, o.tint.w)');
+    swap('frame.prevViewProj * vec4f(placed(i, id, frame.sunE.w), 1.0)', 'shadeUp(i.p.y * o.scale, p.y - o.pos.y, o.q, i.c.a)'); swap('frame.prevViewProj * vec4f(row3(o.p0, o.p1, o.p2, vec4f(lq, 1.0)), 1.0)', 'shadeStands(p.y, o.tint.w)'); swap('frame.prevViewProj * vec4f(pq, 1.0)', 'shadeStands(p.y, o.tint.w)');
+    // what stands upright knows its own height above the ground, however long it is and however steep the road; rocks lie as they fell
+    swap('@vertex fn vs_inst(', 'fn shadeUp(own: f32, rise: f32, q: vec4f, leaf: f32) -> vec4f { return vec4f(select(max(rise, 0.1), own, q.x * q.x + q.z * q.z < 0.005), 0.0, 1.0, leaf); }\n@vertex fn vs_inst(');
     swap('@vertex fn vs_dyn(', `fn shadeStands(y: f32, w: f32) -> vec4f { return vec4f(y - floor(w) / ${GROUND_STEPS}.0 + ${GROUND_LOW}.0, fract(w) * ${FALL_MOST}.0, 2.0, 0.0); }\n@vertex fn vs_dyn(`);
   } else if (c.includes('fn blade(')) swap('frame.prevViewProj * vec4f(blade(i, frame.sunE.w), 1.0)', 'vec4f(max(i.p.y, 0.0) * i.at.w, sqrt(1.0 - frame.sun.y * frame.sun.y) / frame.sun.y, 3.0, 0.0)');
   return c;
@@ -270,9 +274,9 @@ export function createFooting(height: (x: number, z: number) => number): (x: num
 /** Around whom the first shadow map is, metres from the lens; how far behind it somebody still throws his shadow into the picture; how far ahead shadows are drawn; and what is too large to count. */
 const CLOSE = 12, BEHIND = 25, REACH = 90, GIANT = 7;
 /** The two boxes of the shadow maps, as the light sees them, only as large as what throws a shadow. Writes the matrices for drawing and what the shaders ask (MOVED); says which of them hold something. */
-export function fitBoxes(casters: readonly { c: V3; r: number }[], eye: V3, ahead: V3, light: V3, boxes: Float32Array[], frame: Float32Array, size: number, depth: number, far: boolean): [boolean, boolean] {
+export function fitBoxes(casters: readonly { c: V3; r: number }[], eye: V3, ahead: V3, light: V3, boxes: Float32Array[], frame: Float32Array, size: number, depth: number): [boolean, boolean] {
   const l = Math.hypot(light[0], light[2]), rx = light[2] / l, rz = -light[0] / l, ux = -light[1] * light[0] / l, uy = l, uz = -light[1] * light[2] / l, there: [boolean, boolean] = [false, false];
-  for (let k = 0; k < (far ? 2 : 1); k++) {
+  for (let k = 0; k < 2; k++) {
     let a0 = 1e9, a1 = -1e9, b0 = 1e9, b1 = -1e9, z0 = 1e9, z1 = -1e9; for (const { c, r } of casters) {
       const dx = c[0] - eye[0], dy = c[1] - eye[1], dz = c[2] - eye[2], d = Math.sqrt(dx * dx + dy * dy + dz * dz); if (r > GIANT || (k ? d < CLOSE - 1.5 || d > REACH || dx * ahead[0] + dy * ahead[1] + dz * ahead[2] < -BEHIND : d > CLOSE)) continue;
       const a = c[0] * rx + c[2] * rz, b = c[0] * ux + c[1] * uy + c[2] * uz, z = -(c[0] * light[0] + c[1] * light[1] + c[2] * light[2]); if (a - r < a0) a0 = a - r; if (a + r > a1) a1 = a + r; if (b - r < b0) b0 = b - r; if (b + r > b1) b1 = b + r; if (z - r < z0) z0 = z - r; if (z + r > z1) z1 = z + r;

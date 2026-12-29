@@ -81,7 +81,7 @@ describe('the ground below somebody who moves', () => {
 });
 
 describe('the maps of what moves', () => {
-  const size = 1024, depth = 900, make = (casters: { c: V3; r: number }[], light: V3 = SUN, far = true) => { const boxes = [0, 1].map(() => new Float32Array(16)), frame = new Float32Array(FRAME_FLOATS), on = fitBoxes(casters, [0, 2, 0], [0, 0, 1], light, boxes, frame, size, depth, far); return { boxes, frame, on }; };
+  const size = 1024, depth = 900, make = (casters: { c: V3; r: number }[], light: V3 = SUN) => { const boxes = [0, 1].map(() => new Float32Array(16)), frame = new Float32Array(FRAME_FLOATS), on = fitBoxes(casters, [0, 2, 0], [0, 0, 1], light, boxes, frame, size, depth); return { boxes, frame, on }; };
   it('are as large as those who throw shadows, wherever the light stands, and what shaders ask agrees with what is drawn', () => {
     for (const light of [SUN, MOON]) {
       const near = [{ c: [1, 1, 3] as V3, r: 1.5 }, { c: [-3, 1, 7] as V3, r: 1.5 }], ahead = [{ c: [2, 1, 40] as V3, r: 2.7 }, { c: [-1, 0, 70] as V3, r: 1.5 }], { boxes, frame, on } = make([...near, ...ahead, { c: [0, 1, 200], r: 1.5 }, { c: [5, 1, -60], r: 1.5 }, { c: [0, 60, 30], r: 30 }], light); expect(on).toEqual([true, true]);
@@ -93,7 +93,7 @@ describe('the maps of what moves', () => {
       expect(1 / frame[F.shade + 12 + 2]).toBeLessThan(6);
     }
   });
-  it('are not there when nobody is', () => { const { frame, on } = make([]); expect(on).toEqual([false, false]); for (const k of [3, 4]) expect(Math.abs((0 - frame[F.shade + k * 4]) * frame[F.shade + k * 4 + 2])).toBeGreaterThan(1); const only = make([{ c: [0, 1, 50], r: 2 }]); expect(only.on).toEqual([false, true]); expect(make([{ c: [0, 1, 50], r: 2 }], SUN, false).on).toEqual([false, false]); });
+  it('are not there when nobody is', () => { const { frame, on } = make([]); expect(on).toEqual([false, false]); for (const k of [3, 4]) expect(Math.abs((0 - frame[F.shade + k * 4]) * frame[F.shade + k * 4 + 2])).toBeGreaterThan(1); const only = make([{ c: [0, 1, 50], r: 2 }]); expect(only.on).toEqual([false, true]); });
 });
 
 describe('the shaders of the light way', () => {
