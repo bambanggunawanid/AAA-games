@@ -46,21 +46,20 @@ export function softGrass(s: Shared, draw: string, kinds: readonly Model[]): Lay
   const { g, lib } = s, D = g.device, meadow = createMeadow({ near: s.land.near, road: s.land.road, control: s.maps!.control, light: s.maps!.light, noise: noisePixels() }), HEAD = MOVED + 3 * MESHES;
   const own = layout(g, 'meadow', ['read', 'uniform', 'read'], 1), reach = buffer(g, 'meadow', 16, U.uniform), group = (table: GPUBuffer, lists: GPUBuffer) => bind(g, own, [table, reach, lists], 'meadow'), turns = Array.from({ length: 3 }, (_, i) => { const table = D.createBuffer({ label: `plants ${i}`, size: ROWS * TABLE_WIDTH * 16, usage: U.storage | U.copyDst }), room = HEAD + 16384, lists = numbers(g, `grass lists ${i}`, room, false); return { table, lists, room, group: group(table, lists), due: [] as number[] }; });
   /** Tiles as they lie in the table, on their way there; and the lists. */ let bed = new Float32Array(4096), out = new Uint32Array(HEAD + 16384);
-  const module = shader(g, 'grass', drawCode(draw)), make = (sh: boolean) => D.createRenderPipeline({
-    label: sh ? 'grass shadow' : 'grass', layout: D.createPipelineLayout({ bindGroupLayouts: [sh ? s.frameLayout : s.surface.layout, s.viewLayout, lib.layout, own] }), ...(sh ? {} : s.surface.samples(true)), vertex: { module, entryPoint: sh ? 'vs_s' : 'vs', buffers: cornersOf(g, 'inst') },
-    fragment: sh ? { module, entryPoint: 'fs_s', targets: [] } : { module, entryPoint: 'fs', targets: s.surface.opaque }, primitive: { topology: 'triangle-list', cullMode: 'none' },
-    depthStencil: sh ? { format: 'depth32float', depthCompare: 'less', depthWriteEnabled: true, depthBias: 1, depthBiasSlopeScale: 1.2 } : { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: true },
-  }), pipe = make(false), pipeS = make(true);
-  /** For the camera and the two shadow boxes: which lists each mesh takes, one behind the other, and what is drawn with one call. */
+  const module = shader(g, 'grass', drawCode(draw)), pipe = D.createRenderPipeline({                    // tufts throw no shadows here: a fifth of all triangles, and one has to look twice to see that they are missing
+    label: 'grass', layout: D.createPipelineLayout({ bindGroupLayouts: [s.surface.layout, s.viewLayout, lib.layout, own] }), ...s.surface.samples(true), vertex: { module, entryPoint: 'vs', buffers: cornersOf(g, 'inst') },
+    fragment: { module, entryPoint: 'fs', targets: s.surface.opaque }, primitive: { topology: 'triangle-list', cullMode: 'none' }, depthStencil: { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: true },
+  });
+  /** Which lists each mesh takes, one behind the other, and what is drawn with one call. */
   interface Bed { mesh: number; lists: number[]; times: number } interface Pack extends Batch { mat: Material; items: { bed: Bed; first: number; count: number }[] }
-  const view = (list: readonly (readonly [level: number, part: number])[]) => {
+  const look = (list: readonly (readonly [level: number, part: number])[]) => {
     const beds: Bed[] = [], packs: Pack[] = []; for (const [l, part] of list) kinds.forEach((m, k) => {
       const L = m.lods[Math.min(l, m.lods.length - 1)], mesh = L.prims[0].mesh!; let b = beds.find(x => x.mesh === mesh); if (b) { b.lists.push(k * PARTS + part); return; } beds.push(b = { mesh, lists: [k * PARTS + part], times: 0 });
       for (const p of L.prims) { let x = packs.find(q => q.mat.group === p.mat.group); if (!x) packs.push(x = { ...batch(), mat: p.mat, items: [] }); x.items.push({ bed: b, first: p.first, count: p.count }); }
     }); return { beds, packs };
-  }, views = [view([[0, 0], [1, 1], [2, 2]]), view([[2, 3]]), view([[2, 4]])];
-  const o: Look & { boxes: (Float32Array | null)[] } = { eye: [0, 0, 0], planes: new Float32Array(24), boxes: [null, null], spacing: 1, far: 0, lod0: 0, lod1: 0, cast: 0, sight: s.sight }, far = new Float32Array(4); let was: readonly number[] = [1e9, 0, 0], place = -2, turn = 0, until = 0, had = [false, false]; const may = () => performance.now() < until;
-  const paint = (p: GPURenderPassEncoder, v: number) => { p.setBindGroup(3, turns[turn].group); p.setVertexBuffer(0, lib.vertices()); p.setIndexBuffer(lib.indices(), 'uint32'); for (const k of views[v].packs) { for (const { bed: b, first, count } of k.items) if (b.times) piece(k, count, first, b.times); if (!k.n) continue; p.setBindGroup(2, k.mat.group); release(p, k); } };
+  }, seen = look([[0, 0], [1, 1], [3, 2]]);          // far away the uncut cards, where there are any
+  const o: Look & { boxes: (Float32Array | null)[] } = { eye: [0, 0, 0], planes: new Float32Array(24), boxes: [null, null], spacing: 1, far: 0, lod0: 0, lod1: 0, cast: 0, sight: s.sight }, far = new Float32Array(4); let was: readonly number[] = [1e9, 0, 0], place = -2, turn = 0, until = 0; const may = () => performance.now() < until;
+  const paint = (p: GPURenderPassEncoder) => { p.setBindGroup(3, turns[turn].group); p.setVertexBuffer(0, lib.vertices()); p.setIndexBuffer(lib.indices(), 'uint32'); for (const k of seen.packs) { for (const { bed: b, first, count } of k.items) if (b.times) piece(k, count, first, b.times); if (!k.n) continue; p.setBindGroup(2, k.mat.group); release(p, k); } };
   /** Sends the tiles that this table does not have yet. */
   const sow = (table: GPUBuffer, due: number[]) => {
     for (const [r, x, y, w, h] of blocks(due)) {
@@ -72,19 +71,19 @@ export function softGrass(s: Shared, draw: string, kinds: readonly Model[]): Lay
   /** Puts the lists of every mesh one behind the other, and says where they begin. */
   const list = (t: typeof turns[number]) => {
     if (out.length < HEAD + meadow.used) out = new Uint32Array((HEAD + Math.ceil(meadow.used * 1.4) + 1023) & ~1023); const { ids, count, start } = meadow; let at = HEAD;
-    for (let v = 0; v < 3; v++) for (const b of views[v].beds) { const from = at; for (const l of b.lists) for (let i = start[l], end = i + count[l]; i < end; i++) out[at++] = ids[i]; b.times = at - from; out[MOVED + v * MESHES + b.mesh] = from; }
+    for (const b of seen.beds) { const from = at; for (const l of b.lists) for (let i = start[l], end = i + count[l]; i < end; i++) out[at++] = ids[i]; b.times = at - from; out[MOVED + b.mesh] = from; }
     if (t.room < out.length) { t.lists.destroy(); t.lists = numbers(g, `grass lists ${turn}`, t.room = out.length, false); t.group = group(t.table, t.lists); } g.queue.writeBuffer(t.lists, MOVED * 4, out.buffer, MOVED * 4, (((at + 1023) & ~1023) - MOVED) * 4);
   };
   return {
     compute(_, c: FrameContext) {
-      // the lists hold for two pictures, unless the second one is taken from somewhere else or draws a shadow box that the first one did not
-      const n = c.quality, spacing = 0.33 / Math.sqrt(Math.max(0.25, n.grass)), anew = spacing !== o.spacing, moved = Math.hypot(c.eye[0] - was[0], c.eye[1] - was[1], c.eye[2] - was[2]), fixed = n.name === 'fixed'; if (c.frame % 2 && moved < 3 && !anew && !(c.active[1] && !had[1]) && (!s.sight || s.sight.at === place)) return; was = c.eye; place = s.sight?.at ?? -1; had = [c.active[0], c.active[1]];
-      o.eye = c.eye; o.planes = c.planes; o.boxes[0] = c.active[0] ? c.boxes[0] : null; o.boxes[1] = c.active[1] ? c.boxes[1] : null; o.spacing = spacing; o.far = n.grassFar; o.lod0 = 7.5 * n.lod; o.lod1 = 24 * n.lod; o.cast = Math.min(24, n.splits[1]);
+      // the lists hold for two pictures, unless the second one is taken from somewhere else
+      const n = c.quality, spacing = 0.33 / Math.sqrt(Math.max(0.25, n.grass)), anew = spacing !== o.spacing, moved = Math.hypot(c.eye[0] - was[0], c.eye[1] - was[1], c.eye[2] - was[2]), fixed = n.name === 'fixed'; if (c.frame % 2 && moved < 3 && !anew && (!s.sight || s.sight.at === place)) return; was = c.eye; place = s.sight?.at ?? -1;
+      o.eye = c.eye; o.planes = c.planes; o.spacing = spacing; o.far = n.grassFar; o.lod0 = 7.5 * n.lod; o.lod1 = 24 * n.lod;
       until = performance.now() + (fixed ? 1e9 : moved > 25 || anew ? 25 : meadow.missing ? 2 : 1.2); meadow.update(o, may);                                       // after a cut the picture is still dark, so there is time
       for (const t of turns) for (const x of meadow.fresh) t.due.push(x); meadow.fresh.length = 0; turn = (turn + 1) % 3; const t = turns[turn];
       sow(t.table, t.due); list(t);
       if (far[0] !== o.far) { far[0] = o.far; write(g, reach, 0, far); }
     },
-    opaque(p) { p.setPipeline(pipe); paint(p, 0); }, shadow(p, cascade) { if (cascade > 1) return; p.setPipeline(pipeS); paint(p, cascade + 1); },
+    opaque(p) { p.setPipeline(pipe); paint(p); },
   };
 }

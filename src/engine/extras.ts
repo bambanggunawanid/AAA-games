@@ -60,18 +60,41 @@ struct VO { @builtin(position) pos: vec4f, @location(0) prev: vec4f, @location(1
   return put(vec4f(c * cover, cover), i.pos, i.prev);
 }`;
 export function createWires(s: Shared): Layer {
-  const { g } = s, D = g.device, f = s.scene.instances.file, seg: number[] = [], ends: V3[] = [[-0.95, 9.1, 0], [0, 9.55, 0], [0.95, 9.1, 0]], N = 14;
+  const { g } = s, D = g.device, f = s.scene.instances.file, seg: number[] = [], ends: V3[] = [[-0.95, 9.1, 0], [0, 9.55, 0], [0.95, 9.1, 0]], N = s.surface.lite ? 16 : 14;
   const top = (i: number, e: V3): V3 => { const k = f.scale[i] / 1000, q = quat.norm([f.quat[i * 4], f.quat[i * 4 + 1], f.quat[i * 4 + 2], f.quat[i * 4 + 3]]), r = quat.rot(q, [e[0] * k, e[1] * k, e[2] * k]); return [f.pos[i * 3] / 100 + r[0], f.pos[i * 3 + 1] / 100 + r[1], f.pos[i * 3 + 2] / 100 + r[2]]; };
   for (const line of s.land.info.poles ?? []) for (let i = 0; i + 1 < line.length; i++) for (const e of ends) {
     const a = top(line[i], e), b = top(line[i + 1], e), L = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]), sag = 0.2 + L * L * 0.00055, at = (t: number) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t - sag * 4 * t * (1 - t), a[2] + (b[2] - a[2]) * t];
     for (let k = 0; k < N; k++) { const t = k / N; const u = (k + 1) / N; seg.push(...at(t), 4 * t * (1 - t), ...at(u), 4 * u * (1 - u)); }
   }
-  if (!seg.length) return {}; const vb = buffer(g, 'wires', new Float32Array(seg), U.vertex), module = shader(g, 'wires', WIRES), n = seg.length / 8;
+  if (!seg.length) return {}; const lite = s.surface.lite, few = lite ? fewWires(seg, N) : null, vb = buffer(g, 'wires', new Float32Array(few?.data ?? seg), U.vertex), module = shader(g, 'wires', WIRES), n = seg.length / 8;
   const l = layout(g, 'wires', ['tex', 'tex'], 2), pipe = D.createRenderPipeline({
     label: 'wires', layout: D.createPipelineLayout({ bindGroupLayouts: [s.surface.layout, s.viewLayout, l] }), ...s.surface.samples(), vertex: { module, entryPoint: 'vs', buffers: [{ arrayStride: 32, stepMode: 'instance', attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }, { shaderLocation: 1, offset: 16, format: 'float32x4' }] }] },
     fragment: { module, entryPoint: 'fs', targets: s.surface.blended(OVER) }, primitive: { topology: 'triangle-strip' }, depthStencil: { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: false },
   }); let group: GPUBindGroup;
-  return { resize(c) { group = bind(g, l, [c.tex.skyLut, c.targets.vol], 'wires'); }, forward(p) { p.setBindGroup(2, group); p.setPipeline(pipe); p.setVertexBuffer(0, vb); p.draw(4, n); } };
+  return { resize(c) { group = bind(g, l, [c.tex.skyLut, c.targets.vol], 'wires'); }, forward(p, c) {
+    if (!few) { p.setBindGroup(2, group); p.setPipeline(pipe); p.setVertexBuffer(0, vb); p.draw(4, n); return; }
+    const runs = few.choose(c.eye, c.planes); if (runs.length) { p.setBindGroup(2, group); p.setPipeline(pipe); } for (let i = 0; i < runs.length; i += 2) { p.setVertexBuffer(0, vb, runs[i] * 32); p.draw(4, runs[i + 1]); }
+  } };
+}
+
+/** Up to which distance a wire is drawn in how many pieces: all, every second one ... With half of them it lies four times as far beside its curve, but never more than a pixel. Beyond the last distance it covers
+ *  a fortieth of one. */
+const PIECES: [number, number][] = [[14, 1], [57, 2], [228, 4], [650, 8]];
+/** The wires of the light way: those of the picture's own part of the land, in fewer pieces the farther away. `seg`: `N` pieces of 8 numbers for each wire, three wires for each span between two poles. */
+export function fewWires(seg: readonly number[], N: number): { data: number[]; choose(eye: ArrayLike<number>, planes: ArrayLike<number>): number[] } {
+  const spans = seg.length / 8 / N / 3, data: number[] = [], first: number[] = [], each = PIECES.map(([, by]) => N / by * 3), ball = new Float32Array(spans * 4), runs: number[] = [];
+  PIECES.forEach(([, by], l) => { first[l] = data.length / 8; for (let w = 0; w < spans * 3; w++) for (let k = 0; k < N; k += by) { const a = (w * N + k) * 8, b = (w * N + k + by - 1) * 8 + 4; for (let c = 0; c < 4; c++) data.push(seg[a + c]); for (let c = 0; c < 4; c++) data.push(seg[b + c]); } });
+  for (let i = 0; i < spans; i++) { const a = i * 3 * N * 8, b = ((i * 3 + 3) * N - 1) * 8 + 4; for (let c = 0; c < 3; c++) ball[i * 4 + c] = (seg[a + c] + seg[b + c]) / 2; ball[i * 4 + 3] = Math.hypot(seg[a] - seg[b], seg[a + 1] - seg[b + 1], seg[a + 2] - seg[b + 2]) / 2 + 3; }
+  return {
+    data,
+    /** First piece and how many, one pair after the other. */
+    choose(eye, V) {
+      runs.length = 0; let was = -1, last = -9; for (let i = 0; i < spans; i++) {
+        const x = ball[i * 4], y = ball[i * 4 + 1], z = ball[i * 4 + 2], r = ball[i * 4 + 3], d = Math.hypot(x - eye[0], y - eye[1], z - eye[2]) - r; let on = d < PIECES[3][0]; for (let p = 0; on && p < 24; p += 4) if (V[p] * x + V[p + 1] * y + V[p + 2] * z + V[p + 3] < -r) on = false; if (!on) continue;
+        let l = 0; while (d > PIECES[l][0]) l++; if (l === was && last === i - 1) runs[runs.length - 1] += each[l]; else runs.push(first[l] + i * each[l], each[l]); was = l; last = i;
+      } return runs;
+    },
+  };
 }
 
 /* ---------- smoke, dust, grit, pollen ---------- */

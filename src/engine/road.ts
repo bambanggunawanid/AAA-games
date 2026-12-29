@@ -13,6 +13,15 @@ import type { Sight } from './sight.ts';
 const OUT = [0, 0.12, 0.45, 1.1, 2.2, 3.2, 4.2, 5.2, 6.05, 6.7];      // metres beyond the asphalt edge
 const INNER = 4, CHUNK = 32;                                             // strips across each lane, samples per culling chunk
 const ACROSS = OUT.length * 2 + INNER * 2 - 1;
+/** The light way takes only those of the strips that change the surface: the asphalt is flat to the left and right of its middle, and so is the shoulder. For each corner: whose place it has, and whose normal.
+ *  Where two flat pieces meet, at the middle and at the edges of the asphalt, there are two corners in one place, so that light and lane stay flat on both sides. */
+const SLIM = [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [9, 7], [9, 11], [13, 12], [13, 14], [17, 15], [17, 19], [21, 21], [22, 22], [23, 23], [24, 24], [25, 25], [26, 26]], WIDE = SLIM.length;
+/** Its strips, by the corners on both sides; and those that are left far away. */
+const STRIPS = [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [7, 8], [9, 10], [11, 12], [12, 13], [13, 14], [14, 15], [15, 16], [16, 17]], FAR_STRIPS = [[0, 1], [1, 5], [5, 6], [7, 8], [9, 10], [11, 12], [12, 16], [16, 17]];
+/** Its levels: metres between two rows, and which strips. */
+const LEVELS: [number, number[][]][] = [[1, STRIPS], [2, STRIPS], [4, STRIPS], [4, FAR_STRIPS], [8, FAR_STRIPS], [16, FAR_STRIPS], [32, FAR_STRIPS]];
+/** How many pixels a coarser level may lie beside the finest one, asphalt and paint; the land beside the road three times as much. */
+const MISSED = 0.75, /** From this level on they all are cheap. */ CHEAP = 4;
 
 const CODE = /* wgsl */`${FRAME}${MATHS}
 struct View { viewProj: mat4x4f, opts: vec4f }
@@ -155,10 +164,14 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) 
   return vec4f(0.012, 0.0115, 0.011, sat(i.k * edge * grain));
 }`;
 
+/** A piece of the road, 32 m long: its middle and size, its box, and for each level where its triangles are and by how many metres it lies beside the finest one. */
+export interface Piece { /** Metres of the road. */ from: number; to: number; c: V3; r: number; box: number[]; first: number[]; count: number[]; miss: number[] }
 export interface Road {
-  draw(p: GPURenderPassEncoder, planes: Float32Array, sight?: Sight | null): void;
+  /** `eye` and `sharp` (pixels for each radian): pieces far away take a coarser level, in the light way. Without them everything is drawn in full. */
+  draw(p: GPURenderPassEncoder, planes: Float32Array, sight?: Sight | null, eye?: V3, sharp?: number): void;
   /** Light way: what of the road lies in this strip of a ring, whose place is bound (rings.ts). Metres. */
   paint(p: GPURenderPassEncoder, x0: number, z0: number, x1: number, z1: number): void;
+  readonly pieces: readonly Piece[];
   /** Dark urethane trail under a sliding wheel; `id` keeps the strip of one wheel together. Call with strength 0 to end a strip. */
   mark(id: string, at: V3, right: V3, strength: number): void;
   drawMarks(p: GPURenderPassEncoder): void;
@@ -184,29 +197,25 @@ export function createRoad(g: Gpu, track: Track, land: Land, tex: { asphaltA: GP
     for (let m = 1; m < INNER * 2; m++) { const f = m / INNER - 1, h = f < 0 ? hl : hr; put(k++, f * h, -(1 - Math.abs(f)) * h, h); }
     for (let o = 0; o < OUT.length; o++) put(k++, hr + lim(OUT[o]), lim(OUT[o]), hr);
   }
-  const VS = 36, out = new ArrayBuffer(n * ACROSS * VS), dst = new DataView(out), P = (i: number, k: number): V3 => { const q = (i * ACROSS + k) * 3; return [pos[q], pos[q + 1], pos[q + 2]]; };
-  for (let i = 0; i < n; i++) for (let k = 0; k < ACROSS; k++) {
-    const q = (i * ACROSS + k) * VS, along = v3.sub(P(Math.min(n - 1, i + 1), k), P(Math.max(0, i - 1), k)), across = v3.sub(P(i, Math.min(ACROSS - 1, k + 1)), P(i, Math.max(0, k - 1)));
+  const VS = 36, P = (i: number, k: number): V3 => { const q = (i * ACROSS + k) * 3; return [pos[q], pos[q + 1], pos[q + 2]]; }, own = look.lite ? SLIM : Array.from({ length: ACROSS }, (_, k) => [k, k]), W = own.length, out = new ArrayBuffer(n * W * VS), dst = new DataView(out);
+  for (let i = 0; i < n; i++) for (let w = 0; w < W; w++) {
+    const [k, face] = own[w], q = (i * W + w) * VS, along = v3.sub(P(Math.min(n - 1, i + 1), face), P(Math.max(0, i - 1), face)), across = v3.sub(P(i, Math.min(ACROSS - 1, face + 1)), P(i, Math.max(0, face - 1)));
     let nn = v3.norm(v3.cross(across, along)); if (nn[1] < 0) nn = v3.mul(nn, -1);
     P(i, k).forEach((x, a) => dst.setFloat32(q + a * 4, x, true));
     [...octahedral(nn), yaw[i] / Math.PI, 0].forEach((x, a) => dst.setInt16(q + 12 + a * 2, Math.round(x * 32767), true));
     for (let a = 0; a < 4; a++) dst.setFloat32(q + 20 + a * 4, meta[(i * ACROSS + k) * 4 + a], true);
+    if (look.lite && face === 12) { dst.setFloat32(q + 28, -c.hwl[i], true); dst.setFloat32(q + 32, c.hwl[i], true); }                         // the left lane has its own width up to the middle
   }
-  const idx: number[] = [], chunks: { first: number; count: number; c: V3; r: number; /** Metres of the road. */ from: number; to: number }[] = [];
-  for (let i0 = 0; i0 < n - 1; i0 += CHUNK) {
-    const first = idx.length, i1 = Math.min(n - 1, i0 + CHUNK);
-    for (let i = i0; i < i1; i++) for (let k = 0; k < ACROSS - 1; k++) { const a = i * ACROSS + k, b = a + 1, d = a + ACROSS, e = d + 1; idx.push(a, b, d, b, e, d); }
-    const mid = P((i0 + i1) >> 1, ACROSS >> 1); chunks.push({ first, count: idx.length - first, c: mid, r: CHUNK / 2 + 14, from: i0 * track.data.step, to: i1 * track.data.step });
-  }
+  const { idx, chunks } = look.lite ? slimRoad(n, pos, meta) : fullRoad(n, P); for (const ch of chunks) { ch.from *= track.data.step; ch.to *= track.data.step; }
   const vbuf = buffer(g, 'road', new Uint8Array(out), U.vertex), ibuf = buffer(g, 'road index', new Uint32Array(idx), U.index);
-  const own = layout(g, 'road', ['tex', 'tex', 'tex'] as Slot[]), group = g.device.createBindGroup({ label: 'road', layout: own, entries: [tex.asphaltA, tex.asphaltN, tex.cracks].map((t, i) => ({ binding: i, resource: t.createView() })) });
+  const surface = layout(g, 'road', ['tex', 'tex', 'tex'] as Slot[]), group = g.device.createBindGroup({ label: 'road', layout: surface, entries: [tex.asphaltA, tex.asphaltN, tex.cracks].map((t, i) => ({ binding: i, resource: t.createView() })) });
   const corners: GPUVertexBufferLayout = { arrayStride: VS, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'snorm16x4' }, { shaderLocation: 2, offset: 20, format: 'float32x2' }, { shaderLocation: 3, offset: 28, format: 'float32x2' }] };
   const module = shader(g, 'road', rings ? DRAW(rings.light, GROUND.slice(0, GROUND.indexOf('struct Cover'))) : CODE), plan = (relief: number): GPURenderPipelineDescriptor => ({
-    label: 'road', layout: g.device.createPipelineLayout({ bindGroupLayouts: [look.ground, viewLayout, maps?.drawn.layout ?? groundLayout, rings?.layout ?? own] }), ...look.samples(), vertex: { module, entryPoint: 'vs', buffers: [corners] },
+    label: 'road', layout: g.device.createPipelineLayout({ bindGroupLayouts: [look.ground, viewLayout, maps?.drawn.layout ?? groundLayout, rings?.layout ?? surface] }), ...look.samples(), vertex: { module, entryPoint: 'vs', buffers: [corners] },
     fragment: { module, entryPoint: 'fs', targets: look.opaque, constants: rings ? {} : { RELIEF: relief } }, primitive: { topology: 'triangle-list', cullMode: 'none' },
     depthStencil: { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: true },
   }); let pipeline = g.device.createRenderPipeline(plan(steps));
-  const above = rings && shader(g, 'ring road', rings.painter(CODE, PAINT)), strip = above && rings.pipe({ label: 'ring road', layout: g.device.createPipelineLayout({ bindGroupLayouts: [look.ground, rings.strip, maps!.painted.layout, own] }), vertex: { module: above, entryPoint: 'vs', buffers: [corners] }, fragment: { module: above, entryPoint: 'fs', targets: rings.targets, constants: { RELIEF: 0 } }, primitive: { topology: 'triangle-list', cullMode: 'none' } });
+  const above = rings && shader(g, 'ring road', rings.painter(CODE, PAINT)), strip = above && rings.pipe({ label: 'ring road', layout: g.device.createPipelineLayout({ bindGroupLayouts: [look.ground, rings.strip, maps!.painted.layout, surface] }), vertex: { module: above, entryPoint: 'vs', buffers: [corners] }, fragment: { module: above, entryPoint: 'fs', targets: rings.targets, constants: { RELIEF: 0 } }, primitive: { topology: 'triangle-list', cullMode: 'none' } });
 
   // tyre marks: a ring of quads that darken the albedo
   const MAX = 6000, STRIDE = 24, mdata = new Float32Array(MAX * 6 * 6), mbuf = buffer(g, 'marks', mdata.byteLength, U.vertex), last = new Map<string, { l: V3; r: V3; s: number; at: V3; k: number }>(); let head = 0, full = false, lo = Infinity, hi = -1;
@@ -216,18 +225,19 @@ export function createRoad(g: Gpu, track: Track, land: Land, tex: { asphaltA: GP
     fragment: { module: mm, entryPoint: 'fs', targets: look.opaque.map(({ format }, i) => (i ? { format, writeMask: 0 } : { format, writeMask: 7, blend: { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'zero', dstFactor: 'one' } } })) },
     primitive: { topology: 'triangle-list' }, depthStencil: { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: false },
   });
-  const inside = (ch: { c: V3; r: number }, pl: Float32Array) => { for (let p = 0; p < 24; p += 4) if (pl[p] * ch.c[0] + pl[p + 1] * ch.c[1] + pl[p + 2] * ch.c[2] + pl[p + 3] < -ch.r) return false; return true; };
+  const inside = (ch: Piece, pl: Float32Array) => { for (let p = 0; p < 24; p += 4) if (pl[p] * ch.c[0] + pl[p + 1] * ch.c[1] + pl[p + 2] * ch.c[2] + pl[p + 3] < -ch.r) return false; return true; };
   return {
-    draw(p, planes, sight) {
+    pieces: chunks,
+    draw(p, planes, sight, eye, sharp = 700) {
       p.setPipeline(pipeline); if (maps) p.setBindGroup(2, maps.drawn.group); p.setBindGroup(3, rings?.group ?? group); p.setVertexBuffer(0, vbuf); p.setIndexBuffer(ibuf, 'uint32');
-      let a = -1, b = -1, gap = 0; const flush = () => { if (a >= 0) p.drawIndexed(b - a, 1, a); a = -1; };
-      // one or two pieces that nobody sees between others cost less than another draw
-      for (const ch of chunks) if (inside(ch, planes) && (!sight || sight.road(ch.from, ch.to))) { if (a < 0) a = ch.first; b = ch.first + ch.count; gap = 0; } else if (++gap > 2) flush();
+      let a = -1, b = -1, gap = 0, was = 0; const flush = () => { if (a >= 0) p.drawIndexed(b - a, 1, a); a = -1; };
+      // one or two pieces that nobody sees between others cost less than another draw. And far away a piece goes on at the level of the one before it, though a coarser one would do: some triangles more, but one call instead of many
+      for (const ch of chunks) if (inside(ch, planes) && (!sight || sight.road(ch.from, ch.to))) { let l = eye ? levelOf(ch, eye, sharp) : 0; if (a >= 0 && was >= CHEAP && l > was) l = was; const at = ch.first[l]; if (at !== b && !(gap && l === was)) flush(); was = l; if (a < 0) a = at; b = at + ch.count[l]; gap = 0; } else if (++gap > 2) flush();
       flush();
     },
     paint(p, x0, z0, x1, z1) {
       let a = -1, b = -1, first = true; const flush = () => { if (a < 0) return; if (first) { p.setPipeline(strip!.it!); p.setBindGroup(2, maps!.painted.group); p.setBindGroup(3, group); p.setVertexBuffer(0, vbuf); p.setIndexBuffer(ibuf, 'uint32'); first = false; } p.drawIndexed(b - a, 1, a); a = -1; };
-      for (const { c, r, first: f, count } of chunks) if (c[0] + r > x0 && c[0] - r < x1 && c[2] + r > z0 && c[2] - r < z1) { if (a < 0) a = f; b = f + count; } else flush();
+      for (const { c, r, first: [f], count: [many] } of chunks) if (c[0] + r > x0 && c[0] - r < x1 && c[2] + r > z0 && c[2] - r < z1) { if (f !== b) flush(); if (a < 0) a = f; b = f + many; } else flush();
       flush();
     },
     mark(id, at, right, strength) {
@@ -247,4 +257,38 @@ export function createRoad(g: Gpu, track: Track, land: Land, tex: { asphaltA: GP
     },
     clearMarks() { head = 0; full = false; last.clear(); mdata.fill(0); },
   };
+}
+
+function fullRoad(n: number, P: (i: number, k: number) => V3): { idx: number[]; chunks: Piece[] } {
+  const idx: number[] = [], chunks: Piece[] = [];
+  for (let i0 = 0; i0 < n - 1; i0 += CHUNK) {
+    const first = idx.length, i1 = Math.min(n - 1, i0 + CHUNK);
+    for (let i = i0; i < i1; i++) for (let k = 0; k < ACROSS - 1; k++) { const a = i * ACROSS + k, b = a + 1, d = a + ACROSS, e = d + 1; idx.push(a, b, d, b, e, d); }
+    const mid = P((i0 + i1) >> 1, ACROSS >> 1); chunks.push({ from: i0, to: i1, first: [first], count: [idx.length - first], c: mid, r: CHUNK / 2 + 14, box: [], miss: [0] });
+  } return { idx, chunks };
+}
+/** The coarsest level that lies nowhere farther beside the finest one than the eye can tell. */
+export function levelOf({ box, miss }: Piece, eye: ArrayLike<number>, sharp: number): number {
+  if (miss.length < 2) return 0; const x = Math.max(box[0] - eye[0], 0, eye[0] - box[3]), y = Math.max(box[1] - eye[1], 0, eye[1] - box[4]), z = Math.max(box[2] - eye[2], 0, eye[2] - box[5]), may = Math.sqrt(x * x + y * y + z * z) * MISSED / sharp; let l = miss.length - 1; while (l && miss[l] > may) l--; return l;
+}
+/** The road of the light way, all levels one after the other. `pos`, `meta`: corners of the full mesh. */
+export function slimRoad(n: number, pos: Float32Array, meta: Float32Array): { idx: number[]; chunks: Piece[] } {
+  const idx: number[] = [], chunks: Piece[] = [], quad = (a: number, b: number, d: number, e: number) => { idx.push(a, b, d, b, e, d); };
+  /** How far corner k of row i lies beside the straight line between the same corners of rows r0 and r1. */
+  const beside = (i: number, k: number, r0: number, r1: number): number => { const f = (i - r0) / (r1 - r0), a = (r0 * ACROSS + k) * 3, b = (r1 * ACROSS + k) * 3, q = (i * ACROSS + k) * 3, x = pos[a] * (1 - f) + pos[b] * f - pos[q], y = pos[a + 1] * (1 - f) + pos[b + 1] * f - pos[q + 1], z = pos[a + 2] * (1 - f) + pos[b + 2] * f - pos[q + 2]; return Math.sqrt(x * x + y * y + z * z); };
+  for (let i0 = 0; i0 < n - 1; i0 += CHUNK) {
+    const i1 = Math.min(n - 1, i0 + CHUNK), box = [1e9, 1e9, 1e9, -1e9, -1e9, -1e9]; for (let q = i0 * ACROSS * 3; q < (i1 + 1) * ACROSS * 3; q++) { const a = q % 3, v = pos[q]; if (v < box[a]) box[a] = v; if (v > box[a + 3]) box[a + 3] = v; }
+    // what the land beside the road loses when only every other strip is left of it
+    let side = 0; for (let i = i0; i <= i1; i++) for (const [k, a, b] of [[2, 1, 5], [3, 1, 5], [4, 1, 5], [22, 21, 25], [23, 21, 25], [24, 21, 25]]) { const o = i * ACROSS, d = (q: number) => meta[(o + q) * 4], f = (d(k) - d(a)) / (d(b) - d(a) || 1); side = Math.max(side, Math.abs(pos[(o + a) * 3 + 1] * (1 - f) + pos[(o + b) * 3 + 1] * f - pos[(o + k) * 3 + 1])); }
+    const miss = LEVELS.map(([step, strips]) => { let road = 0, land = strips === STRIPS ? 0 : side; for (let r = i0; r < i1; r += step) { const e = Math.min(i1, r + step); for (let i = r + 1; i < e; i++) { for (const k of [5, 9, 13, 17, 21]) road = Math.max(road, beside(i, k, r, e)); for (const k of [1, 3, 23, 25]) land = Math.max(land, beside(i, k, r, e)); } } return Math.max(road, land / 3); });
+    for (let l = 1; l < miss.length; l++) miss[l] = Math.max(miss[l], miss[l - 1]); chunks.push({ from: i0, to: i1, c: [0, 1, 2].map(a => (box[a] + box[a + 3]) / 2) as V3, r: Math.hypot(box[3] - box[0], box[4] - box[1], box[5] - box[2]) / 2, box, first: [], count: [], miss });
+  }
+  LEVELS.forEach(([step, strips], l) => chunks.forEach((ch, m) => {
+    const i0 = m * CHUNK, i1 = Math.min(n - 1, i0 + CHUNK), all = strips === STRIPS || step >= i1 - i0; ch.first[l] = idx.length;
+    for (let r = i0; r < i1; r += step) {
+      const e = Math.min(i1, r + step), A = r * WIDE, B = e * WIDE; if (all) { for (const [a, b] of STRIPS) quad(A + a, A + b, B + a, B + b); continue; }
+      // the rows at both ends keep all their corners, because the next piece may have them: there a strip is a fan
+      for (const [a, b] of strips) { const near = r === i0 ? b - a : 1, far = e === i1 ? b - a : 1; if (near === 1 && far === 1) quad(A + a, A + b, B + a, B + b); else if (near > 1) { for (let k = a; k < b; k++) idx.push(A + k, A + k + 1, B + a); idx.push(A + b, B + b, B + a); } else { for (let k = a; k < b; k++) idx.push(A + b, B + k + 1, B + k); idx.push(A + a, A + b, B + a); } }
+    } ch.count[l] = idx.length - ch.first[l];
+  })); return { idx, chunks };
 }

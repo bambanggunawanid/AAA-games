@@ -5,6 +5,7 @@ import { DEPTH, DEPTHS, GBUFFER, GROUND } from './wgsl/gbuffer.ts';
 import type { Surface } from './surface.ts';
 import type { Rings } from './rings.ts';
 import { FAR, FAR_N, NEAR, NEAR_N, type Land } from './land.ts';
+import { QUADS as FEW, SKIRT, type Patches, createPatches } from './patches.ts';
 import { halves } from './atmosphere.ts';
 import { packerOf } from './gl/pack.ts';
 import { DEEP, RISE } from './gl/patch.ts';
@@ -72,6 +73,30 @@ fn corner(x: vec2f, step: f32, level: i32) -> vec4f {
   return gOut(c.albedo, c.ao, c.n, c.rough, vec4f(dark, c.trans, M_FIELD, 0.0), i.pos, prev);
 }`;
 
+/** The corners of the light way: squares of patches.ts, 81 corners each and then two strips of 18 for the skirts, which hang down on the two sides that face the lens. Every corner lies on the same surface whatever
+ *  the size of its square; two neighbours of different sizes differ only between their corners, and that crack is what the skirts close. */
+const SQUARES = /* wgsl */`fn landAt(x: vec2f) -> f32 { // the same as corners() in patches.ts
+  if (!isNear(x)) { return hFar(x, 0); } return hSmooth(x) - 0.45 * (1.0 - smoothstep(4.6, 6.3, textureSampleLevel(roadTex, sLinear, x / NEAR + 0.5, 0.0).x));
+}
+@vertex fn vs(@builtin(vertex_index) vi: u32, @location(0) node: vec4f) -> VO {   // node: x, z, size, how far it has the shape of the next larger square
+  var g = vec2f(f32(vi % ${FEW + 1}u), f32(vi / ${FEW + 1}u)); var low = 0.0;
+  if (vi >= ${(FEW + 1) ** 2}u) {
+    let k = vi - ${(FEW + 1) ** 2}u; let along = f32((k % ${(FEW + 1) * 2}u) >> 1u); low = f32(k & 1u); let across = k >= ${(FEW + 1) * 2}u; let mid = node.xy + node.z * 0.5;
+    if (across) { let far = frame.cam.z > mid.y; g = vec2f(select(${FEW}.0 - along, along, far), select(0.0, ${FEW}.0, far)); } else { let far = frame.cam.x > mid.x; g = vec2f(select(0.0, ${FEW}.0, far), select(along, ${FEW}.0 - along, far)); }
+  }
+  let step = node.z / ${FEW}.0; let odd = fract(g * 0.5) * 2.0; let x = node.xy + (g - odd * node.w) * step; var h = landAt(node.xy + g * step); if (node.w > 0.0 && any(odd > vec2f(0.0))) { h = mix(h, landAt(node.xy + (g - odd) * step), node.w); }
+  let p = vec3f(x.x, h - low * (${SKIRT[0].toFixed(3)} + ${SKIRT[1].toFixed(4)} * distance(vec3f(x.x, h, x.y), frame.cam.xyz)), x.y); return VO(view.viewProj * vec4f(p, 1.0), p, frame.prevViewProj * vec4f(p, 1.0));
+}
+`;
+
+/** Pixels by which a square may miss the land, as the root of the mean square. */
+const MISSED = 0.9;
+/** Triangles of one square. All quads are cut the same way, so that a square and its four children have the very same surface where they change places. */
+function squareIndex(): Uint16Array {
+  const out: number[] = [], R = FEW + 1; for (let j = 0; j < FEW; j++) for (let i = 0; i < FEW; i++) { const a = j * R + i, b = a + 1, c = a + R, d = c + 1; out.push(a, c, d, a, d, b); }
+  for (let side = 0; side < 2; side++) for (let k = 0; k < FEW; k++) { const a = R * R + side * R * 2 + k * 2; out.push(a, a + 1, a + 3, a, a + 3, a + 2); } return new Uint16Array(out);
+}
+
 /** A strip of a ring: the land from straight above, whatever stands on it. The road is painted over it afterwards. */
 const PAINT = /* wgsl */`${FRAME}${MATHS}
 struct View { viewProj: mat4x4f, opts: vec4f }
@@ -86,9 +111,9 @@ struct VO { @builtin(position) pos: vec4f, @location(0) x: vec2f }
   let c = cover(wp, base, 0.0, edge, gx, gy); return gOut(c.albedo, c.ao, c.n, c.rough, vec4f(0.0, c.trans, M_FIELD, 0.0), i.pos, i.pos);
 }`;
 
-/** The land in the light way. The corners are those of the full one, and they bring along what changes slowly. */
+/** The land in the light way. Its corners bring along what changes slowly. */
 const DRAW = (light: string): string => {
-  const [a, b] = [CODE.indexOf('fn heightAt('), CODE.indexOf('@fragment fn fs(')], end = 'return VO(view.viewProj * vec4f(p, 1.0), p, frame.prevViewProj * vec4f(p, 1.0));', corners = CODE.slice(a, b); if (a < 0 || !corners.includes(end)) throw new Error('the corners of the land have changed, see terrain.ts');
+  const end = 'return VO(view.viewProj * vec4f(p, 1.0), p, frame.prevViewProj * vec4f(p, 1.0));', corners = SQUARES; if (!corners.includes(end)) throw new Error('the corners of the land have changed, see terrain.ts');
   return /* wgsl */`${FRAME}${MATHS}
 struct View { viewProj: mat4x4f, opts: vec4f }
 @group(1) @binding(0) var<uniform> view: View;
@@ -130,8 +155,9 @@ fn bare(wp: vec3f, gx: vec2f, gy: vec2f, big: f32, mid: f32) -> Ground {
 export interface Part { layout: GPUBindGroupLayout; group: GPUBindGroup }
 export interface Terrain {
   groundLayout: GPUBindGroupLayout; ground: GPUBindGroup; /** Light way: those of the pictures that the road needs, to draw it and to paint it. */ readonly road: { drawn: Part; painted: Part } | null; heightTex: GPUTexture; farTex: GPUTexture; roadTex: GPUTexture;
-  /** Picks the patches for this eye and view; call once per frame before drawing. `sight`: which of them no hill hides. */
-  select(eye: V3, planes: Float32Array, sight?: Sight | null): void;
+  /** Picks the patches for this eye and view; call once per frame before drawing. `sight`: which of them no hill hides. `sharp`: pixels of the picture for each radian, for the light way. */
+  select(eye: V3, planes: Float32Array, sight?: Sight | null, sharp?: number): void;
+  /** What the light way draws (patches.ts); null in the full way. */ readonly squares: Patches | null;
   draw(p: GPURenderPassEncoder): void;
   /** Light way: a strip of a ring, whose place is bound (rings.ts). */
   paint(p: GPURenderPassEncoder): void;
@@ -153,7 +179,7 @@ export function createTerrain(g: Gpu, land: Land, tex: GroundTextures, viewLayou
   const part = (label: string, which: [number, number][]): Part => { const l = g.device.createBindGroupLayout({ label, entries: which.map(([i, stage]) => layoutEntry(GROUND_SLOTS[i], i, stage)) }); return { layout: l, group: g.device.createBindGroup({ label, layout: l, entries: which.map(([i]) => pictures[i]) }) }; };
   const drawn = rings && part('ground drawn', [[0, 1], [1, 1], [2, 2], [3, 2], [4, 2], [5, 3], [6, 1]]), painted = rings && part('ground painted', GROUND_SLOTS.map((_, i) => [i, 2])), road = rings && { drawn: part('road drawn', [[5, 3]]), painted: part('road painted', [[4, 2], [5, 2], [7, 2], [8, 2]]) };
 
-  const module = shader(g, 'terrain', (rings ? DRAW(rings.light) : CODE).replaceAll('SPLIT', split.toFixed(3)));
+  const squares = look.lite ? createPatches(land) : null, module = shader(g, 'terrain', (rings ? DRAW(rings.light) : CODE).replaceAll('SPLIT', split.toFixed(3)));
   const plan = (relief: number): GPURenderPipelineDescriptor => ({
     label: 'terrain', layout: g.device.createPipelineLayout({ bindGroupLayouts: [look.ground, viewLayout, drawn?.layout ?? groundLayout, ...(rings ? [rings.layout] : [])] }), ...look.samples(),
     vertex: { module, entryPoint: 'vs', buffers: [{ arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }] }] },
@@ -161,6 +187,19 @@ export function createTerrain(g: Gpu, land: Land, tex: GroundTextures, viewLayou
     primitive: { topology: 'triangle-list', cullMode: 'back', frontFace: 'ccw' }, depthStencil: { format: DEPTH, depthCompare: 'greater-equal', depthWriteEnabled: true },
   }); let pipeline = g.device.createRenderPipeline(plan(steps));
   const above = rings && shader(g, 'ring land', rings.painter(PAINT)), strip = above && rings.pipe({ label: 'ring land', layout: g.device.createPipelineLayout({ bindGroupLayouts: [look.ground, rings.strip, painted!.layout] }), vertex: { module: above, entryPoint: 'vs' }, fragment: { module: above, entryPoint: 'fs', targets: rings.targets }, primitive: { topology: 'triangle-strip' } });
+  if (squares) {
+    const ib = buffer(g, 'square', squareIndex(), U.index), n = FEW * FEW * 6 + FEW * 12; let nb = buffer(g, 'squares', 32768, U.vertex);
+    return {
+      groundLayout, ground, road, heightTex, farTex, roadTex, squares, get patches() { return squares.count; }, relief() { /* there is no depth in the ground of the light way */ },
+      paint(p) { p.setPipeline(strip!.it!); p.setBindGroup(2, painted!.group); p.draw(4); },
+      select(eye, planes, sight, sharp = 700) {
+        if (sight && !squares.seen) squares.seen = (x, z, size) => { let l = 0; for (let s = LEAF; s < size; s *= 2) l++; const s = LEAF << l; return sight.land(l, Math.floor((x + FAR / 2) / s), Math.floor((z + FAR / 2) / s)); };
+        squares.select(eye, planes, sharp / MISSED); const { list: sorted, count } = squares; if (count * 16 > nb.size) { nb.destroy(); nb = buffer(g, 'squares', count * 24 & ~15, U.vertex); }
+        if (count) write(g, nb, 0, sorted, count * 16);
+      },
+      draw(p) { if (!squares.count) return; p.setPipeline(pipeline); p.setBindGroup(2, drawn?.group ?? ground); if (rings) p.setBindGroup(3, rings.group); p.setVertexBuffer(0, nb); p.setIndexBuffer(ib, 'uint16'); p.drawIndexed(n, squares.count); },
+    };
+  }
   const idx = new Uint16Array(QUADS * QUADS * 6), R = QUADS + 1; let k = 0;
   for (let j = 0; j < QUADS; j++) for (let i = 0; i < QUADS; i++) { const a = j * R + i, b = a + 1, c = a + R, d = c + 1; idx.set((i + j) & 1 ? [a, c, b, b, c, d] : [a, c, d, a, d, b], k); k += 6; }
   const ib = buffer(g, 'patch', idx, U.index), nodes = new Float32Array(MAX_NODES * 4), sorted = new Float32Array(MAX_NODES * 4), nb = buffer(g, 'patches', nodes.byteLength, U.vertex);
@@ -186,9 +225,9 @@ export function createTerrain(g: Gpu, land: Land, tex: GroundTextures, viewLayou
 
   let count = 0;
   return {
-    groundLayout, ground, road, heightTex, farTex, roadTex, get patches() { return count; },
+    groundLayout, ground, road, heightTex, farTex, roadTex, squares, get patches() { return count; },
     relief(n) { if (n === steps || rings) return; steps = n; void g.device.createRenderPipelineAsync(plan(n)).then(p => { if (steps === n) pipeline = p; }, e => console.warn('the ground stays as it is:', String(e))); },
-    paint(p) { p.setPipeline(strip!.it!); p.setBindGroup(2, painted!.group); p.draw(4); },
+    paint() { /* only the light way paints */ },
     select(eye, planes, sight) {
       count = 0;
       const visit = (l: number, i: number, j: number) => {

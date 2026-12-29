@@ -8,13 +8,14 @@ import { SEEN, TRACE } from './wgsl/light.ts';
 import { halves } from './atmosphere.ts';
 import { EVENING } from './evening.ts';
 import { rng } from './math.ts';
+import { NEAR, NEAR_N } from './land.ts';
 
 const REACH = 90000, FIRST = 0.6, N = 256;
 
 const CODE = (RINGS: number, SPOKES: number, lite: boolean) => /* wgsl */`${FRAME}${MATHS}
 struct View { viewProj: mat4x4f, opts: vec4f }
 @group(1) @binding(0) var<uniform> view: View;
-@group(2) @binding(0) var<uniform> fan: array<vec4f, 18>;           // 0: middle angle, half angle; 1: count of stacks; 2..: stack x, z, radius
+@group(2) @binding(0) var<uniform> fan: array<vec4f, 18>;           // 0: middle angle, half angle; 1: count of stacks, in the light way also how far away the water begins; 2..: stack x, z, radius
 @group(2) @binding(1) var slopes: texture_2d<f32>;
 @group(2) @binding(2) var skyPano: texture_2d<f32>;
 @group(2) @binding(3) var skyLut: texture_2d<f32>;
@@ -38,8 +39,8 @@ fn swell(x: vec2f, t: f32, step: f32, calm: f32) -> vec3f {
   return o;
 }
 @vertex fn vs(@builtin(vertex_index) v: u32) -> VO {
-  let ring = v / ${SPOKES + 1}u; let spoke = v % ${SPOKES + 1}u; let u = f32(ring) / ${RINGS}.0; let r = ${FIRST} * (pow(${(REACH / FIRST).toFixed(1)}, u) - 1.0) * step(0.5, f32(ring));
-  let a = fan[0].x + (f32(spoke) / ${SPOKES}.0 * 2.0 - 1.0) * fan[0].y; let x = frame.cam.xz + vec2f(sin(a), -cos(a)) * r; let step_ = max(r * ${(Math.pow(REACH / FIRST, 1 / RINGS) - 1).toFixed(3)}, r * fan[0].y * 2.0 / ${SPOKES}.0);
+  let ring = v / ${SPOKES + 1}u; let spoke = v % ${SPOKES + 1}u; ${lite ? `let u = f32(max(ring, 1u) - 1u) / ${RINGS - 1}.0; let r = select(fan[1].y * pow(${REACH}.0 / fan[1].y, u), 0.0, ring == 0u);` : `let u = f32(ring) / ${RINGS}.0; let r = ${FIRST} * (pow(${(REACH / FIRST).toFixed(1)}, u) - 1.0) * step(0.5, f32(ring));`}
+  let a = fan[0].x + (f32(spoke) / ${SPOKES}.0 * 2.0 - 1.0) * fan[0].y; let x = frame.cam.xz + vec2f(sin(a), -cos(a)) * r; let step_ = max(r * ${lite ? `(pow(${REACH}.0 / fan[1].y, ${(1 / (RINGS - 1)).toFixed(5)}) - 1.0)` : (Math.pow(REACH / FIRST, 1 / RINGS) - 1).toFixed(3)}, r * fan[0].y * 2.0 / ${SPOKES}.0);
   let bed = seaFloor(x); let calm = 0.12 + 0.88 * smoothstep(0.3, 7.0, -bed); let run = 0.16 * sin(frame.sun.w * 0.55 + vnoise(x / 30.0) * 5.0) * smoothstep(-2.5, 0.0, bed);
   let p = vec3f(x.x, run, x.y) + swell(x, frame.sun.w, step_, calm); let q = vec3f(x.x, run, x.y) + swell(x, frame.sunE.w, step_, calm);
   return VO(view.viewProj * vec4f(p, 1.0), p, x, frame.prevViewProj * vec4f(q, 1.0), bed);
@@ -97,7 +98,7 @@ ${BLENDED}${lite ? '' : TRACE('behind', SEEN)}
 }`;
 
 export function createOcean(s: Shared): Layer {
-  const { g } = s, lite = s.surface.lite, RINGS = lite ? 120 : Math.round(230 * s.quality.sea), SPOKES = lite ? 96 : Math.round(200 * s.quality.sea), l = layout(g, 'ocean', ['uniform', 'tex', 'tex', 'tex', 'tex', 'tex-uf', 'tex-uf', 'tex', ...(lite ? [] : ['depth', 'tex'] as const)], 1 | 2), module = shader(g, 'ocean', CODE(RINGS, SPOKES, lite));
+  const { g } = s, lite = s.surface.lite, RINGS = lite ? 56 : Math.round(230 * s.quality.sea), SPOKES = lite ? 56 : Math.round(200 * s.quality.sea), l = layout(g, 'ocean', ['uniform', 'tex', 'tex', 'tex', 'tex', 'tex-uf', 'tex-uf', 'tex', ...(lite ? [] : ['depth', 'tex'] as const)], 1 | 2), module = shader(g, 'ocean', CODE(RINGS, SPOKES, lite));
   const pipe = g.device.createRenderPipeline({
     label: 'ocean', layout: g.device.createPipelineLayout({ bindGroupLayouts: [s.surface.layout, s.viewLayout, l] }), ...s.surface.samples(), vertex: { module, entryPoint: 'vs' }, primitive: { topology: 'triangle-list' },
     fragment: { module, entryPoint: 'fs', targets: s.surface.blended({ color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } }) },
@@ -107,16 +108,26 @@ export function createOcean(s: Shared): Layer {
   const ib = buffer(g, 'sea index', idx, U.index), fan = new Float32Array(72), fb = buffer(g, 'sea fan', fan.byteLength, U.uniform), slopes = slopeMap(s);
   const f = s.scene.instances.file, stacks: number[][] = []; for (let i = 0; i < f.count && stacks.length < (lite ? 6 : 16); i++) { const n = f.types[f.type[i]]; if (/^seastack/.test(n)) stacks.push([f.pos[i * 3] / 100, f.pos[i * 3 + 2] / 100, (s.lib.models.get(n)?.radius ?? 12) * 0.42 * f.scale[i] / 1000, 0]); }
   fan[4] = stacks.length; stacks.forEach((q, i) => fan.set(q, 8 + i * 4));
-  let group: GPUBindGroup[];
+  let group: GPUBindGroup[]; const shore = lite ? awayFromSea(s.land) : null;
   return {
     resize(c) { group = [0, 1].map(k => bind(g, l, [fb, slopes, c.tex.pano, c.tex.skyLut, c.tex.sunvis, c.terrain.heightTex, c.terrain.farTex, c.targets.vol, ...(lite ? [] : [c.targets.behind, c.targets.hist[k]])], 'ocean')); },
     forward(p, c: FrameContext) {
       // only the part of the circle in view
+      if (shore) { if (s.terrain.squares && !s.terrain.squares.water()) return; fan[5] = Math.max(FIRST, shore(c.eye[0], c.eye[2]) * 0.95); }                                    // none of it in the picture
       const v = c.viewProj, fx = v[3], fy = v[7], fz = v[11], flat = Math.hypot(fx, fz), steep = Math.abs(fy) / Math.max(flat, 1e-4), half = steep > 1.1 ? Math.PI : Math.min(Math.PI, Math.atan(Math.hypot(1.25 / Math.hypot(v[0], v[4], v[8]), steep * 0.9) * (1 + steep)) + 0.12);
       fan[0] = Math.atan2(fx, -fz); fan[1] = half; if (s.sight && !s.sight.sea(fan[0], half)) return;
       write(g, fb, 0, fan); p.setPipeline(pipe); p.setBindGroup(2, group[c.last]); p.setIndexBuffer(ib, 'uint32'); p.drawIndexed(idx.length);
     },
   };
+}
+
+/** How far the nearest water is at least, for any place: the light way spends no rings on what lies before it. Whole squares of 64 m; outside of the inner land nobody knows. */
+export function awayFromSea(land: Pick<Shared['land'], 'near'>): (x: number, z: number) => number {
+  const M = 64, by = NEAR_N / M, side = NEAR / M, d = new Float32Array(M * M).fill(1e9); for (let j = 0; j < NEAR_N; j++) for (let i = 0; i < NEAR_N; i++) if (land.near[j * NEAR_N + i] < 0.6) d[(j / by | 0) * M + (i / by | 0)] = 0;
+  // two sweeps carry the distance over the squares; what lies beyond the edge counts as water
+  const at = (i: number, j: number) => (i < 0 || j < 0 || i >= M || j >= M ? 0 : d[j * M + i]), take = (i: number, j: number, list: number[][]) => { for (const [a, b, l] of list) d[j * M + i] = Math.min(d[j * M + i], at(i + a, j + b) + l); }, R = Math.SQRT2;
+  for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) take(i, j, [[-1, 0, 1], [0, -1, 1], [-1, -1, R], [1, -1, R]]); for (let j = M - 1; j >= 0; j--) for (let i = M - 1; i >= 0; i--) take(i, j, [[1, 0, 1], [0, 1, 1], [1, 1, R], [-1, 1, R]]);
+  return (x, z) => Math.max(0, at(Math.floor((x + NEAR / 2) / side), Math.floor((z + NEAR / 2) / side)) * 0.92 - R) * side;                                                       // the sweeps go a little too far round corners; and both places may lie at the edges of their squares
 }
 
 /** A tile of wind waves: slope x, slope y and their squares, so that each mip level knows both the mean slope and the spread it hides. */

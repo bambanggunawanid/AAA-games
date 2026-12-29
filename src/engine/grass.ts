@@ -113,7 +113,7 @@ export function createGrass(s: Shared): Layer {
   const plants = buffer(g, 'plants', at * 32, U.storage | U.vertex), counts = buffer(g, 'plant counts', LISTS * 4, U.storage), draws: number[] = [], opt = new ArrayBuffer((24 + 8 + LISTS * 2) * 4), of = new Float32Array(opt), ou = new Uint32Array(opt), ob = buffer(g, 'grass options', opt.byteLength, U.uniform), zero = new Uint32Array(LISTS);
   ou.set(start, 32); ou.set(room, 32 + LISTS); interface Item { mat: Material; list: number; index: number }
   const seen: Item[] = [], cast: Item[] = [];
-  kinds.forEach((m, k) => { for (let l = 0; l <= LODS; l++) for (const p of m!.lods[Math.min(l === LODS ? 2 : l, m!.lods.length - 1)].prims) { (l === LODS ? cast : seen).push({ mat: p.mat, list: k * 4 + l, index: draws.length / 4 }); draws.push(p.count, p.first, p.base, k * 4 + l); } });
+  kinds.forEach((m, k) => { for (let l = 0; l <= LODS; l++) for (const p of m!.lods[Math.min(l === LODS ? 2 : l === 2 ? 3 : l, m!.lods.length - 1)].prims) { (l === LODS ? cast : seen).push({ mat: p.mat, list: k * 4 + l, index: draws.length / 4 }); draws.push(p.count, p.first, p.base, k * 4 + l); } });
   const args = buffer(g, 'grass args', draws.length / 4 * 20, U.storage | U.indirect), plantLayout = layout(g, 'plant', ['uniform', 'write', 'write', 'uniform'], 4), tally = computePass(g, 'grass count', COUNT, ['uniform', 'read', 'read', 'write']);
   // the planting shader also reads the ground maps, as group 2
   const module = shader(g, 'plant', PLANT(lite ? '48' : 'i32(opt.b.y)')), planting = D.createComputePipeline({ label: 'plant', layout: D.createPipelineLayout({ bindGroupLayouts: [s.frameLayout, plantLayout, s.terrain.groundLayout] }), compute: { module, entryPoint: 'main' } });
@@ -129,11 +129,11 @@ export function createGrass(s: Shared): Layer {
   const paint = (p: GPURenderPassEncoder, items: Item[]) => { p.setVertexBuffer(0, lib.vertices()); p.setIndexBuffer(lib.indices(), 'uint32'); let last: Material | null = null; for (const it of items) { if (it.mat !== last) { p.setBindGroup(2, it.mat.group); last = it.mat; } p.setVertexBuffer(1, plants, start[it.list] * 32, room[it.list] * 32); p.drawIndexedIndirect(args, it.index * 20); } };
   return {
     compute(enc, c: FrameContext) {
-      const n = c.quality; of.set(c.planes.subarray(0, 24)); of.set([0.33 / Math.sqrt(Math.max(0.25, n.grass)), n.grassFar, 7.5 * n.lod, 24 * n.lod, Math.min(24, c.quality.splits[1]), side(n.grass) / 2, lite ? 1.6 : 0], 24); const news = !!s.sight && s.sight.version !== told; if (lite && c.frame % 2 && !news && Math.hypot(c.eye[0] - was[0], c.eye[1] - was[1], c.eye[2] - was[2]) < 3) return; was = c.eye; write(g, ob, 0, of);
+      const n = c.quality; of.set(c.planes.subarray(0, 24)); of.set([0.33 / Math.sqrt(Math.max(0.25, n.grass)), n.grassFar, 7.5 * n.lod, 24 * n.lod, lite ? 0 : Math.min(24, c.quality.splits[1]), side(n.grass) / 2, lite ? 1.6 : 0], 24); const news = !!s.sight && s.sight.version !== told; if (lite && c.frame % 2 && !news && Math.hypot(c.eye[0] - was[0], c.eye[1] - was[1], c.eye[2] - was[2]) < 3) return; was = c.eye; write(g, ob, 0, of);
       if (news) { told = s.sight!.version; write(g, clear, 0, s.sight!.blades ?? all); } write(g, counts, 0, zero);
       const p = enc.beginComputePass({ label: 'grass' }); p.setPipeline(planting); p.setBindGroup(0, c.frameGroup); p.setBindGroup(1, pg); p.setBindGroup(2, s.terrain.ground); p.dispatchWorkgroups(side(n.grass) / 8, side(n.grass) / 8, RINGS); p.setPipeline(tally.pipeline); p.setBindGroup(0, tg); p.dispatchWorkgroups(Math.ceil(draws.length / 256)); p.end();
     },
     opaque(p) { p.setPipeline(pipe); paint(p, seen); },
-    shadow(p, cascade) { if (cascade > 1) return; p.setPipeline(pipeS); paint(p, cast); },
+    shadow(p, cascade) { if (lite || cascade > 1) return; p.setPipeline(pipeS); paint(p, cast); },
   };
 }
