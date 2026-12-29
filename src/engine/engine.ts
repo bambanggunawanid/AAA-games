@@ -30,6 +30,7 @@ import { packerOf } from './gl/pack.ts';
 import { type Mode, createPacer, jitterSteps } from './pace.ts';
 import { type Found, createRhythm } from './rhythm.ts';
 import { createSpots } from './spots.ts';
+import { type Sight, createSight, readSight, sumOf } from './sight.ts';
 import { type Mat4, type V3, clamp, frustumPlanes, m4, v3 } from './math.ts';
 
 export { SUN };
@@ -54,6 +55,8 @@ export interface Shared {
   targets: { depth: GPUTexture; vol: GPUTexture; hdrFormat: GPUTextureFormat; /** Depth of the finished surfaces, to read while more is drawn over them (one pixel if quality.mirror is 0), and the last two pictures. */ behind: GPUTexture; hist: GPUTexture[] };
   /** Asks for a model file that is not loaded at the start (characters, gear); true once it is there. */
   need(file: string): boolean;
+  /** What can be seen from where the lens is; null without that file. */
+  sight: Sight | null;
 }
 export interface FrameInput { time: number; dt: number; camera: CameraPose; speed: number; hero: V3; fade: number; cut: boolean; motionBlur: number; exposure?: number }
 
@@ -142,6 +145,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const first = FIRST.map(m => optional(lib.add(m, how(m)), () => null));
   const bodies = optional(files.bytes('world/cars.png').then(decodePng).then(p => { const s = readShapes(p); if (!s) throw new Error('world/cars.png does not hold the shapes of the cars'); return s; }), boxShapes);
   const nature = optional(files.bytes('world/nature.png').then(decodePng).then(readNature), () => null);
+  const seen = optional(files.bytes('world/sight.png').then(decodePng).then(readSight), () => null);
   const more = Promise.all(['dress', 'crowd'].map(async n => (files.has(`world/${n}.json`) ? files.json<LateFile>(`world/${n}.json`).catch(() => null) : null)));
   const [land, instances, control, light, sunvis, tA, tN, aA, aN, cr, bn, cl] = await Promise.all([
     loadLand(files, tr), loadInstances(files), png('world/control.png', 'rgba8unorm', 4), png('world/light.png', 'rgba8unorm', 4), png('world/sunvis.png', 'r8unorm', 1, true),
@@ -160,6 +164,8 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   clearInterval(tick); progress(0.93, 'Laying the road'); lib.flush(); const shapes: Shapes = { ...await bodies, nature: await nature ?? undefined };
   /** The rest of the land, placed when its models are there, and what of everything a rider can run into: that is always drawn, however few small things a tablet shows. */
   const late = (await more).filter(f => f !== null), placed: InstanceFile[] = [instances, ...late], solids = collectObstacles(placed, tr), firm = new Set(solids.map(o => o.id!));
+  /** Made for other land it would leave holes in this one. */
+  const table = await seen, fits = !!table && late.length === 2 && table.things === placed.reduce((n, f) => n + f.count, 0) && table.sum === sumOf(placed), sight = fits ? createSight(table, tr) : null; if (table && !fits) console.warn('world/sight.png belongs to other land: node tools/bake-sight.mjs');
 
   /* ---- shared state ---- */
   const frameLayout = layout(g, 'frame', ['uniform', 'samp', 'samp', 'tex'], 1 | 2 | 4), fu = new Float32Array(FRAME_FLOATS), fb = buffer(g, 'frame', FRAME_FLOATS * 4, U.uniform);
@@ -167,7 +173,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   let sAniso = dev.createSampler({ addressModeU: 'repeat', addressModeV: 'repeat', minFilter: 'linear', magFilter: 'linear', mipmapFilter: 'linear', maxAnisotropy: q.aniso });
   const sLinear = dev.createSampler({ minFilter: 'linear', magFilter: 'linear', mipmapFilter: 'linear' }), sShadow = dev.createSampler({ compare: 'less-equal', minFilter: 'linear', magFilter: 'linear' });
   let frameGroup = bind(g, frameLayout, [fb, sAniso, sLinear, noise], 'frame'), litGroup = frameGroup, groundGroup = frameGroup;
-  const scene = createScene(g, lib, instances, frameLayout, SHADOW_FORMAT, surface, firm);
+  const scene = createScene(g, lib, instances, frameLayout, SHADOW_FORMAT, surface, firm, sight);
   const terrain = createTerrain(g, land, { control, light, tilesA: tA, tilesN: tN }, scene.viewLayout, surface, q.terrain, q.relief);
   const road = createRoad(g, tr, land, { asphaltA: aA, asphaltN: aN, cracks: cr }, surface, scene.viewLayout, terrain.groundLayout, q.relief);
   const skyLut = dataTexture(g, 'sky', SKY_W, SKY_H, 'rgba16float', halves(sky.lut), 8), pano = target(g, 'sky panorama', 1024, 512, 'rgba16float', T.sampled | T.target, 9);
@@ -239,7 +245,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   }, { taa, tile1, tile2, blurPass, down0, down, up, finalPass, stillPass } = lite ? {} as ReturnType<typeof fixed> : fixed();
   const blurU = buffer(g, 'blur options', 16, U.uniform), finalU = buffer(g, 'final options', 80, U.uniform);
   const layers: Layer[] = [];
-  const shared: Shared = { g, surface, files, frameLayout, viewLayout: scene.viewLayout, terrain, land, lib, scene, sky, quality: q, track: tr, maps: gl ? { control: kept.get('world/control.png')!, light: kept.get('world/light.png')! } : null, tex: { skyLut, clouds: cl, pano, sunvis, light, control, shadow, shadowSampler: sShadow, tilesA: tA, tilesN: tN }, targets: { depth: null as any, vol: null as any, hdrFormat: hdr, behind: null as any, hist: [] }, need };
+  const shared: Shared = { g, surface, files, frameLayout, viewLayout: scene.viewLayout, terrain, land, lib, scene, sky, quality: q, track: tr, maps: gl ? { control: kept.get('world/control.png')!, light: kept.get('world/light.png')! } : null, tex: { skyLut, clouds: cl, pano, sunvis, light, control, shadow, shadowSampler: sShadow, tilesA: tA, tilesN: tN }, targets: { depth: null as any, vol: null as any, hdrFormat: hdr, behind: null as any, hist: [] }, need, sight };
   progress(0.96, 'Filling the sea'); const effects = createEffects(shared, lite ? 220 : 700), glows = createGlows(shared); layers.push(createOcean(shared), createGrass(shared), createWires(shared), createGlass(shared), createAir(shared), effects, glows); await shadersReady(); await gl?.settled(/^(marks|vs_puff|vs_mote|glows|ocean|grass|wires|glass|to a file)/);
 
   /* ---- targets ---- */
@@ -307,7 +313,8 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
     for (let i = 0; i < CASCADES; i++) if (active[i]) { fitBox(i, c.eye, fwd, fu[F.lens], fu[F.lens + 1]); scene.setView(i + 1, boxes[i]); }
     if (spots) { spots.place(fu, burning, burnt, q.lampShadows, c.eye, fwd, f.hero, f.dt, fresh); scene.spots(night ? Math.min(MAX_SPOTS, q.lampShadows) : 0); for (let i = 0; i < MAX_SPOTS; i++) if (spots.on[i]) scene.setView(CASCADES + 1 + i, spots.views[i], ONE); }
     scene.setView(0, vp); write(g, fb, 0, fu);
-    terrain.select(c.eye, planes); scene.prepare(enc, planes, boxes, active, c.eye, q.lod * 0.577 / fu[F.lens + 1], q.density, fwd); for (const l of layers) l.compute?.(enc, c);
+    sight?.look(c.eye);
+    terrain.select(c.eye, planes, sight); scene.prepare(enc, planes, boxes, active, c.eye, q.lod * 0.577 / fu[F.lens + 1], q.density, fwd); for (const l of layers) l.compute?.(enc, c);
     for (let i = 0; i < CASCADES; i++) if (active[i]) {
       const p = enc.beginRenderPass({ label: `shadow ${i}`, colorAttachments: [], depthStencilAttachment: { view: shadowViews[i], depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' }, ...(i === 0 && ts && !ts.busy ? { timestampWrites: { querySet: ts.set, beginningOfPassWriteIndex: 0 } } : {}) });
       p.setBindGroup(0, frameGroup); p.setBindGroup(1, scene.viewGroup(i + 1)); scene.drawShadow(p, i); p.setBindGroup(0, frameGroup); p.setBindGroup(1, scene.viewGroup(i + 1)); for (const l of layers) l.shadow?.(p, i, c); p.end();
@@ -323,14 +330,14 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
       const both = (p: GPURenderPassEncoder, group: GPUBindGroup) => { p.setBindGroup(0, group); p.setBindGroup(1, scene.viewGroup(0)); };
       write(g, finalU, 0, new Float32Array([f.fade ** (1 / 2.4), 0.028, f.cut ? 0 : f.motionBlur * f.speed * q.rush, 0.30]));
       light1.encode(enc, frameGroup, night, {
-        solid(p) { both(p, litGroup); scene.draw(p); both(p, groundGroup); p.setBindGroup(2, terrain.ground); road.draw(p, planes); terrain.draw(p); road.drawMarks(p); both(p, litGroup); for (const l of layers) l.opaque?.(p, c); },
+        solid(p) { both(p, litGroup); scene.draw(p); both(p, groundGroup); p.setBindGroup(2, terrain.ground); road.draw(p, planes, sight); terrain.draw(p); road.drawMarks(p); both(p, litGroup); for (const l of layers) l.opaque?.(p, c); },
         over(p) { for (const l of layers) { both(p, litGroup); l.forward?.(p, c); } for (const l of layers) l.over?.(p, c); },
       }); light1.show(enc, out, frameGroup, still, ts && !ts.busy ? { querySet: ts.set, endOfPassWriteIndex: 1 } : undefined); return;
     }
     const G = t!.groups;
     { const p = enc.beginRenderPass({ label: 'surfaces', colorAttachments: t!.g.map(x => ({ view: x.createView(), loadOp: 'clear' as const, storeOp: 'store' as const, clearValue: [0, 0, 0, 0] })), depthStencilAttachment: { view: t!.depth.createView(), depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'store' } });
       const groups = () => { p.setBindGroup(0, frameGroup); p.setBindGroup(1, scene.viewGroup(0)); };
-      groups(); scene.draw(p); groups(); p.setBindGroup(2, terrain.ground); road.draw(p, planes); terrain.draw(p); for (const l of layers) l.opaque?.(p, c); groups(); road.drawMarks(p); p.end(); }
+      groups(); scene.draw(p); groups(); p.setBindGroup(2, terrain.ground); road.draw(p, planes, sight); terrain.draw(p); for (const l of layers) l.opaque?.(p, c); groups(); road.drawMarks(p); p.end(); }
     const screen = (label: string, view: GPUTexture | GPUTextureView, pass: ScreenPass, ...b: GPUBindGroup[]) => { const p = enc.beginRenderPass({ label, colorAttachments: [{ view: view instanceof GPUTexture ? view.createView() : view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }], ...(label === 'final' && ts && !ts.busy ? { timestampWrites: { querySet: ts.set, endOfPassWriteIndex: 1 } } : {}) }); pass.draw(p, ...b); p.end(); };
     screen('ao', t!.ao[0], varied.ao, frameGroup, G.ao[flip]); screen('ao blur', t!.ao[1], varied.aoBlur, ...(q.bounce ? [frameGroup] : []), G.aoBlur[0]); screen('volume', t!.vol, varied.vol, frameGroup, G.vol[0]); screen('light', t!.hdr, varied.light, frameGroup, G.light[flip]);
     if (q.mirror) enc.copyTextureToTexture({ texture: t!.depth }, { texture: t!.behind }, [w, h]);

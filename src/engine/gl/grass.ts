@@ -59,7 +59,7 @@ export function softGrass(s: Shared, draw: string, kinds: readonly Model[]): Lay
       for (const p of L.prims) { let x = packs.find(q => q.mat.group === p.mat.group); if (!x) packs.push(x = { ...batch(), mat: p.mat, items: [] }); x.items.push({ bed: b, first: p.first, count: p.count }); }
     }); return { beds, packs };
   }, views = [view([[0, 0], [1, 1], [2, 2]]), view([[2, 3]]), view([[2, 4]])];
-  const o: Look & { boxes: (Float32Array | null)[] } = { eye: [0, 0, 0], planes: new Float32Array(24), boxes: [null, null], spacing: 1, far: 0, lod0: 0, lod1: 0, cast: 0 }, far = new Float32Array(4); let was: readonly number[] = [1e9, 0, 0], turn = 0, until = 0, had = [false, false]; const may = () => performance.now() < until;
+  const o: Look & { boxes: (Float32Array | null)[] } = { eye: [0, 0, 0], planes: new Float32Array(24), boxes: [null, null], spacing: 1, far: 0, lod0: 0, lod1: 0, cast: 0, sight: s.sight }, far = new Float32Array(4); let was: readonly number[] = [1e9, 0, 0], place = -2, turn = 0, until = 0, had = [false, false]; const may = () => performance.now() < until;
   const paint = (p: GPURenderPassEncoder, v: number) => { p.setBindGroup(3, turns[turn].group); p.setVertexBuffer(0, lib.vertices()); p.setIndexBuffer(lib.indices(), 'uint32'); for (const k of views[v].packs) { for (const { bed: b, first, count } of k.items) if (b.times) piece(k, count, first, b.times); if (!k.n) continue; p.setBindGroup(2, k.mat.group); release(p, k); } };
   /** Sends the tiles that this table does not have yet. */
   const sow = (table: GPUBuffer, due: number[]) => {
@@ -78,7 +78,7 @@ export function softGrass(s: Shared, draw: string, kinds: readonly Model[]): Lay
   return {
     compute(_, c: FrameContext) {
       // the lists hold for two pictures, unless the second one is taken from somewhere else or draws a shadow box that the first one did not
-      const n = c.quality, spacing = 0.33 / Math.sqrt(Math.max(0.25, n.grass)), anew = spacing !== o.spacing, moved = Math.hypot(c.eye[0] - was[0], c.eye[1] - was[1], c.eye[2] - was[2]), fixed = n.name === 'fixed'; if (c.frame % 2 && moved < 3 && !anew && !(c.active[1] && !had[1])) return; was = c.eye; had = [c.active[0], c.active[1]];
+      const n = c.quality, spacing = 0.33 / Math.sqrt(Math.max(0.25, n.grass)), anew = spacing !== o.spacing, moved = Math.hypot(c.eye[0] - was[0], c.eye[1] - was[1], c.eye[2] - was[2]), fixed = n.name === 'fixed'; if (c.frame % 2 && moved < 3 && !anew && !(c.active[1] && !had[1]) && (!s.sight || s.sight.at === place)) return; was = c.eye; place = s.sight?.at ?? -1; had = [c.active[0], c.active[1]];
       o.eye = c.eye; o.planes = c.planes; o.boxes[0] = c.active[0] ? c.boxes[0] : null; o.boxes[1] = c.active[1] ? c.boxes[1] : null; o.spacing = spacing; o.far = n.grassFar; o.lod0 = 7.5 * n.lod; o.lod1 = 24 * n.lod; o.cast = Math.min(24, n.splits[1]);
       until = performance.now() + (fixed ? 1e9 : moved > 25 || anew ? 25 : meadow.missing ? 2 : 1.2); meadow.update(o, may);                                       // after a cut the picture is still dark, so there is time
       for (const t of turns) for (const x of meadow.fresh) t.due.push(x); meadow.fresh.length = 0; turn = (turn + 1) % 3; const t = turns[turn];

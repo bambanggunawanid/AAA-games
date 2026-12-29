@@ -10,6 +10,7 @@ import { type Mat4, type V3, quat, rng } from './math.ts';
 import { LISTS, cullInPieces } from './gl/cull.ts';
 import { createDraws } from './gl/draws.ts';
 import type { Chores } from './chores.ts';
+import type { Sight } from './sight.ts';
 
 export const VIEW_SLOTS: Slot[] = ['uniform', 'read', 'read', 'read'];
 export const CASCADES = 4;
@@ -33,8 +34,8 @@ export function joinInstances(list: readonly InstanceFile[]): InstanceFile {
   return { types, count: list.reduce((n, f) => n + f.count, 0), pos: all('pos'), quat: all('quat'), scale: all('scale'), type: ([] as number[]).concat(...type), tint: all('tint') };
 }
 
-export interface DynDraw { model: string; m: Mat4; prev: Mat4; tint?: number[]; extra?: number[]; lod?: number; shadow?: boolean }
-export interface SkinDraw { model: string; joints: Float32Array; prev: Float32Array; tints: (name: string) => number[]; flutter: number; lod: number; center: V3; shadow?: boolean }
+export interface DynDraw { model: string; m: Mat4; prev: Mat4; tint?: number[]; extra?: number[]; lod?: number; shadow?: boolean; /** A hill stands before it: only its shadow may be seen. */ hidden?: boolean }
+export interface SkinDraw { model: string; joints: Float32Array; prev: Float32Array; tints: (name: string) => number[]; flutter: number; lod: number; center: V3; shadow?: boolean; hidden?: boolean }
 
 export interface Scene {
   viewLayout: GPUBindGroupLayout;
@@ -69,13 +70,13 @@ export interface Scene {
 
 export async function loadInstances(files: Files): Promise<InstanceFile> { return files.json<InstanceFile>('world/instances.json'); }
 
-/** Parked cars stand on wheels too: four more objects for each of them, at its hubs. */
-function* onWheels(f: InstanceFile, lib: Library): Generator<void, InstanceFile> {
-  const out = { types: f.types.slice(), count: f.count, pos: [] as number[], quat: [] as number[], scale: [] as number[], type: [] as number[], tint: [] as number[] };
+/** Parked cars stand on wheels too: four more objects for each of them, at its hubs. `of`: whose wheel each of these is. */
+function* onWheels(f: InstanceFile, lib: Library): Generator<void, InstanceFile & { of: number[] }> {
+  const out = { of: [] as number[], types: f.types.slice(), count: f.count, pos: [] as number[], quat: [] as number[], scale: [] as number[], type: [] as number[], tint: [] as number[] };
   const hubs = f.types.map(n => ['wheel_fl', 'wheel_fr', 'wheel_rl', 'wheel_rr'].map(w => `${n}/${w}`).filter(w => lib.models.has(w)));
   for (let i = 0; i < f.count; i++) if (hubs[f.type[i]].length) for (const name of hubs[f.type[i]]) {
     const m = lib.models.get(name)!; let t = out.types.indexOf(name); if (t < 0) t = out.types.push(name) - 1;
-    const q = f.quat.slice(i * 4, i * 4 + 4), at = quat.rot(quat.norm(q), m.pivot); out.count++; out.type.push(t); out.quat.push(...q); out.scale.push(f.scale[i]); out.tint.push(0xffffff); for (let a = 0; a < 3; a++) out.pos.push(f.pos[i * 3 + a] + at[a] * f.scale[i] / 10);
+    const q = f.quat.slice(i * 4, i * 4 + 4), at = quat.rot(quat.norm(q), m.pivot); out.count++; out.of.push(i); out.type.push(t); out.quat.push(...q); out.scale.push(f.scale[i]); out.tint.push(0xffffff); for (let a = 0; a < 3; a++) out.pos.push(f.pos[i * 3 + a] + at[a] * f.scale[i] / 10);
   }
   for (const k of ['pos', 'quat', 'scale', 'type', 'tint'] as const) { yield; out[k] = f[k].concat(out[k]); } return out;
 }
@@ -91,15 +92,15 @@ export function squares(own: number[], f: Float32Array, size: number): { members
   return { members, cells };
 }
 
-export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayout: GPUBindGroupLayout, shadowFormat: GPUTextureFormat, look_: Surface, /** Things that can be run into, by their place in the list. */ firm: ReadonlySet<number> = new Set()): Scene {
+export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayout: GPUBindGroupLayout, shadowFormat: GPUTextureFormat, look_: Surface, /** Things that can be run into, by their place in the list. */ firm: ReadonlySet<number> = new Set(), /** Which things the camera can see at all (sight.ts), counted through all lists as `placed` in engine.ts has them. */ sight: Sight | null = null): Scene {
   /** No compute (WebGL): JavaScript chooses with the same rules (gl/cull.ts), and draws all of it in a few calls (gl/draws.ts). */
-  const soft = !!g.gl, cullPass = soft ? null! : computePass(g, 'cull', CULL, ['uniform', 'read', 'read', 'read', 'write', 'write']), argPass = soft ? null! : computePass(g, 'args', ARGS, ['read', 'read', 'write']), cu = new Float32Array(24 + 64 + 12), cub = soft ? null! : buffer(g, 'cull', cu.byteLength, U.uniform);
+  const soft = !!g.gl, cullPass = soft ? null! : computePass(g, 'cull', CULL, ['uniform', 'read', 'read', 'read', 'write', 'write', 'read']), argPass = soft ? null! : computePass(g, 'args', ARGS, ['read', 'read', 'write']), cu = new Float32Array(24 + 64 + 12), cub = soft ? null! : buffer(g, 'cull', cu.byteLength, U.uniform);
   interface Item { slot: number; prim: Model['lods'][0]['prims'][0]; at: number; index: number; /** Its list in gl/cull.ts. */ list: number }
   /** What the survey needs to know about a kind of thing: who they are, how far they are seen, and which draws belong to each view and level. */
-  interface Fact { members: Uint32Array; /** Squares of 80 m that hold some of them: middle, radius, smallest and largest scale, first and last member. */ cells: Float32Array; reach: number; off: number; lod: number[]; levels: number; casts: boolean; stretch: number; groups: Map<number, Item[]>; bits: number; all: number; center: V3; radius: number; small: boolean }
+  interface Fact { /** For each square: whether anything in it can be seen from this piece of road or from the next one. */ open: Uint8Array; members: Uint32Array; /** Squares of 80 m that hold some of them: middle, radius, smallest and largest scale, first and last member. */ cells: Float32Array; reach: number; off: number; lod: number[]; levels: number; casts: boolean; stretch: number; groups: Map<number, Item[]>; bits: number; all: number; center: V3; radius: number; small: boolean }
   /** Lays out everything that stands still. Done once more when the rest of the land has been loaded, while the game goes on: `yield` marks where it can pause. */
   function* place(file: InstanceFile) {
-  file = yield* onWheels(file, lib);
+  const given = file.count, all_ = yield* onWheels(file, lib), { of } = all_; file = all_;
   yield; const used = [...new Set(file.type)].map(t => file.types[t]).filter(n => lib.models.has(n)), index = new Map(used.map((n, i) => [n, i])), models = used.map(n => lib.models.get(n)!), kindOf = file.types.map(n => index.get(n) ?? -1);
   yield; const keep: number[] = []; for (let i = 0; i < file.count; i++) if (kindOf[file.type[i]] >= 0) keep.push(i);
   yield;
@@ -110,6 +111,8 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
     const q = quat.norm([file.quat[i * 4], file.quat[i * 4 + 1], file.quat[i * 4 + 2], file.quat[i * 4 + 3]]); f.set(q, o + 4); if (soft) { f[o + 8] = file.tint[i] ?? 0xffffff; f[o + 9] = t; } else { u[o + 8] = file.tint[i] ?? 0xffffff; u[o + 9] = t; } const r = rnd(); f[o + 10] = firm.has(i) ? r * 0.34 : r; f[o + 11] = sways[t];           // the seed also decides who is left out where few small things are drawn (Quality.density)
   }
   yield; const instBuf = g.device.createBuffer({ label: 'instances', size: data.byteLength, usage: U.storage | U.copyDst }); for (let at = 0; at < data.byteLength; at += 1 << 18) { write(g, instBuf, at, new Uint8Array(data, at, Math.min(1 << 18, data.byteLength - at))); yield; }          // two megabytes, a little at a time
+  // the number of each thing in the table of what can be seen: a wheel is seen with its car. Up to `same` it is its own number
+  const table = Uint32Array.from(keep, i => (i < given ? i : of[i - given])), clear = new Uint32Array(Math.max(1, n + 31 >> 5)).fill(0xffffffff); let same = 0; while (same < n && table[same] === same) same++; same &= ~31;
 
   // lists: kind x (camera + cascades) x lod
   const kinds = new ArrayBuffer(Math.max(1, used.length) * 48), kf = new Float32Array(kinds), ku = new Uint32Array(kinds), slots = Math.max(1, used.length) * 20, base = new Uint32Array(slots); let total = 0;
@@ -123,17 +126,26 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
       for (const prim of v ? m.lods[l].casts : m.lods[l].prims) { const it = { slot: s, prim, at: base[s] * 4, index: draws.length / 4, list: k * LISTS + v * 4 + l }; if (prim.mat.glass) glass.push(it); else { items[v].push(it); const key = s % 20 + 20 * prim.mat.order, at = groups.get(key); if (at) at.push(it); else groups.set(key, [it]); } draws.push(prim.count, prim.first, prim.base, s); }
       if (!v || !flat) all |= 1 << (v * 4 + l);
     }
-    facts.push({ ...squares(own[k], f, m.radius + Math.hypot(m.center[0], m.center[1], m.center[2])), reach: m.radius, off: Math.hypot(m.center[0], m.center[1], m.center[2]), lod, levels: L, casts: !flat, stretch: sh, groups, bits: 0, all, center: m.center, radius: m.radius, small: few });
+    const plots = squares(own[k], f, m.radius + Math.hypot(m.center[0], m.center[1], m.center[2]));
+    facts.push({ ...plots, open: new Uint8Array(plots.cells.length / 8).fill(1), reach: m.radius, off: Math.hypot(m.center[0], m.center[1], m.center[2]), lod, levels: L, casts: !flat, stretch: sh, groups, bits: 0, all, center: m.center, radius: m.radius, small: few });
   }
-  const facts_ = { file, used, n, instBuf, items, facts, glass, fresh: true, slot: new Map(keep.map((i, k) => [i, k])), sizes: f, draws: draws.length / 4 };
-  yield; if (soft) return { ...facts_, cull: yield* cullInPieces(facts, f, n), order: items.slice(0, 3), gone: [instBuf], list: null!, counts: null!, args: null!, zero: null!, cg: null!, ag: null! };
+  const facts_ = { file, used, n, instBuf, items, facts, glass, table, clear, same, wide: soft ? null! : clear.slice(), told: -1, fresh: true, slot: new Map(keep.map((i, k) => [i, k])), sizes: f, draws: draws.length / 4 };
+  yield; if (soft) return { ...facts_, cull: yield* cullInPieces(facts, f, n), order: items.slice(0, 3), gone: [instBuf], list: null!, counts: null!, args: null!, zero: null!, cg: null!, ag: null!, clearBuf: null! };
   const list = buffer(g, 'visible', Math.max(4, total * 4), U.storage | U.vertex), counts = buffer(g, 'counts', slots * 4, U.storage), args = buffer(g, 'args', Math.max(20, draws.length / 4 * 20), U.storage | U.indirect | U.copySrc), zero = new Uint32Array(slots);
-  const cg = cullPass.bind([cub, instBuf, buffer(g, 'kinds', new Uint8Array(kinds), U.storage), buffer(g, 'bases', base, U.storage), counts, list]), ag = argPass.bind([buffer(g, 'draws', new Uint32Array(draws.length ? draws : [0, 0, 0, 0]), U.storage), counts, args]);
-  return { ...facts_, cull: null!, order: null!, list, counts, args, zero, cg, ag, gone: [instBuf, list, counts, args] };
+  const clearBuf = buffer(g, 'in sight', clear, U.storage), cg = cullPass.bind([cub, instBuf, buffer(g, 'kinds', new Uint8Array(kinds), U.storage), buffer(g, 'bases', base, U.storage), counts, list, clearBuf]), ag = argPass.bind([buffer(g, 'draws', new Uint32Array(draws.length ? draws : [0, 0, 0, 0]), U.storage), counts, args]);
+  return { ...facts_, cull: null!, order: null!, list, counts, args, zero, cg, ag, clearBuf, gone: [instBuf, list, counts, args, clearBuf] };
   }
   type Placed = ReturnType<typeof place> extends Generator<unknown, infer R> ? R : never;
   const atOnce = (it: ReturnType<typeof place>): Placed => { for (;;) { const r = it.next(); if (r.done) return r.value; } };
   let S = atOnce(place(file)); const hidden = new Set<number>();
+
+  /** The table of what can be seen (sight.ts) in the numbers of this list. */
+  const mine = (bits: Uint32Array | null, out: Uint32Array): Uint32Array => { if (!bits) return out.fill(0xffffffff); const { table, same } = S; out.fill(0, same >> 5).set(bits.subarray(0, same >> 5)); for (let k = same; k < S.n; k++) { const i = table[k]; if (bits[i >> 5] >>> (i & 31) & 1) out[k >> 5] |= 1 << (k & 31); } return out; };
+  /** Only when the lens has come to another piece of road there is something to tell to whoever chooses. The survey (below) works on for some pictures with what it found, so it also knows what the next piece shows. */
+  let piece = -2; const tell = () => {
+    if (!sight || S.told === sight.version) return; if (S.told < 0 || Math.abs(sight.at - piece) !== 1) S.fresh = true; S.told = sight.version; piece = sight.at; mine(sight.things, S.clear); if (soft) return S.cull.see(S.clear);
+    write(g, S.clearBuf, 0, S.clear); const w = mine(sight.around, S.wide); for (const { open, cells: C, members } of S.facts) for (let c = 0; c < open.length; c++) { open[c] = 0; for (let j = C[c * 8 + 6], e = C[c * 8 + 7]; j < e; j++) if (w[members[j] >> 5] >>> (members[j] & 31) & 1) { open[c] = 1; break; } }
+  };
 
   // moving things. WebGL never asks where they were a picture ago, so there it is not sent either: five fours a row instead of eight
   const ROW = soft ? 20 : 32, TINT = soft ? 12 : 24, WHITE = [1, 1, 1], NONE = [0, 0, 0, 0], dyn = new Float32Array(MAX_DYN * 32), dynBuf = buffer(g, 'moving', dyn.byteLength, U.storage), jt = new Float32Array(MAX_JOINTS * 4), jointBuf = buffer(g, 'joints', jt.byteLength, U.storage);
@@ -198,11 +210,11 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
     const F = S.facts[k], f = S.sizes, C = F.cells; let bits = 0;
     for (let c = 0; c < C.length; c += 8) {
       const dist = Math.hypot(C[c] - eye[0], C[c + 1] - eye[1], C[c + 2] - eye[2]), R = C[c + 3], near = Math.max(0, dist - R - ROOM) / (scale * C[c + 5]); if (near > F.lod[3]) continue;
-      const levels = between(F, near, (dist + R + ROOM) / (scale * C[c + 4])), hit = F.casts ? boxed(boxes, C[c], C[c + 1], C[c + 2], R * F.stretch + ROOM) : 0, could = levels | asShadow(F, levels, hit); if ((bits & could) === could) continue;
+      const levels = between(F, near, (dist + R + ROOM) / (scale * C[c + 4])), hit = F.casts ? boxed(boxes, C[c], C[c + 1], C[c + 2], R * F.stretch + ROOM) : 0, open = F.open[c >> 3], could = (open ? levels : 0) | asShadow(F, levels, hit); if ((bits & could) === could) continue;
       if (!hit && (levels & levels - 1) === 0) { bits |= levels; continue; }
       for (let j = C[c + 6]; j < C[c + 7]; j++) {
         const o = F.members[j] * 12, sc = f[o + 3] || 1, d = Math.hypot(f[o] - eye[0], f[o + 1] - eye[1], f[o + 2] - eye[2]), slack = F.off * sc + ROOM, near1 = Math.max(0, d - slack - F.reach * sc) / (scale * sc); if (near1 > F.lod[3]) continue;
-        const own = between(F, near1, (d + slack) / (scale * sc)); bits |= own; if (hit) bits |= asShadow(F, own, boxed(boxes, f[o], f[o + 1], f[o + 2], F.reach * sc * F.stretch + slack)); if ((bits & could) === could) break;
+        const own = between(F, near1, (d + slack) / (scale * sc)); if (open && S.wide[F.members[j] >> 5] >>> (F.members[j] & 31) & 1) bits |= own; if (hit) bits |= asShadow(F, own, boxed(boxes, f[o], f[o + 1], f[o + 2], F.reach * sc * F.stretch + slack)); if ((bits & could) === could) break;
       }
     }
     if (bits !== F.bits) { F.bits = bits; stale = true; }
@@ -255,17 +267,17 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
       const m = lib.models.get(d.model); if (!m || nd >= MAX_DYN) return; const o = nd * ROW;
       putMatrix(o, d.m); if (!soft) putMatrix(o + 12, d.prev); dyn.set(d.tint ?? WHITE, o + TINT); dyn[o + TINT + 3] = 1; dyn.set(d.extra ?? NONE, o + TINT + 4);
       const L = m.lods[Math.min(d.lod ?? 0, m.lods.length - 1)]; for (let a = 0; a < 3; a++) mid[a] = d.m[a] * m.center[0] + d.m[a + 4] * m.center[1] + d.m[a + 8] * m.center[2] + d.m[a + 12];
-      put(L, d.shadow !== false ? L : null, nd++, false, mid, m.radius * 1.05);
+      put(d.hidden ? null : L, d.shadow !== false ? L : null, nd++, false, mid, m.radius * 1.05);
     },
     addSkinned(d) { // a row for each part, because each has another colour
       const m = lib.models.get(d.model), k = d.joints.length / 4; if (!m || nj + k * 2 > MAX_JOINTS) return; const L = m.lods[Math.min(d.lod, m.lods.length - 1)]; if (nd + L.prims.length > MAX_DYN) return; jt.set(d.joints, nj * 4); if (!soft) jt.set(d.prev, (nj + k) * 4);
       for (let i = 0; i < L.prims.length; i++) { const { mat, part = i } = L.prims[i], o = (nd + part) * ROW + TINT; dyn.set(d.tints(mat.name), o); dyn[o + 3] = 1; dyn[o + 4] = d.flutter; dyn[o + 5] = nj; dyn[o + 6] = k; dyn[o + 7] = 0; }
-      put(L, d.shadow !== false ? L : null, nd, true, d.center, 1.5); nd += L.prims.length; nj += soft ? k : k * 2;
+      put(d.hidden ? null : L, d.shadow !== false ? L : null, nd, true, d.center, 1.5); nd += L.prims.length; nj += soft ? k : k * 2;
     },
     setView(slot, m, opts) { const v = views[slot]; v.d.set(m); if (opts) v.d.set(opts, 16); write(g, v.b, 0, v.d); },
     viewGroup: slot => views[slot].group,
     prepare(enc, planes, cascades, active, eye, lodScale, density = 1, ahead = [0, 0, 1]) {
-      look.set(planes.subarray(0, 24)); if (!soft) survey(eye, ahead, lodScale, cascades.slice(0, look_.lite ? 2 : CASCADES));
+      look.set(planes.subarray(0, 24)); tell(); if (!soft) survey(eye, ahead, lodScale, cascades.slice(0, look_.lite ? 2 : CASCADES));
       if (nd) write(g, dynBuf, 0, dyn, nd * ROW * 4); if (nj) write(g, jointBuf, 0, jt, nj * 16);
       if (draws) { calls = 0; S.cull.run(planes, cascades, active, eye, lodScale, density); if (draws.prepare(S.cull, planes, cascades)) regroup(); return; }
       cu.set(planes.subarray(0, 24)); cascades.forEach((c, i) => cu.set(c, 24 + i * 16)); cu.set([...eye, lodScale], 88); cu.set(active.map(a => (a ? 1 : 0)), 92); cu[96] = density; cu[97] = look_.lite ? 1 : 0; write(g, cub, 0, cu); write(g, S.counts, 0, S.zero);
@@ -290,7 +302,7 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
     async tally() {
       const a = await drawn(); const out: { view: number; model: string; lod: number; n: number; tris: number }[] = [];
       S.items.forEach((its, v) => { const by = new Map<number, { n: number; tris: number }>(); for (const it of its) { const c = a[it.index * 5], n = a[it.index * 5 + 1], o = by.get(it.slot) ?? { n: 0, tris: 0 }; o.n = Math.max(o.n, n); o.tris += c / 3 * n; by.set(it.slot, o); } for (const [slot, o] of by) if (o.n) out.push({ view: v, model: S.used[Math.floor(slot / 20)], lod: slot % 4, n: o.n, tris: o.tris }); });
-      if (draws) out.push({ view: 0, model: 'moving', lod: 0, ...draws.moved(0) }); for (const it of dynItems) if (!it.cast) out.push({ view: 0, model: 'moving', lod: 0, n: 1, tris: it.prim.count / 3 }); return out;
+      if (draws) for (const view of [0, 1, 2]) out.push({ view, model: 'moving', lod: 0, ...draws.moved(view) }); for (const it of dynItems) if (!it.cast) out.push({ view: 0, model: 'moving', lod: 0, n: 1, tris: it.prim.count / 3 }); return out;
     },
   };
 }

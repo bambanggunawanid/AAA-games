@@ -36,6 +36,11 @@ Hills hide nearly everything, and the lens is always near the road. So for every
 Used by `gl/cull.ts`, `scene.ts` and `CULL` in `wgsl/objects.ts` (camera only, never for shadows), `terrain.ts` (`select`), `road.ts` (`draw`), `gl/meadow.ts` and the planting shader, `ocean.ts`, riders and cars. For all qualities, not only for phones.
 *Proof:* with and without the table the picture is the same, pixel by pixel, at 60 or more places and directions, falls included. *Owner of* `gl/cull.ts`, `sight.ts`.
 
+What was built: `world/sight.png` (a grey picture like `nature.png`, so that every place that serves the game serves it, too), two rooms above each piece of road (6 m beside the middle and 1.9 m above it; 16 m and 5.6 m), and the places from which the title is filmed.
+Riders and cars are asked by the piece of road they are on, not by rays: that costs nothing and says the same in every picture.
+**The table counts on how coarse the land is drawn**: corners of the light way as they were, and half as many (`SPLIT`, `QUADS`, `HALF` in `tools/bake-sight.mjs`). Who draws the land coarser than that, moves a thing, changes the shape of a model or the road bakes it again:
+`node tools/bake-sight.mjs --check` says whether it still fits, and `node tools/sight.mjs --n 40` compares pictures with and without it.
+
 ### M. Fewer corners
 In the light way: land with half as many corners each way (the heights are 2 m apart anyway), the road with fewer samples and strips far away, coarser models where the eye cannot tell (`RANGES`, riders, cars, wheels), shadows thrown by coarse models, no shadows of grass, wires and sea with fewer corners, solid things sorted so that near ones come first where that pays. Nothing may pop more than today. *Owner of* `terrain.ts` (mesh), `ocean.ts`, `extras.ts`, the detail levels in `riders.ts`, `stage.ts`, `scene.ts` (`RANGES`).
 

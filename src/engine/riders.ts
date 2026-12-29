@@ -381,10 +381,10 @@ export function createRiders(s: Shared, atOnce = false): Riders | null {
 
     /** The dye of a material by its name, worked out once for everything he wears. */
     worn: Appearance | null = null; dyes = new Map<string, number[]>(); dye = (name: string): number[] => { let c = this.dyes.get(name); if (!c) { const n = name.toLowerCase(), k = DYED.find(k => n.includes(k)); this.dyes.set(name, c = k ? lin(this.worn![k]) : WHITE); } return c; };
-    submit(v: RiderView, lod: number) {
+    submit(v: RiderView, lod: number, hidden = false) {
       const L = v.look, speed = v.state.speed ?? Math.hypot(v.state.vx, v.state.vz); if (L !== this.worn) { this.worn = L; this.dyes.clear(); }
-      scene.addSkinned({ model: this.kit.model, joints: this.rows, prev: this.was, tints: this.dye, flutter: 0.12 + sat(speed / 24) * 1.1, lod, center: [v.state.x, v.state.y + 1, v.state.z] });
-      for (const p of this.drawn) scene.add({ model: p.model, m: p.m, prev: p.prev, tint: p.tint, extra: p.extra, lod: p.lod, shadow: p.shadow });
+      scene.addSkinned({ model: this.kit.model, joints: this.rows, prev: this.was, tints: this.dye, flutter: 0.12 + sat(speed / 24) * 1.1, lod, center: [v.state.x, v.state.y + 1, v.state.z], hidden });
+      for (const p of this.drawn) scene.add({ model: p.model, m: p.m, prev: p.prev, tint: p.tint, extra: p.extra, lod: p.lod, shadow: p.shadow, hidden });
     }
   }
 
@@ -407,7 +407,8 @@ export function createRiders(s: Shared, atOnce = false): Riders | null {
         if (!o || o.kit !== kit || o.gear !== gear || o.who !== who) { const n = new Actor(kit, gear, who); if (o) { n.clock = o.clock; n.fly = o.fly; n.stride = o.stride; n.leg = o.leg; n.acts = o.acts; n.seen = o.seen; } actors.set(v.id, o = n); }
         // nobody rides that far within a frame: put back on the road, or blinked ahead
         const st = v.state, here: V3 = [st.x, st.y, st.z], pace = v3.len([st.vx, st.vy, st.vz]); if (o.seen < tick - 1 || (o.at && v3.len(v3.sub(here, o.at)) > 3 + 1.5 * dt * Math.max(pace, o.pace))) o.fresh = true; o.at = here; o.pace = pace; o.seen = tick; const [d, lod] = level(v, eye);
-        const every = v.hero || !seen ? 0 : often(d, seen(st.x, st.y + 1, st.z, 1.5)); o.update(v, dt, time, ground, v.hero ? Math.min(d, 6) : d, lod < 2 && every < UNSEEN, every); o.submit(v, lod);
+        const every = v.hero || !seen ? 0 : often(d, seen(st.x, st.y + 1, st.z, 1.5)), hidden = !v.hero && !v.body && !!s.sight?.hides(st.x, st.y, st.z, st.s);
+        o.update(v, dt, time, ground, v.hero ? Math.min(d, 6) : d, lod < 2 && every < UNSEEN, every); o.submit(v, lod, hidden);
       }
       for (const [id, o] of actors) if (o.seen < tick - 600) { actors.delete(id); aiming.delete(id); }
     },

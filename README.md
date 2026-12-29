@@ -89,7 +89,7 @@ Rivals, aliens, cars and crates follow from the race's seed and clock, so everyb
 
 | folder | what |
 |---|---|
-| `src/engine` | the renderer: GPU-culled instances drawn from render bundles, a quadtree terrain, a deferred pass with cascaded shadows, contact shadows, ambient occlusion, light that bounces once, reflections found in the picture, lamps with shadow maps of their own, light shafts, temporal anti-aliasing and upscaling with a controller that keeps the ride smooth, motion blur, bloom and film grading, an ocean, grass scattered on the GPU, skinned riders whose hands, knees and elbows know the body; and a second, light way of drawing for tablets and phones: one pass, lit as it is drawn, textures packed into ASTC on the GPU, detail that follows the frame rate; and a stand-in that lets the same code draw over WebGL 2 (`src/engine/gl`): shaders translated while the game loads, things chosen and grass planted in JavaScript |
+| `src/engine` | the renderer: GPU-culled instances drawn from render bundles, a quadtree terrain, a deferred pass with cascaded shadows, contact shadows, ambient occlusion, light that bounces once, reflections found in the picture, lamps with shadow maps of their own, light shafts, temporal anti-aliasing and upscaling with a controller that keeps the ride smooth, motion blur, bloom and film grading, an ocean, grass scattered on the GPU, skinned riders whose hands, knees and elbows know the body; and a second, light way of drawing for tablets and phones: one pass, lit as it is drawn, textures packed into ASTC on the GPU, detail that follows the frame rate; and a stand-in that lets the same code draw over WebGL 2 (`src/engine/gl`): shaders translated while the game loads, things chosen and grass planted in JavaScript. Whatever a hill hides from the road is not even looked at (`src/engine/sight.ts`, a table baked once) |
 | `src/game` | track, rider physics at 120 steps a second, contact with everything that stands beside the road, bodies that fall and fly when a car hits them, gear, skills and fights, rivals, traffic, camera, input; no DOM and no GPU, so it runs in tests |
 | `src/net`, `server` | rooms, clock agreement, smoothing of other riders, and the small WebSocket server |
 | `src/audio`, `src/ui`, `src/app` | synthesised sound and music, the interface, and the game around it all |
@@ -119,6 +119,8 @@ node tools/crash.mjs --car van --speed 16 --out van.png        # the same in the
 node tools/bake-cars.mjs                                       # measures the cars again after a change of their models; whoever falls runs into these shapes
 node tools/bake-nature.mjs                                     # the same for rocks and trees
 node tools/bake-sky.mjs                                        # works out the skies of evening and night again after a change of src/engine/atmosphere.ts or evening.ts
+node tools/bake-sight.mjs                                      # works out what can be seen from where on the road, so that nothing behind a hill is drawn. Needed after a change of land, road, things or their models; --check says so
+node tools/sight.mjs --n 20                                    # proof of it: random places and directions, drawn with that table and without it, compared pixel by pixel
 ```
 
 Rebuilding art needs Blender 5.3 as a Python module (`pip install bpy numpy scipy numba scikit-image pillow`); the header of each script in `art/` says how to run it.
