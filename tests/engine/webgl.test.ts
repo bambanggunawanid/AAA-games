@@ -184,7 +184,8 @@ describe.skipIf(!canServe)('the whole light way without WebGPU', () => {
     }
   }, 60000);
   it('puts everything that moves at its own place and gives it its own colours, however many there are of a kind and whatever is drawn before it', async () => {
-    const { scene, lib } = b.engine.shared, done = serve([...MODELS, 'event']); try { await lib.add('event', { maxTexture: 16, shrink: true }); lib.flush(); } finally { done(); }
+    // as the models come in their files, so that all of a kind are drawn at one level
+    const b = await bench([...MODELS, 'event'], undefined, 2, null, undefined, /coarse/), { scene, lib } = b.engine.shared, done = serve([...MODELS, 'event']); try { await lib.add('event', { maxTexture: 16, shrink: true }); lib.flush(); } finally { done(); }
     // the cloth of a balloon can be seen from both sides, all the others only from outside
     expect(lib.models.get('balloon_a')!.lods[0].prims.some(p => p.mat.twoSided && !p.mat.cutout)).toBe(true); const ofMesh = new Map([...lib.models].flatMap(([n, m]) => m.lods.map(l => [l.prims[0].mesh!, n] as const)));
     const { begin } = scene, things = ['wagon', 'balloon_a', 'van', 'wagon', 'pickup', 'wagon'], places = new Map<string, number[]>(), tint = (name: string) => [name.length / 32, name.charCodeAt(0) / 256, 0.5];
@@ -195,8 +196,8 @@ describe.skipIf(!canServe)('the whole light way without WebGPU', () => {
       for (const d of moving) { const model = ofMesh.get(d.mesh)!; expect(d.rows.map(r => r[3]).sort((a, c) => a - c).filter(v => !places.get(model)!.some(p => Math.abs(p - v) < 1e-3)), model).toEqual([]); if (!d.view) expect(d.rows.length).toBe(places.get(model)!.length); }
       for (const d of boned) { expect(d.rows.map(r => r[16]).sort()).toEqual([0.25, 1.25]); const [p, q] = d.rows.map(r => r[17]).sort((a, c) => a - c); expect(p).toBe(0); expect(q).toBeGreaterThan(0); if (!d.view) for (const r of d.rows) expect(r.slice(12, 15)).toEqual([...Float32Array.from(tint(parts.find(x => x.first === d.first)!.mat.name))]); }
       if (i % 2) things.unshift(things.pop()!);
-    } scene.begin = begin;
-  });
+    } scene.begin = begin; b.engine.destroy();
+  }, 60000);
   it('goes on without what a driver does not take, unless there is no picture without it', async () => {
     const x = await bench(MODELS, undefined, 2, /\bglows_t\(/); expect(x.errors.length).toBe(1); expect(x.errors[0]).toMatch(/^WebGL: glows/); const { begin, orb } = x.engine.glows; x.engine.glows.begin = () => { begin(); orb([0, 0, 0], 1, [1, 1, 1]); }; x.fake.loud = true; x.frame(300, true); x.frame(300); expect(x.errors.length).toBe(1); expect(x.fake.calls.get('blitFramebuffer')).toBe(2);
     expect(x.fake.log.filter(([k, a]) => k === 'useProgram' && (a[0] as { codes: string[] }).codes.some(c => /\bglows_t\(/.test(c)))).toEqual([]); x.engine.destroy(); await expect(bench(MODELS, undefined, 2, /\bhSmooth\(/)).rejects.toThrow(/^WebGL: terrain/);

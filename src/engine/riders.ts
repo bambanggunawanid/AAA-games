@@ -369,10 +369,10 @@ export function createRiders(s: Shared, atOnce = false): Riders | null {
         const deck = lowered(0.24), kind = this.who === 7 ? 'hover_b' : 'hover_a'; if (has('hover', kind)) this.put('deck', kind, deck, away < 12 ? 0 : 1); else this.put('deck', 'deck', m4.mul(m4.make(), deck, m4.trs(m4.make(), [0, HOVER - DECK, 0], ONE, 1)), away > 14 ? 1 : 0, WHITE, [0, 0, L.board * 0.25, 0]);
         this.hover = [spot('hover', 'glow_f', [0, 0.222, 0.245]), spot('hover', 'glow_r', [0, 0.222, -0.245])].map(p => m4.point(deck, p)); return;
       }
-      const deck = lowered(DECK * 0.55), wheel = lin(L.wheels), far = away > 14 ? 1 : 0, small = away <= (this.gear === Gear.Jet ? 12 : 14);              // the far deck has trucks and wheels in one piece with it
+      const deck = lowered(DECK * 0.55), wheel = lin(L.wheels), light = lib.models.has('deck_near'), far = away > (light ? 9 : 14) ? 1 : 0, small = away <= (light ? 9 : this.gear === Gear.Jet ? 12 : 14);              // the far deck has trucks and wheels in one piece with it
       this.spin = (this.spin + speed * Math.cos(st.board) / WHEEL * dt) % (Math.PI * 2);
-      if (this.gear === Gear.Jet) { if (has('gear', 'jetboard')) this.put('deck', 'jetboard', deck, away < 12 ? 0 : 1); const d = v3.norm([-deck[8], -deck[9], -deck[10]]); this.jets = [spot('gear', 'jet_l', [0.075, 0.14, -0.55]), spot('gear', 'jet_r', [-0.075, 0.14, -0.55])].map(p => ({ p: m4.point(deck, p), d })); }
-      if (this.gear !== Gear.Jet || !lib.models.has('jetboard')) this.put('deck', 'deck', deck, far, WHITE, [0, 0, L.board * 0.25, 0]);
+      if (this.gear === Gear.Jet) { if (has('gear', 'jetboard')) this.put('deck', light && small ? 'jetboard_near' : 'jetboard', deck, small ? 0 : 1); const d = v3.norm([-deck[8], -deck[9], -deck[10]]); this.jets = [spot('gear', 'jet_l', [0.075, 0.14, -0.55]), spot('gear', 'jet_r', [-0.075, 0.14, -0.55])].map(p => ({ p: m4.point(deck, p), d })); }
+      if (this.gear !== Gear.Jet || !lib.models.has('jetboard')) this.put('deck', light && small ? 'deck_near' : 'deck', deck, far, WHITE, [0, 0, L.board * 0.25, 0]);
       for (const [t, truck, sg, ws] of TRUCKS) {
         if (!small && sg < 0) continue; const tp = piv(t), tq = quat.axis(Y, free ? 0 : sg * steer), tm = m4.mul(m4.make(), ride, m4.trs(m4.make(), tp, tq, 1)); if (small) this.put(t, truck, tm, far);
         for (const [n, model] of ws) { const p = v3.sub(piv(n), tp); if (small) this.put(n, model, m4.mul(m4.make(), tm, m4.trs(m4.make(), p, quat.axis(X, this.spin), 1)), far, wheel); if (sg > 0) { const q = m4.point(tm, p); this.rear.push([q[0], q[1] - WHEEL, q[2]]); } }
@@ -383,7 +383,7 @@ export function createRiders(s: Shared, atOnce = false): Riders | null {
     worn: Appearance | null = null; dyes = new Map<string, number[]>(); dye = (name: string): number[] => { let c = this.dyes.get(name); if (!c) { const n = name.toLowerCase(), k = DYED.find(k => n.includes(k)); this.dyes.set(name, c = k ? lin(this.worn![k]) : WHITE); } return c; };
     submit(v: RiderView, lod: number, hidden = false) {
       const L = v.look, speed = v.state.speed ?? Math.hypot(v.state.vx, v.state.vz); if (L !== this.worn) { this.worn = L; this.dyes.clear(); }
-      scene.addSkinned({ model: this.kit.model, joints: this.rows, prev: this.was, tints: this.dye, flutter: 0.12 + sat(speed / 24) * 1.1, lod, center: [v.state.x, v.state.y + 1, v.state.z], hidden });
+      scene.addSkinned({ model: this.kit.model, joints: this.rows, prev: this.was, tints: this.dye, flutter: 0.12 + sat(speed / 24) * 1.1, lod, hold: v.hero, center: [v.state.x, v.state.y + 1, v.state.z], hidden });
       for (const p of this.drawn) scene.add({ model: p.model, m: p.m, prev: p.prev, tint: p.tint, extra: p.extra, lod: p.lod, shadow: p.shadow, hidden });
     }
   }

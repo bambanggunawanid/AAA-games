@@ -122,6 +122,7 @@ node tools/bake-sky.mjs                                        # works out the s
 node tools/bake-sight.mjs                                      # works out what can be seen from where on the road, so that nothing behind a hill is drawn. Needed after a change of land, road, things or their models; --check says so
 node tools/sight.mjs --n 20                                    # proof of it: random places and directions, drawn with that table and without it, compared pixel by pixel
 node tools/bake-shade.mjs                                      # where all that stands still throws its shadow, for sun and moon; again after a change of the land, of what stands there, of trees and houses or of the light
+node tools/bake-coarse.mjs                                     # makes the lighter levels that phones draw; --file props,rocks does only the models that have changed
 ```
 
 Rebuilding art needs Blender 5.3 as a Python module (`pip install bpy numpy scipy numba scikit-image pillow`); the header of each script in `art/` says how to run it.

@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateRawSync } from 'node:zlib';
 import sharp from 'sharp';
+import { follow } from './bake-coarse.mjs';
 import { manifest } from './manifest.mjs';
 import { makeGlb, openGlb, pack, squeeze } from './pack-models.mjs';
 
@@ -81,7 +82,8 @@ export async function packPhone(out, from = join(root, 'public/assets')) {
     mkdirSync(join(out, kind), { recursive: true });
     for (const f of readdirSync(join(from, kind))) if (!UNUSED.test(f) && !f.startsWith('.')) jobs.push(async () => {
       const p = join(from, kind, f), to = join(out, kind, f), b = readFileSync(p), mime = f.endsWith('.webp') ? 'image/webp' : f.endsWith('.jpg') ? 'image/jpeg' : ''; let o = b;
-      if (f.endsWith('.glb')) o = await kept(f, b, () => model(f.slice(0, -4), b)); else if (mime) o = await kept(f, b, () => shrink(b, mime, 'normal', landPicture(f)));
+      if (f === 'coarse.png') o = await kept(f, Buffer.concat([b, readFileSync(new URL('./bake-coarse.mjs', import.meta.url))]), () => follow(b, m => openGlb(readFileSync(join(from, 'models', `${m}.glb`)))));          // packing sorts the corners that these lists name
+      else if (f.endsWith('.glb')) o = await kept(f, b, () => model(f.slice(0, -4), b)); else if (mime) o = await kept(f, b, () => shrink(b, mime, 'normal', landPicture(f)));
       if (o === b) copyFileSync(p, to); else writeFileSync(to, o); const s = sum[kind] ??= [0, 0]; s[0] += b.length; s[1] += o.length;
     });
   }
