@@ -179,6 +179,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
     fu.set([...ALB.map((a, i) => a * (sunE[i] * 0.33 + zen[i]) / Math.PI), 0], F.ground); fu.set([...now.fogBeta, 0], F.fogBeta); for (let k = 0; k < 9; k++) fu.set(dim(now.sh, SKY, k * 3), F.sh + k * 4); if (on) for (let k = 0; k < 3; k++) fu[F.sh + k] += [0.0010, 0.0016, 0.0032][k];
     fu.set([...toLight, 0], F.sun); fu.set([...sunE, 0], F.sunE); fu.set([0.93, 0.37, 0.8, 0], F.wind); fu.set([on ? 1 : 0, 0, on ? 0.7 : 0.7 * EVENING.beam, 0], F.night); write(g, fb, 0, fu);
     const e = dev.createCommandEncoder(), r = e.beginRenderPass({ colorAttachments: [{ view: pano.createView({ baseMipLevel: 0, mipLevelCount: 1 }), loadOp: 'clear', storeOp: 'store' }] }); panoPass.draw(r, frameGroup, panoPass.bind([skyLut, cl])); r.end(); g.queue.submit([e.finish()]); generateMips(g, pano);
+    rings?.forget();                                                                       // hills and trees throw their shade another way
   }
   regroup(); daylight(false);
 
@@ -220,8 +221,9 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   }, { taa, tile1, tile2, blurPass, down0, down, up, finalPass, stillPass } = lite ? {} as ReturnType<typeof fixed> : fixed();
   const blurU = buffer(g, 'blur options', 16, U.uniform), finalU = buffer(g, 'final options', 16, U.uniform);
   const layers: Layer[] = [];
-  const shared: Shared = { g, surface, files, frameLayout, viewLayout: scene.viewLayout, terrain, land, lib, scene, sky, quality: q, track: tr, maps: gl ? { control: kept.get('world/control.png')!, light: kept.get('world/light.png')! } : null, tex: { skyLut, clouds: cl, pano, sunvis, light, control, shadow, shadowSampler: sShadow, tilesA: own.tilesA, tilesN: own.tilesN }, targets: { depth: null as any, vol: null as any, hdrFormat: hdr, behind: null as any, hist: [] }, need };
-  progress(0.96, 'Filling the sea'); const effects = createEffects(shared, lite ? 220 : 700), glows = createGlows(shared); layers.push(createOcean(shared), createGrass(shared), createWires(shared), createGlass(shared), createAir(shared), effects, glows); await rings?.ready(); await shadersReady(); await gl?.settled(/^(ring |marks|vs_puff|vs_mote|glows|ocean|grass|wires|glass|to a file)/);
+  const shared: Shared = { g, surface, files, frameLayout, viewLayout: scene.viewLayout, terrain, land, lib, scene, sky, quality: q, track: tr, maps: gl ? { control: kept.get('world/control.png')!, light: kept.get('world/light.png')! } : null, tex: { skyLut, clouds: cl, pano, sunvis, light, control, shadow, shadowSampler: sShadow, tilesA: tA, tilesN: tN }, targets: { depth: null as any, vol: null as any, hdrFormat: hdr, behind: null as any, hist: [] }, need };
+  if (rings) { shared.tex.tilesA = own.tilesA; shared.tex.tilesN = own.tilesN; await rings.ready(); }
+  progress(0.96, 'Filling the sea'); const effects = createEffects(shared, lite ? 220 : 700), glows = createGlows(shared); layers.push(createOcean(shared), createGrass(shared), createWires(shared), createGlass(shared), createAir(shared), effects, glows); await shadersReady(); await gl?.settled(/^(ring |marks|vs_puff|vs_mote|glows|ocean|grass|wires|glass|to a file)/);
 
   /* ---- targets ---- */
   const ctx = offscreen ? null : gl?.context ?? canvas.getContext('webgpu')!; ctx?.configure({ device: dev, format: g.format, alphaMode: 'opaque' }); let screenTex: GPUTexture | null = null;
@@ -327,7 +329,8 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   }
 
   const engine: Engine = {
-    shared, road, effects, glows, layers, g, rings, loaded: quality, get step() { return step1; }, get quality() { return q; }, get struggling() { return !wanted && (lite ? scale <= q.minScale + 0.01 && slow > 90 && step1 === 0 : pacer.slow); },
+    rings,
+    shared, road, effects, glows, layers, g, loaded: quality, get step() { return step1; }, get quality() { return q; }, get struggling() { return !wanted && (lite ? scale <= q.minScale + 0.01 && slow > 90 && step1 === 0 : pacer.slow); },
     setQuality(n) {
       if (n.lite !== lite || (wanted?.name === n.name && n.name !== 'fixed')) return; slow = fast = 0;               // the way of drawing is chosen once, when the page loads
       // everything that belongs to a quality changes in one go, once the shaders for it are ready
@@ -379,7 +382,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
       const tex = target(g, 'still', W, H, 'rgba8unorm', T.target | T.copySrc), row = Math.ceil(W * 4 / 256) * 256, b = dev.createBuffer({ size: row * H, usage: U.copyDst | U.mapRead }), e = dev.createCommandEncoder();
       if (light1) light1.show(e, tex.createView(), frameGroup, true); else { const p = e.beginRenderPass({ colorAttachments: [{ view: tex.createView(), loadOp: 'clear', storeOp: 'store' }] }); stillPass.draw(p, frameGroup, t!.groups.still[0]); p.end(); } e.copyTextureToBuffer({ texture: tex }, { buffer: b, bytesPerRow: row }, [W, H]); g.queue.submit([e.finish()]); await b.mapAsync(1); const s = new Uint8Array(b.getMappedRange()), o = new Uint8ClampedArray(W * H * 4); for (let y = 0; y < H; y++) o.set(s.subarray(y * row, y * row + W * 4), y * W * 4); b.unmap(); b.destroy(); tex.destroy(); return { w: W, h: H, data: o };
     },
-    late, placed, solids, shapes, get enriched() { return enriched; }, enrich, get night() { return night; }, set night(on) { if (on !== night) { daylight(on); valid = false; rings?.forget(); } },
+    late, placed, solids, shapes, get enriched() { return enriched; }, enrich, get night() { return night; }, set night(on) { if (on !== night) { daylight(on); valid = false; } },
     lamps(list, count) { const n = Math.min(count, MAX_LAMPS); if (spots) { burning.set(list.subarray(0, n * 12)); burnt = n; } else { fu.set(list.subarray(0, n * 12), F.lamps); fu[F.night + 1] = n; } },
     project(p) { const c = m4.clip(clean, p); return { x: (c[0] / c[3] * 0.5 + 0.5) * canvas.clientWidth, y: (0.5 - c[1] / c[3] * 0.5) * canvas.clientHeight, visible: c[3] > 0.1 && Math.abs(c[0]) < c[3] * 1.05 && Math.abs(c[1]) < c[3] * 1.05, dist: c[3] }; },
     stats: () => `${W}x${H} at ${Math.round(scale * 100)} % · gpu ${gpuMs.toFixed(1)} ms · cpu ${cpuMs.toFixed(1)} ms · ${terrain.patches} patches · ${scene.count} objects · textures ${(bank.bytes() / 1048576).toFixed(0)} MB · ${g.adapter}`,

@@ -145,9 +145,9 @@ fn groundLight(p: vec3f, v: vec3f, d: f32, n: vec3f, col: vec3f, share: f32, tre
     let through = sq(sq(sat(-lv))) * 0.55 * k; if (through > 0.002) { sun += pow(col, vec3f(0.8, 0.85, 1.0)) * through; }
   }
   let h = normalize(S + v); let shine = z_ggx(sat(dot(n, h)), a) * z_smith(nl, nv, a) * nl; let k5 = pow(1.0 - sat(dot(v, h)), 5.0); let gloss = mix((0.03 + 0.97 * k5) * (1.0 - 0.8 * k), (0.04 + 0.96 * k5) * mix(1.0, select(${EVENING.gloss.toFixed(3)}, 1.0, frame.night.x > 0.5), smoothstep(0.7, 0.95, n.y)), hard);
-  var c = (sun / PI + vec3f(shine * gloss)) * frame.sunE.rgb * vis + col * open * (z_shIrradiance(n) + frame.ground.rgb * mix(0.35, 1.0, vis) * (0.5 - 0.45 * n.y));
-  // land mirrors a little of the sky behind it, which at such angles is the light of the air
-  c += mix(air.xyz * 0.45, sky, hard) * z_envBrdf(vec3f(0.04), rough, nv).x * open; if (frame.night.y > 0.0) { c += z_lampLight(p, n, v, col, rough, 0.0, k) * max(open, 0.35); }
+  let around = z_shIrradiance(n); var c = (sun / PI + vec3f(shine * gloss)) * frame.sunE.rgb * vis + col * open * (around + frame.ground.rgb * mix(0.35, 1.0, vis) * (0.5 - 0.45 * n.y));
+  // flat land mirrors a little of the sky behind it, which at such angles is the light of the air; walls and slopes what is around them
+  c += mix(mix(around, air.xyz, smoothstep(0.75, 0.97, n.y)) * 0.45, sky, hard) * z_envBrdf(vec3f(0.04), rough, nv).x * open; if (frame.night.y > 0.0) { c += z_lampLight(p, n, v, col, rough, 0.0, k) * max(open, 0.35); }
   let t = exp(-frame.fogBeta.xyz * (d * air.w)); return GOut(vec4f(lenc(c * t + air.xyz * (1.0 - t)) + (ign(frag.xy, 0.0) - 0.5) / 255.0, 1.0));
 }
 `;

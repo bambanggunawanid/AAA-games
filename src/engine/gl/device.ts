@@ -15,7 +15,8 @@ const UNITS = [0, 10, 15, 24], RING = 3;
 
 export interface Buf { label: string; size: number; gl: WebGLBuffer | null; target: number; /** A table: one texture, or a few in turn for those that are written every frame. */ table: WebGLTexture[] | null; now: number; rows: number; stream: boolean; /** Read back: pixels on their way, then their bytes. */ pbo: WebGLBuffer | null; way: Way | null; bytes: ArrayBuffer | null; dead: boolean; destroy(): void; mapAsync(): Promise<void>; getMappedRange(): ArrayBuffer; unmap(): void }
 interface Way { w: number; h: number; row: number; /** Brighter than white: squeezed into bytes on the way. */ bright: boolean; format: string }
-interface Tex { label: string; width: number; height: number; depthOrArrayLayers: number; mipLevelCount: number; format: GPUTextureFormat; sampleCount: number; gl: WebGLTexture | null; rb: WebGLRenderbuffer | null; target: number; whole: View | null; frames: WebGLFramebuffer[]; bytes: number; /** Its levels are drawn into again and again, so their frames stay (rings.ts). */ kept?: boolean; createView(d?: GPUTextureViewDescriptor): View; destroy(): void }
+interface Tex { label: string; width: number; height: number; depthOrArrayLayers: number; mipLevelCount: number; format: GPUTextureFormat; sampleCount: number; gl: WebGLTexture | null; rb: WebGLRenderbuffer | null; target: number; whole: View | null; frames: WebGLFramebuffer[]; bytes: number; createView(d?: GPUTextureViewDescriptor): View; destroy(): void }
+interface Tex { /** Its levels are drawn into again and again, so their frames stay (rings.ts). */ kept?: boolean }
 interface View { tex: Tex; mip: number; mips: number; layer: number; fbos: Map<View | null, WebGLFramebuffer> | null; screen: boolean }
 interface Samp { sampler: WebGLSampler }
 /** What lies behind a number of a group: `k` 0 uniform block, 1 texture, 2 table, 3 sampler. */
@@ -275,8 +276,8 @@ export function createGl(canvas: HTMLCanvasElement, onError: (msg: string, outOf
     const home = v.mips === v.tex.mipLevelCount && v.layer === 0 ? v.tex.createView() : v; home.fbos ??= new Map(); let f = home.fbos.get(depth); if (f) return f; f = gl.createFramebuffer()!; home.fbos.set(depth, f); target(f); if (!brief(v)) v.tex.frames.push(f);
     const put = (at: number, x: View) => { const t = x.tex; if (t.rb) gl.framebufferRenderbuffer(gl.FRAMEBUFFER, at, gl.RENDERBUFFER, t.rb); else if (t.target === gl.TEXTURE_2D) gl.framebufferTexture2D(gl.FRAMEBUFFER, at, gl.TEXTURE_2D, t.gl, x.mip); else gl.framebufferTextureLayer(gl.FRAMEBUFFER, at, t.gl, x.mip, x.layer); }, deepOnly = v.tex.format.startsWith('depth');
     // in the place of the depth there may be a second picture that is drawn at the same time
-    const two = !!depth && !depth.tex.format.startsWith('depth'); if (two) { put(gl.COLOR_ATTACHMENT1, depth!); gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]); }
-    put(deepOnly ? gl.DEPTH_ATTACHMENT : gl.COLOR_ATTACHMENT0, v); if (depth && !two) put(gl.DEPTH_ATTACHMENT, depth); if (deepOnly) { gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE); }
+    if (depth && !depth.tex.format.startsWith('depth')) { put(gl.COLOR_ATTACHMENT1, depth); gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]); depth = null; }
+    put(deepOnly ? gl.DEPTH_ATTACHMENT : gl.COLOR_ATTACHMENT0, v); if (depth) put(gl.DEPTH_ATTACHMENT, depth); if (deepOnly) { gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE); }
     const s = gl.checkFramebufferStatus(gl.FRAMEBUFFER); if (s !== gl.FRAMEBUFFER_COMPLETE && !gl.isContextLost()) onError(`WebGL cannot draw into ${v.tex.label} (${v.tex.format}, 0x${s.toString(16)})`, false); return f;
   }
   /** Levels of a picture are drawn into once, while it is made. */

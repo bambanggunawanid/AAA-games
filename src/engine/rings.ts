@@ -78,8 +78,8 @@ const COUNT = TEXELS.length;
 /** What a ring is painted as, because the distance it is seen from is not known then: strength of the bumps, how far the scrub greys the fields, how much the tufts of standing grass show, and metres a pixel there.
  *  It comes to the painter as `view.look`. `view.rect`: the strip in metres; `view.more`: 1 where cracks are painted (close by they are drawn, and sharp), number of the ring, level of the heights, and how much coarser rock is painted on walls. ROCK: metres; what is finer than that is drawn from the side. */
 const ROCK = 0.35, LOOK = [[1, 0, 0.6, 0.04], [1, 0.25, 1, 0.06], [1, 0.6, 0.85, 0.11], [0.6, 0.9, 0.55, 0.2], [0.15, 1, 0.3, 0.4]];
-/** How much of a wall it is, 0..1, by how far the ground looks up. */
-const WALL = 'fn wall(up: f32) -> f32 { return smoothstep(0.76, 0.64, up); }\n';
+/** How much of a wall it is for the painter, 0..1, by how far the ground looks up. Whoever draws begins earlier (`rocky`), so that the strata are rather there twice than not at all. */
+const WALL = 'fn wall(up: f32) -> f32 { return smoothstep(0.72, 0.62, up); }\n';
 /** What asks for the distance in `cover` of wgsl/gbuffer.ts, and what the painter has instead. */
 const SWAPS: [string, string][] = [
   [GBUFFER, PAINTED + WALL], ['struct View { viewProj: mat4x4f, opts: vec4f }', 'struct View { viewProj: mat4x4f, opts: vec4f, rect: vec4f, look: vec4f, more: vec4f }'],
@@ -101,7 +101,7 @@ const v3f = (c: readonly number[]) => `vec3f(${c.map(v => v.toFixed(4)).join(', 
 /** How much brighter straw is than the thatch between its stems, for both of its colours in cover(). */
 const STRAW = [[0.300, 0.250, 0.126], [0.430, 0.372, 0.208]].map(c => { const thatch = faded(MIDDLE.drygrass.map((v, i) => v * [0.93, 1.10, 1.15][i])); return v3f(faded(c).map((v, i) => v / thatch[i])); });
 /** Group 3 of road and land in the light way, and how a place is looked up. */
-export const RINGS = /* wgsl */`${WALL}
+export const RINGS = /* wgsl */`
 struct Ring { mid: vec2f, half: vec2f, per: f32, soft: f32, most: f32, none: f32 }           // what can be shown of it, one through its width, one through the width of the border, one through the square of the longest pixel
 struct Rings { ring: array<Ring, ${COUNT}>, bridge: vec4f, deck: vec4f }                              // bridge: its beginning x z, sine and cosine of its way; deck: length, half the width, height at the beginning, slope
 @group(3) @binding(0) var<uniform> rings: Rings;
@@ -123,6 +123,8 @@ fn ground(x: vec2f, gx: vec2f, gy: vec2f, both: bool) -> Ground {
 fn bright(g: f32) -> f32 { return 3.0 * g; }                        // a third is as bright as all around; not coded as a root, because pictures are averaged when they are read
 struct Stuff { n: vec3f, rough: f32, grass: f32, open: f32 }
 fn stuff(m: vec4f) -> Stuff { let q = (m.xy - 0.50196) / 0.498; return Stuff(vec3f(q.x, sqrt(max(0.02, 1.0 - dot(q, q))), q.y), select(clamp(1.0 - (0.5 - m.z) / 0.3, 0.15, 0.93), mix(0.93, 0.75, sat(m.z * 5.0 - 2.5)), m.z > 0.5), sat(m.z * 2.0 - 1.0), m.w); }            // thatch is as rough as its tile
+// steep, bright and without grass: rock
+fn rocky(up: f32, grass: f32, col: vec3f) -> f32 { return smoothstep(0.82, 0.72, up) * sat(1.0 - grass * 6.0) * smoothstep(0.18, 0.25, luma(col)); }
 // which grain flat land has, by what grows there and how bright it is, and how much of it: wet sand is smooth
 fn grainOf(grass: f32, col: vec3f) -> i32 { return select(select(1, 4, luma(col) > 0.33), 0, grass > 0.12); }
 fn grainy(rough: f32) -> f32 { return smoothstep(0.3, 0.6, rough); }

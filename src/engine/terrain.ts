@@ -110,12 +110,13 @@ fn bare(wp: vec3f, gx: vec2f, gy: vec2f, big: f32, mid: f32) -> Ground {
   if (g.left > 0.0) { let f = bare(i.wp, gx.xz, gy.xz, i.soft.x, i.soft.y); g.c += f.c * g.left; g.m += f.m * g.left; }
   let q = stuff(g.m); var col = g.c.rgb * mix(vec3f(1.0), strawy(i.soft.x, i.soft.y), sat(q.grass * 2.2) * smoothstep(25.0, 130.0, d) * 0.85); var n = q.n;
   // rock on walls, from the side; blades and crumbs close by
-  let steep = wall(n.y) * smoothstep(110.0, 80.0, d); var e = vec4f(0.0);
+  let steep = rocky(n.y, q.grass, col) * smoothstep(110.0, 80.0, d); var e = vec4f(0.0);
   if (steep > 0.0) {
     let k = smoothstep(-0.12, 0.12, abs(n.x) - abs(n.z)); if (k > 0.0) { e += textureSampleGrad(grainLand, sAniso, i.wp.zy / 6.0, 2, gx.zy / 6.0, gy.zy / 6.0) * k; } if (k < 1.0) { e += textureSampleGrad(grainLand, sAniso, i.wp.xy / 6.0, 2, gx.xy / 6.0, gy.xy / 6.0) * (1.0 - k); }
     col *= mix(1.0, bright(e.z), steep); n = normalize(n + vec3f(e.x - 0.50196, 0.0, 0.50196 - e.y) * 2.0 * steep);
-  } else if (g.fine > 0.0 && d < 18.0) {
-    e = textureSampleGrad(grainLand, sAniso, i.wp.xz / 3.0, grainOf(q.grass, col), gx.xz / 3.0, gy.xz / 3.0); let f = g.fine * smoothstep(18.0, 14.0, d) * grainy(q.rough); col *= mix(1.0, bright(e.z), f); n = normalize(n + vec3f(e.x - 0.50196, 0.0, 0.50196 - e.y) * 2.0 * f * (1.0 - 0.4 * q.grass));
+  }
+  if (steep < 1.0 && g.fine > 0.0 && d < 18.0) {
+    e = textureSampleGrad(grainLand, sAniso, i.wp.xz / 3.0, grainOf(q.grass, col), gx.xz / 3.0, gy.xz / 3.0); let f = g.fine * smoothstep(18.0, 14.0, d) * grainy(q.rough) * (1.0 - steep); col *= mix(1.0, bright(e.z), f); n = normalize(n + vec3f(e.x - 0.50196, 0.0, 0.50196 - e.y) * 2.0 * f * (1.0 - 0.4 * q.grass));
   }
   return groundLight(i.wp, to / d, d, n, col, g.c.a, i.soft.w, 1.0 - g.fine, q.open, q.rough, q.grass, 0.0, vec3f(0.0), i.air, i.pos);
 }`;
