@@ -1,6 +1,7 @@
 /** Models: every GLB goes into one vertex and one index buffer; materials become bind groups; LODs are index ranges. */
 import { type Gpu, type Slot, U, bind, buffer, layout } from './gpu.ts';
-import { type Files, type GMaterial, type GNode, type Gltf, parseGltf, toFloat } from './files.ts';
+import { type Files, type GMaterial, type GNode, type Gltf, decodePng, parseGltf, toFloat } from './files.ts';
+import { type Coarse, type Light, lightened, readCoarse } from './coarse.ts';
 import type { TextureBank, TexKind } from './textures.ts';
 import { type V3, octahedral } from './math.ts';
 import { MODEL } from './wgsl/gbuffer.ts';
@@ -11,7 +12,7 @@ export interface Material { name: string; group: GPUBindGroup; cutout: boolean; 
 export interface Prim { first: number; count: number; base: number; mat: Material; skin?: number }
 /** `casts`: what throws the shadow. Parts that need no picture for that are one draw, whatever they are made of. */
 export interface Lod { prims: Prim[]; casts: Prim[]; tris: number }
-export interface Model { name: string; file: string; lods: Lod[]; center: V3; radius: number; min: V3; max: V3; pivot: V3; node: number }
+export interface Model { name: string; file: string; lods: Lod[]; center: V3; radius: number; min: V3; max: V3; pivot: V3; node: number; /** In the light way, from coarse.ts: how many metres each level lies beside the finest one of the file. */ miss?: readonly number[] }
 
 /** Where a model file lies in this build: hosted pages carry them as .gltf with their pictures beside them. */
 export const modelPath = (files: Pick<Files, 'has'>, file: string): string | undefined => [`models/${file}.glb`, `models/${file}.gltf`].find(p => files.has(p));
@@ -23,6 +24,8 @@ export interface Library {
   /** `cut`: the same as `maxTexture` for pictures with holes. Small ones lose thin stems and blades, and then the tree stands there without its trunk. */
   /** `shrink`: pictures are made small before they reach the graphics chip, for devices with little memory. */
   add(file: string, o?: { maxTexture?: number; keep?: boolean; fine?: RegExp; cut?: number; shrink?: boolean }): Promise<Gltf | null>;
+  /** Asks for the levels of the light way (coarse.ts). Whatever is added with `shrink` waits for them and takes its share; without the file everything stays as it is. */
+  coarse(path: string): void;
   /** Uploads what has been added since the last call. */
   flush(): void;
   vertices(): GPUBuffer; skins(): GPUBuffer; indices(): GPUBuffer;
@@ -50,7 +53,7 @@ export function farCards(src: Pick<Gltf, 'nodes' | 'meshes' | 'materials'>, m: G
 }
 
 export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
-  const models = new Map<string, Model>(), gltf = new Map<string, Gltf>(), ml = layout(g, 'material', MATERIAL_SLOTS);
+  const models = new Map<string, Model>(), gltf = new Map<string, Gltf>(), ml = layout(g, 'material', MATERIAL_SLOTS); let lighter: Promise<Coarse | null> = Promise.resolve(null);
   /** One big buffer each for corners, joints and triangles. It keeps some room, so that models which come later are only appended. */
   interface Heap { buf: GPUBuffer | null; used: number; add: Uint8Array[]; room: number; label: string; usage: number }
   const heap = (label: string, usage: number, room: number): Heap => ({ buf: null, used: 0, add: [], room, label, usage: usage | U.copyDst | U.copySrc }), V = heap('vertices', U.vertex, 26 << 20), K = heap('skin weights', U.vertex, g.gl ? 2 << 20 : 7 << 20), I = heap('indices', U.index, 10 << 20);              // room for all that comes after the title, so that nothing is made twice
@@ -85,18 +88,19 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
   }
 
   return {
-    get gentle() { return gentle; }, set gentle(on) { gentle = on; }, get spare() { return spare; }, set spare(k) { spare = k; }, models, gltf, layout: ml, vertices: () => V.buf!, skins: () => K.buf!, indices: () => I.buf!, get version() { return version; },
+    get gentle() { return gentle; }, set gentle(on) { gentle = on; }, get spare() { return spare; }, set spare(k) { spare = k; }, models, gltf, layout: ml, coarse(path) { if (files.has(path)) lighter = files.bytes(path).then(decodePng).then(readCoarse).catch(e => { console.warn(`no coarser levels: ${(e as Error).message}`); return null; }); }, vertices: () => V.buf!, skins: () => K.buf!, indices: () => I.buf!, get version() { return version; },
     async add(file, o = {}) {
       const path = modelPath(files, file); if (!path) return null;
       let src: Gltf; try { src = await parseGltf(files, path); } catch (e) { console.warn(`model ${file} left out: ${(e as Error).message}`); return null; }
       const seen = new Map<string, Promise<GPUTexture>>(), one = (m: GMaterial) => material(m, src, file, o.maxTexture ?? 4096, seen, o.fine, o.shrink, o.cut), mats: Material[] = []; if (o.shrink || gentle) for (const m of src.materials) mats.push(await one(m)); else mats.push(...await Promise.all(src.materials.map(one))); const fallback = src.materials.length ? null : await material(undefined, src, file, 64, seen);
       // nobody sees a model before all of it is there
-      const made = new Map<string, Model>(); since = performance.now();
-      for (const [at, node] of src.nodes.entries()) {
+      const made = new Map<string, Model>(); since = performance.now(); const baked = o.shrink ? await lighter : null, share = baked?.files[file], throws = new Map<string, Prim[]>(), shade = mats.find(m => !m.cutout && !m.glass && m.still) ?? mats[0];
+      let own = src; if (share) try { own = lightened(src, share, baked!.steps); } catch (e) { console.warn(`${file} as it is: ${(e as Error).message}`); }
+      for (const [at, node] of own.nodes.entries()) {
         if (node.mesh < 0) continue;
-        const m = /^(.+?)_LOD(\d)$/.exec(node.name), name = m ? m[1] : `${file}/${node.name}`, lod = m ? +m[2] : 0, prims: Prim[] = [], min: V3 = [1e9, 1e9, 1e9], max: V3 = [-1e9, -1e9, -1e9]; let tris = 0;
+        const m = /^(.+?)_LOD(\d)$/.exec(node.name), body = own !== src && node.name.endsWith('_CAST'), name = m ? m[1] : body ? node.name.slice(0, -5) : `${file}/${node.name}`, lod = m ? +m[2] : 0, prims: Prim[] = [], min: V3 = [1e9, 1e9, 1e9], max: V3 = [-1e9, -1e9, -1e9]; let tris = 0;
         // solid parts first, glass last, all counted from the same vertex: then neighbours can be drawn together
-        const parts = src.meshes[node.mesh].prims.map(p => ({ p, mat: p.material >= 0 ? mats[p.material] : (fallback ?? mats[0]) })), rank = (m: Material) => (m.glass ? 3 : m.order); parts.sort((a, b) => rank(a.mat) - rank(b.mat)); const from = nv;
+        const parts = own.meshes[node.mesh].prims.map(p => ({ p, mat: body ? shade : p.material >= 0 ? mats[p.material] : (fallback ?? mats[0]) })), rank = (m: Material) => (m.glass ? 3 : m.order); parts.sort((a, b) => rank(a.mat) - rank(b.mat)); const from = nv;
         for (const { p, mat } of parts) {
           const P = p.attrs.POSITION.data as Float32Array, count = P.length / 3, N = p.attrs.NORMAL && toFloat(p.attrs.NORMAL), Tn = p.attrs.TANGENT && toFloat(p.attrs.TANGENT), UV = p.attrs.TEXCOORD_0 && toFloat(p.attrs.TEXCOORD_0), C = p.attrs.COLOR_0, CF = C && toFloat(C), buf = new ArrayBuffer(count * STRIDE), d = new DataView(buf);
           for (let i = 0; i < count; i++) {
@@ -117,19 +121,30 @@ export function createLibrary(g: Gpu, files: Files, tex: TextureBank): Library {
           const bones = !!(J && W), zero = g.gl && !bones ? 0 : from; prims.push({ first: ni, count: p.indices.length, base: zero, mat, skin: g.gl && bones ? (nk - nv) * 8 : 0 }); const off = nv - zero, index = off ? Uint32Array.from(p.indices, i => i + off) : p.indices;
           V.add.push(new Uint8Array(buf)); if (!g.gl || bones) { K.add.push(sk); nk += count; } I.add.push(new Uint8Array(index.buffer, index.byteOffset, index.byteLength)); nv += count; ni += p.indices.length; tris += p.indices.length / 3; await breathe();
         }
-        const casts = casters(prims); prims.sort((a, b) => a.mat.order - b.mat.order);
+        const casts = casters(prims); prims.sort((a, b) => a.mat.order - b.mat.order); if (body) { throws.set(name, casts); continue; }
         let model = made.get(name);
-        if (!model) made.set(name, model = { name, file, lods: [], center: [0, 0, 0], radius: 0, min, max, pivot: pivotOf(src.nodes, at), node: at });
+        if (!model) made.set(name, model = { name, file, lods: [], center: [0, 0, 0], radius: 0, min, max, pivot: pivotOf(own.nodes, at), node: at });
         model.lods[lod] = { prims, casts, tris };
         if (lod === 0 || !model.radius) { model.min = min; model.max = max; model.center = [0, 1, 2].map(a => (min[a] + max[a]) / 2) as V3; model.radius = Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2; }
       }
-      for (const m of made.values()) models.set(m.name, m); for (const m of made.values()) for (let l = 0; l < m.lods.length; l++) m.lods[l] ??= m.lods.find(Boolean)!;
+      for (const m of made.values()) models.set(m.name, m); for (const m of made.values()) for (let l = 0; l < m.lods.length; l++) m.lods[l] ??= m.lods.find(Boolean)!; if (own !== src) lighten(made, share!.models, throws, src);
       dirty = true; if (o.keep) gltf.set(file, src.skins.length || src.animations.length ? src : { ...src, meshes: [], images: [] }); return src;          // of things without bones only the names and places are asked for later
     },
     flush() {
       if (!dirty) return; dirty = false; settle(V); settle(K); settle(I);
     },
   };
+}
+
+/** What the light way knows besides about models that have just come in: how rough each level is, and who throws which shadow. Wheels and trucks throw none where the body does it for them. */
+function lighten(made: Map<string, Model>, light: Record<string, Light>, throws: Map<string, Prim[]>, src: Gltf): void {
+  for (const [name, m] of made) {
+    // others ask how large it is: as large as in the file
+    const full = src.nodes.find(n => n.mesh >= 0 && (n.name === `${name}_LOD0` || `${m.file}/${n.name}` === name)); if (full && light[name]) { const lo: V3 = [1e9, 1e9, 1e9], hi: V3 = [-1e9, -1e9, -1e9]; for (const { attrs } of src.meshes[full.mesh].prims) { const P = attrs.POSITION.data; for (let i = 0; i < P.length; i += 3) for (let a = 0; a < 3; a++) { const x = P[i + a]; if (x < lo[a]) lo[a] = x; if (x > hi[a]) hi[a] = x; } } m.min = lo; m.max = hi; m.center = [0, 1, 2].map(a => (lo[a] + hi[a]) / 2) as V3; m.radius = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2; }
+    const own = throws.get(name.replace(/_near$/, '')), part = /^(.+)\/(wheel_|truck_)/.exec(name); m.miss = light[name]?.miss;
+    if (own) m.lods = m.lods.map(l => ({ ...l, casts: own })); else if (part && (throws.has(part[1]) || (part[1] === 'board' && throws.has('deck')))) m.lods = m.lods.map(l => ({ ...l, casts: [] }));
+    else if (m.miss && !m.lods.some(l => l.casts.some(p => p.mat.cutout))) m.lods = m.lods.map((l, i) => ({ ...l, casts: m.lods[Math.min(i + 1, m.lods.length - 1)].casts }));       // a shadow is a level coarser than what throws it. Not that of leaves, one sees every gap of it on the road
+  }
 }
 
 /** The parts as a shadow sees them: neighbours in the index buffer become one as long as neither pictures nor movement tell them apart. */

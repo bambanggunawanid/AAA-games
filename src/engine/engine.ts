@@ -120,6 +120,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const half = gl && !packerOf(g).able() ? 0.5 : 1; if (gl) coarser = Math.log2(1024 / (half * q.maxTexture));          // WebGL that cannot pack them either is an old phone with little memory
   const how = (m: string) => { const person = /^(rider|alien)/.test(m); return { maxTexture: half * (g.pack ? q.maxTexture : Math.min(q.maxTexture, person ? 1024 : 512)), keep: person || m === 'gear' || m === 'hover' || m === 'event' || m === 'street', fine: lite && person ? /shirt|skin/ : undefined, cut: gl && !person ? half * q.maxTexture : undefined, shrink: lite }; };
   const sky = computeSky(SUN, { haze: EVENING.haze });
+  if (lite) lib.coarse('world/coarse.png');
   const first = FIRST.map(m => optional(lib.add(m, how(m)), () => null));
   const bodies = optional(files.bytes('world/cars.png').then(decodePng).then(p => { const s = readShapes(p); if (!s) throw new Error('world/cars.png does not hold the shapes of the cars'); return s; }), boxShapes);
   const nature = optional(files.bytes('world/nature.png').then(decodePng).then(readNature), () => null);

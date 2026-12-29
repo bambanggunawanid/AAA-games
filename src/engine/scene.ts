@@ -8,6 +8,7 @@ import type { Surface } from './surface.ts';
 import { MAX_SPOTS } from './wgsl/common.ts';
 import { type Mat4, type V3, quat, rng } from './math.ts';
 import { LISTS, createCull } from './gl/cull.ts';
+import { ladder, levelAt } from './levels.ts';
 
 export const VIEW_SLOTS: Slot[] = ['uniform', 'read', 'read', 'read'];
 export const CASCADES = 4;
@@ -16,13 +17,21 @@ const MAX_DYN = 512, MAX_JOINTS = 24 * 64 * 2 * 3;
 export interface InstanceFile { types: string[]; count: number; pos: number[]; quat: number[]; scale: number[]; type: number[]; tint: number[] }
 
 /** Distances (metres, at scale 1 and a 60 degree lens) where detail levels end, last = gone; and how far a shadow stretches the culling sphere. */
-const RANGES: [RegExp, number[], number][] = [
+export const RANGES: [RegExp, number[], number][] = [
   [/^(oak|cypress|pine|euca|palm)/, [24, 62, 150, 9000], 1.1], [/^fan_/, [13, 42, 230], 1.05], [/^(barrier|picket|stone_wall|wood_gate)/, [18, 60, 420], 1.05], [/^(flag|bunting|podium|tent|speakers|bleachers|bus_stop|fruit|billboard|lamp_post|lantern|string|mail_row|road_work|telescope|campfire)/, [26, 90, 900], 1.05],
   [/^(farmhouse|ranch|barn|cabin|gas_station|diner|greenhouse|water_tower|windpump)/, [48, 170, 5000], 1.05], [/^(lighthouse|radio_mast|turbine|sail|fishing_boat)/, [90, 400, 16000], 1.05], [/^(cow|horse|deer|seal|pelican|dog)/, [20, 70, 700], 1.05],
   [/^(pampas|ceanothus|manzanita|reeds|fern|log_|stump|driftwood|rock_mossy)/, [9, 30, 380], 1.1], [/^(iceplant|weed|branch|leaf_litter)/, [6, 20, 95], 1], [/^(shrub|agave)/, [9, 30, 520], 1.1], [/^cliff/, [22, 75, 2600], 1.1], [/^outcrop/, [18, 60, 2200], 1.1], [/^seastack/, [160, 600, 12000], 1.05],
   [/^rock/, [7, 26, 420], 1.1], [/^pebbles/, [5, 16, 70], 1], [/^pole/, [22, 1600], 1], [/^(sign|chevron|delineator|cone|mailbox|trash|boulder)/, [16, 420], 1], [/^(guardrail|fence)/, [16, 700], 1],
   [/^bridge/, [260, 9000], 1.1], [/^(wagon|van|pickup)/, [16, 55, 900], 1.05], [/.*/, [40, 160, 2500], 1.05],
 ];
+
+/** People are looked at more closely, and cars with their smooth sides most of all. One rides through arches and over bridges. */
+const PEOPLE = 1.3, CARS = 2, CAR = /^(wagon|van|pickup)$/, THROUGH = /^(arch|bridge|bunting|string)/;
+/** The levels of a standing thing in the light way and where each of them ends; `r` are its RANGES. */
+export function levelsOf(name: string, m: { miss?: readonly number[]; lods: readonly { tris: number }[]; min: ArrayLike<number>; max: ArrayLike<number> }, r: readonly number[]): { take: number[]; ends: number[] } {
+  const gone = r[r.length - 1]; if (m.miss) return ladder(m.lods.map((l, i) => ({ tris: l.tris, miss: m.miss![i] * (CAR.test(name) ? CARS : 1) })), gone, Math.max(m.max[0] - m.min[0], m.max[2] - m.min[2]) / 2, THROUGH.test(name));
+  const take = m.lods.map((_, l) => l).slice(0, 4); return { take, ends: take.map((l, i) => (i + 1 < take.length ? r[Math.min(l, r.length - 2)] : gone)) };
+}
 
 /** One list out of several. */
 export function joinInstances(list: readonly InstanceFile[]): InstanceFile {
@@ -32,13 +41,13 @@ export function joinInstances(list: readonly InstanceFile[]): InstanceFile {
 }
 
 export interface DynDraw { model: string; m: Mat4; prev: Mat4; tint?: number[]; extra?: number[]; lod?: number; shadow?: boolean }
-export interface SkinDraw { model: string; joints: Float32Array; prev: Float32Array; tints: (name: string) => number[]; flutter: number; lod: number; center: V3; shadow?: boolean }
+export interface SkinDraw { model: string; joints: Float32Array; prev: Float32Array; tints: (name: string) => number[]; flutter: number; lod: number; center: V3; shadow?: boolean; /** The own rider: always in the middle of the picture, so he never changes his level. */ hold?: boolean }
 
 export interface Scene {
   viewLayout: GPUBindGroupLayout;
   instances: { file: InstanceFile; buffer: GPUBuffer; names: string[] };
-  /** Objects that move or change this frame. Call before `prepare`. */
-  begin(): void; add(d: DynDraw): void; addSkinned(d: SkinDraw): void;
+  /** Objects that move or change this frame. Call before `prepare`. `eye`: where the lens will be, for the levels of the light way. */
+  begin(eye?: V3): void; add(d: DynDraw): void; addSkinned(d: SkinDraw): void;
   prepare(enc: GPUCommandEncoder, planes: Float32Array, cascades: Mat4[], active: boolean[], eye: V3, lodScale: number, density?: number, ahead?: V3): void;
   /** For tests: what the GPU wanted to draw although the survey had left it out, triangles per view, and how many draws there would be without the survey. */
   check(): Promise<{ missing: string[]; tris: number[]; all: number; /** Draw calls of the survey by model, camera and shadows apart. */ by: Map<string, [number, number]> }>;
@@ -112,12 +121,12 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
   const kinds = new ArrayBuffer(Math.max(1, used.length) * 48), kf = new Float32Array(kinds), ku = new Uint32Array(kinds), slots = Math.max(1, used.length) * 20, base = new Uint32Array(slots); let total = 0;
   const items: Item[][] = [[], [], [], [], []], draws: number[] = [], glass: Item[] = [], facts: Fact[] = [];
   for (let k = 0; k < used.length; k++) {
-    yield; const name = used[k], m = models[k], [, r, sh] = RANGES.find(([re]) => re.test(name))!, L = Math.min(4, m.lods.length), lod = [1e9, 1e9, 1e9, r[r.length - 1]]; for (let i = 0; i < L - 1; i++) lod[i] = r[Math.min(i, r.length - 2)];
+    yield; const name = used[k], m = models[k], [, r, sh] = RANGES.find(([re]) => re.test(name))!, few1 = look_.lite ? levelsOf(name, m, r) : null, L = few1 ? few1.take.length : Math.min(4, m.lods.length), lod = [1e9, 1e9, 1e9, r[r.length - 1]]; for (let i = 0; i < L - 1; i++) lod[i] = few1 ? few1.ends[i] : r[Math.min(i, r.length - 2)]; const levels = few1 ? few1.take.map(l => m.lods[l]) : m.lods;
     const small = m.radius < 1 && /^(rock|pebbles)/.test(name), flat = (small && name === 'pebbles_a') || (look_.lite && /^(weed|leaf_litter|branch_litter|iceplant|pebbles)/.test(name)), groups = new Map<number, Item[]>(), few = /^(shrub|pebbles|rock_[a-f]$|agave|pampas|iceplant|ceanothus|manzanita|fern|reeds|weed|branch|leaf|driftwood|fan_)/.test(name); let all = 0;
     kf.set([...m.center, m.radius, ...lod], k * 12); ku[k * 12 + 8] = L; ku[k * 12 + 9] = (flat ? 0 : 1) | (few ? 2 : 0); kf[k * 12 + 10] = sh;
     for (let v = 0; v < 5; v++) for (let l = 0; l < 4; l++) {
       const s = k * 20 + v * 4 + l; base[s] = total; if (l >= L) continue; total += per[k];
-      for (const prim of v ? m.lods[l].casts : m.lods[l].prims) { const it = { slot: s, prim, at: base[s] * 4, index: draws.length / 4, list: k * LISTS + v * 4 + l }; if (prim.mat.glass) glass.push(it); else { items[v].push(it); const key = s % 20 + 20 * prim.mat.order, at = groups.get(key); if (at) at.push(it); else groups.set(key, [it]); } draws.push(prim.count, prim.first, prim.base, s); }
+      for (const prim of v ? levels[l].casts : levels[l].prims) { const it = { slot: s, prim, at: base[s] * 4, index: draws.length / 4, list: k * LISTS + v * 4 + l }; if (prim.mat.glass) glass.push(it); else { items[v].push(it); const key = s % 20 + 20 * prim.mat.order, at = groups.get(key); if (at) at.push(it); else groups.set(key, [it]); } draws.push(prim.count, prim.first, prim.base, s); }
       if (!v || !flat) all |= 1 << (v * 4 + l);
     }
     facts.push({ ...squares(own[k], f, m.radius + Math.hypot(m.center[0], m.center[1], m.center[2])), reach: m.radius, off: Math.hypot(m.center[0], m.center[1], m.center[2]), lod, levels: L, casts: !flat, stretch: sh, groups, bits: 0, all, center: m.center, radius: m.radius, small: few });
@@ -144,6 +153,8 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
 
   // moving things
   const dyn = new Float32Array(MAX_DYN * 32), dynBuf = buffer(g, 'moving', dyn.byteLength, U.storage), jt = new Float32Array(MAX_JOINTS * 4), jointBuf = buffer(g, 'joints', jt.byteLength, U.storage);
+  /** Of something that moves: the level asked for, or, where the light way knows better, the coarsest one that shows no difference at this distance. */
+  let lens: V3 = [0, 0, 0], fine = 0.47; const levelOf = (m: Model, lod: number, c: V3, keen = 1): number => (m.miss ? levelAt(m.miss, 0, Math.hypot(c[0] - lens[0], c[1] - lens[1], c[2] - lens[2]) / (fine * keen)) : Math.min(lod, m.lods.length - 1));
   let nd = 0, nj = 0; const dynItems: { prim: Item['prim']; at: number; /** For shadows, or for the eye. */ cast: boolean; skin: boolean; c: V3; r: number }[] = [], look = new Float32Array(24);
   const viewLayout = layout(g, 'view', VIEW_SLOTS, 1 | 2), views = Array.from({ length: CASCADES + 1 + (look_.lite ? 0 : MAX_SPOTS) }, (_, i) => { const b = buffer(g, `view ${i}`, 80, U.uniform); return { b, d: new Float32Array(20), group: bind(g, viewLayout, [b, S.instBuf, dynBuf, jointBuf], `view ${i}`) }; });
 
@@ -250,22 +261,23 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
       const old = S; S = next; for (const i of hidden) this.hide(i, true); views.forEach((v, i) => { v.group = bind(g, viewLayout, [v.b, S.instBuf, dynBuf, jointBuf], `view ${i}`); }); forget(); S.fresh = true;
       void g.queue.onSubmittedWorkDone().then(() => { for (const b of old.gone) b.destroy(); });
     },
-    begin() { nd = 0; nj = 0; dynItems.length = 0; },
+    begin(eye) { nd = 0; nj = 0; dynItems.length = 0; if (eye) lens = eye; },
     add(d) {
       const m = lib.models.get(d.model); if (!m || nd >= MAX_DYN) return; const o = nd * 32;
       putMatrix(o, d.m); putMatrix(o + 12, d.prev); dyn.set(d.tint ?? [1, 1, 1], o + 24); dyn[o + 27] = 1; dyn.set(d.extra ?? [0, 0, 0, 0], o + 28);
       const c: V3 = [0, 1, 2].map(a => d.m[a] * m.center[0] + d.m[a + 4] * m.center[1] + d.m[a + 8] * m.center[2] + d.m[a + 12]) as V3, r = m.radius * 1.05;
-      const L = m.lods[Math.min(d.lod ?? 0, m.lods.length - 1)]; for (const prim of L.prims) dynItems.push({ prim, at: nd, cast: false, skin: false, c, r }); if (d.shadow !== false) for (const prim of L.casts) dynItems.push({ prim, at: nd, cast: true, skin: false, c, r }); nd++;
+      const L = m.lods[levelOf(m, d.lod ?? 0, c, CAR.test(d.model) ? CARS : 1)]; for (const prim of L.prims) dynItems.push({ prim, at: nd, cast: false, skin: false, c, r }); if (d.shadow !== false) for (const prim of L.casts) dynItems.push({ prim, at: nd, cast: true, skin: false, c, r }); nd++;
     },
     addSkinned(d) {
       const m = lib.models.get(d.model), k = d.joints.length / 4; if (!m || nj + k * 2 > MAX_JOINTS) return; jt.set(d.joints, nj * 4); jt.set(d.prev, (nj + k) * 4);
-      const L = m.lods[Math.min(d.lod, m.lods.length - 1)]; if (d.shadow !== false && nd < MAX_DYN) for (const prim of L.casts) dynItems.push({ prim, at: nd, cast: true, skin: true, c: d.center, r: 1.5 });
+      const L = m.lods[d.hold && m.miss ? 0 : levelOf(m, d.lod, d.center, PEOPLE)]; if (d.shadow !== false && nd < MAX_DYN) for (const prim of L.casts) dynItems.push({ prim, at: nd, cast: true, skin: true, c: d.center, r: 1.5 });
       for (const prim of L.prims) { if (nd >= MAX_DYN) break; const o = nd * 32; dyn.set(d.tints(prim.mat.name), o + 24); dyn[o + 27] = 1; dyn.set([d.flutter, nj, k, 0], o + 28); dynItems.push({ prim, at: nd, cast: false, skin: true, c: d.center, r: 1.5 }); nd++; }
       nj += k * 2;
     },
     setView(slot, m, opts) { const v = views[slot]; v.d.set(m); if (opts) v.d.set(opts, 16); write(g, v.b, 0, v.d); },
     viewGroup: slot => views[slot].group,
     prepare(enc, planes, cascades, active, eye, lodScale, density = 1, ahead = [0, 0, 1]) {
+      fine = lodScale;
       look.set(planes.subarray(0, 24)); if (!soft) survey(eye, ahead, lodScale, cascades.slice(0, look_.lite ? 2 : CASCADES));
       if (nd) write(g, dynBuf, 0, dyn, nd * 128); if (nj) write(g, jointBuf, 0, jt, nj * 16);
       if (soft) { calls = 0; S.cull.run(planes, cascades, active, eye, lodScale, density); send(); return; }

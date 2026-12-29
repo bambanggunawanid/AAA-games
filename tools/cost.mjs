@@ -1,10 +1,11 @@
 /** What one picture of the ride costs a phone, counted at places along the road, in a browser without a graphics card. Numbers, no pictures:
- *    node tools/cost.mjs [--at 200,600,1000] [--every 300] [--w 915] [--h 412] [--step 1] [--night 1] [--bots 3] [--only calls,area,time,hidden,cpu] [--json out.json] [--port 5850] [--limit 280]
+ *    node tools/cost.mjs [--at 200,600,1000] [--every 300] [--w 915] [--h 412] [--step 1] [--night 1] [--bots 3] [--only calls,area,time,hidden,cpu] [--sight 1] [--json out.json] [--port 5850] [--limit 280]
  *  calls   what is asked of the driver, draws, corners and triangles, bytes sent
  *  area    how much of the screen each kind of surface works on, and how much of that is still seen in the end (1.00 = the whole screen once)
  *  time    how long the software rasteriser needs for each kind alone: a rough scale for how heavy its shader is, no time of a phone
  *  hidden  what was drawn although a hill stands before it: things, land, by rays over the heights
  *  cpu     JavaScript for one picture, by part; nothing is drawn meanwhile
+ *  With --sight 1 the camera is not shown what a hill hides, found by the same rays: a picture as cheap as a perfect table in sight.ts would make it. Shadows stay.
  *  It always draws with WebGL, as phones do (--gl plain: without the extensions that few of them have). `--step` 0..3 as in quality.ts. */
 import { createReadStream, existsSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -14,13 +15,13 @@ import { createServer } from 'vite';
 process.on('unhandledRejection', e => { console.error(String(e).slice(0, 400)); process.exit(1); });
 const { chromium } = createRequire(import.meta.url)('playwright'), args = process.argv.slice(2), opt = (n, d) => { const i = args.lastIndexOf(`--${n}`); return i < 0 ? d : args.splice(i, 2)[1]; };
 const root = resolve(import.meta.dirname, '..'), every = +opt('every', 0), places = every ? Array.from({ length: Math.floor(4000 / every) }, (_, i) => 80 + i * every) : opt('at', '300,900,1500,2100,2600,3100,3700').split(',').map(Number), w = +opt('w', 915), h = +opt('h', 412), step = +opt('step', 1), night = opt('night', '') === '1', bots = +opt('bots', 3);
-const only = new Set(opt('only', 'calls,area,time,hidden,cpu').split(',')), json = opt('json', ''), port = +opt('port', 5850), limit = +opt('limit', 280), gl = opt('gl', '1'), t0 = Date.now(), at = () => `${((Date.now() - t0) / 1000).toFixed(0)} s`;
+const only = new Set(opt('only', 'calls,area,time,hidden,cpu').split(',')), json = opt('json', ''), sight = opt('sight', '') === '1', port = +opt('port', 5850), limit = +opt('limit', 280), gl = opt('gl', '1'), t0 = Date.now(), at = () => `${((Date.now() - t0) / 1000).toFixed(0)} s`;
 
 /** The engine tells this tool what it draws. Only here: the game itself knows nothing of it. */
 const TAPS = [
   [/src\/engine\/gl\/device\.ts$/, [['ready(false, from, 0)) {', 'ready(false, from, 0) && (globalThis as any).COST.draw(gl, pipe!.label, n, many)) {'], ['ready(true, from, base)) {', 'ready(true, from, base) && (globalThis as any).COST.draw(gl, pipe!.label, n, many)) {'],
     ['canvas.height : Math.max(1, t.height >> v.mip);', 'canvas.height : Math.max(1, t.height >> v.mip); (globalThis as any).COST.pass(d.label ?? \'\', w, h);'], ['gl.COLOR_BUFFER_BIT, gl.NEAREST); gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, COLOUR_ONLY);', 'gl.COLOR_BUFFER_BIT, gl.NEAREST); (globalThis as any).COST.resolved(gl, to, t.width, t.height); gl.bindFramebuffer(gl.READ_FRAMEBUFFER, from); gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, COLOUR_ONLY);']]],
-  [/src\/engine\/gl\/cull\.ts$/, [['for (let l = 0; l < len.length; l++) { const m = count[l] = len[l];', '(globalThis as any).COST.things = { P, at, kinds, len, lists }; for (let l = 0; l < len.length; l++) { const m = count[l] = len[l];']]],
+  [/src\/engine\/gl\/cull\.ts$/, [['for (let l = 0; l < len.length; l++) { const m = count[l] = len[l];', '(globalThis as any).COST.things = { P, at, kinds, len, lists }; (globalThis as any).COST.sieve?.(); for (let l = 0; l < len.length; l++) { const m = count[l] = len[l];']]],
   [/src\/engine\/terrain\.ts$/, [['if (count) write(g, nb, 0, sorted, count * 16);', '(globalThis as any).COST.nodes = { sorted, count }; if (count) write(g, nb, 0, sorted, count * 16);']]],
 ];
 const plugins = [{ name: 'taps', enforce: 'pre',
@@ -55,11 +56,18 @@ await page.addInitScript(({ step, night }) => {
 }, { step, night });
 await page.goto(`${base}?test&gl=${gl}&shadow=1024`); await page.waitForFunction(() => window.duskline || window.dusklineFailed, null, { timeout: limit * 1000 }); const failed = await page.evaluate(() => window.dusklineFailed); if (failed) { console.log(failed); process.exit(1); }
 await page.evaluate(() => window.duskline.engine.enrich()); console.error(`loaded at ${at()}`);
-const out = await page.evaluate(async ({ places, only, night, bots, step }) => {
+const out = await page.evaluate(async ({ places, only, night, bots, step, sight }) => {
   const D = window.duskline, C = window.COST, gl = D.engine.g.gl.gl, sleep = () => new Promise(ok => setTimeout(ok)), done = [], DT = 1 / 60; let now = performance.now(); D.engine.setQuality({ ...D.engine.quality, name: 'fixed' });
   const render = D.engine.render; D.engine.render = f => { window.COST_EYE = [f.camera.x, f.camera.y, f.camera.z]; render(f); }; D.size(); D.game.actions.ride(0, night ? 1 : 0); const go = (sec, paint = false) => { for (let i = 0; i < Math.round(sec / DT); i++) { now += DT * 1000; D.game.step(now, DT); if (paint) D.game.paint(); } }; go(6); D.ui.render(D.model); D.size(); void bots;
   const land = D.engine.shared.land, height = (x, z) => land.height(x, z), clear = (e, x, y, z) => { const dx = x - e[0], dy = y - e[1], dz = z - e[2], l = Math.hypot(dx, dz); for (let t = 3; t < l - 6; t += Math.max(2, t * 0.02)) { const k = t / l; if (height(e[0] + dx * k, e[2] + dz * k) > e[1] + dy * k + 0.15) return false; } return true; };
   const paint = mode => { C.mode = mode; D.game.paint(); const px = new Uint8Array(4); C.raw.readPixels.call(gl, 0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); };
+  // a sphere is seen if one of six places on it is, a square of land if one of 81 is
+  const ball = (e, [x, y, z, R]) => clear(e, x, y + R * 0.8, z) || clear(e, x, y, z) || clear(e, x + R * 0.6, y + R * 0.3, z) || clear(e, x - R * 0.6, y + R * 0.3, z) || clear(e, x, y + R * 0.3, z + R * 0.6) || clear(e, x, y + R * 0.3, z - R * 0.6), square = (e, x, z, size) => { for (let a = 0; a <= 8; a++) for (let b = 0; b <= 8; b++) { const u = x + size * a / 8, v = z + size * b / 8; if (clear(e, u, height(u, v) + 0.5, v)) return true; } return false; };
+  if (sight) {
+    let from = [1e9, 0, 0], known = new Map(); const at = () => { const e = window.COST_EYE; if (Math.hypot(e[0] - from[0], e[1] - from[1], e[2] - from[2]) > 4) { from = e; known = new Map(); } return from; }, ask = (k, f) => { let v = known.get(k); if (v === undefined) known.set(k, v = f()); return v; };
+    C.sieve = () => { const { P, at: where, len, lists } = C.things, e = at(); for (let l = 0; l < len.length; l++) { if (l % 12 > 3) continue; const a = lists[l]; let m = 0; for (let i = 0; i < len[l]; i++) { const id = a[i], o = where[id & 0xfffff]; if (ask(o, () => ball(e, P.subarray(o * 4, o * 4 + 4)))) a[m++] = id; } len[l] = m; } };
+    const Q = D.engine.shared.terrain.squares; if (Q) { const was = Q.seen; Q.seen = (x, z, size) => (!was || was(x, z, size)) && ask(`${x} ${z} ${size}`, () => square(at(), x, z, size)); }
+  }
   for (const s of places) {
     const ride = D.game.state.ride, r = { s }; ride.put(s, 0.6, 15); go(0.7); for (let i = 0; i < 3; i++) { go(DT); paint(''); } r.size = D.engine.stats().split(' at ')[0];
     // two pictures, because the second shadow box is drawn in every other one
@@ -69,16 +77,16 @@ const out = await page.evaluate(async ({ places, only, night, bots, step }) => {
     if (only.includes('time')) { r.time = {}; const run = () => { let best = 1e9; for (let i = 0; i < 3; i++) { const t = performance.now(); paint(C.mode); best = Math.min(best, performance.now() - t); } return best; }; C.mode = 'only'; C.pick = '-'; const empty = run(); for (const k of kinds) { C.mode = 'only'; C.pick = k; r.time[k] = Math.max(0, run() - empty); } C.mode = ''; r.time['all of it'] = run(); r.time['passes, shadows, glow'] = empty; }
     if (only.includes('hidden')) {
       const p = D.engine.shared, T = C.things, e = window.COST_EYE; const list = {}; let n = 0, gone = 0;
-      for (let k = 0; k < T.kinds.length; k++) for (let l = 0; l < 4; l++) { const at_ = k * 12 + l, m = T.len[at_]; for (let i = 0; i < m; i++) { const o = T.at[T.lists[at_][i] & 0xfffff] * 4, [x, y, z, R] = T.P.subarray(o, o + 4), see = clear(e, x, y + R * 0.8, z) || clear(e, x, y, z) || clear(e, x + R * 0.6, y + R * 0.3, z) || clear(e, x - R * 0.6, y + R * 0.3, z) || clear(e, x, y + R * 0.3, z + R * 0.6) || clear(e, x, y + R * 0.3, z - R * 0.6); n++; if (!see) gone++; const q = list[`${k} ${l}`] ??= [0, 0]; q[0]++; if (!see) q[1]++; } }
+      for (let k = 0; k < T.kinds.length; k++) for (let l = 0; l < 4; l++) { const at_ = k * 12 + l, m = T.len[at_]; for (let i = 0; i < m; i++) { const o = T.at[T.lists[at_][i] & 0xfffff] * 4, see = ball(e, T.P.subarray(o, o + 4)); n++; if (!see) gone++; const q = list[`${k} ${l}`] ??= [0, 0]; q[0]++; if (!see) q[1]++; } }
       // triangles of what no hill hides: that is what the table of sight.ts leaves over
       const names = p.scene.instances.names, each = new Map((await p.scene.tally()).filter(o => o.view === 0).map(o => [`${o.model} ${o.lod}`, o.tris / o.n])); let left = 0; for (const [k, [a, b]] of Object.entries(list)) { const [kind, l] = k.split(' '); left += (a - b) * (each.get(`${names[kind]} ${l}`) ?? 0); }
       const tally = (await p.scene.tally()).filter(o => o.view === 0 && o.model !== 'moving'); let tris = 0; for (const o of tally) tris += o.tris; r.things = { n, hidden: gone, tris, left };
-      const N = C.nodes; let patches = 0, dark = 0; for (let i = 0; i < N.count; i++) { const [x, z, size] = N.sorted.subarray(i * 4, i * 4 + 4); let see = false; for (let a = 0; a <= 8 && !see; a++) for (let b = 0; b <= 8 && !see; b++) { const u = x + size * a / 8, v = z + size * b / 8; see = clear(e, u, height(u, v) + 0.5, v); } patches++; if (!see) dark++; } r.land = { patches, hidden: dark, left: (patches - dark) / patches * (r.rows?.terrain?.corners ?? 0) / 3 };
+      const N = C.nodes; let patches = 0, dark = 0; for (let i = 0; i < N.count; i++) { const see = square(e, ...N.sorted.subarray(i * 4, i * 4 + 3)); patches++; if (!see) dark++; } r.land = { patches, hidden: dark, left: (patches - dark) / patches * (r.rows?.terrain?.corners ?? 0) / 3 };
     }
     if (only.includes('cpu')) { const steps = [], paints = []; for (let i = 0; i < 90; i++) { now += DT * 1000; const a = performance.now(); D.game.step(now, DT); const b = performance.now(); C.mode = 'none'; D.game.paint(); const c = performance.now(); C.mode = ''; steps.push(b - a); paints.push(c - b); if (i % 10 === 9) await sleep(); } const mid = a => a.sort((x, y) => x - y)[a.length >> 1]; r.cpu = { step: mid(steps), paint: mid(paints), worst: Math.max(...steps) + Math.max(...paints) }; }
     done.push(r); await sleep();
   } return { step: D.engine.step, quality: D.engine.quality, places: done };
-}, { places, only: [...only], night, bots, step });
+}, { places, only: [...only], night, bots, step, sight });
 clearTimeout(killer); await browser.close(); await server.close(); if (json) writeFileSync(json, JSON.stringify(out));
 
 /* ---------- tables ---------- */

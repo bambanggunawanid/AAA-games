@@ -112,6 +112,7 @@ node tools/falls.ts fall.png --seed 1 --hit 6                  # one hit by a ca
 node tools/crash.mjs --car van --speed 16 --out van.png        # the same in the real game as a film strip, from its own camera and from the side (--offset, --cross, --night 1, --who 3; --rail 1, --tree 1, --cause highside)
 node tools/bake-cars.mjs                                       # measures the cars again after a change of their models; whoever falls runs into these shapes
 node tools/bake-nature.mjs                                     # the same for rocks and trees
+node tools/bake-coarse.mjs                                     # makes the lighter levels that phones draw; --file props,rocks does only the models that have changed
 ```
 
 Rebuilding art needs Blender 5.3 as a Python module (`pip install bpy numpy scipy numba scikit-image pillow`); the header of each script in `art/` says how to run it.
