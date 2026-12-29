@@ -19,7 +19,7 @@ export function ladder(all: readonly Step[], gone: number, wide: number, through
   // what a level costs at each of these distances, in triangles. The road leads past as many things far away as close by, but hills hide the far ones
   const cost = all.map(({ tris, miss }) => at.map(d => { const off = miss * PIXELS / Math.max(2, d - R); return (tris + (off > FREE ? 1e5 * off : 0)) * d / (1 + d / 300) ** 2; }));
   let best: number[] = [0], least = Infinity; const sum = (set: readonly number[]) => { let s = 0; for (let i = 0; i < at.length; i++) { let c = Infinity; for (const l of set) c = Math.min(c, cost[l][i]); s += c; } return s; };
-  const go = (from: number, set: number[]) => { for (let l = from; l < all.length; l++) { set.push(l); const s = sum(set); if (s < least * 0.985) { least = s; best = [...set]; } if (set.length < 4) go(l + 1, set); set.pop(); } }; go(0, []);
+  const go = (from: number, set: number[]) => { for (let l = from; l < all.length; l++) { set.push(l); const s = sum(set) * (1 + 0.015 * set.length); if (s < least) { least = s; best = [...set]; } if (set.length < 4) go(l + 1, set); set.pop(); } }; go(0, []);
   // each of them ends where the next one is worth more
   const take: number[] = [], ends: number[] = []; for (let i = 0, l = -1; i < at.length; i++) { let k = 0; for (let j = 1; j < best.length; j++) if (cost[best[j]][i] < cost[best[k]][i]) k = j; if (k > l) { if (l >= 0) ends.push(at[i]); take.push(best[k]); l = k; } } ends.push(gone);
   return { take, ends };
