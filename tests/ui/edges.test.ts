@@ -27,7 +27,7 @@ describe('the dark edges of a ride', () => {
 });
 describe('the words of the style sheet', () => {
   it('mean one thing each: what is reckoned with is always a length', () => {
-    const text = css.replace(/\/\*[\s\S]*?\*\//g, ''), values = (n: string) => [...text.matchAll(new RegExp(`--${n}:\\s*([^;}]+)`, 'g'))].map(m => m[1]), used = new Set([...text.matchAll(/\b(?:min|max|clamp|calc)\((?:[^()]|\([^()]*\))*\)/g)].flatMap(m => [...m[0].matchAll(/var\(--([\w-]+)/g)].map(x => x[1])));
+    const text = css.replace(/\/\*[\s\S]*?\*\//g, ''), values = (n: string) => [...text.matchAll(new RegExp(`--${n}:\\s*([^;}]+)`, 'g'))].map(m => m[1]), used = new Set([...text.matchAll(/[\s{;](?:width|height|top|left|right|bottom|gap|inset|margin|padding)[\w-]*:([^;}]+)/g)].flatMap(m => [...m[1].matchAll(/var\(--([\w-]+)/g)].map(x => x[1])));
     expect(used.has('wide') && used.has('side')).toBe(true); for (const n of used) for (const v of values(n)) expect(v, `--${n}`).not.toMatch(/rgb|,\s*0\s/);
   });
 });
