@@ -25,3 +25,9 @@ describe('the dark edges of a ride', () => {
     const t = edges(800, 360, 0.5, 0.25); expect([t[1], t[2]]).toEqual([0.25, 0.5]); expect(t[0]).toBeCloseTo(0.4); let dark = t[0]; const y = 0.1; for (let i = 0; i < 4; i++) dark += t[12 + i] * Math.min(1, Math.max(0, (y - t[4 + i]) * t[8 + i])); expect(dark).toBeCloseTo(drawn(800, 360, y), 5);
   });
 });
+describe('the words of the style sheet', () => {
+  it('mean one thing each: what is reckoned with is always a length', () => {
+    const text = css.replace(/\/\*[\s\S]*?\*\//g, ''), values = (n: string) => [...text.matchAll(new RegExp(`--${n}:\\s*([^;}]+)`, 'g'))].map(m => m[1]), used = new Set([...text.matchAll(/\b(?:min|max|clamp|calc)\((?:[^()]|\([^()]*\))*\)/g)].flatMap(m => [...m[0].matchAll(/var\(--([\w-]+)/g)].map(x => x[1])));
+    expect(used.has('wide') && used.has('side')).toBe(true); for (const n of used) for (const v of values(n)) expect(v, `--${n}`).not.toMatch(/rgb|,\s*0\s/);
+  });
+});

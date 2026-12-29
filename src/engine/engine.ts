@@ -3,7 +3,7 @@ import type { Track, CameraPose } from '../game/types.ts';
 import { type Solid, collectObstacles } from '../game/obstacles.ts';
 import { type Shapes, boxShapes, readNature, readShapes } from '../game/shapes.ts';
 import { type Gpu, type ScreenPass, T, U, bind, buffer, dataTexture, generateMips, layout, screenPass, screenPassLater, shadersReady, target, write } from './gpu.ts';
-import { type Files, decodePng, openFiles, program } from './files.ts';
+import { type Files, decodePng, openFiles, plainBytes } from './files.ts';
 import { computeSky, halves, openSky, SKY_H, SKY_W, type SkyData, skyInPieces } from './atmosphere.ts';
 import { EVENING, MOON, NIGHT, SUN, dusk } from './evening.ts';
 import { F, FRAME_FLOATS, MAX_LAMPS, MAX_SPOTS } from './wgsl/common.ts';
@@ -123,12 +123,12 @@ export const LATER: readonly string[] = ['crowd', 'street', 'places', 'trees2', 
 export const ANYTIME: readonly string[] = ['gear', 'hover', 'alien_a', 'alien_b', 'ufo', 'rider_c', 'rider_d', 'rider_e', 'rider_f'];
 
 export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: string, track: Track | ((f: Files) => Promise<Track>), quality: Quality, progress: (p: number, label: string) => void, offscreen = false, start: number | Found = 1): Promise<Engine> {
-  const files = await openFiles(base); if (g.gl) await g.gl.open(await program(files, 'gl/naga'));                                     // without WebGPU the shaders are translated first
+  const files = await openFiles(base); if (g.gl) await g.gl.open(await plainBytes(files, 'gl/naga', 'wasm'));                                     // without WebGPU the shaders are translated first
   const chores = createChores();
   const bank = textureBank(g), lib = createLibrary(g, files, bank, chores), dev = g.device; let q = quality;
   const lite = q.lite, { gl } = g; let coarser = 0; if (lite) g.patch = gl ? c => gl.patch(patch(c, baked), coarser) : c => patch(c, baked);
-  /** Shadows of what stands still come from files (shade.ts); without them all things are drawn into the shadow maps. */
-  let baked = false; const sunlit = lite && files.has('world/shade-sun.bin') ? files.bytes('world/shade-sun.bin').then(openPages).catch(e => { console.warn('without baked shadows:', String(e)); return null; }) : null;
+  /** Shadows of what stands still come from files (shade.ts); without them all things are drawn into the shadow maps. The files know the whole land, so they are of no use where a part of it is left out. */
+  let baked = false; const sunlit = lite && q.whole && (files.has('world/shade-sun.bin') || files.has('world/shade-sun.json')) ? plainBytes(files, 'world/shade-sun', 'bin').then(openPages).catch(e => { console.warn('without baked shadows:', String(e)); return null; }) : null;
   progress(0, 'Looking at the map'); const tr = typeof track === 'function' ? await track(files) : track;
   const tick = setInterval(() => progress(files.progress() * 0.92, 'Fetching the coast'), 100); if (!q.whole) lib.spare = 0.15;
   /** `most`: longest side in pixels on the light way, which has little memory and cannot always compress; half of it where even that is too much. */
@@ -383,10 +383,11 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   }
 
   /** The size of the canvas in the light way, as a share of what was asked for. It follows the number of drawn pixels, but only when nobody sees it change: in the dark after a cut, and once more when a look has ended there. */
-  let wide = 0, wished = '', unseen = false; const canvasFor = (nw: number, nh: number): number => {
+  /** `beyond`: millions of pixels that did not fit into a window that has become smaller; they come back with it. */
+  let wide = 0, wished = '', unseen = false, room1 = 0, beyond = 0; const canvasFor = (nw: number, nh: number): number => {
     const all = Math.max(1, nw * nh), now = `${nw} ${nh} ${q.name === 'fixed'}`, best = Math.min(1, CANVAS.rows * (quality.whole ? 1 : 2 / 3) / Math.min(nw, nh), Math.sqrt(CANVAS.most / all)); if (q.name === 'fixed' || pinned) { wished = pinned ? '' : now; return best; }
-    let want = Math.sqrt(CANVAS.per * rhythm.found.pixels * 1e6 / all); if (want > best * 0.88) want = best; if (now === wished && !(unseen && Math.abs(Math.log(want / wide)) > 0.09)) return wide;
-    wished = now; wide = want; const most = all * best * best / 1e6, here = all * wide * wide / 1e6; rhythm.limits(STEPS.slice(0, quality.whole ? 4 : 2).map(x => Math.min(x.maxPixels / 1e6, here)), LEAST(most), GOOD(most)); return wide;
+    const back = beyond > 0 && now !== wished && rhythm.found.pixels > room1 * 0.9, had = back ? beyond : rhythm.found.pixels; let want = Math.sqrt(CANVAS.per * had * 1e6 / all); if (want > best * 0.88) want = best; if (now === wished && !(unseen && Math.abs(Math.log(want / wide)) > 0.09)) return wide;
+    wished = now; wide = want; const most = all * best * best / 1e6, here = all * wide * wide / 1e6; beyond = had > here ? had : 0; room1 = here; rhythm.limits(STEPS.slice(0, quality.whole ? 4 : 2).map(x => Math.min(x.maxPixels / 1e6, here)), LEAST(most), GOOD(most), back ? had : undefined); return wide;
   };
   /** Before a picture of the light way: does what the pace has decided. False if there is nothing new to see: while a ride is paused every eighth picture is enough, and the phone cools down. */
   let riding = false; const FREE = 12;
@@ -413,7 +414,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
       if (lite || !(['soft', 'contact', 'aoSlices', 'aoSteps', 'volumeSteps', 'bounce', 'mirror', 'lampShadows'] as const).some(k => n[k] !== q[k])) return change();
       wanted = n; const m = make(n); Promise.all([screenPassLater(g, ...m.light), screenPassLater(g, ...m.ao), screenPassLater(g, ...m.vol), screenPassLater(g, ...m.aoBlur)]).then(([light, ao, vol, aoBlur]) => { if (wanted !== n) return; varied = { light, ao, aoBlur, vol }; change(); }, e => { console.warn('quality stays as it is:', String(e)); if (wanted === n) wanted = null; });
     },
-    without: null, get scale() { return lite && q.name !== 'fixed' ? Math.sqrt(w * h / most(step1)) : scale; }, get drawn() { return [w, h] as const; }, begin(at) { pinned = null; wished = ''; rhythm.take(at); },
+    without: null, get scale() { return lite && q.name !== 'fixed' ? Math.sqrt(w * h / most(step1)) : scale; }, get drawn() { return [w, h] as const; }, begin(at) { pinned = null; wished = ''; beyond = 0; rhythm.limits(STEPS.map(x => x.maxPixels / 1e6).slice(0, quality.whole ? 4 : 2), 0.1, 0.55); rhythm.take(at); },
     fix(at) {
       if (lite) { began = 0; stands = -1; wished = ''; pinned = at && { step: clamp(Math.round(at.step), 0, quality.whole ? STEPS.length - 1 : 1), scale: clamp(at.scale, 0.3, 1) }; return; }
       pinned = at; scale = at ? clamp(at.scale, 0.3, 1) : pacer.scale; if (W) allocate(true);
@@ -423,6 +424,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
       if (lite || (q.name === 'fixed' && mode === 'auto')) return; if (Math.abs(pacer.scale - scale) > 1e-3) { scale = pacer.scale; if (W) allocate(true); }
     },
     resize(nw, nh) {
+      if (!(nw > 16 && nh > 16)) return;                                                              // a page that nobody sees yet has no size, and says nothing about how much there is to draw
       const k = lite ? canvasFor(nw, nh) : Math.min(1, Math.sqrt(q.maxPixels / Math.max(1, nw * nh))); nw = Math.max(16, Math.round(nw * k)); nh = Math.max(16, Math.round(nh * k)); if (nw === W && nh === H && ready) return; ready = true; stands = -1; W = nw; H = nh; if (ctx) { canvas.width = W; canvas.height = H; } else { screenTex?.destroy(); screenTex = target(g, 'screen', W, H, g.format, T.target); } allocate();
     },
     render(f) {

@@ -4,18 +4,19 @@ import { type Found, type Rhythm, createRhythm } from '../../src/engine/rhythm.t
 
 /** What a picture costs, in ms: `page` JavaScript, `driver` the browser's own work for the card, `fixed` + `pixel` for each million of them on the card. `load`: more in the forest; `heat`: everything
  *  slower. `clock`: the card tells its time, or one only hears when it is done, a few ms late. `lazy`: the card's clock goes down when there is little to do, as it does on every phone.
+ *  `busy`: ms that somebody else keeps the card busy for each picture. `then`: from this second on the screen has so many refreshes.
  *  `held`: the browser calls at every second refresh only, whatever there is to do. `dearer`: how much more a richer land costs. */
-interface Phone { hz: number; page: number; driver: number; fixed: number; pixel: number; clock?: 'card' | 'done'; lazy?: boolean; held?: boolean; dearer?: number; noise?: number; load?: (s: number) => number; heat?: (s: number) => number; hitch?: (i: number, s: number) => number }
+interface Phone { hz: number; page: number; driver: number; fixed: number; pixel: number; clock?: 'card' | 'done'; lazy?: boolean; held?: boolean; dearer?: number; noise?: number; load?: (s: number) => number; heat?: (s: number) => number; hitch?: (i: number, s: number) => number; busy?: (s: number) => number; then?: readonly [number, number] }
 /** Rides for some seconds with cuts in the dark at the given ones. The browser waits for the page and never lets more than two pictures be on their way. */
 function ride(r: Rhythm, f: Phone, seconds: number, cuts: readonly number[] = [0], from = 0) {
-  const v = 1000 / f.hz, base = r.step; let seed = 5, page = 0, driver = 0, card = 0, pace = 1, worked = 0, seen = 0, was = '', last = -1, i = 0; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }, about = () => 1 + (f.noise ?? 0.08) * (rnd() + rnd() - 1) * 2;
+  let v = 1000 / f.hz, t = 0; const base = r.step; let seed = 5, page = 0, driver = 0, card = 0, pace = 1, worked = 0, seen = 0, was = '', last = -1, i = 0; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }, about = () => 1 + (f.noise ?? 0.08) * (rnd() + rnd() - 1) * 2;
   const way: number[] = [], news: { at: number; ms: number }[] = [], due = cuts.slice(), drawn: { s: number; gap: number; late: boolean; share: number }[] = [], changes: { s: number; fps: number; pixels: number; step: number }[] = [];
-  for (let k = 0; k * v < seconds * 1000; k++) {
-    const t = k * v, s = t / 1000; if ((f.held && k % 2) || t < page) continue; while (way.length && way[0] <= t) way.shift(); if (way.length > 1) continue;
+  for (let k = 0; t < seconds * 1000; k++, t += v) {
+    const s = t / 1000; if (f.then && s > f.then[0]) v = 1000 / f.then[1]; if ((f.held && k % 2) || t < page) continue; while (way.length && way[0] <= t) way.shift(); if (way.length > 1) continue;
     if (due.length && s >= due[0]) { due.shift(); r.cut(true); } if (!r.due(from + t + (rnd() - 0.5) * 0.05)) continue;
     const slow = f.heat?.(s) ?? 1, much = (f.load?.(s) ?? 1) * (f.dearer ?? 1.3) ** (r.step - base), js = f.page * about() * slow + (f.hitch?.(i, s) ?? 0), B = r.every * r.refresh;
     if (f.lazy && t - seen > 60) { const u = worked / (t - seen); pace = u > 0.9 ? Math.min(1, pace * 1.35) : u < 0.7 ? Math.max(0.35, pace * 0.88) : pace; worked = 0; seen = t; }
-    page = t + js; driver = Math.max(driver, page - js * 0.3) + f.driver * about() * slow * much; const ms = (f.fixed + f.pixel * r.pixels) * about() * slow * much / pace; card = Math.max(card, driver - f.driver * 0.5) + ms; worked += ms; way.push(card);
+    page = t + js; driver = Math.max(driver, page - js * 0.3) + f.driver * about() * slow * much; const ms = (f.fixed + f.pixel * r.pixels) * about() * slow * much / pace + (f.busy?.(s) ?? 0); card = Math.max(card, driver - f.driver * 0.5) + ms; worked += ms; way.push(card);
     if (last >= 0) drawn.push({ s, gap: t - last, late: t - last > B + v * 0.5, share: (f.fixed + f.pixel * r.pixels) * slow * much / B }); last = t;
     if (f.clock !== 'done') news.push({ at: card + 4, ms }); else if (i % 4 === 0) news.push({ at: card + 4, ms: card - page + 1 + rnd() * 4 }); let got = 0; while (news.length && news[0].at <= page) got = news.shift()!.ms; r.drew(js, got, f.clock !== 'done'); i++;
     const now = `${r.every} ${r.pixels.toFixed(3)} ${r.step}`; if (now !== was) { was = now; changes.push({ s, fps: Math.round(1000 / (r.every * r.refresh)), pixels: r.pixels, step: r.step }); }
@@ -59,6 +60,18 @@ describe('the rest', () => {
     const c = fresh(120, found); expect(c.every).toBe(4); expect(c.pixels).toBeCloseTo(found.pixels, 2);
   });
   it('is not taken in by a browser that holds the pictures back', () => { for (const clock of ['card', 'done'] as const) { const r = fresh(60), x = ride(r, { hz: 60, page: 4, driver: 4, fixed: 3, pixel: 6, clock, held: true }, 40); expect(x.end.fps).toBe(30); expect(x.end.pixels).toBeGreaterThan(0.85); expect(x.end.step).toBe(1); expect(x.late).toBeLessThan(0.01); } });
+  it('gets up again half a minute after one stumble, and stays down for longer only when it falls again and again', () => {
+    for (const clock of ['card', 'done'] as const) for (const [ms, long] of [[33, 0.2], [20, 0.35]] as const) { const x = ride(fresh(60), { ...PHONES.fast, clock, busy: s => (s > 30 && s < 30 + long ? ms : 0) }, 90, [0]); expect(x.at(29).fps).toBe(60); expect(x.at(72).fps, `${clock} ${ms}`).toBe(60); expect(x.end.fps).toBe(60); }
+    // too much to do for half of every minute: no more ups and downs than need be
+    const y = ride(fresh(60), { ...PHONES.medium, busy: s => (s % 60 > 30 ? 12 : 0) }, 900, [0]); expect(y.later.filter((c, i, all) => i && c.fps !== all[i - 1].fps).length).toBeLessThanOrEqual(9);
+  });
+  it('does not take a screen that has become slower for a phone that has', () => {
+    for (const phone of ['fast', 'medium'] as const) for (const [a, b, least] of [[90, 60, 60], [120, 90, 45], [120, 60, 60], [144, 60, 60]] as const) { const x = ride(fresh(a), { ...PHONES[phone], hz: a, then: [20, b] }, 120, [0, 70]); if (phone === 'fast') expect(x.at(24).fps, `${phone} ${a} ${b}`).toBeGreaterThanOrEqual(least); expect(x.end.fps, `${phone} ${a} ${b}`).toBeGreaterThanOrEqual(least); }
+  });
+  it('keeps what it has learnt from a fall when it notices that the screen is faster than it thought', () => {
+    const x = ride(fresh(120), { hz: 120, page: 12, driver: 13, fixed: 2, pixel: 4, load: s => 1 + 0.15 * Math.sin(s / 7) }, 300, [0, 50, 100, 150, 200, 250]); expect(x.changes.filter((c, i, all) => i && c.fps !== all[i - 1].fps).length).toBeLessThanOrEqual(8);
+  });
+  it('gives back pixels that did not fit for a while', () => { const r = fresh(60, { fps: 30, pixels: 1.2, step: 1 }); r.limits([0.5, 0.5], 0.3, 0.55); expect(r.pixels).toBe(0.5); r.limits([0.95, 1.3], 0.3, 0.55, 1.2); expect(r.pixels).toBe(1.2); r.limits([0.95, 1.1], 0.3, 0.55); expect(r.pixels).toBe(1.1); });
   it('makes the land richer only in the dark, and takes it back when it does not pay', () => {
     const r = fresh(60), x = ride(r, PHONES.fast, 160, [0, 50, 100, 150]); expect(x.end.step).toBe(3); expect(x.changes.filter((c, i) => i && c.step !== x.changes[i - 1].step).every(c => [50, 100].some(d => c.s >= d && c.s < d + 1))).toBe(true); expect(x.late).toBe(0);
     const y = ride(fresh(60), { hz: 60, page: 4, driver: 4, fixed: 3, pixel: 7.5, dearer: 1.8 }, 160, [0, 50, 100, 150]); expect(y.end.step).toBe(1); expect(y.end.pixels).toBeGreaterThan(1); expect(y.changes.filter(c => c.step === 2)).toHaveLength(1);

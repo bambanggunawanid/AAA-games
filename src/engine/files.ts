@@ -44,10 +44,12 @@ export async function openFiles(base: string): Promise<Files> {
   };
 }
 
-/** A program in WebAssembly. Hosted pages serve no such files: there the same bytes come as lines of text, see tools/build-artifact.mjs. */
-export async function program(f: Pick<Files, 'has' | 'bytes' | 'json'>, path: string): Promise<ArrayBuffer> {
-  if (f.has(`${path}.wasm`) || !f.has(`${path}.json`)) return f.bytes(`${path}.wasm`);
-  const s = atob((await f.json<string[]>(`${path}.json`)).join('')), b = new Uint8Array(s.length); for (let i = 0; i < b.length; i++) b[i] = s.charCodeAt(i); return b.buffer;
+/** A file that is neither text nor picture, `.wasm` or `.bin`. Hosted pages serve no such files: there the same bytes come as lines of text, see tools/build-artifact.mjs. */
+export async function plainBytes(f: Pick<Files, 'has' | 'bytes' | 'json'>, path: string, kind: 'wasm' | 'bin'): Promise<ArrayBuffer> {
+  if (f.has(`${path}.${kind}`) || !f.has(`${path}.json`)) return f.bytes(`${path}.${kind}`);
+  const lines = (await f.json<string[]>(`${path}.json`)), room = new Uint8Array(lines.reduce((n, l) => n + l.length * 0.75, 0)); let at = 0;
+  // every line stands for itself; now and then a pause, somebody may be riding meanwhile
+  for (let k = 0; k < lines.length; k++) { const s = atob(lines[k]); for (let i = 0; i < s.length; i++) room[at++] = s.charCodeAt(i); if (k % 250 === 249) await new Promise(ok => setTimeout(ok)); } return room.buffer.slice(0, at);
 }
 
 /** Grey, RGB or RGBA PNG with 8 or 16 bits per channel. Browsers cut 16-bit files down to 8 bits and may damage colour under zero alpha, this does neither. */

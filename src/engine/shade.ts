@@ -5,7 +5,7 @@
  *  the pages that come into them are written. And for what stands or rides there, the light that arrives in the air above the ground is kept at seven heights, coarser.
  *  Whoever moves asks the ground: a ray that passes him comes down farther along the shadows, and what lies there in the light has it all along the ray.
  *  Without the files everything is drawn as before, with all things in the shadow maps. */
-import type { Files } from './files.ts';
+import { type Files, plainBytes } from './files.ts';
 import { type Gpu, type Slot, T } from './gpu.ts';
 import { SUN } from './evening.ts';
 import { F } from './wgsl/common.ts';
@@ -27,7 +27,7 @@ export const PAGE_U = 256, PAGE_V = 64, AIR_U = 64, AIR_V = 32, AIR = [1, 2.5, 4
 const SIDE = 4, SHADES = 64, STEP = 3;
 
 /** What throws a baked shadow. Not what a rider can carry away, what turns in the wind, and what lies flat. */
-export const stays = (name: string): boolean => !/^(cone|pebbles|leaf_litter)|_rotor$/.test(name);
+export const stays = (name: string): boolean => !/^(cone|delineator|pebbles|leaf_litter)|_rotor$/.test(name);
 
 /* ---------- the files ---------- */
 
@@ -90,7 +90,7 @@ export interface Shade {
   /** Pages that are wanted and not there yet. */ readonly missing: number; /** For stills and tests: everything around the place of the last picture, at once. */ fill(): Promise<void>;
 }
 
-export function createShade(g: Gpu, files: Pick<Files, 'bytes'>, sun: Pages, clock = () => performance.now()): Shade {
+export function createShade(g: Gpu, files: Pick<Files, 'bytes' | 'has' | 'json'>, sun: Pages, clock = () => performance.now()): Shade {
   const D = g.device, soil = D.createTexture({ label: 'shade of the ground', size: [WIDE, HIGH, LEVELS.length], format: 'r8unorm', usage: T.sampled | T.copyDst, mipLevelCount: MIPS }), air = D.createTexture({ label: 'shade of the air', size: [SIDE * AIR_U, SIDE * AIR_V, 4], format: 'rgba8unorm', usage: T.sampled | T.copyDst });
   const tiers = LEVELS.map((l, level): Tier => ({ level, size: PAGE_U * l.u, held: new Float64Array(SIDE * SIDE).fill(-1), i: 1e9, j: 1e9, good: NOWHERE, shown: NOWHERE.slice(), soil: level ? new Uint8Array(WIDE * HIGH) : null, air: l.air ? [0, 1].map(() => new Uint8Array(SIDE * SIDE * AIR_U * AIR_V * 4)) : null }));
   const steps = Array.from({ length: MIPS }, (_, m) => new Uint8Array(soilSize >> 2 * m)), above = [0, 1].map(() => new Uint8Array(AIR_U * AIR_V * 4)), books = new Map<string, Promise<Pages | null>>([['sun', Promise.resolve(sun)]]); let book: Pages | null = null, now = '', missing = 0, busy = 0, since = 0, last: [Float32Array, V3, V3] | null = null;
@@ -138,7 +138,7 @@ export function createShade(g: Gpu, files: Pick<Files, 'bytes'>, sun: Pages, clo
       if (now === name) return; now = name; book = null; ready.clear(); missing = 0; for (const t of tiers) { t.held.fill(-1); t.good = NOWHERE; t.shown = NOWHERE.slice(); }
       const got = name === 'sun' ? sun : await this.fetch(name); if (now === name) { book = got; if (!got) now = ''; }
     },
-    fetch(name) { let b = books.get(name); if (!b) books.set(name, b = files.bytes(`world/shade-${name}.bin`).then(openPages).catch(e => { console.warn('no baked shadows:', String(e)); books.delete(name); return null; })); return b; },
+    fetch(name) { let b = books.get(name); if (!b) books.set(name, b = plainBytes(files, `world/shade-${name}`, 'bin').then(openPages).catch(e => { console.warn('no baked shadows:', String(e)); books.delete(name); return null; })); return b; },
     async fill() { if (last) for (let n = 0; n < 400; n++) { this.update(...last, 0, true); if (!missing) return; await new Promise(ok => setTimeout(ok, 1)); } },
     update(frame, eye, ahead, dt, leap) {
       last = [frame, eye, ahead];
@@ -234,8 +234,10 @@ fn shadeOn(q: vec2f, face: vec3f, at: vec4f, px: f32, leaf: bool, dark: f32) -> 
   // the eye, so that the crown is dark against the sun and bright with the sun behind the lens; how deep they lie in it the air knows
   let o = vec3f(shadeXY(face.xz), face.y) * select(1.2, 2.2, leaf); let to = select(0.9, 0.0, leaf); let w1 = shadeIn(q, 1); var s = 0.0; if (w1 > 0.0) { s = w1 * shadeHigh(q + o.xy - vec2f(0.0, to), at.x + o.z, 0); }
   let w2 = (1.0 - w1) * shadeIn(q, 2); if (w2 > 0.0) { s += w2 * shadeHigh(q + o.xy * 2.8 - vec2f(0.0, to * 4.0), at.x + o.z, 1); } let r = 1.0 - w1 - w2; if (r > 0.0) { s += r * shadeFar(q.x * ${pair(ACROSS)} + q.y * ${pair(AWAY)}) / max(1.0 - 0.8 * select(0.0, dark, leaf), 0.2); }
+  // the foot of a rock on a slope lies lower than the ground around it, and the table would take it for higher up in the air than it is. So the shade of the hills counts for all that stands
+  if (!leaf) { s = min(s, shadeFar(q.x * ${pair(ACROSS)} + q.y * ${pair(AWAY)}) / max(1.0 - 0.8 * dark, 0.2)); }
   // half of the light in a crown means that every second leaf has all of it
-  if (leaf) { let r = 0.28 + 0.44 * at.w; return smoothstep(r - 0.24, r + 0.24, s); } return s;
+  if (leaf) { if (w1 > 0.0) { s = min(s, mix(1.0, shadeHigh(q, at.x, 0), w1)); } let r = 0.28 + 0.44 * at.w; return smoothstep(r - 0.24, r + 0.24, s); } return s;
 }
 `;
 /** Rewrites a shader that surface.ts has made for the light way: what stands still is asked of the layers, and the shadow maps know only what moves. */

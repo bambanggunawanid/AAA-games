@@ -1,6 +1,6 @@
 /** Bakes the shadows of everything that stands still, for the sun and for the moon, as src/engine/shade.ts reads them: public/assets/world/shade-sun.bin and shade-moon.bin.
  *    node tools/bake-shade.mjs [--seconds 50]    draws pages until the time is up and keeps them in .cache/shade; run it again until it says that nothing is left. Then it writes both files
- *    node tools/bake-shade.mjs --check 1         only says whether the files still fit the world (tests/engine/shade.test.ts asks the same)
+ *    node tools/bake-shade.mjs --check           only says whether the files still fit the world (tests/engine/shade.test.ts asks the same)
  *  --near 0,450 only the pages around this piece of the road; --light sun; --work folder; --out folder. All of it takes some twenty minutes on two cores ($DK_THREADS).
  *  Run it again after a change of what stands where, of the models of trees and houses, of the heights or of the light (evening.ts). */
 import { createHash } from 'node:crypto';
@@ -16,15 +16,17 @@ import { openGlb } from './pack-models.mjs';
 import { MODELS, createCast, createHills } from './shade-cast.ts';
 
 const root = resolve(import.meta.dirname, '..'), assets = join(root, 'public/assets'), me = fileURLToPath(import.meta.url), json = p => JSON.parse(readFileSync(join(assets, p), 'utf8'));
+/** The part of a WebP that says where it is transparent, or all of it when there is no such part. */
+function holes(b) { for (let at = 12; at + 8 < b.length;) { const n = b.readUInt32LE(at + 4); if (b.toString('latin1', at, at + 4) === 'ALPH') return b.subarray(at + 8, at + 8 + n); at += 8 + n + (n & 1); } return b; }
 /** Everything the shadows depend on, in a few letters. The first number counts the ways of reckoning them: one more after every change of tools/shade-cast.ts that shows.
  *  Of the models only their shapes count and the holes in the pictures of their leaves: other colours change no shadow, nor does a fifth shape for the far distance. */
 export async function fit() {
-  const h = createHash('sha256'), add = x => h.update(createHash('sha256').update(x).digest()); add(JSON.stringify([2, LEVELS, AIR, [...SUN, ...MOON].map(x => x.toFixed(5))]));
+  const h = createHash('sha256'), add = x => h.update(createHash('sha256').update(x).digest()); add(JSON.stringify([3, LEVELS, AIR, [...SUN, ...MOON].map(x => x.toFixed(5))]));
   for (const f of ['instances.json', 'dress.json', 'crowd.json', 'track.json', 'world.json', 'height.png', 'sunvis.png']) add(readFileSync(join(assets, 'world', f)));
   for (const m of MODELS) {
     const b = readFileSync(join(assets, `models/${m}.glb`)), src = await parseGltf({ bytes: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) }, m), { j, bin } = openGlb(b); for (const n of src.nodes) {
       const lod = /_LOD(\d)$/.exec(n.name)?.[1]; if (n.mesh < 0 || lod > 3) continue; add(JSON.stringify([m, n.name, n.t])); for (const p of src.meshes[n.mesh].prims) {
-        const mat = src.materials[p.material]; if (mat?.shader === 'glass') continue; for (const a of [p.attrs.POSITION, p.attrs.TEXCOORD_0, p.attrs.COLOR_0].map(x => x?.data).concat([p.indices])) add(a ? new Uint8Array(a.buffer, a.byteOffset, a.byteLength) : 'none'); if (mat?.cutout && mat.base >= 0 && !(lod > 0)) { const v = j.bufferViews[j.images[mat.base].bufferView]; add(bin.subarray(v.byteOffset ?? 0, (v.byteOffset ?? 0) + v.byteLength)); }
+        const mat = src.materials[p.material]; if (mat?.shader === 'glass') continue; for (const a of [p.attrs.POSITION, p.attrs.TEXCOORD_0, p.attrs.COLOR_0].map(x => x?.data).concat([p.indices])) add(a ? new Uint8Array(a.buffer, a.byteOffset, a.byteLength) : 'none'); if (mat?.cutout && mat.base >= 0 && !(lod > 0)) { const v = j.bufferViews[j.images[mat.base].bufferView]; add(holes(bin.subarray(v.byteOffset ?? 0, (v.byteOffset ?? 0) + v.byteLength))); }
       }
     }
   } return h.digest('hex').slice(0, 16);
@@ -64,7 +66,7 @@ export async function check(folder = join(assets, 'world')) {
 
 async function main() {
   const args = process.argv.slice(2), opt = (n, d) => { const i = args.lastIndexOf(`--${n}`); return i < 0 ? d : args.splice(i, 2)[1]; }, seconds = +opt('seconds', 50), near = opt('near', '').split(',').filter(Boolean).map(Number), only = opt('light', ''), t0 = Date.now(), at = () => `${((Date.now() - t0) / 1000).toFixed(0)} s`;
-  const out = resolve(opt('out', join(assets, 'world'))); if (+opt('check', 0)) { const bad = await check(out); console.log(bad.length ? `${bad.join('\n')}\nrun tools/bake-shade.mjs` : 'the baked shadows fit the world'); process.exitCode = bad.length ? 1 : 0; return; }
+  const out = resolve(opt('out', join(assets, 'world'))); if (process.argv.includes('--check')) { const bad = await check(out); console.log(bad.length ? `${bad.join('\n')}\nrun tools/bake-shade.mjs` : 'the baked shadows fit the world'); process.exitCode = bad.length ? 1 : 0; return; }
   const now = await fit(), work = join(resolve(opt('work', join(root, '.cache/shade'))), now); mkdirSync(work, { recursive: true }); const name = ([light, level, i, j]) => join(work, `${light} ${level} ${i} ${j}`);
   const todo = ['sun', 'moon'].filter(l => !only || l === only).flatMap(l => pages(near).map(p => [l, ...p]).sort((a, b) => b[1] - a[1])), left = todo.filter(p => !existsSync(name(p))), all = left.length; console.log(`${todo.length} pages, ${left.length} to draw`);
   await Promise.all(Array.from({ length: Math.min(left.length, +(process.env.DK_THREADS ?? 2)) }, () => new Promise((ok, no) => {

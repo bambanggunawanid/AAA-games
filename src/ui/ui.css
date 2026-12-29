@@ -20,7 +20,7 @@ html { --safe-l: max(env(safe-area-inset-left, 0px), var(--cut-l, 0px)); --safe-
   --side: max(clamp(1.4rem, 5.4vw, 6.4rem), var(--safe-l) + .8rem, var(--in)); --right: max(clamp(1.4rem, 5.4vw, 6.4rem), var(--safe-r) + .8rem, var(--in));
   --top: max(clamp(1rem, 6vh, 4rem), var(--safe-t) + .6rem); --foot: max(clamp(1rem, 4.6vh, 3rem), var(--safe-b) + .5rem);
   --ease: cubic-bezier(.2, .75, .25, 1);
-  --near: 0 0 .13rem rgb(var(--dark) / .6), 0 .05rem .26rem rgb(var(--dark) / .6); --wide: 0 0 .7rem rgb(var(--dark) / .4), 0 0 1.7rem rgb(var(--dark) / .4); --halo: var(--near), var(--wide);
+  --near: 0 0 .13rem rgb(var(--dark) / .6), 0 .05rem .26rem rgb(var(--dark) / .6); --around: 0 0 .7rem rgb(var(--dark) / .4), 0 0 1.7rem rgb(var(--dark) / .4); --halo: var(--near), var(--around);
   --deep: 0 0 .11rem rgb(var(--dark) / .75), 0 0 .26rem rgb(var(--dark) / .6), 0 .06rem .7rem rgb(var(--dark) / .55), 0 0 1.4rem rgb(var(--dark) / .45), 0 0 2.8rem rgb(var(--dark) / .4);
   --shade: radial-gradient(closest-side, rgb(112 60 18 / .35), rgb(112 60 18 / .29) 25%, rgb(112 60 18 / .17) 50%, rgb(112 60 18 / .055) 75%, transparent);
   --cast: drop-shadow(0 0 .06rem rgb(var(--dark) / .5)) drop-shadow(0 .06rem .2rem rgb(var(--dark) / .45)) drop-shadow(0 0 1rem rgb(var(--dark) / .34));
@@ -324,7 +324,7 @@ html { --safe-l: max(env(safe-area-inset-left, 0px), var(--cut-l, 0px)); --safe-
 .dk .race { left: var(--x); top: var(--y); width: 14.5rem; display: grid; grid-template-columns: 1fr auto; align-items: baseline; contain: layout; }
 .dk .clock { position: relative; font: 600 1.85rem/1 Barlow, sans-serif; &.before { opacity: .7; } }
 /* what changes all the time is copied figure by figure from a sheet that has the near shadows on it (figures.ts); the text itself only holds the place and throws the wide one */
-.dk .hold { color: transparent; text-shadow: var(--wide); }
+.dk .hold { color: transparent; text-shadow: var(--around); }
 .dk :is(.hold, .figures) { font-variant-numeric: tabular-nums lining-nums; }          /* `font` above has forgotten it: figures of one width keep the others still while one changes */
 .dk :is(.figures, .dots) { position: absolute; z-index: 1; left: 0; top: 0; }
 .dk .figures { text-shadow: var(--near); }
@@ -480,7 +480,7 @@ html { --safe-l: max(env(safe-area-inset-left, 0px), var(--cut-l, 0px)); --safe-
 /* ---------- phones: small letters need a closer, denser shadow and the numbers take up more of the picture ---------- */
 
 @media (max-height: 480px), (orientation: portrait) {
-  .dk { --near: 0 0 2px rgb(var(--dark) / .75), 0 0 4px rgb(var(--dark) / .55); --wide: 0 1px 10px rgb(var(--dark) / .5), 0 0 26px rgb(var(--dark) / .4); --deep: 0 0 2px rgb(var(--dark) / .9), 0 0 4px rgb(var(--dark) / .7), 0 1px 9px rgb(var(--dark) / .6), 0 0 20px rgb(var(--dark) / .5), 0 0 40px rgb(var(--dark) / .4); }
+  .dk { --near: 0 0 2px rgb(var(--dark) / .75), 0 0 4px rgb(var(--dark) / .55); --around: 0 1px 10px rgb(var(--dark) / .5), 0 0 26px rgb(var(--dark) / .4); --deep: 0 0 2px rgb(var(--dark) / .9), 0 0 4px rgb(var(--dark) / .7), 0 1px 9px rgb(var(--dark) / .6), 0 0 20px rgb(var(--dark) / .5), 0 0 40px rgb(var(--dark) / .4); }
   .dk::before { background: linear-gradient(rgb(var(--dark) / .4), rgb(var(--dark) / .26) 5rem, rgb(var(--dark) / .1) 9rem, transparent 13rem, transparent calc(100% - 9rem), rgb(var(--dark) / .3)); }
 }
 
@@ -591,4 +591,4 @@ html { --safe-l: max(env(safe-area-inset-left, 0px), var(--cut-l, 0px)); --safe-
   .dk *, .dk *::before, .dk *::after { animation: none !important; transition-property: opacity !important; }
   .dk-shade { transition-property: opacity, visibility; transition-delay: 0s, .3s; }
 }
-@media (prefers-contrast: more) { .dk { --near: 0 0 .1rem #000, 0 .06rem .3rem #000; --wide: 0 0 1rem rgb(0 0 0 / .8); --deep: var(--halo); } }
+@media (prefers-contrast: more) { .dk { --near: 0 0 .1rem #000, 0 .06rem .3rem #000; --around: 0 0 1rem rgb(0 0 0 / .8); --deep: var(--halo); } }

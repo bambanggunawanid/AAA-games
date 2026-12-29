@@ -44,11 +44,11 @@ const shadeOf = (level: number, i: number, j: number) => 20 + (level * 61 + i * 
 function made(): Pages {
   const list = []; for (const [level, n] of [[0, 9], [1, 6], [2, 4]] as const) for (let i = -n; i < n; i++) for (let j = -n; j < n; j++) { if ((level === 0 && i % 3 === 0) || (level === 1 && i === 2) || (level === 2 && i === 3)) continue; const s = shadeOf(level, i, j); list.push({ level, i, j, soil: soilOf(() => s), air: level ? airOf(() => s) : null }); } return openPages(packPages('0123456789abcdef', list, b => deflateSync(b, { level: 1 })).buffer as ArrayBuffer);
 }
-const eyeAt = (u: number, v: number): V3 => [u * ACROSS[0] + v * AWAY[0], 3, u * ACROSS[1] + v * AWAY[1]], NO = async () => { throw new Error('there is no such file'); };
+const eyeAt = (u: number, v: number): V3 => [u * ACROSS[0] + v * AWAY[0], 3, u * ACROSS[1] + v * AWAY[1]], NO = async () => { throw new Error('there is no such file'); }, only = (bytes: () => Promise<ArrayBuffer>) => ({ bytes, has: () => true, json: NO });
 
 describe('the layers around the lens', () => {
   it('hold what the file says, the coarser one where a finer page is missing, and never tell of a place that is not written', async () => {
-    const book = made(), c = card(), s = createShade(c.g, { bytes: NO }, book), frame = new Float32Array(FRAME_FLOATS); await s.light('sun'); let u = -40, v = -30; const look: V3 = [AWAY[0], 0, AWAY[1]];
+    const book = made(), c = card(), s = createShade(c.g, only(NO), book), frame = new Float32Array(FRAME_FLOATS); await s.light('sun'); let u = -40, v = -30; const look: V3 = [AWAY[0], 0, AWAY[1]];
     s.update(frame, eyeAt(u, v), look, 1 / 60, true); expect(c.read(frame, u, v)).toBeNull();                                      // nothing is unpacked yet
     let seen = [0, 0, 0], most = 0; for (let n = 0; n < 900; n++) {
       v += 0.09; u += 0.04; const before = c.writes.length; s.update(frame, eyeAt(u, v), look, 1 / 60, n < 3); if (n > 120) most = Math.max(most, c.writes.length - before); if (n % 3 === 0) await later();
@@ -61,13 +61,13 @@ describe('the layers around the lens', () => {
     expect(most).toBe(1); expect(seen[0]).toBeGreaterThan(1500); expect(seen[1]).toBeGreaterThan(300);
   });
   it('begin with the coarse ones after a leap, which are there for all of the picture at once', async () => {
-    const c = card(), s = createShade(c.g, { bytes: NO }, made()), frame = new Float32Array(FRAME_FLOATS); await s.light('sun'); await settle(s, () => s.update(frame, eyeAt(10, 10), [1, 0, 0], 1 / 60, true)); c.writes.length = 0; const leap = () => s.update(frame, eyeAt(-90, 80), [-1, 0, 0], 1 / 60, true); expect(await settle(s, leap)).toBeLessThan(60);
+    const c = card(), s = createShade(c.g, only(NO), made()), frame = new Float32Array(FRAME_FLOATS); await s.light('sun'); await settle(s, () => s.update(frame, eyeAt(10, 10), [1, 0, 0], 1 / 60, true)); c.writes.length = 0; const leap = () => s.update(frame, eyeAt(-90, 80), [-1, 0, 0], 1 / 60, true); expect(await settle(s, leap)).toBeLessThan(60);
     const order = c.writes.map(w => w.layer); expect(order.lastIndexOf(2)).toBeLessThan(order.indexOf(0)); for (const [k, m] of [[0, 8], [1, 60], [2, 250]]) { const r = frame.subarray(F.shade + k * 4, F.shade + k * 4 + 4); expect(r[0], `layer ${k}`).toBeLessThan(-90 - m); expect(r[1]).toBeLessThan(80 - m); expect(r[2]).toBeGreaterThan(-90 + m); expect(r[3]).toBeGreaterThan(80 + m); }
   });
   it('say nothing while there is no file for this light, and go on when it has come', async () => {
-    let give!: (b: ArrayBuffer) => void; const c = card(), pages = made(), s = createShade(c.g, { bytes: () => new Promise(ok => { give = ok; }) }, pages), frame = new Float32Array(FRAME_FLOATS), step = () => s.update(frame, eyeAt(5, 5), [1, 0, 0], 1 / 60, false); await s.light('sun'); await settle(s, step); expect(c.read(frame, 5, 5)).not.toBeNull();
+    let give!: (b: ArrayBuffer) => void; const c = card(), pages = made(), s = createShade(c.g, only(() => new Promise(ok => { give = ok; })), pages), frame = new Float32Array(FRAME_FLOATS), step = () => s.update(frame, eyeAt(5, 5), [1, 0, 0], 1 / 60, false); await s.light('sun'); await settle(s, step); expect(c.read(frame, 5, 5)).not.toBeNull();
     void s.light('moon'); step(); expect(c.read(frame, 5, 5)).toBeNull(); give(pages.file.slice().buffer as ArrayBuffer); await later(); await settle(s, step); expect(c.read(frame, 5, 5)).not.toBeNull();
-    const broken = createShade(card().g, { bytes: NO }, pages); await broken.light('moon'); broken.update(frame, eyeAt(5, 5), [1, 0, 0], 1 / 60, true); expect(c.read(frame, 5, 5)).toBeNull();
+    const broken = createShade(card().g, only(NO), pages); await broken.light('moon'); broken.update(frame, eyeAt(5, 5), [1, 0, 0], 1 / 60, true); expect(c.read(frame, 5, 5)).toBeNull();
   });
 });
 
@@ -104,7 +104,7 @@ describe('the shaders of the light way', () => {
   it('tell the ground its shade where it is drawn, and what is painted of it then knows nothing of light', () => {
     const was = patch(GROUND_LIGHT), now = patch(GROUND_LIGHT, true), painted = patch(PAINTED, true); expect(was).not.toContain('shadeOver'); expect(was).toContain('const BAKED = false;'); expect(now).toContain('let vis = shadeOver(q'); expect(now.match(/fn groundShade\(/g)!.length).toBe(1); for (const c of [now, painted]) { expect(c).toContain('const BAKED = true;'); expect(c).not.toContain('const BAKED = false;'); } expect(painted).toContain('if (!BAKED && view.more.y > 0.0)');
   });
-  it('leave out what can be carried away, what turns, and what lies flat', () => { for (const n of ['cone', 'windpump_rotor', 'turbine_rotor', 'pebbles_a']) expect(stays(n), n).toBe(false); for (const n of ['oak_a', 'guardrail', 'delineator', 'haybale', 'wagon', 'wagon/wheel_fl', 'fan_a', 'bridge', 'farmhouse']) expect(stays(n), n).toBe(true); });
+  it('leave out what can be carried away, what turns, and what lies flat', () => { for (const n of ['cone', 'delineator', 'windpump_rotor', 'turbine_rotor', 'pebbles_a']) expect(stays(n), n).toBe(false); for (const n of ['oak_a', 'guardrail', 'haybale', 'wagon', 'wagon/wheel_fl', 'fan_a', 'bridge', 'farmhouse']) expect(stays(n), n).toBe(true); });
 });
 
 it('the baked shadows still fit the world: after a change of what stands where, run tools/bake-shade.mjs', async () => {

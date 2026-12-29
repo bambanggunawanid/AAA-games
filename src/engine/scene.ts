@@ -142,7 +142,8 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
     facts.push({ ...plots, open: new Uint8Array(plots.cells.length / 8).fill(1), reach: m.radius, off: Math.hypot(m.center[0], m.center[1], m.center[2]), lod, levels: L, casts: !flat, stretch: sh, groups, bits: 0, all, center: m.center, radius: m.radius, small: few });
   }
   const loose: { c: V3; r: number }[] = []; if (look_.baked) for (const [k, F] of facts.entries()) if (F.casts) for (const i of F.members) loose.push({ c: [f[i * 12], f[i * 12 + 1] + F.center[1], f[i * 12 + 2]], r: models[k].radius });
-  const facts_ = { file, used, n, instBuf, items, facts, glass, table, clear, same, wide: soft ? null! : clear.slice(), told: -1, loose, fresh: true, slot: new Map(keep.map((i, k) => [i, k])), sizes: f, draws: draws.length / 4 };
+  yield; const slot = new Int32Array(file.count).fill(-1); for (let k = 0; k < n; k++) slot[keep[k]] = k; yield;
+  const facts_ = { file, used, n, instBuf, items, facts, glass, table, clear, same, wide: soft ? null! : clear.slice(), told: -1, loose, fresh: true, slot, sizes: f, draws: draws.length / 4 };
   yield; if (soft) return { ...facts_, cull: yield* cullInPieces(facts, f, n), order: items.slice(0, 3), gone: [instBuf], list: null!, counts: null!, args: null!, zero: null!, cg: null!, ag: null!, clearBuf: null! };
   const list = buffer(g, 'visible', Math.max(4, total * 4), U.storage | U.vertex), counts = buffer(g, 'counts', slots * 4, U.storage), args = buffer(g, 'args', Math.max(20, draws.length / 4 * 20), U.storage | U.indirect | U.copySrc), zero = new Uint32Array(slots);
   const clearBuf = buffer(g, 'in sight', clear, U.storage), cg = cullPass.bind([cub, instBuf, buffer(g, 'kinds', new Uint8Array(kinds), U.storage), buffer(g, 'bases', base, U.storage), counts, list, clearBuf]), ag = argPass.bind([buffer(g, 'draws', new Uint32Array(draws.length ? draws : [0, 0, 0, 0]), U.storage), counts, args]);
@@ -271,7 +272,7 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
 
   return {
     viewLayout, get instances() { return { file: S.file, buffer: S.instBuf, names: S.used }; }, get count() { return S.n; },
-    hide(i, away) { if (away) hidden.add(i); else hidden.delete(i); const k = S.slot.get(i); if (k !== undefined) { const o = k * 12, size = away ? 0 : S.sizes[o + 3]; g.queue.writeBuffer(S.instBuf, k * 48, new Float32Array([S.sizes[o], S.sizes[o + 1], S.sizes[o + 2], size])); S.cull?.hide(k, size); } },
+    hide(i, away) { if (away) hidden.add(i); else hidden.delete(i); const k = S.slot[i] ?? -1; if (k >= 0) { const o = k * 12, size = away ? 0 : S.sizes[o + 3]; g.queue.writeBuffer(S.instBuf, k * 48, new Float32Array([S.sizes[o], S.sizes[o + 1], S.sizes[o + 2], size])); S.cull?.hide(k, size); } },
     warm,
     async fill(f, chores) {
       const it = place(f); let next: Placed | null = null;

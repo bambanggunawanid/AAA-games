@@ -51,7 +51,8 @@ export async function pack({ j, bin }, pictures = false) {
   j.accessors = accessors; j.bufferViews = views; j.buffers = [{ byteLength: at }]; return { j, bin: Buffer.concat(chunks) };
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+// not at the top level: bake-coarse.mjs needs this file, and each would wait for the other
+if (process.argv[1] === fileURLToPath(import.meta.url)) (async () => {
   const root = process.argv[2]; if (!root) { console.error('usage: node tools/pack-models.mjs <assets folder of a build, changed in place>'); process.exit(1); }
   // what has been packed once by this very script is taken from .cache/packed
   const me = fileURLToPath(import.meta.url), store = join(me, '../../.cache/packed'), own = readFileSync(me); mkdirSync(store, { recursive: true });
@@ -62,4 +63,4 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   await all(readdirSync(join(root, 'models')).filter(x => x.endsWith('.glb')), async f => { const p = join(root, 'models', f), b = readFileSync(p), g = openGlb(b); if (g.j.asset?.extras?.dk_packed) return; const o = await kept(b, async () => { const d = await pack(g, true); d.j.asset = { ...d.j.asset, extras: { ...d.j.asset?.extras, dk_packed: 1 } }; return makeGlb(d.j, d.bin); }); writeFileSync(p, o); count('models', b.length, o.length); });
   await all(readdirSync(join(root, 'tex')).filter(x => /\.(webp|jpg)$/.test(x) && !/^cracks/.test(x)), async f => { const p = join(root, 'tex', f), b = readFileSync(p), o = await kept(b, () => squeeze(b, f.endsWith('.webp') ? 'image/webp' : 'image/jpeg', 'normal')); writeFileSync(p, o); count('textures', b.length, o.length); });
   for (const [k, [a, b]] of Object.entries(sum)) console.log(`${k} ${(a / 1048576).toFixed(1)} MB -> ${(b / 1048576).toFixed(1)} MB`);
-}
+})();

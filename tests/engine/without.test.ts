@@ -54,6 +54,14 @@ describe.skipIf(!canServe)('the engine without parts', () => {
     for (const p of PARTS) { const some = look([p]), gone = [...all.keys()].filter(k => !some.has(k)); expect(gone.length, p).toBeGreaterThan(0); for (const k of all.keys()) expect(some.get(k) ?? 0, `${k} without ${p}`).toBe((p === 'shadows' ? k.startsWith('shadow') : k.startsWith('picture') && partOf(k.slice(9)) === p) ? 0 : all.get(k)); }
     expect(look(null)).toEqual(all); expect(b.errors).toEqual([]);
   });
+  it('gives the pixels back when a window that was low, or had no size at all, has grown again', () => {
+    const e = b.engine, { quality } = e; e.setQuality({ ...quality, name: 'low' }); let t = 9000; const go = (n: number, w: number, h: number, cut = false) => { for (let i = 0; i < n; i++) { e.resize(w, h); if (e.due(t += 1000 / 60)) b.frame(303, cut && i === 0); } }, area = () => e.drawn[0] * e.drawn[1] / 1e6;
+    e.begin({ fps: 30, pixels: 0.92, step: 1 }); go(6, 1600, 720); const full = area(); expect(full).toBeCloseTo(0.92, 1);
+    go(20, 1600, 330); expect(area()).toBeLessThan(0.55); go(6, 1600, 720); expect(area()).toBeCloseTo(full, 2); go(6, 0, 0); go(6, 1600, 720); expect(area()).toBeCloseTo(full, 2); go(6, 720, 1600); expect(area()).toBeCloseTo(full, 1); go(6, 1600, 720); expect(area()).toBeCloseTo(full, 1);
+    // a speed test that finds much more than was drawn before gets all of it
+    e.begin({ fps: 30, pixels: 0.35, step: 1 }); go(6, 2402, 1081); expect(area()).toBeCloseTo(0.35, 1); e.begin({ fps: 30, pixels: 1.25, step: 1 }); go(6, 2402, 1081); expect(area()).toBeCloseTo(1.25, 1);
+    e.setQuality(quality); e.resize(1280, 720); expect(b.errors).toEqual([]);
+  });
   it('can prepare everything and draw nothing', () => { expect(look([...PARTS, 'passes']).size).toBe(0); const n = (k: string) => b.fake.calls.get(k) ?? 0; expect(n('drawElementsInstanced') + n('drawElements') + n('drawArraysInstanced') + n('blitFramebuffer') + n('clear')).toBe(0); expect(n('bufferSubData')).toBeGreaterThan(4); expect(n('texSubImage2D')).toBeGreaterThan(0); });
   it('draws as it is told while somebody measures, and the controller goes on from what was found', () => {
     const e = b.engine, share = () => { const [w, h] = e.drawn; return Math.sqrt(w * h / STEPS[e.step].maxPixels); }, { quality } = e, how = { ...quality, name: 'low' }; e.setQuality(how); e.resize(4000, 2000); const [w, h] = [2323, 1162], go = (n: number) => { for (let i = 0; i < n; i++) { expect(e.due(i * 1000 / 60)).toBe(true); b.frame(303); e.resize(4000, 2000); } };

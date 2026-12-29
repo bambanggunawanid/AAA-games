@@ -1,7 +1,11 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseGltf, toFloat, type Files, type GPrim } from '../../src/engine/files.ts';
+// @ts-expect-error plain script without types
+import { decode, encode } from '../../tools/bake-coarse.mjs';
 // @ts-expect-error plain script without types
 import { makeGlb, openGlb, pack } from '../../tools/pack-models.mjs';
 
@@ -20,4 +24,14 @@ describe('packed models', () => {
       if (q.attrs.WEIGHTS_0) { const w = toFloat(q.attrs.WEIGHTS_0); for (let v = 0; v < w.length; v += 4 * 53) expect(w[v] + w[v + 1] + w[v + 2] + w[v + 3]).toBeCloseTo(1, 5); }
     }));
   });
+});
+
+describe('the packing program', () => {
+  it.skipIf(!list.length || !existsSync(join(dir, '../world/coarse.png')))('runs to its end, also where there are lists of corners to put in order', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dk-pack-')), all = await decode(readFileSync(join(dir, '../world/coarse.png'))), small = Object.keys(all).sort((a, b) => statSync(join(dir, `${a}.glb`)).size - statSync(join(dir, `${b}.glb`)).size)[0], had = join(dir, `${small}.glb`), to = join(root, `models/${small}.glb`), light = join(root, 'world/coarse.png');
+    try {
+      for (const d of ['models', 'tex', 'world']) mkdirSync(join(root, d)); cpSync(had, to); const before = await encode({ [small]: all[small] }); writeFileSync(light, before);
+      const r = spawnSync(process.execPath, [join(import.meta.dirname, '../../tools/pack-models.mjs'), root], { encoding: 'utf8', timeout: 50000 }); expect(r.stderr).toBe(''); expect(r.status).toBe(0); expect(statSync(to).size).toBeLessThan(statSync(had).size); expect(readFileSync(light).equals(before)).toBe(false);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  }, 60000);
 });

@@ -291,8 +291,8 @@ export function createGame(p: Parts): Game {
 
   /* ---------- the speed test: a piece of road again and again, each time without another part of the picture (bench.ts) ---------- */
   let trial: Trial | null = null, facts: ReturnType<typeof phoneFacts> | null = null, chosen: Pick<UiModel, 'mode' | 'time'> = { mode: 0, time: 0 };
-  /** What the test has found goes over to the controller here and nowhere else, and is kept for the next start (main.ts). */
-  function keep(c: Choice): void { const at = { fps: Math.round(c.rate) || 30, pixels: Math.round(c.pixels / 1e3) / 1e3, step: c.step }; w.engine.begin(at); saved.pace[w.engine.g.gl ? 'gl' : 'gpu'] = at; saved.step = at.step; store.save(); const smooth = ([120, 60, 30] as const).find(a => a <= c.rate * 1.1) ?? 30; if (smooth < saved.settings.smooth) settle({ smooth }); }
+  /** What the test has found goes over to the controller here and nowhere else, and is kept for the next start (main.ts). What the player aims for stays his wish: a phone that is cool again may reach it. */
+  function keep(c: Choice): void { const at = { fps: Math.round(c.rate) || 30, pixels: Math.round(c.pixels / 1e3) / 1e3, step: c.step }; w.engine.begin(at); saved.pace[w.engine.g.gl ? 'gl' : 'gpu'] = at; saved.step = at.step; store.save(); }
   function speedTest(on: boolean): void {
     if (!on) { const was = trial; endTest(); m.speed = null; if (was) { toTitle(); open('settings'); } else if (m.screen === 'speed') open('title'); return; }
     if (!w || ride || trial || inRoom) return; if (stale) { ui.toast('The game starts again with the new picture first. Then it can be measured.'); setTimeout(() => location.reload(), 2500); return; }

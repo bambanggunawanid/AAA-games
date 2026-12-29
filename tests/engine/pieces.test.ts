@@ -1,4 +1,6 @@
 /** Many draws with one call: who owns which corner, the lists of a picture, pictures in layers, grass in rectangles (src/engine/gl/pieces.ts, draws.ts, shelf.ts, grass.ts). */
+import { existsSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { Cull } from '../../src/engine/gl/cull.ts';
 import { createGl } from '../../src/engine/gl/device.ts';
@@ -8,7 +10,7 @@ import { type Batch, BONED, MATERIALS, MESHES, MOVED, PAGE, batch, createBook, c
 import { layersFor, shelvesOf } from '../../src/engine/gl/shelf.ts';
 import { rng } from '../../src/engine/math.ts';
 import type { Library, Lod, Material, Prim } from '../../src/engine/models.ts';
-import { ALL_EXTENSIONS, fakeGl } from './webgl.ts';
+import { ALL_EXTENSIONS, assets, bench, canServe, fakeGl, serve } from './webgl.ts';
 
 const open = (extensions?: readonly string[]) => { const f = fakeGl(extensions), g = createGl({ getContext: () => f.gl, addEventListener() { /* never lost */ } } as unknown as HTMLCanvasElement, m => { throw new Error(m); })!; return { f, g }; };
 /** What a table holds that shaders read next. */
@@ -88,4 +90,12 @@ describe('many draws with one call', () => {
     const f = fakeGl(), said = vi.spyOn(console, 'warn').mockImplementation(() => { /* it says so */ }), bad = new Proxy(f.gl, { get: (t, k) => (k === 'readPixels' ? (...a: unknown[]) => { (a[6] as Uint8Array).fill(255).fill(0, 0, 3); } : t[k as keyof WebGL2RenderingContext]) });
     const g = createGl({ getContext: () => bad, addEventListener() { /* never lost */ } } as unknown as HTMLCanvasElement, () => { /* nothing goes wrong */ })!; expect(g.gl!.many).toBe(false); expect(said).toHaveBeenCalledTimes(1); said.mockRestore();
   });
+});
+
+describe.skipIf(!canServe || !existsSync(join(assets, 'models/ufo.glb')))('the room for corners', () => {
+  it('is enough for every model there is: nothing is made anew and copied while somebody rides', async () => {
+    const all = readdirSync(join(assets, 'models')).map(f => f.replace('.glb', '')), b = await bench(all, undefined, 1), done = serve(all), { lib, scene } = b.engine.shared, was = [lib.vertices(), lib.skins(), lib.indices()]; let ready = false;
+    try { void b.engine.enrich().then(() => { ready = true; }); for (let n = 0; !ready && n < 100000; n++) { b.frame(300 + n * 0.1, n === 0); await new Promise(ok => setTimeout(ok)); } } finally { done(); }
+    expect(ready).toBe(true); expect(scene.instances.names.length).toBeGreaterThan(100); expect([lib.vertices(), lib.skins(), lib.indices()].map((x, i) => x === was[i])).toEqual([true, true, true]); expect(b.errors).toEqual([]); b.engine.destroy();
+  }, 60000);
 });
