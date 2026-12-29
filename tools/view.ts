@@ -43,7 +43,7 @@ async function start() {
       for (let i = 0; i < n; i++) {
         for (const e of v.fx ?? []) { const p = track.at(e.s); engine.effects.emit(e.kind, [p.x + p.rx * e.d, p.y + p.ry * e.d + 0.05, p.z + p.rz * e.d], e.vel ?? [0, 0.4, 0], e.n, e.spread, e.size); } engine.effects.update(0.06, (x, z) => engine.shared.land.height(x, z));
         const cam = pose(v, (i - n + 1) * sp * dt), h = track.at((v.s ?? 0) + 0), away = Math.hypot(cam.tx - cam.x, cam.ty - cam.y, cam.tz - cam.z) || 1, look: [number, number, number] = [(cam.tx - cam.x) / away, (cam.ty - cam.y) / away, (cam.tz - cam.z) / away]; time += dt;
-        stage.draw({ riders: cast, cars, dt, time, eye: [cam.x, cam.y, cam.z], ahead: look, arena: v.arena ?? null }); const f: FrameInput = { time, dt, camera: cam, speed: Math.min(1, sp / 25), hero: [h.x, h.y, h.z], fade: 1, cut: i === 0, motionBlur: sp ? 1 : 0, exposure: v.exposure }; engine.render(f); await g.queue.onSubmittedWorkDone(); if (i === 0 && !v.exposure) await engine.settle();
+        stage.draw({ riders: cast, cars, dt, time, eye: [cam.x, cam.y, cam.z], ahead: look, arena: v.arena ?? null }); const f: FrameInput = { time, dt, camera: cam, speed: Math.min(1, sp / 25), hero: [h.x, h.y, h.z], fade: 1, cut: i === 0, motionBlur: sp ? 1 : 0, exposure: v.exposure }; engine.render(f); await g.queue.onSubmittedWorkDone(); if (i === 0) await engine.shared.shade?.fill(); if (i === 0 && !v.exposure) await engine.settle();
       }
     },
     async png() {

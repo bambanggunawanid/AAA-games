@@ -109,7 +109,7 @@ describe.skipIf(!there)('what can be seen from the road', () => {
 
 describe.skipIf(!there || !canServe)('the engine with that table', () => {
   it('draws less land and fewer things, and the same shadows', async () => {
-    const b = await bench(['rider_a', 'rider_anim', 'board', 'wagon', 'van', 'pickup', 'grass', 'oak_a', 'oak_b', 'oak_c', 'shrubs', 'rocks', 'props']), { sight, terrain, scene } = b.engine.shared; expect(sight).not.toBeNull(); let fewer = 0, tris = 0;
+    const b = await bench(['rider_a', 'rider_anim', 'board', 'wagon', 'van', 'pickup', 'grass', 'oak_a', 'oak_b', 'oak_c', 'shrubs', 'rocks', 'props'], undefined, undefined, null, undefined, /shade-/), { sight, terrain, scene } = b.engine.shared; expect(sight).not.toBeNull(); let fewer = 0, tris = 0;
     const look = async (s: number, off: boolean) => {
       sight!.off = off; b.frame(s, true); b.fake.calls.clear(); b.frame(s, true); const by = new Map<string, number>(); let tris = 0; for (const t of await scene.tally()) { by.set(`${t.view} ${t.model} ${t.lod}`, t.n); if (!t.view) tris += t.tris; }
       return { by, land: terrain.patches, tris, sum: (view: number) => [...by].reduce((n, [k, v]) => n + (k.startsWith(`${view} `) ? v : 0), 0) };

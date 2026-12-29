@@ -131,7 +131,7 @@ const MODELS = ['rider_a', 'rider_anim', 'board', 'wagon', 'van', 'pickup', 'gra
 const untimed = ({ engine }: Bench) => { engine.setQuality({ ...engine.quality, name: 'fixed' }); engine.resize(1280, 720); };
 describe.skipIf(!canServe)('the whole light way without WebGPU', () => {
   let b: Bench; beforeAll(async () => { b = await bench([...MODELS, 'event']); for (let i = 0; i < 12; i++) b.frame(300 + i * 0.4, i === 0); }, 60000); afterAll(() => b?.engine.destroy());
-  it('runs without a complaint', () => { expect(b.errors).toEqual([]); expect(b.engine.quality.lite).toBe(true); expect(b.fake.calls.get('WEBGL_multi_draw.multiDrawElementsInstancedWEBGL')).toBeGreaterThan(100); expect(b.fake.calls.get('blitFramebuffer')).toBe(12); });
+  it('runs without a complaint', () => { expect(b.errors).toEqual([]); expect(b.engine.quality.lite).toBe(true); expect(b.fake.calls.get('WEBGL_multi_draw.multiDrawElementsInstancedWEBGL')).toBeGreaterThan(50); expect(b.fake.calls.get('blitFramebuffer')).toBe(12); });
   it('never reads a texture into which it draws, not even another level of it: the web view of Android refuses that', async () => {
     expect(b.fake.loops).toBe(0); expect(b.fake.calls.get('copyTexSubImage2D')).toBeGreaterThan(200);
     // and the check itself sees such a draw
@@ -170,11 +170,11 @@ describe.skipIf(!canServe)('the whole light way without WebGPU', () => {
   });
   it('takes few calls for a picture, also where every piece needs one', async () => {
     const count = (x: Bench) => { untimed(x); x.frame(330, true); for (let i = 0; i < 6; i++) x.frame(330 + i * 0.3); x.fake.reset(); for (let i = 0; i < 6; i++) x.frame(332 + i * 0.3); return x.fake.sum() / 6; }, many = count(b), x = await bench(MODELS, ONE_BY_ONE); x.fake.loud = true; const single = count(x), pieces = x.fake.drew.length / 6; x.engine.destroy();
-    expect(many).toBeLessThan(260); expect(pieces).toBeGreaterThan(80); expect(single - many).toBeLessThan(pieces);
+    expect(many).toBeLessThan(260); expect(pieces).toBeGreaterThan(30); expect(single - many).toBeLessThan(pieces);
   });
   it('draws with every piece exactly the things that were chosen for it, in the camera and in both shadow boxes', async () => {
     for (const how of [ALL_EXTENSIONS, ONE_BY_ONE]) {
-      const x = await bench(MODELS, how), { scene, lib } = x.engine.shared, names = scene.instances.names; expect(x.engine.g.gl!.many).toBe(how === ALL_EXTENSIONS); untimed(x); for (let i = 0; i < 5; i++) x.frame(300 + i, i === 0); x.fake.reset(); x.fake.loud = true; x.frame(305, true); x.fake.loud = false;
+      const x = await bench(MODELS, how, undefined, null, undefined, /shade-/), { scene, lib } = x.engine.shared, names = scene.instances.names; expect(x.engine.g.gl!.many).toBe(how === ALL_EXTENSIONS); untimed(x); for (let i = 0; i < 5; i++) x.frame(300 + i, i === 0); x.fake.reset(); x.fake.loud = true; x.frame(305, true); x.fake.loud = false;
       // levels of a model may share what is drawn
       const want = new Map<string, { view: number; model: string; lod: number; n: number; tris: number }>(), got = new Map<string, number>(), all = x.fake.drew.filter(d => d.kind === 'still'); for (const o of await scene.tally()) { const l = lib.models.get(o.model)?.lods[o.lod]; if (!l) continue; const k = `${o.view} ${(o.view ? l.casts : l.prims)[0].mesh}`, w = want.get(k); if (w) { w.n += o.n; w.tris += o.tris; } else want.set(k, { ...o }); } expect(want.size).toBeGreaterThan(45);
       for (const d of all) {

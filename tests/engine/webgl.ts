@@ -66,8 +66,8 @@ export function fakeGl(extensions: readonly string[] = ALL_EXTENSIONS): FakeGl {
 }
 
 /** The files as a page would fetch them, only some of the models. Pictures are not decoded: whatever they hold does not matter here. */
-export function serve(models: readonly string[]): () => void {
-  const list: Record<string, number> = {}; for (const d of ['world', 'tex', 'gl', 'models']) for (const x of readdirSync(join(assets, d))) if (d !== 'models' || models.includes(x.replace('.glb', ''))) list[`${d}/${x}`] = statSync(join(assets, d, x)).size;
+export function serve(models: readonly string[], /** Files that are not there. */ without: RegExp | null = null): () => void {
+  const list: Record<string, number> = {}; for (const d of ['world', 'tex', 'gl', 'models']) for (const x of readdirSync(join(assets, d))) if (d !== 'models' || models.includes(x.replace('.glb', ''))) if (!without?.test(`${d}/${x}`)) list[`${d}/${x}`] = statSync(join(assets, d, x)).size;
   const was = { fetch: globalThis.fetch, bitmap: (globalThis as { createImageBitmap?: unknown }).createImageBitmap };
   globalThis.fetch = (async (u: string) => { const p = String(u).replace(/^.*?assets\//, ''); return p === 'manifest.json' ? new Response(JSON.stringify(list)) : p in list ? new Response(readFileSync(join(assets, p))) : new Response(null, { status: 404 }); }) as typeof fetch;
   (globalThis as { createImageBitmap?: unknown }).createImageBitmap = async (_: unknown, o?: { resizeWidth?: number; resizeHeight?: number }) => ({ width: o?.resizeWidth ?? 1024, height: o?.resizeHeight ?? 1024, close() { /* nothing to free */ } });
@@ -77,8 +77,8 @@ export const canServe = existsSync(join(assets, 'gl/naga.wasm')) && ['rider_a', 
 
 export interface Bench { fake: FakeGl; engine: Engine; track: Track; errors: string[]; /** One picture from behind a place on the road. */ frame(s: number, cut?: boolean, dt?: number): void }
 /** `prepare` gets hold of the device before the engine does. */
-export async function bench(models: readonly string[], extensions?: readonly string[], step = 2, broken: RegExp | null = null, prepare?: (g: Gpu) => void): Promise<Bench> {
-  const fake = Object.assign(fakeGl(extensions), { broken }), errors: string[] = [], canvas = { width: 1, height: 1, clientWidth: 1280, clientHeight: 720, getContext: () => fake.gl, addEventListener() { /* never lost */ } } as unknown as HTMLCanvasElement, done = serve(models); let track!: Track;
+export async function bench(models: readonly string[], extensions?: readonly string[], step = 2, broken: RegExp | null = null, prepare?: (g: Gpu) => void, without: RegExp | null = null): Promise<Bench> {
+  const fake = Object.assign(fakeGl(extensions), { broken }), errors: string[] = [], canvas = { width: 1, height: 1, clientWidth: 1280, clientHeight: 720, getContext: () => fake.gl, addEventListener() { /* never lost */ } } as unknown as HTMLCanvasElement, done = serve(models, without); let track!: Track;
   try {
     const g = createGl(canvas, m => errors.push(m))!; prepare?.(g); const engine = await createEngine(g, canvas, './assets/', async f => (track = createTrack(await f.json<TrackData>('world/track.json'))), qualityFor('low', '', true), () => { /* no loading screen */ }, false, step); engine.resize(1280, 720); let time = 20;
     const frame = (s: number, cut = false, dt = 1 / 60) => { const a = track.at(s - 5), b = track.at(s + 14), h = track.at(s), camera: CameraPose = { x: a.x, y: a.y + 1.9, z: a.z, tx: b.x, ty: b.y + 0.9, tz: b.z, roll: 0, fov: 0.95, focus: 6, aperture: 0 }; time += dt; engine.shared.scene.begin(); engine.glows.begin(); engine.render({ time, dt, camera, speed: 0.6, hero: [h.x, h.y, h.z], fade: 1, cut, motionBlur: 0 }); };

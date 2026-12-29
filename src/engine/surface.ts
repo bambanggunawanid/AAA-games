@@ -7,9 +7,11 @@ import { type Gpu, type Res, type Slot, bind, dataTexture, layout } from './gpu.
 import { SKY } from './wgsl/common.ts';
 import { BLENDED, GBUFFER, GROUND, G_FORMATS } from './wgsl/gbuffer.ts';
 import { BRDF, LAMPS, SHADE } from './wgsl/light.ts';
+import { SHADE_SLOTS, shaded } from './shade.ts';
 
 export interface Surface {
   readonly lite: boolean;
+  /** Shadows of what stands still come from files, the shadow maps hold only what moves: the light way with shade.ts. */ readonly baked: boolean;
   /** Group 0 of whatever is lit or blended; road and terrain have so many textures of their own that they get a shorter one. */
   readonly layout: GPUBindGroupLayout; readonly ground: GPUBindGroupLayout;
   readonly opaque: GPUColorTargetState[]; readonly formats: GPUTextureFormat[];
@@ -24,14 +26,14 @@ export const LITE_FORMAT: GPUTextureFormat = 'rgba8unorm', SAMPLES = 4;
 /** What the lit passes of the light way see besides the frame: shadows, sky, baked sun; objects also the land's shade and the sky picture. */
 const EXTRA: Slot[] = ['depth-array', 'samp-cmp', 'tex', 'tex'], MORE: Slot[] = ['tex', 'tex'], BASE: Slot[] = ['uniform', 'samp', 'samp', 'tex'];
 
-export function createSurface(g: Gpu, lite: boolean, frameLayout: GPUBindGroupLayout): Surface {
+export function createSurface(g: Gpu, lite: boolean, frameLayout: GPUBindGroupLayout, baked = false): Surface {
   if (!lite) return {
-    lite, layout: frameLayout, ground: frameLayout, formats: G_FORMATS, opaque: G_FORMATS.map(format => ({ format })),
+    lite, baked: false, layout: frameLayout, ground: frameLayout, formats: G_FORMATS, opaque: G_FORMATS.map(format => ({ format })),
     blended: blend => [{ format: g.hdr, blend }, { format: 'rg16float' }], last: blend => [{ format: g.hdr, blend }], samples: () => ({}),
   };
-  const one = (blend?: GPUBlendState): GPUColorTargetState[] => [{ format: LITE_FORMAT, blend }];
+  const one = (blend?: GPUBlendState): GPUColorTargetState[] => [{ format: LITE_FORMAT, blend }], own = baked ? SHADE_SLOTS : [];
   return {
-    lite, layout: layout(g, 'lit frame', [...BASE, ...EXTRA, ...MORE], 1 | 2), ground: layout(g, 'lit ground', [...BASE, ...EXTRA], 1 | 2), formats: [LITE_FORMAT], opaque: one(), blended: one, last: one,
+    lite, baked, layout: layout(g, 'lit frame', [...BASE, ...EXTRA, ...own, ...MORE], 1 | 2), ground: layout(g, 'lit ground', [...BASE, ...EXTRA, ...own], 1 | 2), formats: [LITE_FORMAT], opaque: one(), blended: one, last: one,
     samples: soft => ({ multisample: { count: SAMPLES, alphaToCoverageEnabled: !!soft } }),
   };
 }
@@ -110,8 +112,8 @@ fn share(f: f32, a: f32, frag: vec4f) -> u32 {
 
 /** After this line of `groundAt` the shares of all kinds of ground are known. */
 const SHARES = '  if (w[3] > 0.5) { w[0] *= 0.6; w[1] *= 0.6; }\n';
-/** Rewrites a shader for the light way. Noise comes from a small repeating picture instead of being computed. */
-export function patch(code: string): string {
+/** Rewrites a shader for the light way. Noise comes from a small repeating picture instead of being computed. `baked` as in Surface. */
+export function patch(code: string, baked = false): string {
   let c = code.replace(/fn vnoise\(p: vec2f\) -> f32 \{[\s\S]*?\n\}\n/, 'fn vnoise(p: vec2f) -> f32 { return textureSampleLevel(blueNoise, sAniso, p / 64.0, 0.0).r; }\n')
     .replace(/fn fbm2\(p: vec2f\)[^\n]*\n/, 'fn fbm2(p: vec2f) -> f32 { return textureSampleLevel(blueNoise, sAniso, p / 64.0, 0.0).g; }\n')
     // where a pixel covers a hand's width of ground or more, its colour is enough; and thin traces of a second kind of ground are left out
@@ -130,6 +132,7 @@ export function patch(code: string): string {
   }
   if (c.includes('fn fadeOut(')) for (const [a, b] of SWAPS) { if (!c.includes(a)) throw new Error(`the fading of objects is not where it was: ${a.trim()}`); c = c.replace(a, b); }
   const surface = c.includes(GBUFFER); if (surface) c = c.replace(GBUFFER, code.includes(GROUND) ? LIT_GROUND : LIT_OBJECT);
+  if (surface && baked) c = shaded(c, code.includes(GROUND));
   if (c.includes(BLENDED)) c = c.replace(BLENDED, (surface ? '' : ENCODE) + LITE_BLENDED);
   return c;
 }

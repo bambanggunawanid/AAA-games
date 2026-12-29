@@ -31,6 +31,7 @@ import { type Mode, createPacer, jitterSteps } from './pace.ts';
 import { type Found, createRhythm } from './rhythm.ts';
 import { createSpots } from './spots.ts';
 import { type Sight, createSight, readSight, sumOf } from './sight.ts';
+import { type Shade, createFooting, createShade, fitBoxes, openPages } from './shade.ts';
 import { type Mat4, type V3, clamp, frustumPlanes, m4, v3 } from './math.ts';
 
 export { SUN };
@@ -53,6 +54,7 @@ export interface Shared {
   /** Two of the maps as they came, RGBA, where JavaScript has to read them (gl/grass.ts). */ maps: { control: Uint8Array; light: Uint8Array } | null;
   tex: { skyLut: GPUTexture; clouds: GPUTexture; pano: GPUTexture; sunvis: GPUTexture; light: GPUTexture; control: GPUTexture; shadow: GPUTexture; shadowSampler: GPUSampler; tilesA: GPUTexture; tilesN: GPUTexture };
   targets: { depth: GPUTexture; vol: GPUTexture; hdrFormat: GPUTextureFormat; /** Depth of the finished surfaces, to read while more is drawn over them (one pixel if quality.mirror is 0), and the last two pictures. */ behind: GPUTexture; hist: GPUTexture[] };
+  /** Baked shadows of what stands still: the light way, where their files are there. */ shade: Shade | null;
   /** Asks for a model file that is not loaded at the start (characters, gear); true once it is there. */
   need(file: string): boolean;
   /** What can be seen from where the lens is; null without that file. */
@@ -122,7 +124,9 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const files = await openFiles(base); if (g.gl) await g.gl.open(await program(files, 'gl/naga'));                                     // without WebGPU the shaders are translated first
   const chores = createChores();
   const bank = textureBank(g), lib = createLibrary(g, files, bank, chores), dev = g.device; let q = quality;
-  const lite = q.lite, { gl } = g; let coarser = 0; if (lite) g.patch = gl ? c => gl.patch(patch(c), coarser) : patch;
+  const lite = q.lite, { gl } = g; let coarser = 0; if (lite) g.patch = gl ? c => gl.patch(patch(c, baked), coarser) : c => patch(c, baked);
+  /** Shadows of what stands still come from files (shade.ts); without them all things are drawn into the shadow maps. */
+  let baked = false; const sunlit = lite && files.has('world/shade-sun.bin') ? files.bytes('world/shade-sun.bin').then(openPages).catch(e => { console.warn('without baked shadows:', String(e)); return null; }) : null;
   progress(0, 'Looking at the map'); const tr = typeof track === 'function' ? await track(files) : track;
   const tick = setInterval(() => progress(files.progress() * 0.92, 'Fetching the coast'), 100); if (!q.whole) lib.spare = 0.15;
   /** `most`: longest side in pixels on the light way, which has little memory and cannot always compress; half of it where even that is too much. */
@@ -161,7 +165,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const got = await Promise.all(first), away = new Set(FIRST.filter((f, i) => !got[i] && modelPath(files, f))), wait_ = (ms: number) => new Promise(ok => setTimeout(ok, ms));
   for (const f of ['rider_a', 'rider_anim', 'board', 'wagon', 'van', 'pickup']) for (let ms = 1000; away.has(f); ms *= 2) { if (ms > 4000) { clearInterval(tick); throw new Error(`${f} did not arrive`); } await wait_(ms); if (await optional(lib.add(f, how(f)), () => null)) away.delete(f); }
   const made = await skies, sky = (made && openSky(made, SUN, EVENING.haze)) ?? computeSky(SUN, { haze: EVENING.haze });
-  clearInterval(tick); progress(0.93, 'Laying the road'); lib.flush(); const shapes: Shapes = { ...await bodies, nature: await nature ?? undefined };
+  clearInterval(tick); progress(0.93, 'Laying the road'); lib.flush(); const shapes: Shapes = { ...await bodies, nature: await nature ?? undefined }; const pages = await sunlit; baked = pages !== null;
   /** The rest of the land, placed when its models are there, and what of everything a rider can run into: that is always drawn, however few small things a tablet shows. */
   const late = (await more).filter(f => f !== null), placed: InstanceFile[] = [instances, ...late], solids = collectObstacles(placed, tr), firm = new Set(solids.map(o => o.id!));
   /** Made for other land it would leave holes in this one. */
@@ -169,7 +173,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
 
   /* ---- shared state ---- */
   const frameLayout = layout(g, 'frame', ['uniform', 'samp', 'samp', 'tex'], 1 | 2 | 4), fu = new Float32Array(FRAME_FLOATS), fb = buffer(g, 'frame', FRAME_FLOATS * 4, U.uniform);
-  const surface = createSurface(g, lite, frameLayout), noise = lite ? noisePicture(g) : bn;
+  const surface = createSurface(g, lite, frameLayout, baked), noise = lite ? noisePicture(g) : bn;
   let sAniso = dev.createSampler({ addressModeU: 'repeat', addressModeV: 'repeat', minFilter: 'linear', magFilter: 'linear', mipmapFilter: 'linear', maxAnisotropy: q.aniso });
   const sLinear = dev.createSampler({ minFilter: 'linear', magFilter: 'linear', mipmapFilter: 'linear' }), sShadow = dev.createSampler({ compare: 'less-equal', minFilter: 'linear', magFilter: 'linear' });
   let frameGroup = bind(g, frameLayout, [fb, sAniso, sLinear, noise], 'frame'), litGroup = frameGroup, groundGroup = frameGroup;
@@ -180,10 +184,13 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   /** Shadow boxes around the camera, and one more layer that the lamps share. */
   const layers_ = () => (lite ? 2 : CASCADES + (q.lampShadows ? 1 : 0));
   let shadow = target(g, 'shadow', q.shadow, q.shadow, SHADOW_FORMAT, T.sampled | T.target, 1, layers_()), shadowViews: GPUTextureView[] = []; const cutShadow = () => { shadowViews = Array.from({ length: layers_() }, (_, i) => shadow.createView({ dimension: '2d', baseArrayLayer: i, arrayLayerCount: 1 })); }; cutShadow();
+  const shade = pages ? createShade(g, files, pages) : null; if (shade) { // what is below somebody on the bridge is its deck, not the gorge
+    const b = tr.data.bridge, s0 = (b.s0 + b.s1) / 2, mid = tr.at(s0), foot = createFooting((x, z) => { if (Math.hypot(x - mid.x, z - mid.z) < (b.s1 - b.s0) / 2 + 6) { const p = tr.project(x, z, s0), r = tr.at(p.s); if (r.flags & 4 && Math.abs(p.d) < r.hwr + 1.1) return tr.surfaceY(p.s, p.d); } return land.height(x, z); }); scene.footing = (x, y, z) => foot(x, y, z, toLight[1] / Math.hypot(toLight[0], toLight[2]));
+  }
   /** Everything one binds again when a texture or sampler of it is replaced. */
   const regroup = () => {
     frameGroup = bind(g, frameLayout, [fb, sAniso, sLinear, noise], 'frame'); litGroup = groundGroup = frameGroup;
-    if (lite) { const q2 = litGroups(g, surface, [fb, sAniso, sLinear, noise], [shadow.createView({ dimension: '2d-array' }), sShadow, skyLut, sunvis], [light, pano]); litGroup = q2.lit; groundGroup = q2.ground; } scene.setFrame(frameGroup, litGroup);
+    if (lite) { const q2 = litGroups(g, surface, [fb, sAniso, sLinear, noise], [shadow.createView({ dimension: '2d-array' }), sShadow, skyLut, sunvis, ...(shade ? [shade.soil, shade.air] : [])], [light, pano]); litGroup = q2.lit; groundGroup = q2.ground; } scene.setFrame(frameGroup, litGroup);
   };
   const ALB = [0.30, 0.215, 0.125], panoPass = screenPass(g, 'panorama', PANORAMA, ['rgba16float'], ['tex', 'tex'], [frameLayout]); let night = false;
   /** If the sky under the moon has not come as a file it is worked out on the side (enrichOnce), or at once if somebody is quicker. */
@@ -192,7 +199,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   let toLight: V3 = SUN, sr: V3 = [0, 0, 0], su: V3 = [0, 0, 0];
   /** Sun and sky, or moon and stars. Moonlight is sunlight once more, only blue to our eyes and faint: one matrix turns the day into the night. */
   function daylight(on: boolean): void {
-    night = on; const L = (c: ArrayLike<number>, o = 0) => c[o] * 0.2126 + c[o + 1] * 0.7152 + c[o + 2] * 0.0722, dim = (c: ArrayLike<number>, k: number[], o = 0) => (on ? k.map(x => x * L(c, o)) : [c[o], c[o + 1], c[o + 2]]), PALE = [0.074, 0.100, 0.152], SKY = [0.029, 0.047, 0.092], now = on ? more1(() => false)! : sky; toLight = on ? MOON : SUN; sr = v3.norm(v3.cross([0, 1, 0], toLight)); su = v3.cross(toLight, sr);
+    night = on; void shade?.light(on ? 'moon' : 'sun'); const L = (c: ArrayLike<number>, o = 0) => c[o] * 0.2126 + c[o + 1] * 0.7152 + c[o + 2] * 0.0722, dim = (c: ArrayLike<number>, k: number[], o = 0) => (on ? k.map(x => x * L(c, o)) : [c[o], c[o + 1], c[o + 2]]), PALE = [0.074, 0.100, 0.152], SKY = [0.029, 0.047, 0.092], now = on ? more1(() => false)! : sky; toLight = on ? MOON : SUN; sr = v3.norm(v3.cross([0, 1, 0], toLight)); su = v3.cross(toLight, sr);
     const sunE = dim(on ? now.sunE : v3.mul(now.sunE, EVENING.beam), PALE), zen = dim(now.zenithE, SKY), lut = now.lut.slice(); if (on) for (let i = 0; i < lut.length; i += 4) { const l = Math.min(L(lut, i), 1.1) ** 0.8, w = Math.min(1, l * 0.5); for (let k = 0; k < 3; k++) lut[i + k] = l * (SKY[k] * (1 - w) + PALE[k] * 0.62 * w) + [0.0011, 0.0019, 0.0042][k]; }
     // the shine around a low sun keeps its colour instead of burning out, and the sky gets the colours of dusk; rows and columns as in skyUv()
     else for (let y = 0, i = 0; y < SKY_H; y++) { const w = (y + 0.5) / SKY_H * 2 - 1, el = Math.sign(w) * w * w * 90; for (let x = 0; x < SKY_W; x++, i += 4) {
@@ -222,6 +229,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
     while (!more1(() => chores.over)) await chores.turn();
     const { whole } = quality, standing = () => joinInstances(whole ? placed : [instances]); let miss = [...away, ...(whole ? LATER.filter(f => modelPath(files, f)) : [])]; const fetch1 = async () => { const left: string[] = []; for (const f of miss) { if (!await fetchModel(f)) left.push(f); } const news = left.length < miss.length; miss = left; return news; };
     await fetch1(); plant(); if (whole) { if (late.length) await scene.fill(standing(), chores); enriched = true; }
+    void shade?.fetch('moon');
     // everybody who can be met on the road, so that no race has to wait for a face
     if (whole) for (const f of ANYTIME) if (!there.has(f) && !asked.has(f)) await fetchModel(f);
     // what a bad connection kept away is tried again now and then
@@ -245,7 +253,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   }, { taa, tile1, tile2, blurPass, down0, down, up, finalPass, stillPass } = lite ? {} as ReturnType<typeof fixed> : fixed();
   const blurU = buffer(g, 'blur options', 16, U.uniform), finalU = buffer(g, 'final options', 80, U.uniform);
   const layers: Layer[] = [];
-  const shared: Shared = { g, surface, files, frameLayout, viewLayout: scene.viewLayout, terrain, land, lib, scene, sky, quality: q, track: tr, maps: gl ? { control: kept.get('world/control.png')!, light: kept.get('world/light.png')! } : null, tex: { skyLut, clouds: cl, pano, sunvis, light, control, shadow, shadowSampler: sShadow, tilesA: tA, tilesN: tN }, targets: { depth: null as any, vol: null as any, hdrFormat: hdr, behind: null as any, hist: [] }, need, sight };
+  const shared: Shared = { g, surface, files, frameLayout, viewLayout: scene.viewLayout, terrain, land, lib, scene, sky, quality: q, track: tr, shade, maps: gl ? { control: kept.get('world/control.png')!, light: kept.get('world/light.png')! } : null, tex: { skyLut, clouds: cl, pano, sunvis, light, control, shadow, shadowSampler: sShadow, tilesA: tA, tilesN: tN }, targets: { depth: null as any, vol: null as any, hdrFormat: hdr, behind: null as any, hist: [] }, need, sight };
   progress(0.96, 'Filling the sea'); const effects = createEffects(shared, lite ? 220 : 700), glows = createGlows(shared); layers.push(createOcean(shared), createGrass(shared), createWires(shared), createGlass(shared), createAir(shared), effects, glows); await shadersReady(); await gl?.settled(/^(marks|vs_puff|vs_mote|glows|ocean|grass|wires|glass|to a file)/);
 
   /* ---- targets ---- */
@@ -306,18 +314,22 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   /** The speed test has said how to draw, see `fix`. */
   let pinned: { step: number; scale: number } | null = null; const most = (step: number) => Math.min(W * H, STEPS[step].maxPixels);
 
+  let clocked = false;
   function encode(enc: GPUCommandEncoder, out: GPUTextureView, f: FrameInput, still: boolean) {
     if (engine.without) enc = without(enc, engine.without, !!gl);
     const c: FrameContext = { time: f.time, dt: f.dt, eye: [f.camera.x, f.camera.y, f.camera.z], planes, viewProj: clean, speed: f.speed, frame, frameGroup, litGroup, quality: q, night, last: flip, boxes, active: [] };
     const fresh = f.cut || !valid, active = c.active = lite ? [true, frame % 2 === 0 || fresh, false, false] : [true, true, frame % 2 === 0 || fresh, frame % 4 === 1 || fresh], fwd = v3.norm(v3.sub([f.camera.tx, f.camera.ty, f.camera.tz], c.eye));
-    for (let i = 0; i < CASCADES; i++) if (active[i]) { fitBox(i, c.eye, fwd, fu[F.lens], fu[F.lens + 1]); scene.setView(i + 1, boxes[i]); }
+    // with baked shadows the two boxes hold nothing but what moves, little enough to draw both for every picture, and grass throws none
+    if (shade) { shade.update(fu, c.eye, fwd, f.dt, fresh); const holds = fitBoxes(scene.casters(), c.eye, fwd, toLight, boxes, fu, q.shadow, BOX); active[0] = holds[0]; active[1] = holds[1]; c.active = [false, false, false, false]; for (let i = 0; i < 2; i++) if (active[i]) scene.setView(i + 1, boxes[i]); }
+    else for (let i = 0; i < CASCADES; i++) if (active[i]) { fitBox(i, c.eye, fwd, fu[F.lens], fu[F.lens + 1]); scene.setView(i + 1, boxes[i]); }
     if (spots) { spots.place(fu, burning, burnt, q.lampShadows, c.eye, fwd, f.hero, f.dt, fresh); scene.spots(night ? Math.min(MAX_SPOTS, q.lampShadows) : 0); for (let i = 0; i < MAX_SPOTS; i++) if (spots.on[i]) scene.setView(CASCADES + 1 + i, spots.views[i], ONE); }
     scene.setView(0, vp); write(g, fb, 0, fu);
     sight?.look(c.eye);
     terrain.select(c.eye, planes, sight); scene.prepare(enc, planes, boxes, active, c.eye, q.lod * 0.577 / fu[F.lens + 1], q.density, fwd); for (const l of layers) l.compute?.(enc, c);
+    const first = clocked ? active.indexOf(true) : -1; if (first < 0) clocked = false;                   // where the card's clock starts; in a picture without a shadow it does not run
     for (let i = 0; i < CASCADES; i++) if (active[i]) {
-      const p = enc.beginRenderPass({ label: `shadow ${i}`, colorAttachments: [], depthStencilAttachment: { view: shadowViews[i], depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' }, ...(i === 0 && ts && !ts.busy ? { timestampWrites: { querySet: ts.set, beginningOfPassWriteIndex: 0 } } : {}) });
-      p.setBindGroup(0, frameGroup); p.setBindGroup(1, scene.viewGroup(i + 1)); scene.drawShadow(p, i); p.setBindGroup(0, frameGroup); p.setBindGroup(1, scene.viewGroup(i + 1)); for (const l of layers) l.shadow?.(p, i, c); p.end();
+      const p = enc.beginRenderPass({ label: `shadow ${i}`, colorAttachments: [], depthStencilAttachment: { view: shadowViews[i], depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' }, ...(i === first ? { timestampWrites: { querySet: ts!.set, beginningOfPassWriteIndex: 0 } } : {}) });
+      p.setBindGroup(0, frameGroup); p.setBindGroup(1, scene.viewGroup(i + 1)); scene.drawShadow(p, i); p.setBindGroup(0, frameGroup); p.setBindGroup(1, scene.viewGroup(i + 1)); if (!shade) for (const l of layers) l.shadow?.(p, i, c); p.end();
     }
     if (spots?.on.includes(true)) {
       const p = enc.beginRenderPass({ label: 'lamp shadows', colorAttachments: [], depthStencilAttachment: { view: shadowViews[CASCADES], depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' } }), parts = q.lampShadows > 1 ? 2 : 1, size = Math.floor(q.shadow / parts);
@@ -332,13 +344,13 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
       light1.encode(enc, frameGroup, night, {
         solid(p) { both(p, litGroup); scene.draw(p); both(p, groundGroup); p.setBindGroup(2, terrain.ground); road.draw(p, planes, sight); terrain.draw(p); road.drawMarks(p); both(p, litGroup); for (const l of layers) l.opaque?.(p, c); },
         over(p) { for (const l of layers) { both(p, litGroup); l.forward?.(p, c); } for (const l of layers) l.over?.(p, c); },
-      }); light1.show(enc, out, frameGroup, still, ts && !ts.busy ? { querySet: ts.set, endOfPassWriteIndex: 1 } : undefined); return;
+      }); light1.show(enc, out, frameGroup, still, clocked ? { querySet: ts!.set, endOfPassWriteIndex: 1 } : undefined); return;
     }
     const G = t!.groups;
     { const p = enc.beginRenderPass({ label: 'surfaces', colorAttachments: t!.g.map(x => ({ view: x.createView(), loadOp: 'clear' as const, storeOp: 'store' as const, clearValue: [0, 0, 0, 0] })), depthStencilAttachment: { view: t!.depth.createView(), depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'store' } });
       const groups = () => { p.setBindGroup(0, frameGroup); p.setBindGroup(1, scene.viewGroup(0)); };
       groups(); scene.draw(p); groups(); p.setBindGroup(2, terrain.ground); road.draw(p, planes, sight); terrain.draw(p); for (const l of layers) l.opaque?.(p, c); groups(); road.drawMarks(p); p.end(); }
-    const screen = (label: string, view: GPUTexture | GPUTextureView, pass: ScreenPass, ...b: GPUBindGroup[]) => { const p = enc.beginRenderPass({ label, colorAttachments: [{ view: view instanceof GPUTexture ? view.createView() : view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }], ...(label === 'final' && ts && !ts.busy ? { timestampWrites: { querySet: ts.set, endOfPassWriteIndex: 1 } } : {}) }); pass.draw(p, ...b); p.end(); };
+    const screen = (label: string, view: GPUTexture | GPUTextureView, pass: ScreenPass, ...b: GPUBindGroup[]) => { const p = enc.beginRenderPass({ label, colorAttachments: [{ view: view instanceof GPUTexture ? view.createView() : view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }], ...(label === 'final' && clocked ? { timestampWrites: { querySet: ts!.set, endOfPassWriteIndex: 1 } } : {}) }); pass.draw(p, ...b); p.end(); };
     screen('ao', t!.ao[0], varied.ao, frameGroup, G.ao[flip]); screen('ao blur', t!.ao[1], varied.aoBlur, ...(q.bounce ? [frameGroup] : []), G.aoBlur[0]); screen('volume', t!.vol, varied.vol, frameGroup, G.vol[0]); screen('light', t!.hdr, varied.light, frameGroup, G.light[flip]);
     if (q.mirror) enc.copyTextureToTexture({ texture: t!.depth }, { texture: t!.behind }, [w, h]);
     if (layers.some(l => l.forward)) {
@@ -406,7 +418,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
       const k = lite ? canvasFor(nw, nh) : Math.min(1, Math.sqrt(q.maxPixels / Math.max(1, nw * nh))); nw = Math.max(16, Math.round(nw * k)); nh = Math.max(16, Math.round(nh * k)); if (nw === W && nh === H && ready) return; ready = true; stands = -1; W = nw; H = nh; if (ctx) { canvas.width = W; canvas.height = H; } else { screenTex?.destroy(); screenTex = target(g, 'screen', W, H, g.format, T.target); } allocate();
     },
     render(f) {
-      if (!ready) return; if (lite && !follow(f)) { aside = chores.picture(FREE); return; } const t0 = performance.now(); setFrame(f); const enc = dev.createCommandEncoder({ label: 'frame' }), timed = !!ts && !ts.busy; encode(enc, (ctx ? ctx.getCurrentTexture() : screenTex!).createView(), f, false);
+      if (!ready) return; if (lite && !follow(f)) { aside = chores.picture(FREE); return; } const t0 = performance.now(); setFrame(f); const enc = dev.createCommandEncoder({ label: 'frame' }), view = (ctx ? ctx.getCurrentTexture() : screenTex!).createView(); clocked = !!ts && !ts.busy; encode(enc, view, f, false); const timed = clocked;
       if (timed) { enc.resolveQuerySet(ts!.set, 0, 2, ts!.res, 0); enc.copyBufferToBuffer(ts!.res, 0, ts!.read, 0, 16); }
       const m = frame % 6 === 0 ? meterBuf.find(b => !b.busy) : undefined, last = light1?.meter ?? t!.bloom[5], mc = meterCopy(last); if (m) enc.copyTextureToBuffer({ texture: last }, { buffer: m.b, bytesPerRow: mc.row }, [last.width, mc.h]);
       g.queue.submit([enc.finish()]);
