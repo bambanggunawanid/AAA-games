@@ -37,7 +37,8 @@ export interface ArenaHelp {
   track: Road; ground: Ground; opt: SessionOptions; rider: Rider;
   bots: readonly BotView[]; near: readonly RiderNetState[];
   /** Own clock at which rival i crosses the line. */
-  lineOf(i: number): number;
+  /** Rival i's own clock at the line, or Infinity when it has not crossed it by `own`. */
+  lineBy(i: number, own: number): number;
   /** What solo play has added to the clock of rival i. */
   lean(i: number): number;
   emit(e: GameEvent): void; score(points: number): void;
@@ -45,7 +46,7 @@ export interface ArenaHelp {
   clear(s: number, d: number, v: number, now: number, seconds: number): boolean;
 }
 
-export function createArena({ track, ground, opt, rider, bots, near, lineOf, lean, emit, score, clear }: ArenaHelp) {
+export function createArena({ track, ground, opt, rider, bots, near, lineBy, lean, emit, score, clear }: ArenaHelp) {
   const q = rider.q, live = rider.st, aliens = opt.mode === 1, skills = opt.skills ?? false, me = opt.self ?? 'me', who = opt.who ?? 0, order = opt.order ?? [me];
   const kinds: CrateKind[] = aliens ? ['rocket', 'drone'] : opt.rockets ? ['rocket'] : []; if (skills) kinds.push('energy');
   const crates = placeCrates(track, opt.seed, kinds), ship = aliens ? createShip(track, opt.seed) : null, ability = characterOf(who).skill, alien = isAlien(who);
@@ -67,7 +68,7 @@ export function createArena({ track, ground, opt, rider, bots, near, lineOf, lea
 
   let room: readonly Knock[] = [], given: readonly Knock[] | null = null; const mine: Mine[] = [];
   /** Alone a rival's clock leans toward the player, so its line is not known in advance: there `strike` decides whether it still rides. */
-  const lineFor = (i: number) => (opt.solo ? Infinity : lineOf(i));
+  const lineFor = (i: number) => (opt.solo ? Infinity : (own: number) => own >= lineBy(i, own));
   const fates: Fate[] = bots.map((b, i) => fateOf([], i, lineFor(i), b.maxHp)), slip = new Float64Array(bots.length), reel = newReel();
   /** After a change of the list. What a late report changes about the past is made good over a quarter of a second, on the rival's own way down. */
   function judge(): void {
@@ -80,7 +81,7 @@ export function createArena({ track, ground, opt, rider, bots, near, lineOf, lea
   const same = (a: Knock, b: Knock) => a.bot === b.bot && Math.abs(a.t - b.t) <= SAME_MS;
   function strike(bot: number, t: number, hits: number, how: Mine['how'], by: string, own: boolean): void {
     if (mine.some(k => k.bot === bot && k.t === t)) return;
-    if (opt.solo) { if (near[bot].flags & (RiderFlags.Finished | RiderFlags.Gone) || fates[bot].own(t) + lean(bot) >= lineOf(bot)) return; }
+    if (opt.solo) { const own = fates[bot].own(t) + lean(bot); if (near[bot].flags & (RiderFlags.Finished | RiderFlags.Gone) || own >= lineBy(bot, own)) return; }
     else {
       // what the room has no place for, or what would not count so soon after another, never happens: else the others would see it undone
       let all = 0, light = 0; const k = { bot, t, hits };
@@ -313,7 +314,7 @@ export function createArena({ track, ground, opt, rider, bots, near, lineOf, lea
     if (finished !== null) if (alien) a = finished; else h = finished;
     if (alien) wiped = Infinity;
     for (const [id, c] of crossed) if (isAlien(whoOf(id))) { a = Math.min(a, c.at); wiped = Infinity; } else h = Math.min(h, c.at);
-    for (let i = 0; i < bots.length; i++) { a = Math.min(a, fates[i].when(lineOf(i) - lean(i))); wiped = Math.max(wiped, fates[i].goneAt); }
+    for (let i = 0; i < bots.length; i++) { a = Math.min(a, fates[i].when(lineBy(i, fates[i].own(now) + lean(i)) - lean(i))); wiped = Math.max(wiped, fates[i].goneAt); }
     const first = Math.min(h, a, wiped); if (first + FIGHT.sure_MS > now) return; const lost = a < h && a < wiped;
     // somebody of the other side who is out of sight may have been quicker: a moment for the news to arrive, after a pause or while his line is silent
     if (first !== wiped) for (const id of order) if (id !== me && isAlien(whoOf(id)) !== lost) {

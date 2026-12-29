@@ -1,6 +1,6 @@
 /** Two thumbs. The left one steers by dragging from wherever it lands, the right one presses the nearest of three rings
  *  and may roll from one to the next without lifting. Skill, shove and rocket are smaller rings on the arc around them. */
-import { h, shown, svg, text } from './dom.ts';
+import { h, moves, shown, svg, text } from './dom.ts';
 import { lampSign, rocketSign } from './faces.ts';
 import { createRing } from './fight.ts';
 import { meant, type Deed, type Spot, type Zone } from './thumbs.ts';
@@ -9,7 +9,7 @@ import type { UiActions, UiModel } from './types.ts';
 const ZONES: readonly Zone[] = ['tuck', 'slide', 'brake'], DEEDS: readonly Deed[] = ['skill', 'shove', 'fire'];
 
 export function createTouch(act: UiActions, signal: AbortSignal) {
-  const knob = h('i'), line = h('span', { class: 'line' }, knob), steer = h('div', { class: 'steer' }, line);
+  const knob = moves(h('i')), line = moves(h('span', { class: 'line' }, knob)), steer = h('div', { class: 'steer' }, line);
   const rings = ZONES.map(z => h('span', { class: `ring ${z}` }, z[0].toUpperCase() + z.slice(1))), energy = createRing(h('b', null, 'Skill'));
   const shots = h('b'), rounds = text(shots), small = [h('span', { class: 'ring skill' }, energy.el), h('span', { class: 'ring shove' }, 'Shove'), h('span', { class: 'ring fire' }, svg(rocketSign), shots)], there = small.map(shown);
   const thumb = h('div', { class: 'thumb' }, ...rings, ...small);
@@ -26,7 +26,7 @@ export function createTouch(act: UiActions, signal: AbortSignal) {
     act.touch({ ...now });
   };
 
-  let left = -1, tapping = -1, from = 0, reach = 60, half = 0;
+  let left = -1, tapping = -1, from = 0, reach = 60, half = 0, knobAt = 0;
   const right = new Map<number, Zone | Deed>();
   /** Every finger on the picture and where it is. `left`: the half on which it came down; null for one that got the rider up again. */
   const fingers = new Map<number, { x: number; y: number; left: boolean | null }>();
@@ -35,21 +35,21 @@ export function createTouch(act: UiActions, signal: AbortSignal) {
     ZONES.forEach((z, i) => rings[i].classList.toggle('on', on(z))); DEEDS.forEach((z, i) => small[i].classList.toggle('on', on(z)));
     send({ steer: s, tuck: on('tuck'), brake: on('brake'), slide: on('slide') || tapping >= 0, skill: on('skill'), shove: on('shove'), fire: on('fire') });
   };
-  const straight = () => { left = -1; line.classList.remove('on'); line.style.translate = knob.style.translate = ''; };
+  const straight = () => { left = -1; line.classList.remove('on'); line.style.transform = knob.style.transform = ''; knobAt = 0; };
   const release = () => { straight(); tapping = -1; right.clear(); update(0); };
 
   function drag(x: number): void {
     let d = x - from;
     // past the end of the line the start comes along, so turning back answers at once
-    if (Math.abs(d) > reach) { from += d - Math.sign(d) * reach; d = Math.sign(d) * reach; line.style.translate = `${from}px ${line.dataset.y}px`; }
-    knob.style.translate = `${d}px`;
+    if (Math.abs(d) > reach) { from += d - Math.sign(d) * reach; d = Math.sign(d) * reach; line.style.transform = `translate(${from}px, ${line.dataset.y}px)`; }
+    const at = Math.round(d / 2) * 2; if (at !== knobAt) knob.style.transform = `translateX(${knobAt = at}px)`;          // it lies under the thumb: nobody misses a pixel, and most pictures leave it where it is
     const v = Math.abs(d) / reach;
     update(v < .07 ? 0 : Math.sign(d) * Math.round((v - .07) / .93 * 50) / 50);
   }
   /** From here on this finger steers, and where it lies now is the middle. */
   function hold(id: number, x: number, y: number): void {
     left = id; reach = line.clientWidth / 2; from = x; line.dataset.y = String(y);
-    line.classList.add('on'); line.style.translate = `${x}px ${y}px`;
+    line.classList.add('on'); line.style.transform = `translate(${x}px, ${y}px)`;
     drag(x);
   }
   steer.addEventListener('pointerdown', e => { steer.setPointerCapture(e.pointerId); fingers.set(e.pointerId, { x: e.clientX, y: e.clientY, left: true }); if (left < 0) hold(e.pointerId, e.clientX, e.clientY); });

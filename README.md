@@ -105,6 +105,7 @@ npm run android      # the app for Android, see android/README.md
 npm run shot         # still pictures from the renderer
 node tools/nearby.mjs   # two phones and a friend with only a browser ride together, after "npm run build"
 node tools/phone.mjs # every screen of the interface in the sizes of phones, and what does not fit
+node tools/page.mjs ride fight # what the page itself costs in every picture of a ride: JavaScript by part, layout, painting, garbage, layers over the picture
 node tools/app.mjs   # plays the packed app without a phone
 node tools/upscaling.mjs toy out && node tools/upscaling.mjs judge out     # how close the rebuilt picture comes to the truth
 node tools/play.mjs title ride:20 finish results --out shots   # plays the real game headless and takes pictures (--night 1, --mode 1, --q low, --who 3 --gear 1, --gl 1 for WebGL)

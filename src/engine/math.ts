@@ -23,7 +23,7 @@ export const v3 = {
 };
 
 export const m4 = {
-  make: (): Mat4 => new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]),
+  make: (): Mat4 => { const o = new Float32Array(16); o[0] = o[5] = o[10] = o[15] = 1; return o; },
   identity(o: Mat4) { o.fill(0); o[0] = o[5] = o[10] = o[15] = 1; return o; },
   mul(o: Mat4, a: ArrayLike<number>, b: ArrayLike<number>): Mat4 {
     const a00 = a[0], a01 = a[1], a02 = a[2], a03 = a[3], a10 = a[4], a11 = a[5], a12 = a[6], a13 = a[7];
@@ -75,7 +75,7 @@ export const m4 = {
     return o;
   },
   /** Columns x, y, z axes and origin. */
-  basis(o: Mat4, x: V3, y: V3, z: V3, p: V3): Mat4 { o.set([x[0], x[1], x[2], 0, y[0], y[1], y[2], 0, z[0], z[1], z[2], 0, p[0], p[1], p[2], 1]); return o; },
+  basis(o: Mat4, x: V3, y: V3, z: V3, p: V3): Mat4 { for (let i = 0; i < 3; i++) { o[i] = x[i]; o[4 + i] = y[i]; o[8 + i] = z[i]; o[12 + i] = p[i]; } o[3] = o[7] = o[11] = 0; o[15] = 1; return o; },
   point: (m: ArrayLike<number>, p: V3): V3 => [m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12], m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13], m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14]],
   dir: (m: ArrayLike<number>, p: V3): V3 => [m[0] * p[0] + m[4] * p[1] + m[8] * p[2], m[1] * p[0] + m[5] * p[1] + m[9] * p[2], m[2] * p[0] + m[6] * p[1] + m[10] * p[2]],
   /** Clip space of a point, [x, y, z, w]. */

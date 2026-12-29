@@ -27,7 +27,7 @@ export const createUi: CreateUi = (root, act) => {
     settings: settings(act, () => { if (inner) inner = false; else act.open('title'); }),
     paused: paused(act, () => { inner = true; }),
   };
-  const off = new AbortController(), hud = createHud(), touch = createTouch(act, off.signal), messages = createMessages(), turn = createTurn(), thumbs = flag(layer, 'thumbs');
+  const off = new AbortController(), hud = createHud(), touch = createTouch(act, off.signal), messages = createMessages(), turn = createTurn(), thumbs = flag(layer, 'thumbs'), drawn = flag(layer, 'drawn');
   const lists = new Map(Object.values(views).map(v => [v, [...v.el.querySelectorAll<HTMLElement>(LISTS)].map(goesOn)]));
   // the messages lie under the numbers and names: the shade behind them must not dim those
   layer.append(messages.el, hud.el, touch.tap, touch.el, ...Object.values(views).map(v => v.el), turn.el);
@@ -59,7 +59,7 @@ export const createUi: CreateUi = (root, act) => {
       if (m.screen !== 'title') choosing = false;
       const want: Name = lying ? inner ? 'settings' : 'paused' : m.screen === 'title' && choosing ? 'choose' : m.screen === 'friends' && m.nearby ? 'nearby' : m.screen;
       if (want !== name) show(want, m);
-      thumbs(m.touch);
+      thumbs(m.touch); drawn(m.drawn);
       const now = views[want]; now?.update(m); if (now) for (const look of lists.get(now)!) look(t);
       hud.update(m, t, focus.input(), messages.spot);
       messages.update(m, focus.input());

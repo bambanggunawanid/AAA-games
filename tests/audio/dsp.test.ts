@@ -62,6 +62,15 @@ describe('slow motion', () => {
   });
 });
 
+describe('the thread of the sound', () => {
+  it('gets next to nothing for its collector, which would make it wait', async () => {
+    const { PerformanceObserver } = await import('node:perf_hooks'), play = (kind: Kind, v: Record<string, number>) => { const voice = (kind === 'ride' ? K : H)[kind](9), out = Array.from({ length: CH[kind] }, () => new Float32Array(N)), p = Float32Array.from(NAMES[kind], k => v[k] ?? (k === 'rate' ? 1 : 0)); return (n: number) => { for (let i = 0; i < n; i++) voice(out, N, p); }; };
+    const all = [play('ride', { speed: 18, asphalt: 1, rough: .3, contact: 1, slide: .8, angle: .9, wind: .4, windHz: 900, buffet: .5, flap: .05 }), play('movers', { c0gain: .3, c0doppler: 1, c0dist: 9, c0speed: 16, r0gain: .3, r0doppler: 1, r0dist: 8, r0speed: 16, r0slide: .7 }), play('place', { speed: 18, sea: .8, field: .5 })];
+    const rest = () => new Promise(r => setTimeout(r, 30)); for (let i = 0; i < 12; i++) { for (const f of all) f(300); await rest(); }                    // until the compiler has got to it
+    let waits = 0; const o = new PerformanceObserver(l => { waits += l.getEntries().length; }); o.observe({ entryTypes: ['gc'] }); for (let i = 0; i < 10; i++) { for (const f of all) f(375); await rest(); } o.disconnect(); expect(waits).toBeLessThan(30);          // ten seconds of sound: ten times, and eighty times when the filters answer sample by sample
+  });
+});
+
 describe('limiter', () => {
   it('never lets a sample over the ceiling and leaves quiet sound alone', () => {
     const lim = K.limiter(.8), a = [new Float32Array(N), new Float32Array(N)], b = [new Float32Array(N), new Float32Array(N)]; let s = 7; const rnd = () => (s = (s * 16807) % 2147483647) / 1073741824 - 1; let top = 0;
@@ -74,8 +83,8 @@ describe('limiter', () => {
 
 describe('worklet source', () => {
   /** Runs a worklet file the way a browser would and returns its processors. */
-  const load = (source: string) => { const made: Record<string, new (o: object) => { process(i: Float32Array[][], o: Float32Array[][], p: Record<string, Float32Array>): boolean }> = {}; class Base { port = { onmessage: null }; } new Function('sampleRate', 'AudioWorkletProcessor', 'registerProcessor', source)(SR, Base, (n: string, c: never) => { made[n] = c; }); return made; };
-  const play = (made: ReturnType<typeof load>) => { const p = new made['dk-ride']({ processorOptions: { seed: 5 } }), v = Object.fromEntries(RIDE.map(k => [k, Float32Array.of({ rate: 1, speed: 18, asphalt: 1, contact: 1, rough: .3, slide: .6, angle: .8, wind: .5, windHz: 900 }[k] ?? 0)])), out = [0, 1].map(() => [new Float32Array(N), new Float32Array(N)]); for (let i = 0; i < 60; i++) expect(p.process([], out, v)).toBe(true); return Array.from(out[0][0]); };
+  const load = (source: string) => { const made: Record<string, new (o: object) => { process(i: Float32Array[][], o: Float32Array[][]): boolean; port: { onmessage(e: object): void } }> = {}; class Base { port = { onmessage: null as ((e: object) => void) | null }; } new Function('sampleRate', 'AudioWorkletProcessor', 'registerProcessor', source)(SR, Base, (n: string, c: never) => { made[n] = c; }); return made; };
+  const play = (made: ReturnType<typeof load>) => { const p = new made['dk-ride']({ processorOptions: { seed: 5, values: new Float32Array(RIDE.length) } }), v = Float32Array.from(RIDE, k => ({ rate: 1, speed: 18, asphalt: 1, contact: 1, rough: .3, slide: .6, angle: .8, wind: .5, windHz: 900 } as Record<string, number>)[k] ?? 0), out = [0, 1].map(() => [new Float32Array(N), new Float32Array(N)]); p.port.onmessage({ data: { ride: v } }); for (let i = 0; i < 60; i++) expect(p.process([], out)).toBe(true); return Array.from(out[0][0]); };
   it('stands on its own', () => { const made = load(workletSource()); expect(Object.keys(made).sort()).toEqual(['dk-limit', 'dk-movers', 'dk-place', 'dk-ride']); expect(Math.max(...play(made).map(Math.abs))).toBeGreaterThan(.001); });
   const file = new URL('../../public/assets/audio/worklet.js', import.meta.url);
   it.runIf(existsSync(file))('is the same as the file for strict pages (else run art/audio/worklet.mjs)', () => expect(play(load(readFileSync(file, 'utf8')))).toEqual(play(load(workletSource()))));

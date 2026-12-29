@@ -1,13 +1,13 @@
 /** What a ride with skills and foes adds to the numbers: the ring of energy, rockets, drone, jets, the mark on a target and the row of aliens.
- *  A plain race shows none of it. Runs every frame like hud.ts: only what changed is touched. */
+ *  A plain race shows none of it. As in hud.ts only the mark moves in every picture (`mark`), everything else changes with the clock (`look`), and only what changed is touched. */
 import { keyed, stepped, watch } from './diff.ts';
-import { flag, h, shown, svg, text } from './dom.ts';
+import { flag, h, moves, shown, svg, text } from './dom.ts';
 import { alienSign, droneSign, lampSign, rocketSign } from './faces.ts';
 import { hex, type Input } from './format.ts';
 import type { FightHud, UiModel } from './types.ts';
 
 const RING = '<svg viewBox="-24 -24 48 48" aria-hidden="true"><circle class="bed" r="21"/><circle class="arc" r="21" pathLength="1" transform="rotate(-90)"/></svg>';
-const left = stepped(100, v => String(Math.round((1 - v) * 100) / 100)), part = stepped(100, String), px = stepped(2, v => `${v}px`), down = stepped(2, v => `translateY(${v}px)`), size = stepped(50, String);
+const left = stepped(100, v => String(Math.round((1 - v) * 100) / 100)), part = stepped(100, String), size = stepped(50, String);
 const unit = (v: number) => Math.min(1, Math.max(0, v || 0));
 
 /** Fills up with energy, is a full yellow disc when the skill can be used and runs back while it works. Also the edge of the skill button on touch screens. */
@@ -29,8 +29,8 @@ export function createFight() {
   const tank = h('i'), fuel = h('div', { class: 'fuel' }, 'Jets', h('span', null, tank)), hasJets = shown(fuel), fuelLeft = watch((v: string) => { tank.style.scale = `${v} 1`; }), low = flag(fuel, 'low');
 
   const mark = svg('<svg viewBox="-40 -40 80 80" aria-hidden="true"><path class="corners" d="M-30-18V-30H-18M18-30H30V-18M30 18V30H18M-18 30H-30V18"/><circle class="arc" r="21" pathLength="1" transform="rotate(-90)"/><path class="point" d="M0-5L5 0 0 5-5 0z"/></svg>');
-  const markArc = mark.querySelector<SVGCircleElement>('.arc')!, prey = h('span'), setPrey = text(prey), lock = h('div', { class: 'lock' }, mark, prey), aiming = flag(lock, 'on'), locked = flag(lock, 'locked');
-  const lockX = watch((v: string) => { lock.style.translate = v; }), lockY = watch((v: string) => { lock.style.transform = v; }), close = watch((v: string) => { mark.style.scale = v; }), held = watch((v: string) => { markArc.style.strokeDashoffset = v; });
+  const markArc = mark.querySelector<SVGCircleElement>('.arc')!, prey = h('span'), setPrey = text(prey), lock = moves(h('div', { class: 'lock' }, mark, prey)), aiming = flag(lock, 'on'), locked = flag(lock, 'locked');
+  let atX = NaN, atY = NaN; const close = watch((v: string) => { mark.style.scale = v; }), held = watch((v: string) => { markArc.style.strokeDashoffset = v; });
 
   const foes = h('div', { class: 'foes' }), hasFoes = shown(foes);
   const row = keyed<FightHud['foes'][number], ReturnType<typeof foe>>(f => f.id, () => { const f = foe(); foes.append(f.el); return f; }, f => f.el.remove());
@@ -44,22 +44,23 @@ export function createFight() {
 
   return {
     skill, arms, fuel, lock, foes, hurt, warn, lamp,
-    update(m: UiModel, by: Input): void {
+    look(m: UiModel, by: Input): void {
       const f = m.hud.fight, on = !!f, lying = !!m.crash;
       hasSkill(on && f.canSkill); hasArms(on);
       hasLamp(!!m.hud.lamp); lit(!!m.hud.lamp?.on); setLampKey(by === 'pad' ? 'R3' : 'T');
       hasJets(on && f.fuel >= 0); hasFoes(on && f.foes.length > 0); row(f?.foes ?? none, eachFoe);
-      warned(on && f.warn && !lying); pain(size(on ? unit(f.hurt) : 0)); aiming(on && !!f.lock && !lying);
-      if (!f) return;
+      warned(on && f.warn && !lying); if (!f) return;
       const pad = by === 'pad', full = f.energy >= .999;
       setKey(pad ? 'B' : 'E'); setLaunchKey(pad ? 'LB' : 'X');
       ring.update(f.energy, f.active); setName(f.skill); charged(full && f.active <= 0); running(f.active > 0); setState(f.active > 0 ? '' : full ? 'Ready' : '');
       armed(f.ammo > 0); loaded(f.ammo); flying(f.drone > 0); droneLeft(part(unit(f.drone)));
       if (f.fuel >= 0) { fuelLeft(part(unit(f.fuel))); low(f.fuel < .25); }
-      if (f.lock) {
-        const hold = unit(f.lock.hold), done = hold >= .999;
-        lockX(px(f.lock.x)); lockY(down(f.lock.y)); close(size(1.7 - .7 * hold)); held(left(hold)); locked(done); setPrey(done ? f.lock.name : '');
-      }
+    },
+    /** What sticks to somebody in the picture or fades from one to the next. */
+    mark(m: UiModel): void {
+      const f = m.hud.fight, l = f && !m.crash ? f.lock : null; pain(size(f ? unit(f.hurt) : 0)); aiming(!!l); if (!l) return;
+      const hold = unit(l.hold), done = hold >= .999, x = Math.round(l.x * 2) / 2, y = Math.round(l.y * 2) / 2;
+      if (x !== atX || y !== atY) lock.style.transform = `translate(${atX = x}px, ${atY = y}px)`; close(size(1.7 - .7 * hold)); held(left(hold)); locked(done); setPrey(done ? l.name : '');
     },
   };
 }

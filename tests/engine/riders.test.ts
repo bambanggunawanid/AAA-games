@@ -59,6 +59,16 @@ describe.skipIf(!NEEDED.every(n => existsSync(join(models, `${n}.glb`))))('rider
     const t = performance.now(), o = st.ride('q', last.id, last.gears[0]), first = performance.now() - t; expect(o.skin.model).toBe(last.model); expect(steps).toBeGreaterThan(8); if (process.env.TELL) process.stderr.write(`  ${last.model} in ${steps} pieces, the longest ${worst.toFixed(1)} ms, first picture ${first.toFixed(1)} ms\n`);
     expect(st.riders.prepare(0, false)).toBe(false); for (const c of loaded) st.bring(c); while (st.riders.prepare(50)); for (const c of CHARACTERS) if (loaded.includes(c.model)) expect(st.ride('q', c.id, c.gears[0]).skin.model).toBe(c.model);
   });
+  it('works out a new pose of the own rider in every picture, of others as often as one can see it, and lets them go over into it without a jump', () => {
+    /** A second of leaning to and fro with a hand on the road: how often the height under that hand was asked for, which is once a pose, and how far the other hand went at most from one picture to the next. */
+    const run = (hero: boolean, far: number, seen?: () => boolean) => {
+      Math.random = rng(3); const st = stage(); st.ride('p', 0, 0, { flags: F.HandDown }, 30); const v = st.views.get('p')!; v.hero = hero; let asked = 0, last: V3 | null = null, most = 0, poses = 0;
+      for (let i = 0; i < 60; i++) { const s = v.state as unknown as State, t = i / 60; s.lean = Math.sin(t * 5); s.z = (s.z as number) + 14 / 60; asked = 0; const { skins } = st.all(), n = skins.length; st.riders.draw([v], 1 / 60, 2 + t, [s.x as number, 1, (s.z as number) - far], () => { asked++; return 0; }, [], seen); const k = bone(skins[n], 'hand_l'), rel = v3.sub(k, [s.x as number, 0, s.z as number]); if (last && i > 12) most = Math.max(most, away(rel, last)); last = rel; poses += asked; }
+      return { poses, most };
+    };
+    const all = run(false, 8), own = run(true, 8, () => true), near = run(false, 8, () => true), mid = run(false, 30, () => true), gone = run(false, 8, () => false); expect(own.poses).toBe(all.poses);
+    for (const [r, least, most] of [[near, 28, 32], [mid, 14, 18], [gone, 7, 10]] as const) { const poses = 60 - (all.poses - r.poses); expect(poses).toBeGreaterThanOrEqual(least); expect(poses).toBeLessThanOrEqual(most); expect(r.most).toBeLessThan(1.5 * all.most); }
+  });
   it('changes gear without smearing and picks what a character can ride', () => {
     const st = stage(); st.ride('p', 0, 0, {}, 5); const o = st.ride('p', 0, 1); expect(o.names.sort()).toEqual(['skate_l', 'skate_r']); for (const p of o.parts) expect(p.prev).toEqual(p.m); expect(o.skin.prev).toEqual(o.skin.joints); const again = st.ride('p', 0, 1); expect(again.parts[0].prev).not.toEqual(again.parts[0].m);
     expect(st.ride('p', 0, 3).names).toContain('deck');                                  // a hoverboard is for aliens: back to the longboard

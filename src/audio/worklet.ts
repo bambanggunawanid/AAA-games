@@ -2,30 +2,28 @@
  *  or data URL, so it needs no extra file and also works in a sandboxed page. */
 import { CAR_VOICES, MOVERS, PLACE, RIDE, RIDER_VOICES, kernels } from './dsp.ts';
 
-const NODES = { ride: [RIDE, 4, 'K'], movers: [MOVERS, 2, 'H'], place: [PLACE, 2, 'H'] } as const;
+const NODES = { ride: [RIDE, 4, 'K'], movers: [MOVERS, 2, 'H'], place: [PLACE, 2, 'H'] } as const, quiet = (names: readonly string[]) => Float32Array.from(names, k => (k === 'rate' ? 1 : 0));
 type Name = keyof typeof NODES;
 
 // The kernels stand there twice, for the full and for half the sample rate: one text for both would make the compiler mix up what it learns about them.
 export const workletSource = () => `"use strict";
 const K = (${kernels.toString()})(sampleRate, ${CAR_VOICES}, ${RIDER_VOICES});
 const H = (${kernels.toString()})(sampleRate / 2, ${CAR_VOICES}, ${RIDER_VOICES}, 0.5);
-const seed = o => (o.processorOptions && o.processorOptions.seed) || 1;
-const voice = (from, kind, params, channels) => registerProcessor('dk-' + kind, class extends AudioWorkletProcessor {
-  static get parameterDescriptors() { return params.map(name => ({ name, automationRate: 'k-rate', defaultValue: name === 'rate' ? 1 : 0 })); }
+const told = {};
+const voice = (from, kind, channels) => registerProcessor('dk-' + kind, class extends AudioWorkletProcessor {
   constructor(o) {
     super();
-    this.run = from[kind](seed(o)); this.p = new Float32Array(params.length); this.o = []; this.live = true;
-    this.port.onmessage = () => { this.live = false; };
+    const { seed, values } = o.processorOptions; this.run = from[kind](seed); told[kind] = values; this.o = []; this.live = true;
+    this.port.onmessage = e => { if (e.data) Object.assign(told, e.data); else this.live = false; };
   }
-  process(_, outputs, values) {
-    const { p, o } = this;
-    for (let i = 0; i < params.length; i++) p[i] = values[params[i]][0];
+  process(_, outputs) {
+    const { o } = this;
     for (let c = 0; c < channels; c++) o[c] = outputs[c >> 1][c & 1];
-    this.run(o, o[0].length, p);
+    this.run(o, o[0].length, told[kind]);
     return this.live;
   }
 });
-${Object.entries(NODES).map(([k, [params, ch, from]]) => `voice(${from}, '${k}', ${JSON.stringify(params)}, ${ch});`).join('\n')}
+${Object.entries(NODES).map(([k, [, ch, from]]) => `voice(${from}, '${k}', ${ch});`).join('\n')}
 registerProcessor('dk-limit', class extends AudioWorkletProcessor {
   constructor(o) { super(); this.run = K.limiter(o.processorOptions.ceiling); this.live = true; this.port.onmessage = () => { this.live = false; }; }
   process(inputs, outputs) {
@@ -50,15 +48,23 @@ export async function loadWorklet(ctx: BaseAudioContext, folder?: string): Promi
 
 export interface KernelNode { node: AudioWorkletNode; set(values: Float32Array): void; stop(): void }
 
+/** What the voices of a context are to do goes to them as one message, once whoever tells them is done.  As AudioParams, 77 of them, the browser would fill and copy
+ *  each one anew for every block, 375 times a second. */
+interface Mail { port: MessagePort; news: Partial<Record<Name, Float32Array>> | null }
+const mails = new WeakMap<BaseAudioContext, Mail>();
+
 export function kernelNode(ctx: BaseAudioContext, kind: Name, seed: number): KernelNode {
-  const [names, channels] = NODES[kind];
+  const [names, channels] = NODES[kind], last = quiet(names);
   const node = new AudioWorkletNode(ctx, 'dk-' + kind, {
-    numberOfInputs: 0, numberOfOutputs: channels / 2, outputChannelCount: Array(channels / 2).fill(2), processorOptions: { seed },
+    numberOfInputs: 0, numberOfOutputs: channels / 2, outputChannelCount: Array(channels / 2).fill(2), processorOptions: { seed, values: last },
   });
-  const params = names.map(k => node.parameters.get(k)!), last = new Float32Array(names.length).fill(NaN);
+  const mail = mails.get(ctx) ?? { port: node.port, news: null }; mails.set(ctx, mail);
   return {
     node,
-    set(values) { for (let i = 0; i < params.length; i++) if (values[i] !== last[i]) params[i].value = last[i] = values[i]; },
+    set(values) {
+      let same = true; for (let i = 0; i < last.length; i++) if (values[i] !== last[i]) { last[i] = values[i]; same = false; } if (same) return;
+      if (!mail.news) { mail.news = {}; queueMicrotask(() => { mail.port.postMessage(mail.news); mail.news = null; }); } mail.news[kind] = last;
+    },
     stop() { node.port.postMessage(0); node.disconnect(); },
   };
 }

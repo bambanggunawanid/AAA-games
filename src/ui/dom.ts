@@ -27,5 +27,10 @@ export function text(el: HTMLElement, first = ''): (v: string) => boolean {
   const node = el.appendChild(document.createTextNode(first));
   return watch(v => { node.data = v; });
 }
+/** For what gets a new `transform` in every picture. A browser that finds one puts all surfaces of the page together anew, nearly a millisecond on a phone, unless an animation runs on that very element:
+ *  then it only hands the new place on. So there is one that stands still and adds nothing. Older browsers cannot add: there it would take the place of the transform itself, so it goes again. */
+export function moves<T extends Element>(el: T): T {
+  const a = el.animate?.({ transform: ['translateX(0px)', 'translateX(0px)'] }, { duration: 1e9, composite: 'add' }); if ((a?.effect as KeyframeEffect | null)?.composite === 'add') a.pause(); else a?.cancel(); return el;
+}
 export const flag = (el: Element, name: string) => watch((on: boolean) => { el.classList.toggle(name, on); });
 export const shown = (el: HTMLElement) => watch((on: boolean) => { el.hidden = !on; });

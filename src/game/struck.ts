@@ -47,16 +47,16 @@ function ran(p: Piece, u: number): number {
   return slow + p.low * stay + up * (p.low * b + (1 - p.low) * I(b)) + Math.max(0, u - down - stay - up);
 }
 
-/** `knocks` in any order, `finish` = own clock at which it crosses the line, `lives` = hits it can take, 0 = any number. */
-export function fateOf(knocks: readonly Knock[], bot: number, finish: number, lives: number): Fate {
+/** `knocks` in any order, `finish` = own clock at which it crosses the line, or whether it has crossed it by then, `lives` = hits it can take, 0 = any number. */
+export function fateOf(knocks: readonly Knock[], bot: number, finish: number | ((own: number) => boolean), lives: number): Fate {
   const mine = knocks.filter(k => k.bot === bot && k.t >= 0).sort((a, b) => a.t - b.t || b.hits - a.hits), pieces: Piece[] = [];
   const at = (ms: number) => { let i = pieces.length - 1; while (i >= 0 && pieces[i].t > ms) i--; return pieces[i]; };
   const own = (ms: number) => { const p = at(ms); return p ? p.own + ran(p, (ms - p.t) / 1000) * 1000 : ms; };
   const pace = (ms: number) => { const p = at(ms); return p ? paceIn(p, (ms - p.t) / 1000) : 1; };
-  let hp = lives, goneAt = Infinity;
+  let hp = lives, goneAt = Infinity; const over = typeof finish === 'number' ? (x: number) => x >= finish : finish;
   for (const k of mine) {
     const last = pieces[pieces.length - 1], now = own(k.t);
-    if (goneAt < Infinity || now >= finish || (last && k.t - last.t < SPARED && (last.hits > 0 || k.hits === 0))) continue;
+    if (goneAt < Infinity || over(now) || (last && k.t - last.t < SPARED && (last.hits > 0 || k.hits === 0))) continue;
     const h = k.hits > 0 ? SPIN : STUMBLE, from = pace(k.t); if (lives) hp = Math.max(0, hp - k.hits);
     const out = lives > 0 && hp === 0; if (out) goneAt = k.t;
     pieces.push({ t: k.t, hits: k.hits, hp, out, h, from, low: Math.min(from, h.floor), own: now, turn: hash(k.t, bot) < 0.5 ? -1 : 1 });

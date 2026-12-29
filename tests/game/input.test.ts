@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createInput } from '../../src/game/input.ts';
+import { createInput, gamepads } from '../../src/game/input.ts';
 import { rampSteer } from '../../src/game/keys.ts';
 
 const key = (t: EventTarget, type: 'keydown' | 'keyup', code: string, k = code, o: object = {}) => {
@@ -47,6 +47,11 @@ describe('gamepad and touch', () => {
     pads.push(pad); input.update(0.016); expect(input.device).toBe('pad'); input.rumble(0.7, 0, 50); expect(felt.length).toBe(1); expect(shook).toEqual([0.7]);
   });
   it('takes touch values from outside', () => { const { input } = setup(); input.touch({ steer: 0.4, slide: true }); input.update(0.016); expect(input.controls).toEqual({ steer: 0.4, tuck: false, brake: false, slide: true, ...none }); expect(input.device).toBe('touch'); input.touch(null); input.update(0.016); expect(input.controls.steer).toBe(0); });
+});
+
+it('asks a browser without a gamepad twice a second and one with it in every picture', () => {
+  let asked = 0, plugged = false; const pad = { connected: true } as Gamepad, look = gamepads(() => { asked++; return plugged ? [null, pad] : [null, null, null, null]; }); for (let i = 0; i < 120; i++) expect(look().length).toBe(0); expect(asked).toBeLessThan(7);
+  plugged = true; let until = 0; while (!look().length) until++; expect(until).toBeLessThan(30); asked = 0; for (let i = 0; i < 60; i++) expect(look()[1]).toBe(pad); expect(asked).toBe(60); plugged = false; asked = 0; for (let i = 0; i < 60; i++) look(); expect(asked).toBeLessThan(5);
 });
 
 it('does not slide with the press that chose "Ride on" in the menu', () => {

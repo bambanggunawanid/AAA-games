@@ -45,7 +45,7 @@ export function createFocus(layer: HTMLElement, act: Pick<UiActions, 'move' | 'c
     const at = document.activeElement, inside = view?.contains(at) ? at as HTMLElement : null;
     if (dir === 'back') { if (goBack) { act.back(); goBack(); } return; }
     if (dir === 'ok') {
-      if (inside instanceof HTMLButtonElement) inside.click(); else if (!inside && row) focusRow(row);
+      if (inside instanceof HTMLButtonElement) inside.click(); else if (!inside) focusRow(row ?? rows()[0]);
       return;
     }
     const all = rows(), here = inside && all.find(r => r.contains(inside));
@@ -133,7 +133,7 @@ export function createFocus(layer: HTMLElement, act: Pick<UiActions, 'move' | 'c
       if (view?.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
       view = el; goBack = back; row = null; ready = false; open = performance.now() + calm; down.clear();
       if (!el) return;
-      row = start?.closest<HTMLElement>('[data-row]') ?? rows()[0] ?? null;
+      row = start?.closest<HTMLElement>('[data-row]') ?? (by === 'touch' ? null : rows()[0]) ?? null;          // to find the first row the page has to be laid out, and a finger needs none
       if (by !== 'touch' && row) focusRow(row);
     },
     row: () => row,

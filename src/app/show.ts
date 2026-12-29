@@ -5,11 +5,13 @@ import { type Mat4, type Quat, type V3, m4, quat, smooth, v3 } from '../engine/m
 import type { RiderNetState } from '../net/types.ts';
 import { type Lights, linear } from './lights.ts';
 
+/** Whether a ball at this place can be in the picture. */
+export type Seen = (x: number, y: number, z: number, r: number) => boolean;
 export type Put = (id: string, model: string, m: Mat4, tint?: number[], extra?: number[], lod?: number, shadow?: boolean) => void;
 export interface Heard { /** Fireworks that burst since the last call of draw. */ bursts: V3[]; drones: { id: string; x: number; y: number; z: number; vx: number; vy: number; vz: number }[]; planes: { id: string; x: number; y: number; z: number; vx: number; vy: number; vz: number }[]; burners: { id: string; x: number; y: number; z: number; on: number }[]; ufo: { x: number; y: number; z: number } | null }
 export interface Show {
   readonly heard: Heard;
-  draw(put: Put, lights: Lights, eye: V3, time: number, dt: number, arena: ArenaView | null): void;
+  draw(put: Put, lights: Lights, eye: V3, time: number, dt: number, arena: ArenaView | null, seen: Seen): void;
   /** Sound and light of a drone that is drawn with its rider. */
   hum(lights: Lights, id: string, p: V3, st: RiderNetState, eye: V3): void;
   /** Something bursts at `at`. */
@@ -49,17 +51,17 @@ export function createShow(engine: Engine): Show {
     },
     fireworks(n) { const f = track.at(track.finish); for (let i = 0; i < n; i++) { const d = (Math.random() - 0.5) * 120, x = f.x + f.rx * d - f.tx * -90, z = f.z + f.rz * d - f.tz * -90; shells.push({ t: -i * 0.42 - Math.random() * 0.3, p: [x, Math.max(1, land.height(x, z)), z], v: [(Math.random() - 0.5) * 9, 52 + Math.random() * 16, (Math.random() - 0.5) * 9], fuse: 1.7 + Math.random() * 0.7, rgb: SHELLS[Math.floor(Math.random() * SHELLS.length)] }); } },
     clear() { blasts.length = stars.length = shells.length = 0; hadUfo = 0; },
-    draw(put, lights, eye, time, dt, arena) {
+    draw(put, lights, eye, time, dt, arena, seen) {
       heard.planes.length = heard.burners.length = heard.bursts.length = heard.drones.length = 0; heard.ufo = null; const night = engine.night;
       if (lib.models.has('balloon_a')) for (const [i, b] of balloons.entries()) {
-        const p: V3 = [b.p[0] + 26 * Math.sin(time * 0.021 + b.seed), b.p[1] + 5 * Math.sin(time * 0.05 + b.seed * 2), b.p[2] + 26 * Math.cos(time * 0.017 + b.seed)], d = far(p, eye); if (d > 4200) continue;
+        const p: V3 = [b.p[0] + 26 * Math.sin(time * 0.021 + b.seed), b.p[1] + 5 * Math.sin(time * 0.05 + b.seed * 2), b.p[2] + 26 * Math.cos(time * 0.017 + b.seed)], d = far(p, eye); if (d > 4200 || (d > 340 && !seen(p[0], p[1] + 8, p[2], 14))) continue;          // so far one hears the burner
         const body = mat(p, turn(b.seed + time * 0.02, 0.02 * Math.sin(time * 0.4 + b.seed))); put(`balloon${i}`, b.model, body, undefined, undefined, d < 190 ? 0 : 1, d < 260);
         if (d < 480 && lib.models.has('fan_a')) for (const k of [0, 1]) put(`aloft${i}.${k}`, `fan_${'abcdefgh'[(i * 2 + k) % 8]}`, m4.mul(m4.make(), body, mat([k ? 0.27 : -0.27, 0.03, k ? -0.1 : 0.12], turn(k ? 2.5 : 0.4))), linear(SHIRTS[(i * 3 + k) % 4]), [0, (b.seed * 0.37 + k * 0.41) % 1, 0, 0], d < 70 ? 1 : 2, false);
         const beat = (time * 0.11 + b.seed) % 1, on = smooth(0, 0.02, beat) * smooth(0.34, 0.28, beat), f: V3 = [p[0], p[1] + 2.9, p[2]]; heard.burners.push({ id: `b${i}`, x: f[0], y: f[1], z: f[2], on });
         if (on > 0.01) { G.flame(f, Y, 3.4, 0.42, HOT, 3.5 * on); if (night) { G.orb([p[0], p[1] + 12, p[2]], 9.5, [1, 0.52, 0.2], 0.30 * on); lights.add([p[0], p[1] + 9, p[2]], FIRE, 60 * on, 46); } }
       }
       if (lib.models.has('plane')) for (const [i, a] of planes.entries()) {
-        const w = a.speed / Math.max(a.rx, a.rz) * a.dir, u = a.seed + time * w, p: V3 = [a.cx + Math.cos(u) * a.rx, a.y + 14 * Math.sin(u * 2 + 1), a.cz + Math.sin(u) * a.rz], vx = -Math.sin(u) * a.rx * w, vz = Math.cos(u) * a.rz * w, yaw = Math.atan2(vx, vz), d = far(p, eye); if (d > 3600) continue;
+        const w = a.speed / Math.max(a.rx, a.rz) * a.dir, u = a.seed + time * w, p: V3 = [a.cx + Math.cos(u) * a.rx, a.y + 14 * Math.sin(u * 2 + 1), a.cz + Math.sin(u) * a.rz], vx = -Math.sin(u) * a.rx * w, vz = Math.cos(u) * a.rz * w, yaw = Math.atan2(vx, vz), d = far(p, eye); if (d > 3600 || (d > 900 && !seen(p[0], p[1], p[2], 40))) continue;
         const q = turn(yaw, 0.02, a.dir * 0.22), body = mat(p, q), hub = mark('prop', [0, 0, 2.43]); put(`plane${i}`, 'plane', body, undefined, undefined, d < 220 ? 0 : 1, false); put(`prop${i}`, 'propeller', m4.mul(m4.make(), body, mat(hub, quat.axis(Z, time * 95), 1)), undefined, undefined, 0, false);
         if (a.banner) { const back = m4.point(body, [0, -0.6, -24]), qb = turn(Math.atan2(vx, vz) - a.dir * 0.05); G.streak(m4.point(body, mark('tow', [0, -0.06, -4.36])), back, 0.015, [0.05, 0.05, 0.05], 1); put(`banner${i}`, 'banner', mat(back, qb, 1.5), undefined, [2, a.seed, 0, 0], d < 400 ? 0 : 1, false); }
         heard.planes.push({ id: `p${i}`, x: p[0], y: p[1], z: p[2], vx, vy: 0, vz }); if (night && Math.floor(time * 1.2 + i) % 2) { G.orb(m4.point(body, [4.72, 1.02, 0.42]), 0.5, [1, 0.1, 0.06], 3); G.orb(m4.point(body, [-4.72, 1.02, 0.42]), 0.5, [0.1, 1, 0.3], 3); }

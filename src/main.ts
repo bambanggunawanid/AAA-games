@@ -27,7 +27,7 @@ const none = new Float32Array(0);
 const model: UiModel = {
   screen: 'loading', app: host.app, version: host.version, loading: { progress: 0, label: '' }, unsupported: { title: '', text: '' }, canPlayOnline: true, onlineNote: '', name: saved.name, look: saved.look, settings: { ...saved.settings }, best: { ...saved.best },
   hud: { visible: false, speed: 0, clockMs: 0, score: 0, place: 0, of: 0, road: none, roadHeat: none, progress: 0, others: [], section: '', slide: 0, tuck: 0, draft: 0, hint: '', recording: false, tags: [], fight: null, lamp: null },
-  lobby: null, results: null, fastest: [], crash: null, paused: false, mode: 0, time: 0, unlocks: saved.unlocks, rooms: { list: [], busy: false }, touch: mobile, lite: false, plain: false, stats: '',
+  lobby: null, results: null, fastest: [], crash: null, paused: false, mode: 0, time: 0, unlocks: saved.unlocks, rooms: { list: [], busy: false }, touch: mobile, lite: false, plain: false, drawn: false, stats: '',
 };
 let game: Game | null = null, engine: Engine | null = null, failed = false;
 const actions = new Proxy({} as UiActions, { get: (_, key: keyof UiActions) => (...a: unknown[]) => (game?.actions[key] as ((...x: unknown[]) => void) | undefined)?.(...a) });
@@ -43,14 +43,16 @@ host.speaker((share, other) => { audio.allow(share); if (!share) game?.hidden();
 document.addEventListener('visibilitychange', () => { if (document.hidden) game?.hidden(); });
 addEventListener('keydown', e => { if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|TEXTAREA)$/.test((e.target as HTMLElement)?.tagName ?? '')) game?.actions.fullscreen(); const n = '1234'.indexOf(e.key); if (n >= 0 && e.key && !/^INPUT$/.test((e.target as HTMLElement)?.tagName ?? '')) game?.actions.emote(n); });
 const phone = openNative().then(n => n && createNearby(n));                     // only the Android app has one
-let still = 0; addEventListener('pointermove', () => { still = 0; document.body.classList.remove('riding'); });
+let still = 0, riding = false; const ride = (on: boolean) => { if (on !== riding) document.body.classList.toggle('riding', riding = on); }; addEventListener('pointermove', () => { still = 0; ride(false); });
 
-function size(): void { const k = Math.min(devicePixelRatio || 1, 2); engine?.resize(Math.round(innerWidth * k), Math.round(innerHeight * k)); }
+// asked for when it has changed and once a second, for some phones tell it late, but not in every picture: before a browser answers it lays out the page
+let wide = innerWidth, high = innerHeight, asked = 0; const measure = () => { wide = innerWidth; high = innerHeight; }; addEventListener('resize', measure);
+function size(): void { if (++asked % 60 === 0) measure(); const k = Math.min(devicePixelRatio || 1, 2); engine?.resize(Math.round(wide * k), Math.round(high * k)); }
 let last = performance.now(), screen = ''; const gaps: number[] = [];
 function show(): void { if (model.screen !== screen) { screen = model.screen; document.body.dataset.screen = screen; } ui.render(model); host.watch(model, audio.muted); }
 function loop(t: number): void {
   requestAnimationFrame(loop); const dt = Math.max(0, (t - last) / 1000); last = t; if (!game && dt > 0 && gaps.length < 600) gaps.push(dt * 1000);
-  if (game && engine && !test) { size(); game.step(t, dt); game.paint(); still += dt; if (still > 1.6 && model.screen === 'ride' && !model.paused) document.body.classList.add('riding'); else if (model.screen !== 'ride' || model.paused) document.body.classList.remove('riding'); }
+  if (game && engine && !test) { size(); game.step(t, dt); game.paint(); still += dt; ride(still > 1.6 && model.screen === 'ride' && !model.paused); }
   show();
 }
 requestAnimationFrame(loop);

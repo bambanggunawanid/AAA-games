@@ -103,6 +103,7 @@ export interface UiModel {
   touch: boolean;                // draw touch controls
   lite: boolean;                 // the picture is drawn the light way, made for tablets: no upscaling, no sharpening
   plain: boolean;                // it is drawn with WebGL: the light way is the only one
+  drawn: boolean;                // the dark edges behind the numbers and the red one after a hit are in the picture itself (edges.ts)
   stats: string;                 // small text when settings.showStats
 }
 

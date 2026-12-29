@@ -157,8 +157,8 @@ export function makeBody(src: Gltf, rig: Rig): Body {
   o.upper = (u[0] + u[1]) / 2; o.fore = around(of('lowerarm_l'), E, H, 0.8, 0.035); o.hand = Math.max(...around(of('hand_l'), H, M, 0.75, 0.04)); return o;
 }
 
-/* the nearest points of two segments: vector from the second to the first, its length, and where along each */
-let hx = 0, hy = 0, hz = 0, hd = 0, hs = 0, ht = 0;
+/* the nearest points of two segments: vector from the second to the first, its length, and where along each. An array, for a variable of the file makes a new object out of every number it is given */
+const nearest = new Float64Array(6);
 /** Segment a-b of p, of which only the part from `lo` to `hi` counts, against c-d of q. Numbers are offsets into the arrays. */
 function closest(p: Float32Array, a: number, b: number, lo: number, hi: number, q: Float32Array, c: number, d: number): void {
   const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2], vx = q[d] - q[c], vy = q[d + 1] - q[c + 1], vz = q[d + 2] - q[c + 2], wx = p[a] - q[c], wy = p[a + 1] - q[c + 1], wz = p[a + 2] - q[c + 2];
@@ -166,7 +166,7 @@ function closest(p: Float32Array, a: number, b: number, lo: number, hi: number, 
   // nearly parallel: the middle of the counted part, not whichever end a rounding error picks
   let s = (uv * vw - uw * vv + 0.01 * uu * vv * (lo + hi) / 2) / (k + 0.01 * uu * vv); s = s < lo ? lo : s > hi ? hi : s;
   let t = (uv * s + vw) / vv; if (t < 0) t = 0; else if (t > 1) t = 1; s = (uv * t - uw) / uu; s = s < lo ? lo : s > hi ? hi : s;
-  hx = wx + ux * s - vx * t; hy = wy + uy * s - vy * t; hz = wz + uz * s - vz * t; hd = Math.sqrt(hx * hx + hy * hy + hz * hz); hs = s; ht = t;
+  const hx = wx + ux * s - vx * t, hy = wy + uy * s - vy * t, hz = wz + uz * s - vz * t; nearest[0] = hx; nearest[1] = hy; nearest[2] = hz; nearest[3] = Math.sqrt(hx * hx + hy * hy + hz * hz); nearest[4] = s; nearest[5] = t;
 }
 /** Moves two joined points so that the spot `s` between them goes along the vector. */
 function shove(x: Float32Array, a: number, b: number, ma: number, mb: number, s: number, dx: number, dy: number, dz: number): void {
@@ -198,7 +198,7 @@ export function makeLimbs(rig: Rig, body: Body): Limbs {
   const place = (w: World, from: number, to: number) => { for (let k = from * 2; k < to * 2; k++) { const j = body.bone[k], v = quat.rot(rotOf(w, j), [body.at[k * 3], body.at[k * 3 + 1], body.at[k * 3 + 2]]); C[k * 3] = w.p[j * 3] + v[0]; C[k * 3 + 1] = w.p[j * 3 + 1] + v[1]; C[k * 3 + 2] = w.p[j * 3 + 2] + v[2]; } };
 
   /* arms: shoulder, elbow, wrist and fingers of both sides as points, 12 numbers a side */
-  const raw = new Float32Array(24), goal = new Float32Array(24), x = new Float32Array(24), off = new Float32Array(24), len = new Float32Array(8), side = new Float32Array(3); let busy = false;
+  const raw = new Float32Array(24), goal = new Float32Array(24), x = new Float32Array(24), off = new Float32Array(24), len = new Float32Array(8), side = new Float32Array(3), way = new Float32Array(24); let busy = false, any = false, even = false;
   const thick = [body.upper, body.upper * 0.8, body.fore[0], body.fore[1], body.hand, body.hand * 0.9], mass = new Float32Array([0, 1, 1, 1, 0, 1, 1, 1]), held = [0, 0], above = [0, 0], FROM = [0.6, 0, 0], ball = new Float32Array(PARTS * 4), far = new Uint8Array(PARTS * 6);
   function relax(p: Float32Array, turns: number, floor: Floor, look: boolean, wall?: Wall | null): boolean {
     let any = false;
@@ -209,16 +209,16 @@ export function makeLimbs(rig: Rig, body: Body): Limbs {
         for (let g = 2; g >= 0; g--) for (let c = 0, u = a + g * 3; c < PARTS; c++) {
           if (g === 0 && c > THIGH + 1) break; const pair = (k * 3 + g) * PARTS + c; if (far[pair] && !(look && it === 0)) continue;
           // most pairs are ruled out by the balls around them
-          const mx = (p[u] + p[u + 3]) / 2, my = (p[u + 1] + p[u + 4]) / 2, mz = (p[u + 2] + p[u + 5]) / 2, q = c * 4, ex = mx - ball[q], ey = my - ball[q + 1], ez = mz - ball[q + 2], sum = ball[q + 3] + len[m + g] / 2 + thick[g * 2], apart = ex * ex + ey * ey + ez * ez; if (look && it === 0) far[pair] = +(apart > (sum + 0.16) ** 2); if (apart > sum * sum) continue; closest(p, u, u + 3, FROM[g], 1, C, c * 6, c * 6 + 3); const cr = R[c * 2] + (R[c * 2 + 1] - R[c * 2]) * ht, r = thick[g * 2] + (thick[g * 2 + 1] - thick[g * 2]) * hs + cr; if (hd >= r) continue;
+          const mx = (p[u] + p[u + 3]) / 2, my = (p[u + 1] + p[u + 4]) / 2, mz = (p[u + 2] + p[u + 5]) / 2, q = c * 4, ex = mx - ball[q], ey = my - ball[q + 1], ez = mz - ball[q + 2], sum = ball[q + 3] + len[m + g] / 2 + thick[g * 2], apart = ex * ex + ey * ey + ez * ez; if (look && it === 0) far[pair] = +(apart > (sum + 0.16) ** 2); if (apart > sum * sum) continue; closest(p, u, u + 3, FROM[g], 1, C, c * 6, c * 6 + 3); const hd = nearest[3], hs = nearest[4], ht = nearest[5], cr = R[c * 2] + (R[c * 2 + 1] - R[c * 2]) * ht, r = thick[g * 2] + (thick[g * 2 + 1] - thick[g * 2]) * hs + cr; if (hd >= r) continue;
           // deep inside the trunk the way out is the arm's own side, near the skin it is straight up from the skin
-          let nx = hx / (hd + 1e-6), ny = hy / (hd + 1e-6), nz = hz / (hd + 1e-6); if (c < HEAD) { const deep = (r - hd) / r, f = out * 3 * deep * deep; nx += side[0] * f; ny += side[1] * f; nz += side[2] * f; const l = 1 / (Math.sqrt(nx * nx + ny * ny + nz * nz) + 1e-6); nx *= l; ny *= l; nz *= l; }
+          const hx = nearest[0], hy = nearest[1], hz = nearest[2]; let nx = hx / (hd + 1e-6), ny = hy / (hd + 1e-6), nz = hz / (hd + 1e-6); if (c < HEAD) { const deep = (r - hd) / r, f = out * 3 * deep * deep; nx += side[0] * f; ny += side[1] * f; nz += side[2] * f; const l = 1 / (Math.sqrt(nx * nx + ny * ny + nz * nz) + 1e-6); nx *= l; ny *= l; nz *= l; }
           const b = hx * nx + hy * ny + hz * nz, go = Math.sqrt(Math.max(0, b * b - hd * hd + r * r)) - b; if (go > 1e-3) hit = true; shove(p, u, u + 3, mass[m + g], mass[m + g + 1], hs, nx * go, ny * go, nz * go);
         }
         for (let g = 2; g < 4; g++) { const u = a + g * 3, y = floor(p[u], p[u + 2]) + thick[4] * 0.8; if (p[u + 1] < y && mass[m + g] > 0.5) { if (y - p[u + 1] > 1e-3) hit = true; p[u + 1] = y; } }
         if (wall) for (let g = 1; g < 4; g++) { const u = a + g * 3, d = wall.deep(p[u], p[u + 1], p[u + 2]) + thick[4]; if (d > 0) { if (d > 1e-3) hit = true; for (let i = 0; i < 3; i++) p[u + i] += wall.out[i] * d; } }
       }
       // one arm against the other
-      for (let g = 1; g < 3; g++) for (let h = 1; h < 3; h++) { const u = g * 3, v = 12 + h * 3; closest(p, u, u + 3, 0, 1, p, v, v + 3); const r = thick[g * 2] + (thick[g * 2 + 1] - thick[g * 2]) * hs + thick[h * 2] + (thick[h * 2 + 1] - thick[h * 2]) * ht; if (hd >= r) continue; const q = (r - hd) / 2 / (hd + 1e-6), s = hs, t = ht, dx = hx * q, dy = hy * q, dz = hz * q; if (r - hd > 1e-3) hit = true; shove(p, u, u + 3, mass[g], mass[g + 1], s, dx, dy, dz); shove(p, v, v + 3, mass[4 + h], mass[5 + h], t, -dx, -dy, -dz); }
+      for (let g = 1; g < 3; g++) for (let h = 1; h < 3; h++) { const u = g * 3, v = 12 + h * 3; closest(p, u, u + 3, 0, 1, p, v, v + 3); const hd = nearest[3], hs = nearest[4], ht = nearest[5], r = thick[g * 2] + (thick[g * 2 + 1] - thick[g * 2]) * hs + thick[h * 2] + (thick[h * 2 + 1] - thick[h * 2]) * ht; if (hd >= r) continue; const q = (r - hd) / 2 / (hd + 1e-6), dx = nearest[0] * q, dy = nearest[1] * q, dz = nearest[2] * q; if (r - hd > 1e-3) hit = true; shove(p, u, u + 3, mass[g], mass[g + 1], hs, dx, dy, dz); shove(p, v, v + 3, mass[4 + h], mass[5 + h], ht, -dx, -dy, -dz); }
       if (!hit && it > (held[0] + held[1] > 0 ? 1 : -1)) return any; any ||= hit;
       for (let k = 0; k < 2; k++) { const a = k * 12, m = k * 4; tie(p, a + 6, a + 9, mass[m + 2], mass[m + 3], len[m + 2]); if (gap(p, a + 3, a + 9) < len[m + 3]) tie(p, a + 3, a + 9, 0.02, 1, len[m + 3]); tie(p, a + 3, a + 6, mass[m + 1], mass[m + 2], len[m + 1]); tie(p, a, a + 3, 0, 1, len[m]); }
     }
@@ -229,7 +229,7 @@ export function makeLimbs(rig: Rig, body: Body): Limbs {
   const L = new Float32Array(18), L0 = new Float32Array(18), swing = [0, 0], SWING = 0.85, GIVE = 0.045, OUT = 1.2, BOW = 0.4, clear = new Uint8Array(20), want = [0, 0]; let lift = 0, bow = 0, late = false;
   /** How deep the thigh (0) or the calf (1) of leg k is in a part of the trunk or the helmet. The upper thigh always touches the belly and does not count,
    *  and knees press the loose shirt flat: a tuck with the chest on the knees must stay low. */
-  const against = (k: number, g: number, c: number) => { const u = k * 9 + g * 3, t = (THIGH + g * 2 + k) * 2; closest(L, u, u + 3, g ? 0 : 0.55, g ? 0.7 : 1, C, c * 6, c * 6 + 3); return R[t] + (R[t + 1] - R[t]) * hs + R[c * 2] + (R[c * 2 + 1] - R[c * 2]) * ht - GIVE - hd; };
+  const against = (k: number, g: number, c: number) => { const u = k * 9 + g * 3, t = (THIGH + g * 2 + k) * 2; closest(L, u, u + 3, g ? 0 : 0.55, g ? 0.7 : 1, C, c * 6, c * 6 + 3); return R[t] + (R[t + 1] - R[t]) * nearest[4] + R[c * 2] + (R[c * 2 + 1] - R[c * 2]) * nearest[5] - GIVE - nearest[3]; };
   /** How far leg k must open or close, as an angle about the line from hip to ankle. */
   const knee = (k: number, from: Float32Array) => { const h = k * 9, ax = v3.norm([from[h + 6] - from[h], from[h + 7] - from[h + 1], from[h + 8] - from[h + 2]]), perp = (y: Float32Array): V3 => { const d: V3 = [y[h + 3] - from[h], y[h + 4] - from[h + 1], y[h + 5] - from[h + 2]]; return v3.mad(d, ax, -v3.dot(d, ax)); }, p = perp(L0), q = perp(L); return { ax, a: Math.atan2(v3.dot(v3.cross(p, q), ax), v3.dot(p, q)) * smooth(0.01, 0.05, v3.len(p)), p }; };
   const spin = (k: number, a: number, ax: V3, p: V3) => { const h = k * 9, d = v3.sub([L0[h + 3], L0[h + 4], L0[h + 5]], [L0[h], L0[h + 1], L0[h + 2]]), al = v3.dot(d, ax), q = quat.rot(quat.axis(ax, a), p); for (let i = 0; i < 3; i++) L[h + 3 + i] = L0[h + i] + ax[i] * al + q[i]; };
@@ -243,12 +243,12 @@ export function makeLimbs(rig: Rig, body: Body): Limbs {
       for (let it = late ? 8 : 0; it < 8; it++) {
         let hit = false;
         // out of the trunk and, where it can choose, away from the other knee
-        for (let k = 0; k < 2; k++) for (let g = 0; g < 2; g++) for (let c = 0; c <= HEAD; c++) { if (it && clear[(k * 2 + g) * 5 + c]) continue; const go = against(k, g, c); if (!it) clear[(k * 2 + g) * 5 + c] = +(go < -0.16); if (go <= 0) continue; hit = true; const q = go / (hd + 1e-6) / Math.max(0.4, g ? 1 - hs : hs), K = k * 9 + 3, e = (k ? -go : go) * OUT; L[K] += hx * q + apart[0] * e; L[K + 1] += hy * q + apart[1] * e; L[K + 2] += hz * q + apart[2] * e; }
-        for (let g = 0; g < 2; g++) for (let h = 0; h < 2; h++) { const u = g * 3, v = 9 + h * 3, t = (THIGH + g * 2) * 2, s = (THIGH + h * 2 + 1) * 2; closest(L, u, u + 3, g ? 0 : 0.4, g ? 0.85 : 1, L, v, v + 3); if (h ? ht > 0.85 : ht < 0.3) continue; const go = R[t] + (R[t + 1] - R[t]) * hs + R[s] + (R[s + 1] - R[s]) * ht - hd; if (go <= 0) continue; hit = true; const q = go / 2 / (hd + 1e-6), e = q / Math.max(0.4, g ? 1 - hs : hs), f = q / Math.max(0.4, h ? 1 - ht : ht); L[3] += hx * e; L[4] += hy * e; L[5] += hz * e; L[12] -= hx * f; L[13] -= hy * f; L[14] -= hz * f; }
+        for (let k = 0; k < 2; k++) for (let g = 0; g < 2; g++) for (let c = 0; c <= HEAD; c++) { if (it && clear[(k * 2 + g) * 5 + c]) continue; const go = against(k, g, c); if (!it) clear[(k * 2 + g) * 5 + c] = +(go < -0.16); if (go <= 0) continue; hit = true; const hs = nearest[4], q = go / (nearest[3] + 1e-6) / Math.max(0.4, g ? 1 - hs : hs), K = k * 9 + 3, e = (k ? -go : go) * OUT; L[K] += nearest[0] * q + apart[0] * e; L[K + 1] += nearest[1] * q + apart[1] * e; L[K + 2] += nearest[2] * q + apart[2] * e; }
+        for (let g = 0; g < 2; g++) for (let h = 0; h < 2; h++) { const u = g * 3, v = 9 + h * 3, t = (THIGH + g * 2) * 2, s = (THIGH + h * 2 + 1) * 2; closest(L, u, u + 3, g ? 0 : 0.4, g ? 0.85 : 1, L, v, v + 3); const hx = nearest[0], hy = nearest[1], hz = nearest[2], hd = nearest[3], hs = nearest[4], ht = nearest[5]; if (h ? ht > 0.85 : ht < 0.3) continue; const go = R[t] + (R[t + 1] - R[t]) * hs + R[s] + (R[s + 1] - R[s]) * ht - hd; if (go <= 0) continue; hit = true; const q = go / 2 / (hd + 1e-6), e = q / Math.max(0.4, g ? 1 - hs : hs), f = q / Math.max(0.4, h ? 1 - ht : ht); L[3] += hx * e; L[4] += hy * e; L[5] += hz * e; L[12] -= hx * f; L[13] -= hy * f; L[14] -= hz * f; }
         if (!hit) break; let moved = 0; for (let k = 0; k < 2; k++) { const n = knee(k, L0), a = clamp(n.a, -SWING, SWING); moved = Math.max(moved, Math.abs(a - want[k])); want[k] = a; spin(k, want[k], n.ax, n.p); }
         for (let k = 0; k < 2; k++) { const K = k * 9 + 4; if (L[K] < low) L[K] = low; }
         // what the knees cannot give the back does: it straightens a little
-        let more = 0; for (let k = 0; k < 2; k++) for (let c = 2; c < HEAD; c++) { if (clear[k * 10 + c]) continue; const go = against(k, 0, c) - 0.01; if (go <= 0) continue; const lever = v3.sub([C[c * 6] + (C[c * 6 + 3] - C[c * 6]) * ht, C[c * 6 + 1] + (C[c * 6 + 4] - C[c * 6 + 1]) * ht, C[c * 6 + 2] + (C[c * 6 + 5] - C[c * 6 + 2]) * ht], S), way = v3.cross(across, lever), gain = (way[0] * hx + way[1] * hy + way[2] * hz) / (hd + 1e-6); if (gain > 0) more = Math.max(more, go * gain / (gain * gain + 0.03)); }
+        let more = 0; for (let k = 0; k < 2; k++) for (let c = 2; c < HEAD; c++) { if (clear[k * 10 + c]) continue; const go = against(k, 0, c) - 0.01; if (go <= 0) continue; const ht = nearest[5], lever = v3.sub([C[c * 6] + (C[c * 6 + 3] - C[c * 6]) * ht, C[c * 6 + 1] + (C[c * 6 + 4] - C[c * 6 + 1]) * ht, C[c * 6 + 2] + (C[c * 6 + 5] - C[c * 6 + 2]) * ht], S), way = v3.cross(across, lever), gain = (way[0] * nearest[0] + way[1] * nearest[1] + way[2] * nearest[2]) / (nearest[3] + 1e-6); if (gain > 0) more = Math.max(more, go * gain / (gain * gain + 0.03)); }
         more = Math.min(more, BOW - bow); if (moved < 0.004 && more < 0.004) break; if (more > 1e-4) { bow += more; const q = quat.axis(across, -more); for (let k = 0; k < HEAD * 2 + 2; k++) { const v = quat.rot(q, [C[k * 3] - S[0], C[k * 3 + 1] - S[1], C[k * 3 + 2] - S[2]]); for (let i = 0; i < 3; i++) C[k * 3 + i] = S[i] + v[i]; } }
       }
       for (let k = 0; k < 2; k++) { swing[k] = snap ? want[k] : want[k] + (swing[k] - want[k]) * Math.exp(-16 * dt); if (Math.abs(swing[k]) < 1e-4) continue; const n = knee(k, L0), [a, b, c] = leg[k], q = quat.axis(n.ax, swing[k]), foot = rotOf(w, c), shin = quat.mul(q, rotOf(w, b)); turn(rig, o, w, a, q); o.r.set(quat.norm(quat.mul(quat.inv(shin), foot)), c * 4); forward(rig, o, w, legSet[k]); }
@@ -263,10 +263,11 @@ export function makeLimbs(rig: Rig, body: Body): Limbs {
         const [a, b, c, m1, m3] = arm[k], h = k * 12, m = k * 4; for (let i = 0; i < 3; i++) { raw[h + i] = w.p[a * 3 + i]; raw[h + 3 + i] = w.p[b * 3 + i]; raw[h + 6 + i] = w.p[c * 3 + i]; raw[h + 9 + i] = m1 < 0 ? w.p[c * 3 + i] * 1.4 - w.p[b * 3 + i] * 0.4 : m3 < 0 ? w.p[m1 * 3 + i] : (w.p[m1 * 3 + i] + w.p[m3 * 3 + i]) / 2; }
         len[m] = gap(raw, h, h + 3); const B = len[m + 1] = gap(raw, h + 3, h + 6), H = len[m + 2] = gap(raw, h + 6, h + 9); len[m + 3] = Math.min(gap(raw, h + 3, h + 9), Math.sqrt(B * B + H * H + 0.7 * B * H)); held[k] = pin[k]; above[k] = raw[h + 7] - floor(raw[h + 6], raw[h + 8]);
       }
-      goal.set(raw); const any = relax(goal, 5, floor, true, wall); if (!any && !busy) return;
+      // as with the legs every second answer will do at a high frame rate, unless steel is beside him: the arms are eased towards it anyway
+      even = !snap && !wall && !even && dt < 0.022; if (!even) { goal.set(raw); any = relax(goal, 5, floor, true, wall); for (let i = 0; i < 24; i++) way[i] = goal[i] - raw[i]; } if (!any && !busy) return;
       // eased towards the free pose, then once more around whatever lies between
-      const f = snap ? 0 : Math.exp(-20 * dt); let rest = 0; for (let i = 0; i < 24; i++) { const to = goal[i] - raw[i]; off[i] = to + (off[i] - to) * f; x[i] = raw[i] + off[i]; rest += Math.abs(off[i]); }
-      if (!any && rest < 1e-3) { off.fill(0); busy = false; return; } busy = true; relax(x, 4, floor, false, wall);
+      const f = snap ? 0 : Math.exp(-20 * dt); let rest = 0; for (let i = 0; i < 24; i++) { off[i] = way[i] + (off[i] - way[i]) * f; x[i] = raw[i] + off[i]; rest += Math.abs(off[i]); }
+      if (!any && rest < 1e-3) { off.fill(0); busy = false; return; } busy = true; if (!even) relax(x, 4, floor, false, wall);
       for (let k = 0; k < 2; k++) {
         const [a, b, c] = arm[k], h = k * 12, hand = rotOf(w, c), d0 = v3.norm([raw[h + 9] - raw[h + 6], raw[h + 10] - raw[h + 7], raw[h + 11] - raw[h + 8]]), d1 = v3.norm([x[h + 9] - x[h + 6], x[h + 10] - x[h + 7], x[h + 11] - x[h + 8]]), W: V3 = [x[h + 6], x[h + 7], x[h + 8]], S = posOf(w, a); for (let i = 0; i < 12; i++) off[h + i] = x[h + i] - raw[h + i];
         reach(rig, o, w, a, b, c, W); forward(rig, o, w, joint[k]); const ax = v3.norm(v3.sub(posOf(w, c), S)), perp = (d: V3) => v3.mad(d, ax, -v3.dot(d, ax)), p = perp(v3.sub(posOf(w, b), S)), q = perp([x[h + 3] - S[0], x[h + 4] - S[1], x[h + 5] - S[2]]), roll = Math.atan2(v3.dot(v3.cross(p, q), ax), v3.dot(p, q)) * smooth(0.005, 0.04, Math.min(v3.len(p), v3.len(q)));

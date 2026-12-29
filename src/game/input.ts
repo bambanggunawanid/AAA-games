@@ -38,7 +38,12 @@ const DEAD = 0.12;
 
 const typing = (e: Event) => { const t = e.target as HTMLElement | null; return !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName ?? '')); };
 
-export function createInput(target: EventTarget, pads: () => ArrayLike<Gamepad | null> = () => globalThis.navigator?.getGamepads?.() ?? [], first: Device = 'keys', phone?: (strong: number, weak: number, ms: number) => void): Input {
+/** The gamepads of the browser. Nearly everybody has none, and then it is asked twice a second and not in every picture. */
+export function gamepads(ask: () => ArrayLike<Gamepad | null> = () => globalThis.navigator?.getGamepads?.() ?? []): () => ArrayLike<Gamepad | null> {
+  const none: (Gamepad | null)[] = []; let rest = 0;
+  return () => { if (rest-- > 0) return none; const list = ask(); for (let i = 0; i < list.length; i++) if (list[i]) { rest = 0; return list; } rest = 25; return none; };
+}
+export function createInput(target: EventTarget, pads: () => ArrayLike<Gamepad | null> = gamepads(), first: Device = 'keys', phone?: (strong: number, weak: number, ms: number) => void): Input {
   const controls: Controls = { steer: 0, tuck: false, brake: false, slide: false, skill: false, shove: false, fire: false }, finger: Controls = { ...controls };
   const held: Record<Key, Set<string>> = { left: new Set(), right: new Set(), up: new Set(), down: new Set(), slide: new Set(), skill: new Set(), shove: new Set(), fire: new Set() };
   const hit = new Set<Key>(), given: Command[] = [], out: Command[] = [], padWas = new Set<number>();
