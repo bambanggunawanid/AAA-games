@@ -35,6 +35,9 @@ import { createRattle } from './rattle.ts';
 import type { Stage } from './stage.ts';
 import type { Saved } from './store.ts';
 import { createTimes, served } from './times.ts';
+import { type Choice, COURSE, choose, judge, letter, roomOn, words } from './bench.ts';
+import { type Trial, createTrial, phoneFacts } from './trial.ts';
+import { version } from '../../package.json';
 
 export interface World { engine: Engine; stage: Stage; track: Track; /** Longer once the later part of the land is in the picture. */ readonly obstacles: Obstacle[] }
 export interface Parts { canvas: HTMLCanvasElement; ui: GameUi; audio: GameAudio & { stream?(): MediaStream | null }; input: Input; model: UiModel; store: { data: Saved; save(): void }; mobile: boolean; /** Inside the Android app: rooms on phones. */ nearby?: Nearby | null }
@@ -286,6 +289,29 @@ export function createGame(p: Parts): Game {
     if (r.shown && now - r.rowsAt > 250) { r.rowsAt = now; r.rows = rows(r); if (m.results) { m.results.rows = r.rows; m.results.isHost = net.isHost; m.results.score = rider.score; } }
   }
 
+  /* ---------- the speed test: a piece of road again and again, each time without another part of the picture (bench.ts) ---------- */
+  let trial: Trial | null = null, facts: ReturnType<typeof phoneFacts> | null = null, chosen: Pick<UiModel, 'mode' | 'time'> = { mode: 0, time: 0 };
+  /** What the test has found goes over to the controller here and nowhere else, and is kept for the next start (main.ts). */
+  function keep(c: Choice): void { const at = { fps: Math.round(c.rate) || 30, pixels: Math.round(c.pixels / 1e3) / 1e3, step: c.step }; w.engine.begin(at); saved.pace[w.engine.g.gl ? 'gl' : 'gpu'] = at; saved.step = at.step; store.save(); const smooth = ([120, 60, 30] as const).find(a => a <= c.rate * 1.1) ?? 30; if (smooth < saved.settings.smooth) settle({ smooth }); }
+  function speedTest(on: boolean): void {
+    if (!on) { const was = trial; endTest(); m.speed = null; if (was) { toTitle(); open('settings'); } else if (m.screen === 'speed') open('title'); return; }
+    if (!w || ride || trial || inRoom) return; if (stale) { ui.toast('The game starts again with the new picture first. Then it can be measured.'); setTimeout(() => location.reload(), 2500); return; }
+    wish++; if (joining) void net.leave(); chosen = { mode: m.mode, time: m.time }; saved.rides--;                                       // nobody has ridden, and what was chosen last stays chosen
+    facts = phoneFacts(w.engine, host.version || version); m.speed = { at: 0, says: '', bare: false, done: null };
+    begin({ id: 'test', online: false, seed: COURSE.seed, mode: 0, time: 0, skills: true, rockets: false, bots: RIVALS, traffic: 1, grid: 0, clock: COURSE.clock, intro: 0 }); sky(); trial = createTrial(w.engine, w.stage);
+  }
+  function endTest(): void { if (!trial) return; trial.end(); trial = null; Object.assign(m, chosen); }
+  function testStep(commands: readonly Command[]): void {
+    const t = trial!, r = ride!; if (commands.includes('pause')) return speedTest(false); const go = t.turn(); if (t.over) return tested(t);
+    if (!go) return; m.speed = { at: t.progress, says: t.waits ? 'Fetching the land' : t.stage.says, bare: t.stage.bare, done: null };                       // while only the card works not even the line moves: painting it would cost the card time
+    if (go.fresh) { r.clock = COURSE.clock; r.session.update(r.clock, IDLE, []); r.session.put(COURSE.s, COURSE.d, COURSE.v); r.camera.reset(); w.stage.riders?.jump('me'); cut = true; }
+    rideStep(r, go.dt, IDLE, []); m.hud.hint = ''; fade = 1; hear(go.dt);
+  }
+  function tested(t: Trial): void {
+    const { engine } = w, { drawn } = engine, r = judge(t.taken), c = engine.quality.lite ? choose(r, { pixels: roomOn(p.canvas.width * p.canvas.height), least: engine.quality.minScale, top: engine.quality.whole ? 3 : 1, aim: saved.settings.smooth }) : null;
+    endTest(); if (c) keep(c); toTitle(); void facts!.then(f => { m.speed = { at: 1, says: '', bare: false, done: { ...words(r, c, p.mobile), text: letter(r, { ...f, drawn }, c) } }; open('speed'); });
+  }
+
   /* ---------- standing around: rider screen and lobby ---------- */
   function person(id: string, look: Appearance, at: { s: number; d: number }): RiderView {
     const r = w.track.at(at.s), st = newNetState(); st.x = r.x + r.rx * at.d; st.y = r.y + r.ry * at.d; st.z = r.z + r.rz * at.d; st.s = at.s; st.yaw = Math.atan2(r.tx, r.tz); shining(st); return { id, look, state: st, up: [r.nx, r.ny, r.nz] };
@@ -377,6 +403,7 @@ export function createGame(p: Parts): Game {
     again() { if (!ride?.online) solo(true); else if (!net.isHost) return; else if (net.race.phase === 'results') net.startRace(); else ui.toast('Wait until everybody is down'); },
     room() { if (!net.isHost) return; if (net.race.phase === 'results') net.backToLobby(); else ui.toast('Wait until everybody is down'); },
     quit, resume() { m.paused = false; input.active = true; }, restart() { if (ride?.online) { ride.session.respawn(); m.paused = false; input.active = true; } else solo(true); },
+    speedTest, send: t => host.share(t),
     profile: look, settings: settle, emote: i => net.emote(i), clip: film1, mute, lamp: torch,
     fullscreen() { try { if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => ui.toast('Full screen is not available here')); } catch { ui.toast('Full screen is not available here'); } },
     move: () => sound('ui_move'), confirm: () => sound('ui_ok'), back: () => sound('ui_back'), touch: c => input.touch(c),
@@ -388,9 +415,11 @@ export function createGame(p: Parts): Game {
     enter(world, invited) {
       w = world; reshape(exactly(w.engine.shapes)); m.lite = w.engine.quality.lite; m.plain = !!w.engine.g.gl; for (const f of [characterOf(saved.look.who).model, isAlien(saved.look.who) ? 'hover' : 'gear']) w.engine.shared.need(f);          // the own rider comes before everything else that is still missing
       settle({}); void online(); void times.open(); toTitle(); sky(); const lost = invited ? null : nearby?.back(); if (invited) void enterRoom(invited, { ...USUAL }); else if (lost) void enterRoom(lost.room, { ...USUAL, open: true }, lost.at); void w.engine.enrich(); },
-    hidden() { stands = 0; if (ride && !ride.online && !ride.shown && m.screen === 'ride') { m.paused = true; input.active = false; } input.release(); },
+    hidden() { stands = 0; if (trial) { speedTest(false); ui.toast('The speed test was stopped'); }
+      if (ride && !ride.online && !ride.shown && m.screen === 'ride') { m.paused = true; input.active = false; } input.release(); },
     step(at, dt) {
       now = at; if (++pictures % 60 === 0) measure(); nearby?.step(m.screen, at); dt = clamp(dt, 0, 0.1); frameDt = dt; const commands = input.update(dt);
+      if (trial) return testStep(commands);
       for (const c of commands) {
         if (c === 'mute') mute(); else if (c === 'clip') { if (clip.on || (ride && !ride.shown)) film1(); }
         else if (!ride || ride.shown) continue; else if (c === 'lamp') torch();

@@ -19,6 +19,7 @@ import { textureBank } from './textures.ts';
 import { createOcean } from './ocean.ts';
 import { type Glows, createGlows } from './glow.ts';
 import { createGrass } from './grass.ts';
+import { type Parts, without } from './without.ts';
 import { createAir } from './air.ts';
 import { createLite, type Lite } from './lite.ts';
 import { type Chores, createChores } from './chores.ts';
@@ -95,6 +96,10 @@ export interface Engine {
   readonly shapes: Shapes;
   resize(width: number, height: number): void;
   render(f: FrameInput): void;
+  /** For the speed test (src/app/bench.ts): what is left out of the picture, null for nothing. */ without: Parts | null;
+  /** Draws with this step of the light way and this share of each side, and the controller keeps still. null: it goes on with what it had. */ fix(at: { step: number; scale: number } | null): void;
+  /** Share of each side that is drawn just now, of the most that this step draws here; and the size of that. */ readonly scale: number; readonly drawn: readonly [number, number];
+  /** The light way goes on from here, as the speed test has found it. */ begin(at: Found): void;
   /** The last picture as raw RGBA, for tests and stills. */
   capture(): Promise<{ w: number; h: number; data: Uint8ClampedArray }>;
   /** Exposure as it would be after looking at the last picture for a while. For stills, which have no time to adapt. */
@@ -250,7 +255,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const light1: Lite | null = lite ? createLite(g, frameLayout, { skyLut: () => skyLut, clouds: cl }, finalU) : null, nothing = lite ? dataTexture(g, 'no shafts', 1, 1, 'rgba8unorm', new Uint8Array([0, 0, 0, 255]), 4) : null;
   /** The light way: how many pixels are drawn, and pictures that have room for the most there can be at this step. They are made anew only when the canvas gets another size, or the step does and nobody sees it. */
   function room(unseen: boolean) {
-    const fixed = q.name === 'fixed', snap = (k: number) => (k > 0.97 ? 1 : k), top = snap(fixed ? scale : Math.min(1, Math.sqrt(q.maxPixels / (W * H)))); scale = fixed ? top : Math.min(top, snap(Math.sqrt(rhythm.pixels * 1e6 / (W * H)))); w = Math.max(16, Math.round(W * scale)); h = Math.max(16, Math.round(H * scale));
+    const fixed = q.name === 'fixed', snap = (k: number) => (k > 0.97 ? 1 : k), top = snap(fixed ? scale : Math.min(1, Math.sqrt(q.maxPixels / (W * H)))); scale = fixed ? top : Math.min(top, snap(Math.sqrt((pinned ? pinned.scale ** 2 * most(pinned.step) : rhythm.pixels * 1e6) / (W * H)))); w = Math.max(16, Math.round(W * scale)); h = Math.max(16, Math.round(H * scale));
     const rw = Math.max(16, Math.round(W * top)), rh = Math.max(16, Math.round(H * top)), l = light1!; if (unseen || l.width < w || l.height < h) l.allocate(rw, rh); l.part(w, h);
   }
   function allocate(keep = false) {
@@ -292,8 +297,11 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const meterCopy = (x: GPUTexture) => { const row = Math.ceil(x.width * (hdr === 'rgba16float' ? 8 : 4) / 256) * 256; return { row, h: Math.min(64, x.height, Math.floor(METER / row)) }; };
   const ts = g.timestamps ? { set: dev.createQuerySet({ type: 'timestamp', count: 2 }), res: buffer(g, 'ts', 16, U.query | U.copySrc), read: dev.createBuffer({ size: 16, usage: U.copyDst | U.mapRead }), busy: false } : null; let gpuMs = 0, cpuMs = 0, lastAt = 0, timing = false, card = 0, sharp = 0.5, smooth = 60, mode: Mode = 'auto';
   const pacer = createPacer(q.minScale, q.scale);
+  /** The speed test has said how to draw, see `fix`. */
+  let pinned: { step: number; scale: number } | null = null; const most = (step: number) => Math.min(W * H, STEPS[step].maxPixels);
 
   function encode(enc: GPUCommandEncoder, out: GPUTextureView, f: FrameInput, still: boolean) {
+    if (engine.without) enc = without(enc, engine.without, !!gl);
     const c: FrameContext = { time: f.time, dt: f.dt, eye: [f.camera.x, f.camera.y, f.camera.z], planes, viewProj: clean, speed: f.speed, frame, frameGroup, litGroup, quality: q, night, last: flip, boxes, active: [] };
     const fresh = f.cut || !valid, active = c.active = lite ? [true, frame % 2 === 0 || fresh, false, false] : [true, true, frame % 2 === 0 || fresh, frame % 4 === 1 || fresh], fwd = v3.norm(v3.sub([f.camera.tx, f.camera.ty, f.camera.tz], c.eye));
     for (let i = 0; i < CASCADES; i++) if (active[i]) { fitBox(i, c.eye, fwd, fu[F.lens], fu[F.lens + 1]); scene.setView(i + 1, boxes[i]); }
@@ -350,14 +358,14 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
 
   /** The size of the canvas in the light way, as a share of what was asked for. It follows the number of drawn pixels, but only when nobody sees it change: in the dark after a cut, and once more when a look has ended there. */
   let wide = 0, wished = '', unseen = false; const canvasFor = (nw: number, nh: number): number => {
-    const all = Math.max(1, nw * nh), now = `${nw} ${nh} ${q.name === 'fixed'}`, best = Math.min(1, CANVAS.rows * (quality.whole ? 1 : 2 / 3) / Math.min(nw, nh), Math.sqrt(CANVAS.most / all)); if (q.name === 'fixed') { wished = now; return best; }
+    const all = Math.max(1, nw * nh), now = `${nw} ${nh} ${q.name === 'fixed'}`, best = Math.min(1, CANVAS.rows * (quality.whole ? 1 : 2 / 3) / Math.min(nw, nh), Math.sqrt(CANVAS.most / all)); if (q.name === 'fixed' || pinned) { wished = pinned ? '' : now; return best; }
     let want = Math.sqrt(CANVAS.per * rhythm.found.pixels * 1e6 / all); if (want > best * 0.88) want = best; if (now === wished && !(unseen && Math.abs(Math.log(want / wide)) > 0.09)) return wide;
     wished = now; wide = want; const most = all * best * best / 1e6, here = all * wide * wide / 1e6; rhythm.limits(STEPS.slice(0, quality.whole ? 4 : 2).map(x => Math.min(x.maxPixels / 1e6, here)), LEAST(most), GOOD(most)); return wide;
   };
   /** Before a picture of the light way: does what the pace has decided. False if there is nothing new to see: while a ride is paused every eighth picture is enough, and the phone cools down. */
   let riding = false; const FREE = 12;
   let held = 0, stands = -1, looking = false; function follow(f: FrameInput): boolean {
-    if (q.name === 'fixed') return true; const black = f.cut && f.fade < 0.1; if (f.cut) { if (began) rhythm.cut(black); stands = -1; } unseen = black || (looking && !rhythm.looking); looking = rhythm.looking;
+    if (q.name === 'fixed') return true; if (pinned) { if (pinned.step !== step1 || q.grass !== STEPS[pinned.step].grass) { step1 = pinned.step; q = { ...q, ...STEPS[step1] }; shared.quality = q; } room(false); return true; } const black = f.cut && f.fade < 0.1; if (f.cut) { if (began) rhythm.cut(black); stands = -1; } unseen = black || (looking && !rhythm.looking); looking = rhythm.looking;
     if (began && f.time === stands && f.fade >= 1 && ++held % 8) { began = 0; return false; } stands = f.time;
     // the grass stands in a lattice that belongs to the step: another one is a meadow planted anew, so it waits for a cut. While a richer land is only being tried it stays, too
     const { step } = rhythm, grass = f.cut ? STEPS[rhythm.found.step].grass : q.grass; if (step !== step1 || grass !== q.grass) { step1 = step; q = { ...q, ...STEPS[step], grass }; shared.quality = q; } room(black); return true;
@@ -365,7 +373,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   const engine: Engine = {
     shared, road, effects, glows, layers, g, loaded: quality, get step() { return step1; }, get quality() { return q; }, get struggling() { return !wanted && (lite ? rhythm.slow && step1 === 0 : pacer.slow); },
     get faster() { return lite && q.name !== 'fixed' ? rhythm.faster : 0; },
-    get found() { return lite && rhythm.known ? rhythm.found : null; }, due(t) { if (!lite || q.name === 'fixed') return true; const yes = rhythm.due(t); if (yes) began = performance.now(); return yes; },
+    get found() { return lite && rhythm.known ? rhythm.found : null; }, due(t) { if (!lite || q.name === 'fixed' || pinned) return true; const yes = rhythm.due(t); if (yes) began = performance.now(); return yes; },
     setQuality(n) {
       if (n.lite !== lite || (wanted?.name === n.name && n.name !== 'fixed')) return;                                 // the way of drawing is chosen once, when the page loads
       // everything that belongs to a quality changes in one go, once the shaders for it are ready
@@ -377,6 +385,11 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
       };
       if (lite || !(['soft', 'contact', 'aoSlices', 'aoSteps', 'volumeSteps', 'bounce', 'mirror', 'lampShadows'] as const).some(k => n[k] !== q[k])) return change();
       wanted = n; const m = make(n); Promise.all([screenPassLater(g, ...m.light), screenPassLater(g, ...m.ao), screenPassLater(g, ...m.vol), screenPassLater(g, ...m.aoBlur)]).then(([light, ao, vol, aoBlur]) => { if (wanted !== n) return; varied = { light, ao, aoBlur, vol }; change(); }, e => { console.warn('quality stays as it is:', String(e)); if (wanted === n) wanted = null; });
+    },
+    without: null, get scale() { return lite && q.name !== 'fixed' ? Math.sqrt(w * h / most(step1)) : scale; }, get drawn() { return [w, h] as const; }, begin(at) { pinned = null; wished = ''; rhythm.take(at); },
+    fix(at) {
+      if (lite) { began = 0; stands = -1; wished = ''; pinned = at && { step: clamp(Math.round(at.step), 0, quality.whole ? STEPS.length - 1 : 1), scale: clamp(at.scale, 0.3, 1) }; return; }
+      pinned = at; scale = at ? clamp(at.scale, 0.3, 1) : pacer.scale; if (W) allocate(true);
     },
     tune(o) {
       if (o.sharpness !== undefined) sharp = clamp(o.sharpness, 0, 1); if (o.smooth) smooth = o.smooth; if (o.screen) pacer.screen(o.screen); pacer.tune(mode = o.upscaling ?? mode, smooth); if (o.screen) rhythm.screen(o.screen); rhythm.aim(smooth);
@@ -393,6 +406,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
       if (m) { m.busy = true; const lw = last.width, lh = last.height; m.b.mapAsync(1).then(() => { target0 = meter(new Uint32Array(m.b.getMappedRange()), lw, mc.h, lh, mc.row / 4, hdr, night); m.b.unmap(); m.busy = false; }, () => { m.busy = false; }); }
       if (timed) { ts!.busy = true; ts!.read.mapAsync(1).then(() => { const a = new BigUint64Array(ts!.read.getMappedRange()), ms = Number(a[1] - a[0]) / 1e6; if (ms > 0 && ms < 1000) card = ms; if (ms > 0 && ms < 1000) gpuMs = gpuMs ? gpuMs * 0.9 + ms * 0.1 : ms; ts!.read.unmap(); ts!.busy = false; }, () => { ts!.busy = false; }); }
       exposure += (target0 - exposure) * (f.cut || !valid ? 1 : 1 - Math.exp(-f.dt * 1.6)); prevVP.set(clean); prevEye[0] = f.camera.x; prevEye[1] = f.camera.y; prevEye[2] = f.camera.z; prevTime = f.time; pj = [fu[F.jitter], fu[F.jitter + 1]]; frame++; valid = true; cpuMs = cpuMs * 0.95 + (performance.now() - t0) * 0.05;
+      if (pinned) return;
       // keep the frame time in range by trading resolution; without GPU timers the time until the work is reported done stands in for it
       const step = t0 - lastAt; lastAt = t0;
       if (!ts && !timing && frame % (lite && rhythm.known && !rhythm.looking ? 12 : 4) === 0) { timing = true; const from = performance.now(); void g.queue.onSubmittedWorkDone().then(() => { card = performance.now() - from; timing = false; }, () => { timing = false; }); }

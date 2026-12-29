@@ -65,6 +65,12 @@ JavaScript, interface and sound in one picture of a ride, on a processor six tim
 Nobody here has the owner's phone, so the game has to measure by itself and say what it found: in Settings a *Speed test* of some 20 seconds that rides a fixed piece of road and leaves out one part after the other (shadows, things, grass, ground, half the pixels, everything but JavaScript), and then shows what this phone needs for each, chooses the best settings, and hands a short text to Android's share sheet (or the clipboard). The text names the graphics chip, screen, Android and web view, and nothing personal.
 *Owner of* `src/app/bench.ts`, its screen in the interface.
 
+How it stays right: `src/engine/without.ts` leaves parts out by the **names of passes and pipelines**. What is drawn into the pass `picture` with a new name counts as *the rest* until it is entered there; work in passes of other names, as the painting of
+the ground, goes on in every stage and lands in *sky and passes*. The test draws with step 1 and all pixels of it through `Engine.fix`, and what it has found goes to the controller in one place, `keep` in `src/app/game.ts`.
+How to read what comes back: a part that goes uncovers what is behind it, so every part comes out a little too cheap, and that is found again in *rest and overlaps*. The chip's ms are those of its **pixels**. Phone chips work off the corners beside
+that, before the pixels of the picture; where corners or the driver are the slow part, the text says *held back by the driver or by corners*, *slowest of all* is the true time for a picture, and *pictures a second without* tells which part is to
+blame.
+
 ## Rules for everybody
 - Read `README.md`, `docs/CONTRACTS.md` and the code around your part first. Same style as the code there: dense, few names, comments that say why, in simple English. No new dependencies in the game.
 - The full way (medium, high, ultra) keeps its picture. The light way has to look **better or the same**, never worse: compare pictures before and after, by day and by night, and look at them.

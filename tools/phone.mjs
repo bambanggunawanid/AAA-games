@@ -22,11 +22,13 @@ const SCREENS = {
   ride: ['screen=ride&touch&still&fight&hint=Tuck%20on%20the%20straight'], 'ride-plain': ['screen=ride&touch&still&fight&noskill&kmh'], 'ride-night': ['screen=ride&touch&still&fight&night&ammo=2&hint'], fight: [`screen=ride&${FIGHT}`], 'fight-warn': [`screen=ride&${FIGHT}&warn&hurt=.6`], 'fight-flash': [`screen=ride&${FIGHT}`, p => p.evaluate(() => { demo.ui.flash('Past Sun-bleached Sam', '+250', { tone: 'good', ms: 60000 }); demo.ui.toast('Wilhelmina Wolfe is at the beach. The race closes in 2:30'); demo.ui.toast('Mira joined'); })],
   message: ['screen=ride&touch&still&fight', p => p.evaluate(() => demo.ui.flash('Close pass', '+150', { tone: 'good', ms: 60000 }))], news: ['screen=ride&touch&still&fight&rec&stats', p => p.evaluate(() => { for (const t of ['Mira joined', 'Wilhelmina Wolfe is at the beach. The race closes in 2:30', 'Kai got past you']) demo.ui.toast(t); })], count: ['screen=ride&touch&still&fight', p => p.evaluate(() => { demo.ui.count(3); for (const a of document.getAnimations()) a.pause(); })],
   crash: ['screen=ride&touch&still&fight&crash'], paused: ['screen=ride&touch&still&paused&solo'], 'paused-room': ['screen=ride&touch&still&paused&app'], 'paused-news': ['screen=ride&touch&still&paused&solo&app', p => says(p, 'Another app plays its music now. To hear both, turn Music off in the settings.')], results: ['screen=results&solo&best'], 'results-room': ['screen=results&riders=16'], 'results-guest': ['screen=results&riders=6&guest'], 'results-won': ['screen=results&alien&gained&best&solo'], 'results-lost': ['screen=results&alien&lost&dnf'],
+  // the speed test: where it begins, while it runs, and what it has found
+  'settings-speed': ['screen=settings&lite&app', p => p.evaluate(() => document.querySelector('.speedrow').scrollIntoView({ block: 'center' }))], 'speed-runs': ['screen=ride&touch&still&fight&testing=.4&notags'], 'speed-runs-night': ['screen=ride&touch&still&fight&night&testing=0&notags&says=Fetching%20the%20land'], speed: ['screen=speed&app'], 'speed-end': ['screen=speed&app', p => down(p, '.tested .board')],
 };
 const says = (p, t) => p.evaluate(t => demo.ui.toast(t), t);
 const press = async (p, word) => { await p.evaluate(w => [...document.querySelectorAll('.dk button')].find(b => b.offsetParent && b.textContent.trim().startsWith(w)).click(), word); await p.waitForTimeout(500); };
 const write = async p => { await p.evaluate(() => document.querySelector('.view:not([hidden]) input[type=text]').focus()); await p.waitForTimeout(450); };
-const down = async p => { await p.evaluate(() => { const s = document.querySelector('.view:not([hidden]) .scroll'); s.scrollTop = s.scrollHeight; }); await p.waitForTimeout(150); };
+const down = async (p, list = '.view:not([hidden]) .scroll') => { await p.evaluate(l => { const s = document.querySelector(l); s.scrollTop = s.scrollHeight; }, list); await p.waitForTimeout(350); };
 
 /** Runs in the page. */
 function look({ cut, w, h }) {

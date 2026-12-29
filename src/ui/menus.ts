@@ -5,6 +5,7 @@ import { watch } from './diff.ts';
 import { h, shown, svg, text } from './dom.ts';
 import { raceTime } from './format.ts';
 import { emblem, wordmark } from './mark.ts';
+import { speedRow } from './speed.ts';
 import type { Settings, UiActions } from './types.ts';
 
 export function loading(): View {
@@ -102,6 +103,7 @@ export function settings(act: UiActions, back: () => void): View {
   const crisp = shown(rows.sharpness.el), full = choice<boolean>('Full screen', [[false, 'Off'], [true, 'On']], () => act.fullscreen());
   // a phone shows four or five rows at once: there sound and vibration come first, and the picture, which looks after itself, last
   const picture = [rows.quality.el, rows.simple.el, about, rows.upscaling.el, how, rows.sharpness.el, rows.smooth.el, full.el, rows.motionBlur.el, rows.fov.el, rows.shake.el, rows.showStats.el], ride = [rows.units.el, rows.assist.el], sound = [rows.master.el, rows.effects.el, rows.music.el, rows.buzz.el];
+  picture.splice(picture.indexOf(about) + 1, 0, ...speedRow(act));
   const made = h('p', { class: 'about' }), tellMade = text(made), showMade = shown(made);
   const [one, two, three] = matchMedia('(pointer: coarse)').matches ? [sound, ride, picture] : [picture, ride, sound];
   const el = view('settings', h('h1', null, 'Settings'), h('div', { class: 'scroll' }, ...one, h('hr'), ...two, h('hr'), ...three, made), item('Back', back, { back: true }).el);

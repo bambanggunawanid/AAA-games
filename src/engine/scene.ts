@@ -183,7 +183,8 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
     const b = g.device.createRenderBundleEncoder(v ? { colorFormats: [], depthStencilFormat: shadowFormat } : { colorFormats: look_.formats, depthStencilFormat: DEPTH, sampleCount: look_.samples().multisample?.count });
     b.setBindGroup(0, v ? frameGroup! : litGroup!); b.setBindGroup(1, views[spot < 0 ? v : CASCADES + 1 + spot].group); b.setVertexBuffer(0, lib.vertices()); b.setIndexBuffer(lib.indices(), 'uint32'); let lastP: GPURenderPipeline | null = null;
     for (const it of its) { const p = pipe('inst', it.prim.mat, v > 0); if (p !== lastP) { b.setPipeline(p); lastP = p; } b.setBindGroup(2, it.prim.mat.group); b.setVertexBuffer(1, S.list, it.at); b.drawIndexedIndirect(S.args, it.index * 20); }
-    bundles.set(id, done = b.finish()); return done;
+    done = b.finish({ label: its[0].prim.mat.cutout ? 'objects instgc' : 'objects instg' });                    // asked for by without.ts
+    bundles.set(id, done); return done;
   };
   const ROOM = 9, TURN = 0.3, sizes = new Float32Array(5);
   /** Which levels lie between two distances. */

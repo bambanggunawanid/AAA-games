@@ -22,6 +22,8 @@ export interface Host {
   save(name: string, clip: Blob): Promise<{ ok: boolean; text: string }>;
   /** The store page of the web view. */
   store(): void;
+  /** Hands a text on: with Android's share sheet, or what the browser has for that. false: there is nothing of the kind. */
+  share(text: string): Promise<boolean>;
 }
 
 /** Bytes handed over at a time. They travel as text, a third longer, and the ride goes on in between. */
@@ -67,6 +69,7 @@ export function createHost(at: typeof globalThis & { DusklineApp?: Phone; duskli
       const saved = await new Promise<boolean>(ok => { filing = ok; phone.clipDone(); }); return saved ? { ok: true, text: 'Clip saved to the gallery' } : no;
     },
     store() { phone?.store(); },
+    async share(text) { if (phone) { phone.share(text); return true; } if (!at.navigator?.share) return false; try { await at.navigator.share({ text }); return true; } catch (e) { return (e as Error).name === 'AbortError'; } },          // whoever closes the sheet has seen it
   };
 }
 export const host = createHost();

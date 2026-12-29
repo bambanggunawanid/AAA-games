@@ -2,7 +2,7 @@
  *  The app calls `render(model)` every frame; the interface updates only what changed and reports clicks through `actions`. */
 import type { Appearance, OpenRoom, PlayerView, RacePhase, RaceSettings } from '../net/types.ts';
 
-export type Screen = 'loading' | 'unsupported' | 'title' | 'rider' | 'settings' | 'friends' | 'lobby' | 'ride' | 'results';
+export type Screen = 'loading' | 'unsupported' | 'title' | 'rider' | 'settings' | 'friends' | 'lobby' | 'ride' | 'results' | 'speed';
 export type QualityName = 'auto' | 'least' | 'low' | 'medium' | 'high' | 'ultra';
 
 /** How many of the pixels are drawn; the others are rebuilt from earlier frames. auto: as many as the frame time allows; native 100 %, quality 67 %, balanced 58 %, performance 50 % of each side. */
@@ -76,6 +76,13 @@ export interface NearbyModel {
   answers: boolean | null;       // whether that server is there, null = not known yet
 }
 
+/** The speed test. While it runs the screen is 'ride', and 'speed' once there is something to tell. */
+export interface SpeedModel {
+  at: number; says: string;      // 0..1, and what is missing from the picture just now
+  bare: boolean;                 // the interface has to hide, because it is its turn to be left out
+  done: { title: string; lines: readonly string[]; /** What can be sent, word for word. */ text: string } | null;
+}
+
 export interface UiModel {
   screen: Screen;
   app: boolean; version?: string;                    // the page runs inside the Android app, and which one that is
@@ -105,6 +112,7 @@ export interface UiModel {
   plain: boolean;                // it is drawn with WebGL: the light way is the only one
   drawn: boolean;                // the dark edges behind the numbers and the red one after a hit are in the picture itself (edges.ts)
   stats: string;                 // small text when settings.showStats
+  speed?: SpeedModel | null;
 }
 
 export interface UiActions {
@@ -122,6 +130,8 @@ export interface UiActions {
   settings(s: Partial<Settings>): void;
   emote(id: number): void;
   clip(): void; mute(): void; fullscreen(): void; lamp(): void;
+  speedTest(on: boolean): void;                       // measures what this device can draw; false: stops it, or closes what it has told
+  send(text: string): Promise<boolean>;               // hands a text on, false where nothing can do that
   move(): void; confirm(): void; back(): void;        // for the interface sounds
   /** Touch controls: the current values whenever they change. */
   touch(c: { steer: number; tuck: boolean; brake: boolean; slide: boolean; skill?: boolean; shove?: boolean; fire?: boolean }): void;

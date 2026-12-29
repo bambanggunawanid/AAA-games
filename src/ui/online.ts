@@ -164,7 +164,7 @@ function riderLine() {
 }
 
 /** The clipboard may be closed to pages inside a frame, the old way through a selection often still works there. */
-async function copyText(t: string): Promise<boolean> {
+export async function copyText(t: string): Promise<boolean> {
   try { await navigator.clipboard.writeText(t); return true; } catch { /* go on */ }
   const was = document.activeElement as HTMLElement | null, box = h('textarea', { class: 'hidden', readonly: true, 'aria-hidden': 'true' });
   box.value = t; document.body.append(box); box.select();

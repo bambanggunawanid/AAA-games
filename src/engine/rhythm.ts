@@ -19,6 +19,7 @@ export interface Rhythm {
   cut(dark: boolean): void;
   /** The most pixels at each step, the fewest there may be, and those that are worth looking at; all in millions. */ limits(most: readonly number[], least: number, good: number): void;
   /** A screen with 60 refreshes a second knows nothing between 60 and 30. How many it would need for a rate between them that this phone can keep; 0 when that is of no use. */ readonly faster: 0 | 90 | 120;
+  /** The speed test knows better: from now on like this. */ take(f: Found): void;
   /** Pictures a second that the player wants. */ aim(fps: number): void;
   /** The time between two refreshes, measured while there was little to do. */ screen(ms: number): void;
 }
@@ -109,6 +110,7 @@ export function createRhythm(from: Found | number | null = null): Rhythm {
       if (!known || look || !newest.T || every !== last || span(every) < 30 || refresh < 16 || smooth > 60 || smooth < 45) return 0; const fits = (ms: number) => AIM * ms * (rest + newest.p) / newest.T - rest >= good * 1.2 && pages.low(30, 0.6) < 0.8 * ms; return fits(1000 / 45) ? 90 : fits(25) ? 120 : 0;
     },
     limits(m, l, g) { most = m; least = l; good = g; pixels = Math.min(cap(), Math.max(l, pixels)); },
+    take(f) { look = null; step = Math.min(most.length - 1, f.step); if (f.rest) rest = f.rest; known = true; slow = false; looked = now; roof.until = -1e9; worst = 99; wait = 20000; move(Math.min(last, Math.max(first, Math.ceil(1000 / f.fps / refresh - 0.2))), f.pixels); },
     aim(fps) { if (fps === smooth) return; smooth = fps; every = Math.max(1, Math.round(1000 / fps / refresh)); roof.until = -1e9; rates(refresh); forget(); if (known) looked = -1e9; },
     screen(ms) { const r = RATES.find(x => Math.abs(x / ms - 1) < 0.07); if (r && r !== refresh) { rates(r); looked = -1e9; } },
     due(t) {

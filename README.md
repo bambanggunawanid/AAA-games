@@ -37,6 +37,9 @@ Tablets and phones get a light way of drawing that follows their speed. On a com
 | High | adds light that bounces between things, cars, cliffs and lamps mirrored in water, glass and paint, shadows from your head lamp, leaves, dust, spray and fireflies in the air |
 | Ultra | everything on: shadows from four lamps, depth in gravel and soil, the thickest grass, the finest sea, the longest view |
 
+**Speed test**, in the settings below the picture, rides a piece of road by itself for 25 seconds, says how many pictures a second this device draws and what takes the most time, sets the picture to that,
+and offers a text with all the numbers to send on.
+
 **Smart upscaling** does the job of DLSS on every graphics card: only a part of the pixels is drawn and the rest is rebuilt from earlier frames, by itself
 as the frame rate you **aim for** needs it, or fixed at Quality, Balanced or Performance. (DLSS itself is a driver feature that web pages cannot switch on.)
 
@@ -107,6 +110,7 @@ node tools/nearby.mjs   # two phones and a friend with only a browser ride toget
 node tools/phone.mjs # every screen of the interface in the sizes of phones, and what does not fit
 node tools/page.mjs ride fight # what the page itself costs in every picture of a ride: JavaScript by part, layout, painting, garbage, layers over the picture
 node tools/app.mjs   # plays the packed app without a phone
+node tools/speed.mjs # runs the speed test of the settings, and says whether the times of the parts add up to that of the whole picture (--real 1 with taps and pictures)
 node tools/upscaling.mjs toy out && node tools/upscaling.mjs judge out     # how close the rebuilt picture comes to the truth
 node tools/sharp.mjs out      # the same for the light picture, which draws fewer pixels than the screen has and brings them up along the edges
 node tools/play.mjs title ride:20 finish results --out shots   # plays the real game headless and takes pictures (--night 1, --mode 1, --q low, --who 3 --gear 1, --gl 1 for WebGL)
