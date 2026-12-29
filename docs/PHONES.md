@@ -3,28 +3,28 @@
 The owner played the app on a phone: **not smooth, and the picture is not good enough**. The wish: draw only what the camera sees, like the big open-world games do, and let go of the road that is behind.
 The two complaints are one: a picture that costs too much makes the game lower the resolution until everything is soft, and it is still not smooth.
 
-## What a picture costs today
+## What a picture costs
 
-`node tools/cost.mjs` counts it (light way, WebGL, step 1 of 0..3, day, middle over places along the road):
+`node tools/cost.mjs` counts it (light way, WebGL, step 1 of 0..3, day, middle over places along the road, one of them among the oaks where most stands):
 
-| | today | aim |
-|---|---|---|
-| triangles | 900,000 (most 970,000) | below 200,000 |
-| calls to the driver | 1,340 (most 1,480) | below 500 |
-| draws | 260 | below 110 |
-| things in the view that a hill hides | **87 %** (2,845 of 3,258) | 0 |
-| pieces of land in the view that a hill hides | **62 %** (57 of 92) | 0 |
-| pixels of trees and houses that something drawn later covers again | 75 to 82 % | below 25 % |
-| share of the shader work that is ground (road, land) | about 75 % | below 35 % |
-| texture reads for one pixel of road | about 30, each up to 4 times for slanted views | below 8 |
-| shadows | up to 34 m, 230,000 triangles in every picture | as far as one sees, below 25,000 |
+| | before | aim | now |
+|---|---|---|---|
+| triangles | 900,000 (most 970,000) | below 200,000 | 219,000; with the richer steps of `quality.ts` 290,000 |
+| calls to the driver | 1,340 (most 1,480) | below 500 | 320 (most 360) |
+| draws | 260 | below 110 | 58 (most 66) |
+| things drawn in one view, of all in range | 4,500 to 5,500 | | 1,200 |
+| shader work, on a software scale | 2,134, road and land 2,400 when alone | | 1,151, road and land 751 |
+| texture reads for one pixel of road | about 30, each up to 4 times for slanted views | below 8 | two of the rings, one of the shade, one of the grain |
+| shadows | up to 34 m, 230,000 triangles in every picture | as far as one sees, below 25,000 | as far as one sees, about 1,000 |
 
-Triangles by kind: things 211k, land 188k, road 93k, shadows of riders 59k, shadows of grass 52k, grass 51k, shadows of things 51k, leaves 50k, riders 40k, shadows of moving things 23k, moving things 23k, sea 23k, shadows of leaves 18k.
-So the frustum is respected already (squares of 80 m, spheres, quadtree); what is missing is everything that is hidden *inside* the frustum, and work that could be done once instead of in every picture.
+What the table of sight still lets through although a hill hides it from this very eye (two of three things) can be seen from somewhere else on the same 16 m of road.
+Nothing of this was measured on a phone: that is what the speed test in the settings is for.
 
 **What a common phone can do** (Mali-G57 MC2, Adreno 619: 200 to 500 GFLOPS, 1600 x 720): about 250 simple operations and 25 to 40 filtered texture reads for a pixel at 60 pictures a second *if nothing were drawn twice*; 200,000 to 300,000 triangles; JavaScript four to six times slower than on a computer, so 1 ms here is 5 ms there, and a call to WebGL costs 1 to 3 µs in the page and more in the driver.
 
 ## The parts
+
+All of them are built and joined. What follows is the plan they were built by, with notes on what became of it.
 
 Every part is built by one helper in a work copy of its own. **Owner** means: nobody else restructures that file; small hooks in others' files are fine, on lines of their own, because all of it is merged afterwards.
 Whatever file with baked data is missing, the game draws as it does today.
@@ -52,7 +52,7 @@ The sun, the land and the road do not change; only the lens moves. So the light 
 ### D. Shadows of what stands still, baked
 Sun and moon each stand in one place (`evening.ts`: the sun 5.5 degrees high, so a tree of 8 m throws a shadow of 80 m). `tools/bake-shade.mjs` works out once where trees, houses, rails, signs throw their shadows on and beside the road, sharp near what throws them and soft far from it, for sun and moon, and how high the shadow reaches above the ground, so that riders and cars dip into it. Pages of 32 m around the road, 12 cm a texel or so, and something coarser farther out; below 8 MB.
 In the light way the two shadow maps then only hold what moves, small and cheap; shadows are seen as far as the eye reaches.
-`src/engine/shade.ts` with a WGSL function `shadeAt(p: vec3f) -> vec2f`. *Owner of* `shade.ts`, the shadow passes of `engine.ts` and `scene.ts`, `sunAt` in `surface.ts`.
+`src/engine/shade.ts`; the rings (G) know nothing of light, the ground is asked for its shade where it is drawn (`groundShade`), so nothing is painted anew when pages arrive or night falls. *Owner of* `shade.ts`, the shadow passes of `engine.ts` and `scene.ts`, `sunAt` in `surface.ts`.
 
 ### P. A steady pace
 Today the light way needs up to 20 seconds to find its resolution, builds its pictures anew each time (a hitch), and wobbles. Aim: right within two seconds, no rebuilding (one picture of full size, of which a part is used), and rather an even 30 (or 40, 45) with a good picture than a wobbling 38 to 55. What was found is kept for this phone. Where fewer pixels are drawn than the screen has, they are brought up sharply (edge-aware, as FSR 1 does it), not smeared. Hitches: nothing heavy may happen while somebody rides (models that arrive late, shaders, grass that is planted anew).
