@@ -27,10 +27,10 @@ const P: Record<Exclude<QualityName, 'auto'>, Quality> = {
 };
 /** The light way moves between these by itself, from old tablets to new ones (rhythm.ts). */
 export const STEPS: readonly Pick<Quality, 'lod' | 'grass' | 'grassFar' | 'density' | 'maxPixels' | 'rush'>[] = [
-  { lod: 0.28, grass: 0.22, grassFar: 36, density: 0.35, maxPixels: 0.85e6, rush: 0 },
-  { lod: 0.42, grass: 0.36, grassFar: 55, density: 0.6, maxPixels: 1.15e6, rush: 1 },
-  { lod: 0.56, grass: 0.55, grassFar: 80, density: 0.85, maxPixels: 1.6e6, rush: 1 },
-  { lod: 0.78, grass: 0.8, grassFar: 115, density: 1, maxPixels: 2.3e6, rush: 1 },
+  { lod: 0.3, grass: 0.24, grassFar: 38, density: 0.4, maxPixels: 0.95e6, rush: 0 },
+  { lod: 0.47, grass: 0.42, grassFar: 62, density: 0.7, maxPixels: 1.3e6, rush: 1 },
+  { lod: 0.62, grass: 0.62, grassFar: 88, density: 0.9, maxPixels: 1.8e6, rush: 1 },
+  { lod: 0.85, grass: 0.9, grassFar: 125, density: 1, maxPixels: 2.5e6, rush: 1 },
 ];
 /** The canvas of the light way: as fine as the screen, so that the browser has nothing to smear, but the last pass works on every pixel of it, and on a common phone two of them cost as much as one that is drawn. So there are at
  *  most `per` for each drawn one, `rows` lines and `most` in all. */

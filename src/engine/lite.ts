@@ -111,7 +111,7 @@ fn look(uv: vec2f) -> vec3f { return light(textureSampleLevel(src, sLinear, inPa
 fn slice(p: vec2f, z: f32) -> vec3f { let y = floor(z / ${SLICES}.0); return textureSampleLevel(tones, sLinear, (p + 0.5 + vec2f(z - y * ${SLICES}.0, y) * ${TONES}.0) / ${TONES * SLICES}.0, 0.0).rgb; }
 fn toned(e: vec3f) -> vec3f { let p = e * ${TONES - 1}.0; let z = min(floor(p.z), ${TONES - 2}.0); return mix(slice(p.xy, z), slice(p.xy, z + 1.0), p.z - z); }
 ${FS} -> @location(0) vec4f {
-  let uv = i.uv; let q = uv - 0.5; let rush = q * smoothstep(0.10, 0.60, length(q * vec2f(1.0, 1.35))) * o.z * 0.016; var c: vec3f;
+  let uv = i.uv; let q = uv - 0.5; let rush = q * smoothstep(0.26, 0.72, length(q * vec2f(1.0, 1.35))) * o.z * 0.011; var c: vec3f;
   // what rushes past by more than a pixel is smeared anyway
   if (length(rush) * frame.res.x > 0.15) { c = look(uv); let j = ign(i.pos.xy, 0.0); for (var k = 1; k < 6; k++) { c += look(uv - rush * (f32(k) - j)); } c /= 6.0; }
   else if (all(frame.res.xy == frame.outRes.xy)) { c = light(drawn(vec2i(i.pos.xy))); } else { c = light(keen(uv)); }
