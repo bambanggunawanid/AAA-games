@@ -131,5 +131,13 @@ export function octahedral(n: ArrayLike<number>): [number, number] {
   return n[2] >= 0 ? [x, y] : [(1 - Math.abs(y)) * (x >= 0 ? 1 : -1), (1 - Math.abs(x)) * (y >= 0 ? 1 : -1)];
 }
 
+/** Everything at once from something that can be done in pieces. */
+export function whole<T>(it: Generator<void, T>): T { for (;;) { const r = it.next(); if (r.done) return r.value; } }
+
+/** What the share f of some numbers stays below, `none` if there are too few of them. Nearly always two questions about the same list follow each other, and sorting it is the work. */
+export function quantiles(): (a: readonly number[], f: number, none: number) => number {
+  let of: readonly number[] | null = null, s = new Float64Array(0); return (a, f, none) => { if (a.length <= 5) return none; if (a !== of || a.length !== s.length) { of = a; s = Float64Array.from(a).sort(); } return s[Math.round((a.length - 1) * f)]; };
+}
+
 /** Repeatable random numbers. */
 export function rng(seed: number) { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }

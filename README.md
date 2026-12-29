@@ -108,11 +108,13 @@ node tools/phone.mjs # every screen of the interface in the sizes of phones, and
 node tools/page.mjs ride fight # what the page itself costs in every picture of a ride: JavaScript by part, layout, painting, garbage, layers over the picture
 node tools/app.mjs   # plays the packed app without a phone
 node tools/upscaling.mjs toy out && node tools/upscaling.mjs judge out     # how close the rebuilt picture comes to the truth
+node tools/sharp.mjs out      # the same for the light picture, which draws fewer pixels than the screen has and brings them up along the edges
 node tools/play.mjs title ride:20 finish results --out shots   # plays the real game headless and takes pictures (--night 1, --mode 1, --q low, --who 3 --gear 1, --gl 1 for WebGL)
 node tools/falls.ts fall.png --seed 1 --hit 6                  # one hit by a car, moment by moment, drawn without a browser (--road takes the real road)
 node tools/crash.mjs --car van --speed 16 --out van.png        # the same in the real game as a film strip, from its own camera and from the side (--offset, --cross, --night 1, --who 3; --rail 1, --tree 1, --cause highside)
 node tools/bake-cars.mjs                                       # measures the cars again after a change of their models; whoever falls runs into these shapes
 node tools/bake-nature.mjs                                     # the same for rocks and trees
+node tools/bake-sky.mjs                                        # works out the skies of evening and night again after a change of src/engine/atmosphere.ts or evening.ts
 ```
 
 Rebuilding art needs Blender 5.3 as a Python module (`pip install bpy numpy scipy numba scikit-image pillow`); the header of each script in `art/` says how to run it.

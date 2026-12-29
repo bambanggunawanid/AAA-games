@@ -52,6 +52,8 @@ In the light way the two shadow maps then only hold what moves, small and cheap;
 ### P. A steady pace
 Today the light way needs up to 20 seconds to find its resolution, builds its pictures anew each time (a hitch), and wobbles. Aim: right within two seconds, no rebuilding (one picture of full size, of which a part is used), and rather an even 30 (or 40, 45) with a good picture than a wobbling 38 to 55. What was found is kept for this phone. Where fewer pixels are drawn than the screen has, they are brought up sharply (edge-aware, as FSR 1 does it), not smeared. Hitches: nothing heavy may happen while somebody rides (models that arrive late, shaders, grass that is planted anew).
 *Owner of* `pace.ts`, `quality.ts`, `lite.ts`, `render()` in `engine.ts`.
+*What others have to know:* `rhythm.ts` decides how often a picture is drawn, out of how many pixels, and which step of `STEPS` it is; `engine.due` asks it at every refresh. The pictures of the light way have the size of the most that can be needed, and `Lite.part` says how much of them is drawn: a shader that reads them goes by `frame.res`, not by the size of the texture.
+Whoever has work while the game runs (a file that has arrived, a page to paint) does it in slices: `await engine.chores.turn()` before each, `chores.over` inside (`chores.ts`). While somebody rides all of them together get two milliseconds of a picture. The spacing of the grass changes only at a cut. `node tools/sharp.mjs` compares a picture out of few pixels with one out of all.
 
 ### V. Fewer calls
 `gl/device.ts` and how `scene.ts` hands over its lists: 260 draws need 1,340 calls. 140 small uploads into tables, 193 `vertexAttribIPointer`, 228 `bindTexture`. *Owner of* `gl/device.ts`, `gl/patch.ts`.

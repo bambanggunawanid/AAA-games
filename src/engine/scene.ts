@@ -7,8 +7,9 @@ import { DEPTH } from './wgsl/gbuffer.ts';
 import type { Surface } from './surface.ts';
 import { MAX_SPOTS } from './wgsl/common.ts';
 import { type Mat4, type V3, quat, rng } from './math.ts';
-import { LISTS, createCull } from './gl/cull.ts';
+import { LISTS, cullInPieces } from './gl/cull.ts';
 import { createDraws } from './gl/draws.ts';
+import type { Chores } from './chores.ts';
 
 export const VIEW_SLOTS: Slot[] = ['uniform', 'read', 'read', 'read'];
 export const CASCADES = 4;
@@ -57,7 +58,7 @@ export interface Scene {
   setFrame(group: GPUBindGroup, lit?: GPUBindGroup): void;
   readonly count: number;
   /** Replaces everything that stands still, a little at a time while the game goes on; the picture changes at the very end. What is hidden stays hidden. */
-  fill(file: InstanceFile): Promise<void>;
+  fill(file: InstanceFile, chores?: Pick<Chores, 'turn' | 'over'>): Promise<void>;
   /** Compiles what may be needed later. */
   warm(): Promise<void>;
   /** Takes one standing thing out of the picture or puts it back; `index` counts through the whole list. */
@@ -69,14 +70,14 @@ export interface Scene {
 export async function loadInstances(files: Files): Promise<InstanceFile> { return files.json<InstanceFile>('world/instances.json'); }
 
 /** Parked cars stand on wheels too: four more objects for each of them, at its hubs. */
-function onWheels(f: InstanceFile, lib: Library): InstanceFile {
-  const out = { types: f.types.slice(), count: f.count, pos: f.pos.slice(), quat: f.quat.slice(), scale: f.scale.slice(), type: f.type.slice(), tint: f.tint.slice() };
+function* onWheels(f: InstanceFile, lib: Library): Generator<void, InstanceFile> {
+  const out = { types: f.types.slice(), count: f.count, pos: [] as number[], quat: [] as number[], scale: [] as number[], type: [] as number[], tint: [] as number[] };
   const hubs = f.types.map(n => ['wheel_fl', 'wheel_fr', 'wheel_rl', 'wheel_rr'].map(w => `${n}/${w}`).filter(w => lib.models.has(w)));
-  for (let i = 0; i < f.count; i++) for (const name of hubs[f.type[i]]) {
+  for (let i = 0; i < f.count; i++) if (hubs[f.type[i]].length) for (const name of hubs[f.type[i]]) {
     const m = lib.models.get(name)!; let t = out.types.indexOf(name); if (t < 0) t = out.types.push(name) - 1;
     const q = f.quat.slice(i * 4, i * 4 + 4), at = quat.rot(quat.norm(q), m.pivot); out.count++; out.type.push(t); out.quat.push(...q); out.scale.push(f.scale[i]); out.tint.push(0xffffff); for (let a = 0; a < 3; a++) out.pos.push(f.pos[i * 3 + a] + at[a] * f.scale[i] / 10);
   }
-  return out;
+  for (const k of ['pos', 'quat', 'scale', 'type', 'tint'] as const) { yield; out[k] = f[k].concat(out[k]); } return out;
 }
 
 /** Sorts the members of a kind into squares of 80 m. */
@@ -98,16 +99,17 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
   interface Fact { members: Uint32Array; /** Squares of 80 m that hold some of them: middle, radius, smallest and largest scale, first and last member. */ cells: Float32Array; reach: number; off: number; lod: number[]; levels: number; casts: boolean; stretch: number; groups: Map<number, Item[]>; bits: number; all: number; center: V3; radius: number; small: boolean }
   /** Lays out everything that stands still. Done once more when the rest of the land has been loaded, while the game goes on: `yield` marks where it can pause. */
   function* place(file: InstanceFile) {
-  file = onWheels(file, lib);
+  file = yield* onWheels(file, lib);
   yield; const used = [...new Set(file.type)].map(t => file.types[t]).filter(n => lib.models.has(n)), index = new Map(used.map((n, i) => [n, i])), models = used.map(n => lib.models.get(n)!), kindOf = file.types.map(n => index.get(n) ?? -1);
-  const keep: number[] = []; for (let i = 0; i < file.count; i++) if (kindOf[file.type[i]] >= 0) keep.push(i);
+  yield; const keep: number[] = []; for (let i = 0; i < file.count; i++) if (kindOf[file.type[i]] >= 0) keep.push(i);
+  yield;
   const n = keep.length, data = new ArrayBuffer(Math.max(1, n) * 48), f = new Float32Array(data), u = new Uint32Array(data), per = new Uint32Array(Math.max(1, used.length)), rnd = rng(11), sways = used.map(n => (/^(oak|cypress|shrub|agave|pine|euca|palm|pampas|ceanothus|manzanita|fern|reeds|weed|bunting|flag)/.test(n) ? 1 : 0)), own: number[][] = used.map(() => []);
   for (let k = 0; k < n; k++) {
-    if (k % 2000 === 1999) yield; const i = keep[k], o = k * 12, t = kindOf[file.type[i]]; per[t]++; own[t].push(k);
+    if (k % 500 === 499) yield; const i = keep[k], o = k * 12, t = kindOf[file.type[i]]; per[t]++; own[t].push(k);
     f[o] = file.pos[i * 3] / 100; f[o + 1] = file.pos[i * 3 + 1] / 100; f[o + 2] = file.pos[i * 3 + 2] / 100; f[o + 3] = file.scale[i] / 1000;
     const q = quat.norm([file.quat[i * 4], file.quat[i * 4 + 1], file.quat[i * 4 + 2], file.quat[i * 4 + 3]]); f.set(q, o + 4); if (soft) { f[o + 8] = file.tint[i] ?? 0xffffff; f[o + 9] = t; } else { u[o + 8] = file.tint[i] ?? 0xffffff; u[o + 9] = t; } const r = rnd(); f[o + 10] = firm.has(i) ? r * 0.34 : r; f[o + 11] = sways[t];           // the seed also decides who is left out where few small things are drawn (Quality.density)
   }
-  yield; const instBuf = buffer(g, 'instances', new Uint8Array(data), U.storage);
+  yield; const instBuf = g.device.createBuffer({ label: 'instances', size: data.byteLength, usage: U.storage | U.copyDst }); for (let at = 0; at < data.byteLength; at += 1 << 18) { write(g, instBuf, at, new Uint8Array(data, at, Math.min(1 << 18, data.byteLength - at))); yield; }          // two megabytes, a little at a time
 
   // lists: kind x (camera + cascades) x lod
   const kinds = new ArrayBuffer(Math.max(1, used.length) * 48), kf = new Float32Array(kinds), ku = new Uint32Array(kinds), slots = Math.max(1, used.length) * 20, base = new Uint32Array(slots); let total = 0;
@@ -124,7 +126,7 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
     facts.push({ ...squares(own[k], f, m.radius + Math.hypot(m.center[0], m.center[1], m.center[2])), reach: m.radius, off: Math.hypot(m.center[0], m.center[1], m.center[2]), lod, levels: L, casts: !flat, stretch: sh, groups, bits: 0, all, center: m.center, radius: m.radius, small: few });
   }
   const facts_ = { file, used, n, instBuf, items, facts, glass, fresh: true, slot: new Map(keep.map((i, k) => [i, k])), sizes: f, draws: draws.length / 4 };
-  if (soft) return { ...facts_, cull: createCull(facts, f, n), order: items.slice(0, 3), gone: [instBuf], list: null!, counts: null!, args: null!, zero: null!, cg: null!, ag: null! };
+  yield; if (soft) return { ...facts_, cull: yield* cullInPieces(facts, f, n), order: items.slice(0, 3), gone: [instBuf], list: null!, counts: null!, args: null!, zero: null!, cg: null!, ag: null! };
   const list = buffer(g, 'visible', Math.max(4, total * 4), U.storage | U.vertex), counts = buffer(g, 'counts', slots * 4, U.storage), args = buffer(g, 'args', Math.max(20, draws.length / 4 * 20), U.storage | U.indirect | U.copySrc), zero = new Uint32Array(slots);
   const cg = cullPass.bind([cub, instBuf, buffer(g, 'kinds', new Uint8Array(kinds), U.storage), buffer(g, 'bases', base, U.storage), counts, list]), ag = argPass.bind([buffer(g, 'draws', new Uint32Array(draws.length ? draws : [0, 0, 0, 0]), U.storage), counts, args]);
   return { ...facts_, cull: null!, order: null!, list, counts, args, zero, cg, ag, gone: [instBuf, list, counts, args] };
@@ -161,9 +163,10 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
   };
   /** Every kind of surface there can be, compiled beside the running pictures, so that the first car, rider or rock of its kind does not hold up the ride. */
   const warm = async (): Promise<void> => {
-    for (const kind of ['inst', 'dyn', 'skin'] as const) for (const shadow of [false, true]) for (const cutout of [false, true]) for (const twoSided of shadow ? [false] : [false, true]) for (const rock of shadow || kind !== 'inst' ? [false] : [false, true]) {
-      const m = { cutout, twoSided, rock }, key = named(kind, m, shadow); if (cache.has(key)) continue; try { const p = await g.device.createRenderPipelineAsync(recipe(kind, m, shadow)); if (!cache.has(key)) cache.set(key, p); } catch { return; }
-    }
+    const all: Promise<void>[] = []; for (const kind of ['inst', 'dyn', 'skin'] as const) for (const shadow of [false, true]) for (const cutout of [false, true]) for (const twoSided of shadow ? [false] : [false, true]) for (const rock of shadow || kind !== 'inst' ? [false] : [false, true]) {
+      const m = { cutout, twoSided, rock }, key = named(kind, m, shadow); if (cache.has(key)) continue; const one = g.device.createRenderPipelineAsync(recipe(kind, m, shadow)).then(p => { if (!cache.has(key)) cache.set(key, p); }, () => { /* it is compiled when it is needed, and says then what is wrong */ });
+      if (soft) all.push(one); else await one;                                                            // over WebGL the loading screen waits for all of them, else they come one by one beside the running pictures
+    } await Promise.all(all);
   };
   /** The GPU decides about every single thing that stands still, but asking it about hundreds of empty draws costs time, most of all on tablets.
    *  So a rolling survey finds out which kinds can show up at which level in which view at all, a few kinds each frame, with room for what
@@ -240,9 +243,9 @@ export function createScene(g: Gpu, lib: Library, file: InstanceFile, frameLayou
     viewLayout, get instances() { return { file: S.file, buffer: S.instBuf, names: S.used }; }, get count() { return S.n; },
     hide(i, away) { if (away) hidden.add(i); else hidden.delete(i); const k = S.slot.get(i); if (k !== undefined) { const o = k * 12, size = away ? 0 : S.sizes[o + 3]; g.queue.writeBuffer(S.instBuf, k * 48, new Float32Array([S.sizes[o], S.sizes[o + 1], S.sizes[o + 2], size])); S.cull?.hide(k, size); } },
     warm,
-    async fill(f) {
+    async fill(f, chores) {
       const it = place(f); let next: Placed | null = null;
-      while (!next) { const from = performance.now(); do { const r = it.next(); if (r.done) next = r.value; } while (!next && performance.now() - from < 4); if (!next) await new Promise(ok => setTimeout(ok, 12)); }
+      while (!next) { await chores?.turn(); do { const r = it.next(); if (r.done) next = r.value; } while (!next && !chores?.over); }
       const old = S; S = next; for (const i of hidden) this.hide(i, true); regroup(); settle(); forget(); S.fresh = true;
       void g.queue.onSubmittedWorkDone().then(() => { for (const b of old.gone) b.destroy(); });
     },

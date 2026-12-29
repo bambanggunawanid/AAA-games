@@ -11,6 +11,8 @@ export interface Host {
   /** The page runs inside the app. */ readonly app: boolean; readonly version: string;
   /** Every frame, after the interface has been drawn: the phone hears what is on the screen, and whether there is music, when that changes. */
   watch(m: UiModel, silent?: boolean): void;
+  /** The game could use a screen that refreshes this often, although the player does not aim for so many pictures: 45 of them need 90, 40 need 120. The phone takes what it has. */
+  refresh(rate: number): void;
   /** How much of the phone's speaker the game may use from now on: 1 all of it, 0 nothing (a call), between them while somebody else says a few words. `other`: the player has started the music
    *  of another app. The game is silent then until the next ride begins or goes on. */
   speaker(on: (share: number, other: boolean) => void): void;
@@ -30,7 +32,7 @@ export const knock = (strong: number, weak: number, ms: number): [ms: number, st
 export const edges = (t: string): number[] => { const e = t.split(',').map(x => Math.max(0, Math.min(200, Number(x) || 0))); return e.length === 4 ? e : [0, 0, 0, 0]; };
 
 export function createHost(at: typeof globalThis & { DusklineApp?: Phone; dusklineBack?(): boolean; dusklineEdges?(t: string): void; dusklineSound?(share: number): void; dusklineClip?(saved: boolean): void } = globalThis): Host {
-  const phone = at.DusklineApp; let screen = '', aim = 0, shown = false, sings = false, lost = false, heard: (share: number, other: boolean) => void = () => {}, filing: ((saved: boolean) => void) | null = null;
+  const phone = at.DusklineApp; let screen = '', aim = 0, fast = 0, shown = false, sings = false, lost = false, heard: (share: number, other: boolean) => void = () => {}, filing: ((saved: boolean) => void) | null = null;
   if (phone) {
     const root = document.documentElement.style, SIDES = ['l', 't', 'r', 'b'];
     at.dusklineEdges = t => { edges(t).forEach((v, i) => root.setProperty(`--cut-${SIDES[i]}`, `${v}px`)); }; at.dusklineEdges(phone.edges());
@@ -47,11 +49,12 @@ export function createHost(at: typeof globalThis & { DusklineApp?: Phone; duskli
     app: !!phone, version: phone?.version() ?? '',
     watch(m, silent = false) {
       if (!phone) return; const now = m.screen === 'ride' && m.paused ? 'paused' : m.screen;
-      const s = m.settings, on = now !== screen; if (on) phone.screen(screen = now); if (s.smooth !== aim) phone.frames(aim = s.smooth);
+      const s = m.settings, on = now !== screen; if (on) phone.screen(screen = now); if (s.smooth !== aim) phone.frames(Math.max(aim = s.smooth, s.smooth === 60 ? fast : 0));
       // the game's own music needs the speaker for itself. Without it other music may go on, and the noises of the ride come on top
       const music = !silent && s.master > 0 && s.music > 0 && !/^(loading|unsupported)$/.test(m.screen); if (music !== sings || (music && lost && on && now === 'ride')) phone.sound?.(sings = music);
       if (!shown) { shown = true; requestAnimationFrame(() => requestAnimationFrame(() => phone.ready())); }                     // two frames later the letters really stand there
     },
+    refresh(rate) { if (rate > fast) { fast = rate; if (phone && aim === 60) phone.frames(rate); } },
     speaker(on) { heard = on; },
     // a new knock ends the one before: a short one must not cut off a longer one that is as hard, as the first blow of a fall would do to the fall itself
     buzz(strong, weak, ms) { const [t, k] = knock(strong, weak, ms), now = performance.now(); if (!phone || (now + t < shakes && k <= force)) return; shakes = now + t; force = k; phone.buzz(t, k); },

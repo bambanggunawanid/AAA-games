@@ -23,6 +23,11 @@ describe('the app around the page', () => {
     for (const m of [model('loading'), model('loading'), model('title'), model('ride'), model('ride', true), model('ride', true), model('ride', false, 120), model('results', false, 120)]) h.watch(m);
     expect(p.said).toEqual(['loading', 'aim 60', 'ready', 'title', 'ride', 'paused', 'ride', 'aim 120', 'results']);
   });
+  it('is asked for a faster screen when the game has use for one, and never against the player', () => {
+    const p = page(), h = createHost(p.at), aims = () => p.said.splice(0).filter(s => /aim/.test(s)); h.watch(model('title')); expect(aims()).toEqual(['aim 60']); h.refresh(0); expect(aims()).toEqual([]); h.refresh(90); h.refresh(90); h.refresh(0); expect(aims()).toEqual(['aim 90']); h.watch(model('ride')); expect(aims()).toEqual([]);
+    h.watch(model('ride', true, 30)); expect(aims()).toEqual(['aim 30']); h.refresh(120); expect(aims()).toEqual([]); h.watch(model('ride', true, 60)); expect(aims()).toEqual(['aim 120']); createHost({} as any).refresh(90);
+    const q = page(), k = createHost(q.at); k.refresh(120); expect(q.said).toEqual([]); k.watch(model('title')); expect(q.said).toContain('aim 120');          // known from the last visit, before anything is on the screen
+  });
   it('is asked for the speaker while the game has music of its own, and not longer', () => {
     const p = page(), h = createHost(p.at), tunes = () => p.said.splice(0).filter(s => /music/.test(s)); for (const s of ['loading', 'title', 'ride']) h.watch(model(s, false, 60, 0.5)); expect(tunes()).toEqual(['music']);
     h.watch(model('ride', false, 60, 0.5), true); expect(tunes()).toEqual(['no music']); h.watch(model('ride', false, 60, 0.5)); expect(tunes()).toEqual(['music']); h.watch(model('ride', false, 60, 0)); expect(tunes()).toEqual(['no music']); h.watch(model('ride', false, 60, 0.5, 0)); expect(tunes()).toEqual([]);

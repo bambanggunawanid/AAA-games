@@ -1,5 +1,5 @@
 /** The light of the evening, all in one place: how low the sun stands, how much of it dazzles and how bright the eye makes the picture. The night has its own numbers.
- *  `world/sunvis.png` and `world/light.png` are baked for this height: art/world/evening.py makes them again after a change (it reads the height from here).
+ *  `world/sunvis.png` and `world/light.png` are baked for this height: art/world/evening.py makes them again after a change (it reads the height from here), and tools/bake-sky.mjs the skies, also after one of the haze.
  *  The clouds (art/world/sky.py) keep the light of a slightly higher sun, in which they glow more. */
 import { type V3, v3 } from './math.ts';
 
@@ -29,5 +29,7 @@ export function dusk(el: number, off: number): V3 {
 }
 /** Directions to the sun, over the sea, and to the moon, which stands above the same place, but higher: it has to light the road. */
 export const SUN: V3 = towards(EVENING.height), MOON: V3 = towards(11.5);
+/** The air at night. */
+export const NIGHT = { haze: 2 } as const;
 /** How much longer than high a shadow is, as a number for shaders. */
 export const SHADOW_LENGTH = (1 / Math.tan(EVENING.height * Math.PI / 180)).toFixed(3);

@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ANYTIME, FIRST, LATER } from '../../src/engine/engine.ts';
 import { program } from '../../src/engine/files.ts';
-import { casters, modelPath, type Material, type Prim } from '../../src/engine/models.ts';
+import { casters, corners, modelPath, type Material, type Prim } from '../../src/engine/models.ts';
+import { type V3, octahedral, rng } from '../../src/engine/math.ts';
 import { joinInstances, type InstanceFile } from '../../src/engine/scene.ts';
 import { patch } from '../../src/engine/surface.ts';
 import { GROUND } from '../../src/engine/wgsl/gbuffer.ts';
@@ -51,5 +52,18 @@ describe('the light way', () => {
     expect(c.indexOf('{ w[0] = 0.11; }')).toBeGreaterThan(0); expect(c.indexOf('{ w[0] = 0.11; }')).toBeLessThan(c.indexOf('w[k] < 0.11'));
     const o = patch(OBJECTS); expect(o).toContain('@builtin(sample_mask)'); expect(o).toContain('return Shared('); expect(o).not.toContain('fadeOut(i.tint.a');                  // detail levels share the samples of a pixel
     expect(() => patch(GROUND.replace('if (w[3] > 0.5)', 'if (w[3] > 0.6)'))).toThrow();
+  });
+});
+describe('corners on their way to the card', () => {
+  it('are written as they were asked for, a piece at a time', () => {
+    const rnd = rng(3), n = 700, P = Float32Array.from({ length: n * 3 }, () => rnd() * 9 - 4), N = Float32Array.from({ length: n * 3 }, () => rnd() * 2 - 1), T = Float32Array.from({ length: n * 4 }, () => rnd() * 2.2 - 1.1), UV = Float32Array.from({ length: n * 2 }, rnd), C = Float32Array.from({ length: n * 3 }, rnd);
+    for (const full of [true, false]) {
+      const out = new ArrayBuffer(n * 32), lo: V3 = [9, 9, 9], hi: V3 = [-9, -9, -9], put = full ? corners(out, P, N, T, UV, C, 3) : corners(out, P), d = new DataView(out); for (let i = 0; i < n; i += 128) put(i, Math.min(n, i + 128), lo, hi); expect(lo).toEqual([0, 1, 2].map(a => Math.min(...P.filter((_, i) => i % 3 === a)))); expect(hi).toEqual([0, 1, 2].map(a => Math.max(...P.filter((_, i) => i % 3 === a))));
+      for (let i = 0; i < n; i++) {
+        const q = i * 32, e = full ? octahedral(N.subarray(i * 3, i * 3 + 3)) : [0, 1], t = full ? T.subarray(i * 4, i * 4 + 4) : [1, 0, 0, 1], w = d.getUint32(q + 16, true), ten = (k: number) => (w >>> (k * 10)) & 1023, want = (x: number) => Math.round((Math.min(1, Math.max(-1, x)) * 0.5 + 0.5) * 1023);
+        expect([0, 4, 8].map(k => d.getFloat32(q + k, true))).toEqual([...P.subarray(i * 3, i * 3 + 3)]); expect([d.getInt16(q + 12, true), d.getInt16(q + 14, true)]).toEqual(e.map(x => Math.round(x * 32767) + 0)); expect([ten(0), ten(1), ten(2), w >>> 30]).toEqual([want(t[0]), want(t[1]), want(t[2]), t[3] < 0 ? 0 : 3]);
+        expect([d.getFloat32(q + 20, true), d.getFloat32(q + 24, true)]).toEqual(full ? [...UV.subarray(i * 2, i * 2 + 2)] : [0, 0]); expect([0, 1, 2, 3].map(a => d.getUint8(q + 28 + a))).toEqual([0, 1, 2, 3].map(a => (full ? (a < 3 ? Math.round(C[i * 3 + a] * 255) : 255) : a > 1 ? 255 : 0)));
+      }
+    }
   });
 });

@@ -10,7 +10,7 @@ import { createEngine, type Engine } from './engine/engine.ts';
 import { createGpu } from './engine/gpu.ts';
 import { qualityFor } from './engine/quality.ts';
 import { createInput } from './game/input.ts';
-import type { Solid } from './game/obstacles.ts';
+import { type Solid, hazardsInPieces } from './game/obstacles.ts';
 import { createTrack } from './game/track.ts';
 import type { Track, TrackData } from './game/types.ts';
 import { cleanRoomCode } from './net/index.ts';
@@ -21,7 +21,7 @@ import type { UiActions, UiModel } from './ui/types.ts';
 
 const BASE = './assets/', query = new URLSearchParams(location.search), test = query.has('test');
 const canvas = document.getElementById('view') as HTMLCanvasElement, store = openStore(), saved = store.data;
-if (query.has('light')) { Object.assign(saved, { light: true, step: 0 }); saved.settings.quality = 'least'; store.save(); const rest = new URLSearchParams(query); rest.delete('light'); try { history.replaceState(null, '', location.pathname + (rest.size ? `?${rest}` : '')); } catch { /* it is said again next time */ } }          // the app had to start the page again because the phone ran out of memory
+if (query.has('light')) { Object.assign(saved, { light: true, step: 0, pace: {} }); saved.settings.quality = 'least'; store.save(); const rest = new URLSearchParams(query); rest.delete('light'); try { history.replaceState(null, '', location.pathname + (rest.size ? `?${rest}` : '')); } catch { /* it is said again next time */ } }          // the app had to start the page again because the phone ran out of memory
 const mobile = /android|iphone|ipad|mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && matchMedia('(pointer: coarse)').matches);
 const none = new Float32Array(0);
 const model: UiModel = {
@@ -47,13 +47,24 @@ let still = 0, riding = false; const ride = (on: boolean) => { if (on !== riding
 
 // asked for when it has changed and once a second, for some phones tell it late, but not in every picture: before a browser answers it lays out the page
 let wide = innerWidth, high = innerHeight, asked = 0; const measure = () => { wide = innerWidth; high = innerHeight; }; addEventListener('resize', measure);
-function size(): void { if (++asked % 60 === 0) measure(); const k = Math.min(devicePixelRatio || 1, 2); engine?.resize(Math.round(wide * k), Math.round(high * k)); }
+/** How many pixels of the screen lie under the canvas. Worked out from the size of the window it can be one off, and then the browser smears the whole picture to make it fit. Safari does not tell. */
+let exact: ResizeObserverSize | undefined; try { new ResizeObserver(e => { exact = e[0].devicePixelContentBoxSize?.[0]; }).observe(canvas, { box: 'device-pixel-content-box' }); } catch { /* then as well as it goes */ }
+function size(): void {
+  if (!engine) return; if (++asked % 60 === 0) measure(); const { lite } = engine.quality, k = Math.min(devicePixelRatio || 1, lite ? 4 : 2), w = Math.round(wide * k), h = Math.round(high * k);
+  if (lite && exact && Math.abs(exact.inlineSize - w) < 9 && Math.abs(exact.blockSize - h) < 9) engine.resize(exact.inlineSize, exact.blockSize); else engine.resize(w, h);
+}
 let last = performance.now(), screen = ''; const gaps: number[] = [];
 function show(): void { if (model.screen !== screen) { screen = model.screen; document.body.dataset.screen = screen; } ui.render(model); host.watch(model, audio.muted); }
 function loop(t: number): void {
-  requestAnimationFrame(loop); const dt = Math.max(0, (t - last) / 1000); last = t; if (!game && dt > 0 && gaps.length < 600) gaps.push(dt * 1000);
-  if (game && engine && !test) { size(); game.step(t, dt); game.paint(); still += dt; ride(still > 1.6 && model.screen === 'ride' && !model.paused); }
+  requestAnimationFrame(loop); if (game && engine && !test && !engine.due(t)) return;                    // the light way leaves refreshes out, evenly
+  const dt = Math.max(0, (t - last) / 1000); last = t; if (!game && dt > 0 && gaps.length < 600) gaps.push(dt * 1000);
+  if (game && engine && !test) { engine.riding = model.screen === 'ride' && !model.paused; size(); game.step(t, dt); game.paint(); still += dt; ride(still > 1.6 && model.screen === 'ride' && !model.paused); keep(t); }
   show();
+}
+/** The pace that has proven right for this device, for the next visit; WebGL and WebGPU each have one. Only a ride tells, the title has less to draw. */
+let rode = 0; function keep(t: number): void {
+  const now = game!.state.ride && !model.paused ? engine!.found : null; if (!now) { rode = t; host.refresh(engine!.faster); return; } if (t - rode < 25000) return; rode = t - 20000;
+  const way = engine!.g.gl ? 'gl' : 'gpu', was = saved.pace[way]; if (was?.fps === now.fps && was.step === now.step && Math.abs(was.pixels - now.pixels) < 0.02) return; saved.pace[way] = now; saved.step = now.step; store.save();
 }
 requestAnimationFrame(loop);
 
@@ -69,11 +80,13 @@ async function load(): Promise<void> {
   light = !!g.gl;                                // WebGL draws the light picture already
   rescue.watch(g, () => stop('The picture is gone', 'The graphics card stopped answering.', restart));
   let track!: Track; const quality = g.gl ? qualityFor(saved.settings.quality === 'least' ? 'least' : 'low', '', mobile) : qualityFor(saved.settings.quality === 'auto' && saved.light ? 'low' : saved.settings.quality, g.adapter, mobile); if (test) { quality.name = 'fixed'; quality.shadow = Number(query.get('shadow') ?? 1024); quality.scale = Number(query.get('scale') ?? 1); }
-  engine = await createEngine(g, canvas, query.get('base') ?? BASE, async f => (track = createTrack(await f.json<TrackData>('world/track.json'))), quality, (p, label) => { model.loading = { progress: p, label }; }, test, saved.step);
+  engine = await createEngine(g, canvas, query.get('base') ?? BASE, async f => (track = createTrack(await f.json<TrackData>('world/track.json'))), quality, (p, label) => { model.loading = { progress: p, label }; }, test, saved.pace[g.gl ? 'gl' : 'gpu'] ?? saved.step);
   const stage = createStage(engine), world = engine, all = world.solids, kindOf = world.placed.flatMap(f => f.type.map(t => f.types[t])), early = world.placed[0].count;
   /** Only what is in the picture is solid. The list is made anew when more of the land has arrived. */
-  let names: readonly string[] = [], solid: Solid[] = []; const obstacles = () => { const now = world.shared.scene.instances.names; if (now !== names) { names = now; const there = new Set(now); solid = all.filter(o => there.has(kindOf[o.id!]) && (world.enriched || o.id! < early)); } return solid; };
-  const made = createGame({ canvas, ui, audio, input, model, store, mobile, nearby: await phone }); if (failed) return; size(); made.enter({ engine, stage, track, get obstacles() { return obstacles(); } }, invited);
+  let names: readonly string[] = [], solid: Solid[] = []; const obstacles = () => { const now = world.shared.scene.instances.names; if (now !== names) { names = now; const there = new Set(now), list = all.filter(o => there.has(kindOf[o.id!]) && (world.enriched || o.id! < early)); if (solid.length) void sorted(list); else solid = list; } return solid; };
+  // where it all stands is sorted beforehand, or whoever rides just then would have to wait for it
+  const sorted = async (list: Solid[]) => { const { chores } = world, it = hazardsInPieces(list); for (let r = it.next(); !r.done; r = it.next()) if (chores.over) await chores.turn(); solid = list; };
+  const made = createGame({ canvas, ui, audio, input, model, store, mobile, nearby: await phone }); if (failed) return; size(); const { fps } = engine.found ?? { fps: 0 }; host.refresh(fps === 45 ? 90 : fps === 40 ? 120 : 0); made.enter({ engine, stage, track, get obstacles() { return obstacles(); } }, invited);
   gaps.sort((a, b) => a - b); if (gaps.length > 40) engine.tune({ screen: gaps[Math.floor(gaps.length * 0.25)] });                          // while loading the screen showed how fast it is
   game = made; canvas.classList.add('on'); if (query.has('light')) ui.toast('The memory was full: a part of the land is missing. Settings, Picture brings it back.'); if (host.app) void audio.unlock();                          // in the app nobody has to touch the page before it may sound
   if (test) Object.assign(window, { duskline: { game, engine, model, ui, input, audio, host, track, stage, get obstacles() { return obstacles(); }, size } });

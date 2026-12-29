@@ -1,6 +1,7 @@
 /** Chooses in JavaScript what CULL (wgsl/objects.ts) chooses on the graphics card: which of the things that stand still each view draws, and how finely. Same rules, same result.
  *  The land is divided into squares of 80 m. A square that nobody sees costs one look, whatever stands in it; and where all things of a kind in a square are seen at the same
  *  level, which is most of what is far away, they are taken together. No clock, no graphics card in here. */
+import { whole } from '../math.ts';
 
 export interface Kind {
   /** Sphere around the model, distances where its levels end (the last one: where it vanishes), number of levels. */ center: ArrayLike<number>; radius: number; lod: ArrayLike<number>; levels: number;
@@ -18,12 +19,15 @@ export interface Cull {
 }
 
 /** `sizes`: twelve numbers for each thing as in the shader's table: place, scale, turn, -, -, seed, -. */
-export function createCull(kinds: readonly Kind[], sizes: Float32Array, n: number): Cull {
+export const createCull = (kinds: readonly Kind[], sizes: Float32Array, n: number): Cull => whole(cullInPieces(kinds, sizes, n));
+/** The same, with a stop now and then: fifty thousand things take longer than a picture may wait. */
+export function* cullInPieces(kinds: readonly Kind[], sizes: Float32Array, n: number): Generator<void, Cull> {
   // groups: the things of one kind in one square, all groups of a square one after the other
-  const groups: { square: number; kind: number; c: number }[] = []; kinds.forEach((k, kind) => { for (let c = 0; c < k.cells.length; c += 8) { const o = k.members[k.cells[c + 6]] * 12; groups.push({ square: Math.floor(sizes[o] / 80 + 512) * 1024 + Math.floor(sizes[o + 2] / 80 + 512), kind, c }); } }); groups.sort((a, b) => a.square - b.square || a.kind - b.kind);
+  const groups: { square: number; kind: number; c: number }[] = []; kinds.forEach((k, kind) => { for (let c = 0; c < k.cells.length; c += 8) { const o = k.members[k.cells[c + 6]] * 12; groups.push({ square: Math.floor(sizes[o] / 80 + 512) * 1024 + Math.floor(sizes[o + 2] / 80 + 512), kind, c }); } }); yield; groups.sort((a, b) => a.square - b.square || a.kind - b.kind);
+  yield;
   const total = kinds.reduce((a, k) => a + k.members.length, 0), at = new Uint32Array(n), P = new Float32Array(total * 4), S = new Float32Array(total), seed = new Float32Array(total), who = new Uint32Array(total);
   const G = new Float32Array(groups.length * 6), first = new Uint32Array(groups.length), last = new Uint32Array(groups.length), end = new Uint32Array(groups.length), kindOf = new Uint16Array(groups.length), boxes_: number[] = [], from: number[] = []; let t = 0;
-  groups.forEach((g, i) => {
+  yield; for (let i = 0; i < groups.length; i++) { const g = groups[i]; if (i % 48 === 47) yield;
     const k = kinds[g.kind], C = k.cells, own = k.members.slice(C[g.c + 6], C[g.c + 7]).sort((a, b) => sizes[a * 12 + 10] - sizes[b * 12 + 10]); kindOf[i] = g.kind; first[i] = t; for (let a = 0; a < 6; a++) G[i * 6 + a] = C[g.c + a];
     for (const m of own) { // the middle of the model where it stands, turned and scaled
       const o = m * 12, s = sizes[o + 3], qx = sizes[o + 4], qy = sizes[o + 5], qz = sizes[o + 6], qw = sizes[o + 7], x = k.center[0] * s, y = k.center[1] * s, z = k.center[2] * s, a = 2 * (qy * z - qz * y), b = 2 * (qz * x - qx * z), c = 2 * (qx * y - qy * x);
@@ -31,7 +35,7 @@ export function createCull(kinds: readonly Kind[], sizes: Float32Array, n: numbe
     }
     last[i] = end[i] = t; const [X, Y, Z, R] = G.subarray(i * 6), b = i && groups[i - 1].square === g.square ? boxes_.length - 6 : -1;
     if (b < 0) { from.push(i); boxes_.push(X - R, Y - R, Z - R, X + R, Y + R, Z + R); } else for (let a = 0; a < 3; a++) { const v = [X, Y, Z][a]; boxes_[b + a] = Math.min(boxes_[b + a], v - R); boxes_[b + 3 + a] = Math.max(boxes_[b + 3 + a], v + R); }
-  });
+  }
   const B = new Float32Array(boxes_), squares = from.length, start_ = new Uint32Array([...from, groups.length]), start = new Uint32Array(kinds.length * LISTS), count = new Uint32Array(kinds.length * LISTS), len = new Uint32Array(kinds.length * LISTS), lists: Uint32Array[] = Array.from({ length: kinds.length * LISTS }, () => new Uint32Array(8)); let ids = new Uint32Array(8192), used = 0, few = 1;
   const room = (l: number, more: number) => { const a = lists[l]; if (len[l] + more <= a.length) return a; const b = new Uint32Array((len[l] + more) * 2); b.set(a); return lists[l] = b; }, put = (l: number, v: number) => { room(l, 1)[len[l]] = v; len[l]++; };
   /** For each shadow box: how long its rows are, and how deep a thing may lie in it. */

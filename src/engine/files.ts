@@ -1,4 +1,5 @@
 /** Downloads with one honest progress value, and decoders for the few formats the game uses. */
+import type { Chores } from './chores.ts';
 
 export interface Files {
   has(path: string): boolean;
@@ -7,6 +8,7 @@ export interface Files {
   /** Everything requested so far, 0..1, by bytes. */
   progress(): number;
   url(path: string): string;
+  /** Nobody looks at the progress any more: from now on files come in one piece, which the page does not have to put together. */ quiet?: boolean;
 }
 
 /** `manifest.json` (made by tools/manifest.mjs) lists path -> bytes, so progress is known before the first byte arrives. From our own server it is
@@ -16,7 +18,7 @@ export async function openFiles(base: string): Promise<Files> {
   const list: Record<string, number | [number, string]> = await fetch(`${base}manifest.json`, { cache: 'no-cache' }).then(r => (r.ok ? r.json() : {}), () => ({}));
   const entry = (p: string) => { const e = list[p] ?? 0; return typeof e === 'number' ? [e, ''] as const : e; }, url = (p: string) => { const [, v] = entry(p); return base + p + (v && `?v=${v}`); };
   const got = new Map<string, { n: number; of: number }>(), known = Object.keys(list).length > 0;
-  let queue = 0; const waiting: (() => void)[] = [];
+  let queue = 0, quiet = false; const waiting: (() => void)[] = [];
   const slot = async () => { if (queue >= 8) await new Promise<void>(r => waiting.push(r)); queue++; };
   const free = () => { queue--; waiting.shift()?.(); };
   const bytes = async (path: string) => {
@@ -25,7 +27,7 @@ export async function openFiles(base: string): Promise<Files> {
       for (let attempt = 0; ; attempt++) {
         try {
           const r = await fetch(url(path)); if (!r.ok) throw new Error(`${path}: ${r.status}`);
-          if (!r.body) { const b = await r.arrayBuffer(); e.n = e.of = b.byteLength; return b; }
+          if (!r.body || quiet) { const b = await r.arrayBuffer(); e.n = e.of = b.byteLength; return b; }
           e.of ||= Number(r.headers.get('content-length')) || 0;
           const parts: Uint8Array[] = [], rd = r.body.getReader(); e.n = 0;
           for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); e.n += value.length; }
@@ -36,7 +38,7 @@ export async function openFiles(base: string): Promise<Files> {
     } finally { free(); }
   };
   return {
-    has: p => !known || p in list, bytes, url,
+    has: p => !known || p in list, bytes, url, get quiet() { return quiet; }, set quiet(on) { quiet = on; },
     json: async p => JSON.parse(new TextDecoder().decode(await bytes(p))),
     progress() { let n = 0, of = 0; for (const e of got.values()) { n += Math.min(e.n, e.of || e.n); of += e.of || e.n; } return of ? n / of : 0; },
   };
@@ -94,9 +96,9 @@ export interface Gltf {
 const SIZE: Record<string, number> = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
 const TYPE = { 5120: Int8Array, 5121: Uint8Array, 5122: Int16Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array } as const;
 
-/** Reads binary .glb, or .gltf with one embedded buffer and images beside the file. */
-export async function parseGltf(files: Files, path: string): Promise<Gltf> {
-  const buf = await files.bytes(path), dir = path.slice(0, path.lastIndexOf('/') + 1), head = new DataView(buf);
+/** Reads binary .glb, or .gltf with one embedded buffer and images beside the file. `chores`: other things go on meanwhile, so its numbers are unpacked in slices. */
+export async function parseGltf(files: Files, path: string, chores?: Pick<Chores, 'turn'>): Promise<Gltf> {
+  const buf = await files.bytes(path); await chores?.turn(); const dir = path.slice(0, path.lastIndexOf('/') + 1), head = new DataView(buf);
   let j: any, bin: Uint8Array;
   if (head.getUint32(0, true) === 0x46546c67) {
     const n = head.getUint32(12, true); j = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 20, n)));
@@ -125,16 +127,16 @@ export async function parseGltf(files: Files, path: string): Promise<Gltf> {
   };
   const nodes: GNode[] = (j.nodes ?? []).map((n: any) => ({ name: n.name ?? '', mesh: n.mesh ?? -1, skin: n.skin ?? -1, parent: -1, children: n.children ?? [], t: n.translation ?? [0, 0, 0], r: n.rotation ?? [0, 0, 0, 1], s: n.scale ?? [1, 1, 1] }));
   nodes.forEach((n, i) => n.children.forEach(c => { nodes[c].parent = i; }));
+  const meshes: Gltf['meshes'] = []; for (const m of j.meshes ?? []) {
+    const prims: GPrim[] = []; for (const p of m.primitives) {
+      const attrs: Record<string, Accessor> = {}; for (const k in p.attributes) { await chores?.turn(); attrs[k] = acc(p.attributes[k]); }
+      const n = attrs.POSITION.count; let indices: Uint32Array; await chores?.turn();
+      if (p.indices === undefined) { indices = new Uint32Array(n); for (let i = 0; i < n; i++) indices[i] = i; } else indices = Uint32Array.from(acc(p.indices).data);
+      prims.push({ attrs, indices, material: p.material ?? -1 });
+    } meshes.push({ name: m.name ?? '', prims });
+  }
   return {
-    nodes,
-    meshes: (j.meshes ?? []).map((m: any) => ({
-      name: m.name ?? '', prims: m.primitives.map((p: any) => {
-        const attrs: Record<string, Accessor> = {}; for (const k in p.attributes) attrs[k] = acc(p.attributes[k]);
-        const n = attrs.POSITION.count; let indices: Uint32Array;
-        if (p.indices === undefined) { indices = new Uint32Array(n); for (let i = 0; i < n; i++) indices[i] = i; } else indices = Uint32Array.from(acc(p.indices).data);
-        return { attrs, indices, material: p.material ?? -1 };
-      }),
-    })),
+    nodes, meshes,
     materials: (j.materials ?? []).map((m: any) => {
       const p = m.pbrMetallicRoughness ?? {}, x = m.extras ?? {};
       return {

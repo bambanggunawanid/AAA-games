@@ -4,8 +4,8 @@ import { type Solid, collectObstacles } from '../game/obstacles.ts';
 import { type Shapes, boxShapes, readNature, readShapes } from '../game/shapes.ts';
 import { type Gpu, type ScreenPass, T, U, bind, buffer, dataTexture, generateMips, layout, screenPass, screenPassLater, shadersReady, target, write } from './gpu.ts';
 import { type Files, decodePng, openFiles, program } from './files.ts';
-import { computeSky, halves, SKY_H, SKY_W, type SkyData, skyInPieces } from './atmosphere.ts';
-import { EVENING, MOON, SUN, dusk } from './evening.ts';
+import { computeSky, halves, openSky, SKY_H, SKY_W, type SkyData, skyInPieces } from './atmosphere.ts';
+import { EVENING, MOON, NIGHT, SUN, dusk } from './evening.ts';
 import { F, FRAME_FLOATS, MAX_LAMPS, MAX_SPOTS } from './wgsl/common.ts';
 import { DEPTH, G_FORMATS } from './wgsl/gbuffer.ts';
 import { LIGHT, PANORAMA } from './wgsl/light.ts';
@@ -21,11 +21,13 @@ import { type Glows, createGlows } from './glow.ts';
 import { createGrass } from './grass.ts';
 import { createAir } from './air.ts';
 import { createLite, type Lite } from './lite.ts';
+import { type Chores, createChores } from './chores.ts';
 import { type Surface, createSurface, litGroups, noisePicture, patch } from './surface.ts';
 import { type Effects, createEffects, createGlass, createWires } from './extras.ts';
-import { type Quality, STEPS } from './quality.ts';
+import { CANVAS, GOOD, LEAST, type Quality, STEPS } from './quality.ts';
 import { packerOf } from './gl/pack.ts';
 import { type Mode, createPacer, jitterSteps } from './pace.ts';
+import { type Found, createRhythm } from './rhythm.ts';
 import { createSpots } from './spots.ts';
 import { type Mat4, type V3, clamp, frustumPlanes, m4, v3 } from './math.ts';
 
@@ -68,6 +70,12 @@ export interface Engine {
   readonly loaded: Quality;
   /** Where the light way has settled, 0..3; a good start for the next visit. */
   readonly step: number;
+  /** All of that: how often a picture is drawn, how many pixels, which step. Null in the full way, and before there was time to find out. */
+  readonly found: Found | null;
+  /** Refreshes a second with which the screen could show more pictures than now, evenly; 0 when it is good as it is. */
+  readonly faster: number;
+  /** The screen refreshes: is it time for a picture? To be asked first thing at every refresh, `t` as the browser says it. The full way always draws, the light way leaves some out, evenly. */
+  due(t: number): boolean;
   /** Night instead of the golden hour. The moon stands where the sun stood, so everything baked stays true. */
   night: boolean;
   /** What burns near the camera this frame: twelve numbers a lamp, see `lamps` in wgsl/common.ts. The nearest come first. */
@@ -78,6 +86,9 @@ export interface Engine {
   readonly late: readonly LateFile[];
   /** Everything that stands still, in the order in which things are numbered: riders can run into all of it from the start. */
   readonly placed: readonly InstanceFile[]; /** What of all that a rider can run into. It is always drawn where its model is there. */ readonly solids: readonly Solid[];
+  /** Somebody is riding: what is still being loaded gets little time in every picture, and none of it is noticed. Else as much as there is. */
+  riding: boolean;
+  /** For whoever has a lot to do while the game runs. */ readonly chores: Chores;
   /** The later lists are in the picture now. */
   readonly enriched: boolean;
   /** What cars are like for whoever runs into them, or plain boxes when that file did not arrive. */
@@ -99,9 +110,10 @@ export const FIRST: readonly string[] = ['rider_a', 'rider_b', 'rider_anim', 'bo
 export const LATER: readonly string[] = ['crowd', 'street', 'places', 'trees2', 'nature', 'event', 'animals'];
 export const ANYTIME: readonly string[] = ['gear', 'hover', 'alien_a', 'alien_b', 'ufo', 'rider_c', 'rider_d', 'rider_e', 'rider_f'];
 
-export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: string, track: Track | ((f: Files) => Promise<Track>), quality: Quality, progress: (p: number, label: string) => void, offscreen = false, start = 1): Promise<Engine> {
+export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: string, track: Track | ((f: Files) => Promise<Track>), quality: Quality, progress: (p: number, label: string) => void, offscreen = false, start: number | Found = 1): Promise<Engine> {
   const files = await openFiles(base); if (g.gl) await g.gl.open(await program(files, 'gl/naga'));                                     // without WebGPU the shaders are translated first
-  const bank = textureBank(g), lib = createLibrary(g, files, bank), dev = g.device; let q = quality;
+  const chores = createChores();
+  const bank = textureBank(g), lib = createLibrary(g, files, bank, chores), dev = g.device; let q = quality;
   const lite = q.lite, { gl } = g; let coarser = 0; if (lite) g.patch = gl ? c => gl.patch(patch(c), coarser) : patch;
   progress(0, 'Looking at the map'); const tr = typeof track === 'function' ? await track(files) : track;
   const tick = setInterval(() => progress(files.progress() * 0.92, 'Fetching the coast'), 100); if (!q.whole) lib.spare = 0.15;
@@ -121,7 +133,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   /** Smaller pictures where the chip cannot compress them. `keep`: skeletons and motion are asked for by name later. */
   const half = gl && !packerOf(g).able() ? 0.5 : 1; if (gl) coarser = Math.log2(1024 / (half * q.maxTexture));          // WebGL that cannot pack them either is an old phone with little memory
   const how = (m: string) => { const person = /^(rider|alien)/.test(m); return { maxTexture: half * (g.pack ? q.maxTexture : Math.min(q.maxTexture, person ? 1024 : 512)), keep: person || m === 'gear' || m === 'hover' || m === 'event' || m === 'street', fine: lite && person ? /shirt|skin/ : undefined, cut: gl && !person ? half * q.maxTexture : undefined, shrink: lite }; };
-  const sky = computeSky(SUN, { haze: EVENING.haze });
+  const skies = optional(files.bytes('world/sky.png').then(decodePng), () => null);
   const first = FIRST.map(m => optional(lib.add(m, how(m)), () => null));
   const bodies = optional(files.bytes('world/cars.png').then(decodePng).then(p => { const s = readShapes(p); if (!s) throw new Error('world/cars.png does not hold the shapes of the cars'); return s; }), boxShapes);
   const nature = optional(files.bytes('world/nature.png').then(decodePng).then(readNature), () => null);
@@ -139,6 +151,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   // without these there is no ride at all: they get another chance, and then the page says that the coast did not load
   const got = await Promise.all(first), away = new Set(FIRST.filter((f, i) => !got[i] && modelPath(files, f))), wait_ = (ms: number) => new Promise(ok => setTimeout(ok, ms));
   for (const f of ['rider_a', 'rider_anim', 'board', 'wagon', 'van', 'pickup']) for (let ms = 1000; away.has(f); ms *= 2) { if (ms > 4000) { clearInterval(tick); throw new Error(`${f} did not arrive`); } await wait_(ms); if (await optional(lib.add(f, how(f)), () => null)) away.delete(f); }
+  const made = await skies, sky = (made && openSky(made, SUN, EVENING.haze)) ?? computeSky(SUN, { haze: EVENING.haze });
   clearInterval(tick); progress(0.93, 'Laying the road'); lib.flush(); const shapes: Shapes = { ...await bodies, nature: await nature ?? undefined };
   /** The rest of the land, placed when its models are there, and what of everything a rider can run into: that is always drawn, however few small things a tablet shows. */
   const late = (await more).filter(f => f !== null), placed: InstanceFile[] = [instances, ...late], solids = collectObstacles(placed, tr), firm = new Set(solids.map(o => o.id!));
@@ -162,13 +175,13 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
     if (lite) { const q2 = litGroups(g, surface, [fb, sAniso, sLinear, noise], [shadow.createView({ dimension: '2d-array' }), sShadow, skyLut, sunvis], [light, pano]); litGroup = q2.lit; groundGroup = q2.ground; } scene.setFrame(frameGroup, litGroup);
   };
   const ALB = [0.30, 0.215, 0.125], panoPass = screenPass(g, 'panorama', PANORAMA, ['rgba16float'], ['tex', 'tex'], [frameLayout]); let night = false;
-  /** The sky under the moon is worked out on the side (enrichOnce), or at once if somebody is quicker. */
-  const sketch = skyInPieces(MOON, { haze: 2 }); let moonlit: SkyData | null = null; const more1 = (ms: number): SkyData | null => { for (const until = performance.now() + ms; !moonlit && performance.now() < until;) { const r = sketch.next(); if (r.done) moonlit = r.value; } return moonlit; };
+  /** If the sky under the moon has not come as a file it is worked out on the side (enrichOnce), or at once if somebody is quicker. */
+  const sketch = skyInPieces(MOON, NIGHT); let moonlit = made && openSky(made, MOON, NIGHT.haze); const more1 = (enough: () => boolean): SkyData | null => { while (!moonlit) { const r = sketch.next(); if (r.done) moonlit = r.value; if (enough()) break; } return moonlit; };
   /** Where the light comes from, and what is right and up for somebody who looks from there. */
   let toLight: V3 = SUN, sr: V3 = [0, 0, 0], su: V3 = [0, 0, 0];
   /** Sun and sky, or moon and stars. Moonlight is sunlight once more, only blue to our eyes and faint: one matrix turns the day into the night. */
   function daylight(on: boolean): void {
-    night = on; const L = (c: ArrayLike<number>, o = 0) => c[o] * 0.2126 + c[o + 1] * 0.7152 + c[o + 2] * 0.0722, dim = (c: ArrayLike<number>, k: number[], o = 0) => (on ? k.map(x => x * L(c, o)) : [c[o], c[o + 1], c[o + 2]]), PALE = [0.074, 0.100, 0.152], SKY = [0.029, 0.047, 0.092], now = on ? more1(1e9)! : sky; toLight = on ? MOON : SUN; sr = v3.norm(v3.cross([0, 1, 0], toLight)); su = v3.cross(toLight, sr);
+    night = on; const L = (c: ArrayLike<number>, o = 0) => c[o] * 0.2126 + c[o + 1] * 0.7152 + c[o + 2] * 0.0722, dim = (c: ArrayLike<number>, k: number[], o = 0) => (on ? k.map(x => x * L(c, o)) : [c[o], c[o + 1], c[o + 2]]), PALE = [0.074, 0.100, 0.152], SKY = [0.029, 0.047, 0.092], now = on ? more1(() => false)! : sky; toLight = on ? MOON : SUN; sr = v3.norm(v3.cross([0, 1, 0], toLight)); su = v3.cross(toLight, sr);
     const sunE = dim(on ? now.sunE : v3.mul(now.sunE, EVENING.beam), PALE), zen = dim(now.zenithE, SKY), lut = now.lut.slice(); if (on) for (let i = 0; i < lut.length; i += 4) { const l = Math.min(L(lut, i), 1.1) ** 0.8, w = Math.min(1, l * 0.5); for (let k = 0; k < 3; k++) lut[i + k] = l * (SKY[k] * (1 - w) + PALE[k] * 0.62 * w) + [0.0011, 0.0019, 0.0042][k]; }
     // the shine around a low sun keeps its colour instead of burning out, and the sky gets the colours of dusk; rows and columns as in skyUv()
     else for (let y = 0, i = 0; y < SKY_H; y++) { const w = (y + 0.5) / SKY_H * 2 - 1, el = Math.sign(w) * w * w * 90; for (let x = 0; x < SKY_W; x++, i += 4) {
@@ -193,13 +206,15 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   /** Grass is a layer of its own and not one of the placed things: if its file only comes now, it is planted now. */
   const plant = () => { if (away.has('grass') && there.has('grass')) { away.delete('grass'); layers[1] = createGrass(shared); layers[1].resize?.(shared); } };
   async function enrichOnce(): Promise<void> {
-    while (!more1(3)) await pause(6);
-    const { whole } = quality, standing = () => joinInstances(whole ? placed : [instances]); let miss = [...away, ...(whole ? LATER.filter(f => modelPath(files, f)) : [])]; const fetch1 = async () => { const left: string[] = []; for (const f of miss) { if (!await fetchModel(f)) left.push(f); await pause(60); } const news = left.length < miss.length; miss = left; return news; };
-    await fetch1(); plant(); if (whole) { if (late.length) await scene.fill(standing()); enriched = true; }
+    // the title begins in the dark, and there the pace is found: until then nothing may get in its way
+    for (let i = 0; i < 15 && lite && q.name !== 'fixed' && !rhythm.known; i++) await pause(100);
+    while (!more1(() => chores.over)) await chores.turn();
+    const { whole } = quality, standing = () => joinInstances(whole ? placed : [instances]); let miss = [...away, ...(whole ? LATER.filter(f => modelPath(files, f)) : [])]; const fetch1 = async () => { const left: string[] = []; for (const f of miss) { if (!await fetchModel(f)) left.push(f); } const news = left.length < miss.length; miss = left; return news; };
+    await fetch1(); plant(); if (whole) { if (late.length) await scene.fill(standing(), chores); enriched = true; }
     // everybody who can be met on the road, so that no race has to wait for a face
-    if (whole) for (const f of ANYTIME) if (!there.has(f) && !asked.has(f)) { await fetchModel(f); await pause(60); }
+    if (whole) for (const f of ANYTIME) if (!there.has(f) && !asked.has(f)) await fetchModel(f);
     // what a bad connection kept away is tried again now and then
-    for (let wait = 15000; miss.length && wait < 400000; wait *= 2) { await pause(wait); if (await fetch1()) { plant(); await scene.fill(standing()); } }
+    for (let wait = 15000; miss.length && wait < 400000; wait *= 2) { await pause(wait); if (await fetch1()) { plant(); await scene.fill(standing(), chores); } }
   }
   let enriched = false;
 
@@ -225,14 +240,21 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   /* ---- targets ---- */
   const ctx = offscreen ? null : gl?.context ?? canvas.getContext('webgpu')!; ctx?.configure({ device: dev, format: g.format, alphaMode: 'opaque' }); let screenTex: GPUTexture | null = null;
   interface Targets { g: GPUTexture[]; depth: GPUTexture; behind: GPUTexture; ao: GPUTexture[]; vol: GPUTexture; hdr: GPUTexture; /** The picture before particles and lights in the air were drawn over it. */ plain: GPUTexture; hist: GPUTexture[]; tiles: GPUTexture[]; post: GPUTexture; bloom: GPUTexture[]; groups: Record<string, GPUBindGroup[]> }
-  /** Step of the light way (see STEPS), and the highest one that has not failed yet. */
-  let most = q.whole ? STEPS.length - 1 : 1, step1 = clamp(start, 0, most); if (lite) q = { ...q, ...STEPS[step1] };
+  /** Step of the light way (see STEPS). */
+  let step1 = clamp(typeof start === 'number' ? start : start.step, 0, q.whole ? STEPS.length - 1 : 1); if (lite) q = { ...q, ...STEPS[step1] };
+  /** Finds the pace of the light way. `began`: when the page took up the picture that is being drawn, 0: nobody asked whether it is due, so nothing is learnt from it. */
+  const rhythm = createRhythm(typeof start === 'number' ? step1 : { ...start, step: step1 }); let began = 0, aside = 0;
   let W = 0, H = 0, w = 0, h = 0, t: Targets | null = null, scale = q.scale, flip = 0, frame = 0, valid = false, ready = false;
 
   /** `keep`: only the inner resolution changes, so what belongs to the screen stays, history and exposure included. */
   const light1: Lite | null = lite ? createLite(g, frameLayout, { skyLut: () => skyLut, clouds: cl }, finalU) : null, nothing = lite ? dataTexture(g, 'no shafts', 1, 1, 'rgba8unorm', new Uint8Array([0, 0, 0, 255]), 4) : null;
+  /** The light way: how many pixels are drawn, and pictures that have room for the most there can be at this step. They are made anew only when the canvas gets another size, or the step does and nobody sees it. */
+  function room(unseen: boolean) {
+    const fixed = q.name === 'fixed', snap = (k: number) => (k > 0.97 ? 1 : k), top = snap(fixed ? scale : Math.min(1, Math.sqrt(q.maxPixels / (W * H)))); scale = fixed ? top : Math.min(top, snap(Math.sqrt(rhythm.pixels * 1e6 / (W * H)))); w = Math.max(16, Math.round(W * scale)); h = Math.max(16, Math.round(H * scale));
+    const rw = Math.max(16, Math.round(W * top)), rh = Math.max(16, Math.round(H * top)), l = light1!; if (unseen || l.width < w || l.height < h) l.allocate(rw, rh); l.part(w, h);
+  }
   function allocate(keep = false) {
-    if (light1) { w = Math.max(16, Math.round(W * scale)); h = Math.max(16, Math.round(H * scale)); light1.allocate(W, H, w, h); shared.targets.vol = nothing!; if (!keep) valid = false; for (const l of layers) l.resize?.(shared); return; }
+    if (light1) { room(true); shared.targets.vol = nothing!; if (!keep) valid = false; for (const l of layers) l.resize?.(shared); return; }
     if (t) { for (const x of [...t.g, t.depth, t.behind, ...t.ao, t.vol, t.hdr, t.plain, ...t.tiles, ...(keep ? [] : [...t.hist, t.post, ...t.bloom])]) x.destroy(); }
     const old = keep ? t : null;
     w = Math.max(16, Math.round(W * scale)); h = Math.max(16, Math.round(H * scale)); const S = T.sampled | T.target;
@@ -268,7 +290,7 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
   let exposure = 1, target0 = 1, since = 0; const meterBuf = [0, 1, 2].map(i => ({ b: dev.createBuffer({ label: `meter${i}`, size: METER, usage: U.copyDst | U.mapRead }), busy: false }));
   /** How to copy the last bloom level, all of it whatever the shape of the screen. */
   const meterCopy = (x: GPUTexture) => { const row = Math.ceil(x.width * (hdr === 'rgba16float' ? 8 : 4) / 256) * 256; return { row, h: Math.min(64, x.height, Math.floor(METER / row)) }; };
-  const ts = g.timestamps ? { set: dev.createQuerySet({ type: 'timestamp', count: 2 }), res: buffer(g, 'ts', 16, U.query | U.copySrc), read: dev.createBuffer({ size: 16, usage: U.copyDst | U.mapRead }), busy: false } : null; let gpuMs = 0, cpuMs = 0, slow = 0, fast = 0, lastAt = 0, gap = 0, raised = -1e9, patience = 0, work = 0, timing = false, card = 0, sharp = 0.5, smooth = 60, mode: Mode = 'auto';
+  const ts = g.timestamps ? { set: dev.createQuerySet({ type: 'timestamp', count: 2 }), res: buffer(g, 'ts', 16, U.query | U.copySrc), read: dev.createBuffer({ size: 16, usage: U.copyDst | U.mapRead }), busy: false } : null; let gpuMs = 0, cpuMs = 0, lastAt = 0, timing = false, card = 0, sharp = 0.5, smooth = 60, mode: Mode = 'auto';
   const pacer = createPacer(q.minScale, q.scale);
 
   function encode(enc: GPUCommandEncoder, out: GPUTextureView, f: FrameInput, still: boolean) {
@@ -291,8 +313,8 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
     }
     if (light1) {
       const both = (p: GPURenderPassEncoder, group: GPUBindGroup) => { p.setBindGroup(0, group); p.setBindGroup(1, scene.viewGroup(0)); };
-      write(g, finalU, 0, new Float32Array([f.fade, 0.028, f.cut ? 0 : f.motionBlur * f.speed * q.rush, 0.30]));
-      light1.encode(enc, frameGroup, {
+      write(g, finalU, 0, new Float32Array([f.fade ** (1 / 2.4), 0.028, f.cut ? 0 : f.motionBlur * f.speed * q.rush, 0.30]));
+      light1.encode(enc, frameGroup, night, {
         solid(p) { both(p, litGroup); scene.draw(p); both(p, groundGroup); p.setBindGroup(2, terrain.ground); road.draw(p, planes); terrain.draw(p); road.drawMarks(p); both(p, litGroup); for (const l of layers) l.opaque?.(p, c); },
         over(p) { for (const l of layers) { both(p, litGroup); l.forward?.(p, c); } for (const l of layers) l.over?.(p, c); },
       }); light1.show(enc, out, frameGroup, still, ts && !ts.busy ? { querySet: ts.set, endOfPassWriteIndex: 1 } : undefined); return;
@@ -326,13 +348,29 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
     frustumPlanes(clean, planes);
   }
 
+  /** The size of the canvas in the light way, as a share of what was asked for. It follows the number of drawn pixels, but only when nobody sees it change: in the dark after a cut, and once more when a look has ended there. */
+  let wide = 0, wished = '', unseen = false; const canvasFor = (nw: number, nh: number): number => {
+    const all = Math.max(1, nw * nh), now = `${nw} ${nh} ${q.name === 'fixed'}`, best = Math.min(1, CANVAS.rows * (quality.whole ? 1 : 2 / 3) / Math.min(nw, nh), Math.sqrt(CANVAS.most / all)); if (q.name === 'fixed') { wished = now; return best; }
+    let want = Math.sqrt(CANVAS.per * rhythm.found.pixels * 1e6 / all); if (want > best * 0.88) want = best; if (now === wished && !(unseen && Math.abs(Math.log(want / wide)) > 0.09)) return wide;
+    wished = now; wide = want; const most = all * best * best / 1e6, here = all * wide * wide / 1e6; rhythm.limits(STEPS.slice(0, quality.whole ? 4 : 2).map(x => Math.min(x.maxPixels / 1e6, here)), LEAST(most), GOOD(most)); return wide;
+  };
+  /** Before a picture of the light way: does what the pace has decided. False if there is nothing new to see: while a ride is paused every eighth picture is enough, and the phone cools down. */
+  let riding = false; const FREE = 12;
+  let held = 0, stands = -1, looking = false; function follow(f: FrameInput): boolean {
+    if (q.name === 'fixed') return true; const black = f.cut && f.fade < 0.1; if (f.cut) { if (began) rhythm.cut(black); stands = -1; } unseen = black || (looking && !rhythm.looking); looking = rhythm.looking;
+    if (began && f.time === stands && f.fade >= 1 && ++held % 8) { began = 0; return false; } stands = f.time;
+    // the grass stands in a lattice that belongs to the step: another one is a meadow planted anew, so it waits for a cut. While a richer land is only being tried it stays, too
+    const { step } = rhythm, grass = f.cut ? STEPS[rhythm.found.step].grass : q.grass; if (step !== step1 || grass !== q.grass) { step1 = step; q = { ...q, ...STEPS[step], grass }; shared.quality = q; } room(black); return true;
+  }
   const engine: Engine = {
-    shared, road, effects, glows, layers, g, loaded: quality, get step() { return step1; }, get quality() { return q; }, get struggling() { return !wanted && (lite ? scale <= q.minScale + 0.01 && slow > 90 && step1 === 0 : pacer.slow); },
+    shared, road, effects, glows, layers, g, loaded: quality, get step() { return step1; }, get quality() { return q; }, get struggling() { return !wanted && (lite ? rhythm.slow && step1 === 0 : pacer.slow); },
+    get faster() { return lite && q.name !== 'fixed' ? rhythm.faster : 0; },
+    get found() { return lite && rhythm.known ? rhythm.found : null; }, due(t) { if (!lite || q.name === 'fixed') return true; const yes = rhythm.due(t); if (yes) began = performance.now(); return yes; },
     setQuality(n) {
-      if (n.lite !== lite || (wanted?.name === n.name && n.name !== 'fixed')) return; slow = fast = 0;               // the way of drawing is chosen once, when the page loads
+      if (n.lite !== lite || (wanted?.name === n.name && n.name !== 'fixed')) return;                                 // the way of drawing is chosen once, when the page loads
       // everything that belongs to a quality changes in one go, once the shaders for it are ready
       const change = () => {
-        const s = n.shadow !== q.shadow || !n.lampShadows !== !q.lampShadows; q = lite ? { ...n, ...STEPS[step1] } : n; shared.quality = n; pacer.range(n.minScale, n.scale); scale = lite || n.name === 'fixed' ? n.scale : pacer.scale; slow = fast = 0; wanted = null;
+        const s = n.shadow !== q.shadow || !n.lampShadows !== !q.lampShadows; q = lite ? { ...n, ...STEPS[step1] } : n; shared.quality = n; pacer.range(n.minScale, n.scale); scale = lite || n.name === 'fixed' ? n.scale : pacer.scale; wanted = null;
         terrain.relief(q.relief); road.relief(q.relief);
         if (s) { shadow.destroy(); shadow = target(g, 'shadow', q.shadow, q.shadow, SHADOW_FORMAT, T.sampled | T.target, 1, layers_()); shared.tex.shadow = shadow; cutShadow(); }
         sAniso = dev.createSampler({ addressModeU: 'repeat', addressModeV: 'repeat', minFilter: 'linear', magFilter: 'linear', mipmapFilter: 'linear', maxAnisotropy: q.aniso }); regroup(); if (W) allocate();
@@ -341,14 +379,14 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
       wanted = n; const m = make(n); Promise.all([screenPassLater(g, ...m.light), screenPassLater(g, ...m.ao), screenPassLater(g, ...m.vol), screenPassLater(g, ...m.aoBlur)]).then(([light, ao, vol, aoBlur]) => { if (wanted !== n) return; varied = { light, ao, aoBlur, vol }; change(); }, e => { console.warn('quality stays as it is:', String(e)); if (wanted === n) wanted = null; });
     },
     tune(o) {
-      if (o.sharpness !== undefined) sharp = clamp(o.sharpness, 0, 1); if (o.smooth) smooth = o.smooth; if (o.screen) pacer.screen(o.screen); pacer.tune(mode = o.upscaling ?? mode, smooth);
+      if (o.sharpness !== undefined) sharp = clamp(o.sharpness, 0, 1); if (o.smooth) smooth = o.smooth; if (o.screen) pacer.screen(o.screen); pacer.tune(mode = o.upscaling ?? mode, smooth); if (o.screen) rhythm.screen(o.screen); rhythm.aim(smooth);
       if (lite || (q.name === 'fixed' && mode === 'auto')) return; if (Math.abs(pacer.scale - scale) > 1e-3) { scale = pacer.scale; if (W) allocate(true); }
     },
     resize(nw, nh) {
-      const k = Math.min(1, Math.sqrt(q.maxPixels / Math.max(1, nw * nh))); nw = Math.max(16, Math.round(nw * k)); nh = Math.max(16, Math.round(nh * k)); if (nw === W && nh === H && ready) return; ready = true; W = nw; H = nh; if (ctx) { canvas.width = W; canvas.height = H; } else { screenTex?.destroy(); screenTex = target(g, 'screen', W, H, g.format, T.target); } allocate();
+      const k = lite ? canvasFor(nw, nh) : Math.min(1, Math.sqrt(q.maxPixels / Math.max(1, nw * nh))); nw = Math.max(16, Math.round(nw * k)); nh = Math.max(16, Math.round(nh * k)); if (nw === W && nh === H && ready) return; ready = true; stands = -1; W = nw; H = nh; if (ctx) { canvas.width = W; canvas.height = H; } else { screenTex?.destroy(); screenTex = target(g, 'screen', W, H, g.format, T.target); } allocate();
     },
     render(f) {
-      if (!ready) return; const t0 = performance.now(); setFrame(f); const enc = dev.createCommandEncoder({ label: 'frame' }), timed = !!ts && !ts.busy; encode(enc, (ctx ? ctx.getCurrentTexture() : screenTex!).createView(), f, false);
+      if (!ready) return; if (lite && !follow(f)) { aside = chores.picture(FREE); return; } const t0 = performance.now(); setFrame(f); const enc = dev.createCommandEncoder({ label: 'frame' }), timed = !!ts && !ts.busy; encode(enc, (ctx ? ctx.getCurrentTexture() : screenTex!).createView(), f, false);
       if (timed) { enc.resolveQuerySet(ts!.set, 0, 2, ts!.res, 0); enc.copyBufferToBuffer(ts!.res, 0, ts!.read, 0, 16); }
       const m = frame % 6 === 0 ? meterBuf.find(b => !b.busy) : undefined, last = light1?.meter ?? t!.bloom[5], mc = meterCopy(last); if (m) enc.copyTextureToBuffer({ texture: last }, { buffer: m.b, bytesPerRow: mc.row }, [last.width, mc.h]);
       g.queue.submit([enc.finish()]);
@@ -356,19 +394,12 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
       if (timed) { ts!.busy = true; ts!.read.mapAsync(1).then(() => { const a = new BigUint64Array(ts!.read.getMappedRange()), ms = Number(a[1] - a[0]) / 1e6; if (ms > 0 && ms < 1000) card = ms; if (ms > 0 && ms < 1000) gpuMs = gpuMs ? gpuMs * 0.9 + ms * 0.1 : ms; ts!.read.unmap(); ts!.busy = false; }, () => { ts!.busy = false; }); }
       exposure += (target0 - exposure) * (f.cut || !valid ? 1 : 1 - Math.exp(-f.dt * 1.6)); prevVP.set(clean); prevEye[0] = f.camera.x; prevEye[1] = f.camera.y; prevEye[2] = f.camera.z; prevTime = f.time; pj = [fu[F.jitter], fu[F.jitter + 1]]; frame++; valid = true; cpuMs = cpuMs * 0.95 + (performance.now() - t0) * 0.05;
       // keep the frame time in range by trading resolution; without GPU timers the time until the work is reported done stands in for it
-      const step = t0 - lastAt; lastAt = t0; if (step < 1000) gap = gap ? gap * 0.93 + step * 0.07 : step;
-      if (!ts && !timing && frame % (lite ? 15 : 4) === 0) { timing = true; const from = performance.now(); void g.queue.onSubmittedWorkDone().then(() => { const ms = performance.now() - from; work = work ? work * 0.8 + ms * 0.2 : ms; card = ms; timing = false; }, () => { timing = false; }); }
-      const got = card; card = 0; if (q.name === 'fixed') return; if (pacer.frame(step, got, !!ts) && !lite) { scale = pacer.scale; allocate(true); }
-      if (!lite) return;
-      // long gaps with little work mean that the browser holds the frames back (battery saver, slow screen), not that the card is slow; `k` stretches the limits for 30 or 120 frames a second
-      const k = 60 / Math.min(smooth, Math.max(60, 1000 / pacer.refresh)), load = ts ? gpuMs : work ? (gap > 21 * k && work > 9 * k ? 20 * k : work * 1.1) : gap > 21 * k ? 20 * k : gap > 0 && gap < 17.8 * k && t0 > patience ? 5 * k : 12 * k;
-      if (load) {
-        if (load > 15.5 * k) { slow++; fast = 0; } else if (load < 10.5 * k) { fast++; slow = Math.max(0, slow - 2); } else { fast = 0; slow = Math.max(0, slow - 2); }
-        let n = slow > 45 && scale > q.minScale + 0.01 ? Math.max(q.minScale, scale * 0.9) : fast > 360 && scale < q.scale - 0.01 ? Math.min(q.scale, scale * 1.08) : scale;
-        const to = slow > 60 && scale <= q.minScale + 0.01 ? step1 - 1 : fast > 420 && scale >= q.scale - 0.01 && step1 < most ? step1 + 1 : step1;
-        if (to !== step1 && to >= 0) { if (to < step1) most = Math.max(1, to); step1 = to; q = { ...q, ...STEPS[to] }; shared.quality = q; if (slow) { n = scale = Math.min(q.scale, scale + 0.15); allocate(true); } slow = fast = 0; }
-        if (n < scale && t0 - raised < 20000) patience = t0 + 90000; if (n > scale) raised = t0; if (n !== scale && (n < scale || ts || t0 > patience)) { scale = n; slow = fast = 0; allocate(true); }
-      }
+      const step = t0 - lastAt; lastAt = t0;
+      if (!ts && !timing && frame % (lite && rhythm.known && !rhythm.looking ? 12 : 4) === 0) { timing = true; const from = performance.now(); void g.queue.onSubmittedWorkDone().then(() => { card = performance.now() - from; timing = false; }, () => { timing = false; }); }
+      const got = card, from = began || t0, turn = lite ? rhythm.every * rhythm.refresh : pacer.budget, stumbled = step > turn * 1.4 && step < 1000; card = 0;
+      if (q.name === 'fixed') { chores.picture(FREE); return; } if (lite) { if (began) rhythm.drew(performance.now() - began + aside, got, !!ts); began = 0; } else if (pacer.frame(step, got, !!ts)) { scale = pacer.scale; allocate(true); }
+      // what is still arriving gets what is left of this picture's time, and while somebody rides two milliseconds at most, a quarter of that after a stumble; nothing for the third of a second in which the pace is found
+      const left = turn * 0.8 - (performance.now() - from); aside = chores.picture(lite && rhythm.looking ? 0 : riding ? clamp(left, 0.5, 2) * (stumbled ? 0.25 : 1) : clamp(left, 3, turn * 0.6));
     },
     async settle() {
       const last = light1?.meter ?? t!.bloom[5], mc = meterCopy(last), lw = last.width, lh = last.height, b = dev.createBuffer({ size: METER, usage: U.copyDst | U.mapRead }), e = dev.createCommandEncoder();
@@ -378,14 +409,16 @@ export async function createEngine(g: Gpu, canvas: HTMLCanvasElement, base: stri
       const tex = target(g, 'still', W, H, 'rgba8unorm', T.target | T.copySrc), row = Math.ceil(W * 4 / 256) * 256, b = dev.createBuffer({ size: row * H, usage: U.copyDst | U.mapRead }), e = dev.createCommandEncoder();
       if (light1) light1.show(e, tex.createView(), frameGroup, true); else { const p = e.beginRenderPass({ colorAttachments: [{ view: tex.createView(), loadOp: 'clear', storeOp: 'store' }] }); stillPass.draw(p, frameGroup, t!.groups.still[0]); p.end(); } e.copyTextureToBuffer({ texture: tex }, { buffer: b, bytesPerRow: row }, [W, H]); g.queue.submit([e.finish()]); await b.mapAsync(1); const s = new Uint8Array(b.getMappedRange()), o = new Uint8ClampedArray(W * H * 4); for (let y = 0; y < H; y++) o.set(s.subarray(y * row, y * row + W * 4), y * W * 4); b.unmap(); b.destroy(); tex.destroy(); return { w: W, h: H, data: o };
     },
+    chores, get riding() { return riding; }, set riding(on) { riding = on; },
     late, placed, solids, shapes, get enriched() { return enriched; }, enrich, get night() { return night; }, set night(on) { if (on !== night) { daylight(on); valid = false; } },
     lamps(list, count) { const n = Math.min(count, MAX_LAMPS); if (spots) { burning.set(list.subarray(0, n * 12)); burnt = n; } else { fu.set(list.subarray(0, n * 12), F.lamps); fu[F.night + 1] = n; } },
     project(p) { const c = m4.clip(clean, p); return { x: (c[0] / c[3] * 0.5 + 0.5) * onPage.w, y: (0.5 - c[1] / c[3] * 0.5) * onPage.h, visible: c[3] > 0.1 && Math.abs(c[0]) < c[3] * 1.05 && Math.abs(c[1]) < c[3] * 1.05, dist: c[3] }; },
     edges(list) { if (light1) write(g, finalU, 16, list); },
-    stats: () => `${W}x${H} at ${Math.round(scale * 100)} % · gpu ${gpuMs.toFixed(1)} ms · cpu ${cpuMs.toFixed(1)} ms · ${terrain.patches} patches · ${scene.count} objects · textures ${(bank.bytes() / 1048576).toFixed(0)} MB · ${g.adapter}`,
+    stats: () => `${W}x${H} at ${Math.round(scale * 100)} % · gpu ${gpuMs.toFixed(1)} ms · cpu ${cpuMs.toFixed(1)} ms · ${terrain.patches} patches · ${scene.count} objects · ${lite ? `a picture in ${rhythm.every} of ${Math.round(1000 / rhythm.refresh)} refreshes · ` : ''}textures ${(bank.bytes() / 1048576).toFixed(0)} MB · ${g.adapter}`,
     destroy() { dev.destroy(); },
   };
-  lib.gentle = true; void scene.warm(); progress(1, 'Ready'); return engine;
+  // over WebGL a program is not done before it has drawn once, and the page waits for it: better now than when the first of its kind comes round a bend
+  const warm = scene.warm(); if (gl) { progress(0.98, 'Waxing the wheels'); await warm; } chores.gentle = files.quiet = true; progress(1, 'Ready'); return engine;
 }
 
 const expand = (d: Uint8Array, ch: number, to: number) => { const n = d.length / ch, o = new Uint8Array(n * to); for (let i = 0; i < n; i++) for (let c = 0; c < to; c++) o[i * to + c] = c < ch ? d[i * ch + c] : c === 3 ? 255 : 0; return o; };

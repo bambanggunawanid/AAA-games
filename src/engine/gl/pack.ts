@@ -3,15 +3,20 @@
 import { type Gpu, type ScreenPass, T, dataTexture, screenPass } from '../gpu.ts';
 import type { Place } from './shelf.ts';
 import { BC, MOBILE } from '../textures.ts';
+import type { Chores } from '../chores.ts';
 
 /** What most of a piece of a picture has for its opacity, of all that is not clear; 0 if nothing is. */
-export function opacity(px: Uint8Array, w: number, x0: number, y0: number, x1: number, y1: number): number { const n = new Uint32Array(256); for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) n[px[(y * w + x) * 4 + 3]]++; let most = 0, top = 0; for (let a = 32; a < 256; a++) if (n[a] > top) { top = n[a]; most = a; } return most; }
+export function opacity(px: Uint8Array, w: number, x0: number, y0: number, x1: number, y1: number, step = 1): number { const n = new Uint32Array(256); for (let y = y0; y < y1; y += step) for (let x = x0; x < x1; x += step) n[px[(y * w + x) * 4 + 3]]++; let most = 0, top = 0; for (let a = 32; a < 256; a++) if (n[a] > top) { top = n[a]; most = a; } return most; }
 const lifters = new WeakMap<Gpu, ScreenPass>();
 /** A far tree is a few crossed cards, thinned so that they let through as much sky as its crown does. The full way makes a dither of that, but the light one cuts at 0.45: a tree
  *  that is thinner than that would vanish between eighty and three hundred metres, where its picture is not yet made smaller. It gets twice the opacity. `at`: its place in the texture.
  *  Only cypress_b stays thin: its far cards lie below a third, and there the file has lost their colours (art/blender/trees.py takes them for background and paints over them). */
-export function lift(g: Gpu, t: GPUTexture, at: readonly number[]): void {
-  const [x0, y0, x1, y1] = [Math.floor(at[0] * t.width), Math.floor(at[1] * t.height), Math.ceil(at[2] * t.width), Math.ceil(at[3] * t.height)], w = x1 - x0, h = y1 - y0, most = opacity(g.gl!.read(t, x0, y0, w, h), w, 0, 0, w, h); if (most < 84 || most >= 117) return;
+export function lift(g: Gpu, t: GPUTexture, at: readonly number[]): void { const p = piece(t, at); raise(g, t, p, g.gl!.read(t, ...p)); }
+/** The same without waiting for the card, which would hold up the picture that it is drawing. */
+export async function liftLater(g: Gpu, t: GPUTexture, at: readonly number[]): Promise<void> { const p = piece(t, at); raise(g, t, p, await g.gl!.readLater(t, ...p)); }
+const piece = (t: GPUTexture, at: readonly number[]): [number, number, number, number] => { const x = Math.floor(at[0] * t.width), y = Math.floor(at[1] * t.height); return [x, y, Math.ceil(at[2] * t.width) - x, Math.ceil(at[3] * t.height) - y]; };
+function raise(g: Gpu, t: GPUTexture, [x0, y0, w, h]: [number, number, number, number], px: Uint8Array): void {
+  const most = opacity(px, w, 0, 0, w, h, w * h > 65536 ? 3 : 1); if (most < 84 || most >= 117) return;
   let pass = lifters.get(g); if (!pass) lifters.set(g, pass = screenPass(g, 'lift', '@fragment fn fs(i: FS) -> @location(0) vec4f { return vec4f(0.0, 0.0, 0.0, 1.0); }', [{ format: t.format, writeMask: 8, blend: { color: { srcFactor: 'zero', dstFactor: 'one' }, alpha: { srcFactor: 'dst-alpha', dstFactor: 'one' } } }], []));
   const e = g.device.createCommandEncoder(), p = e.beginRenderPass({ colorAttachments: [{ view: t.createView({ baseMipLevel: 0, mipLevelCount: 1 }), loadOp: 'load', storeOp: 'store' }] }); p.setViewport(x0, y0, w, h, 0, 1); pass.draw(p); p.end(); g.queue.submit([e.finish()]);
 }
@@ -33,6 +38,7 @@ interface Way { format: GPUTextureFormat; pass: ScreenPass; layers: boolean }
 interface Packer {
   (src: GPUTexture, normals: boolean, srgb: boolean, label: string): GPUTexture | null; /** Whether colours can be packed at all. */ able(): boolean;
   /** The same into a layer that `find` gives for this format. */ onto(src: GPUTexture, normals: boolean, srgb: boolean, label: string, find: (f: GPUTextureFormat) => Place): Place | null;
+  /** The same, one level in a picture. */ slowly(src: GPUTexture, normals: boolean, srgb: boolean, chores: Chores, find: (f: GPUTextureFormat) => Place): Promise<Place | null>;
 }
 const packers = new WeakMap<Gpu, Packer>();
 /** Makes a compressed copy of a texture with all its levels; null where this device cannot. */
@@ -40,12 +46,14 @@ export function packerOf(g: Gpu): Packer { let p = packers.get(g); if (!p) packe
 function createPacker(g: Gpu): Packer {
   const { gl } = g, D = g.device, ways = new Map<string, Way | null>(); let sheet: GPUTexture | null = null;
   const alone = (way: Way, src: GPUTexture, label: string) => run(way, src, D.createTexture({ label, size: [src.width, src.height], format: way.format, usage: T.sampled | T.copyDst, mipLevelCount: src.mipLevelCount }));
-  function run(way: Way, src: GPUTexture, t: GPUTexture, layer = 0): GPUTexture {
+  const run = (way: Way, src: GPUTexture, t: GPUTexture, layer = 0): GPUTexture => { for (const _ of levels(way, src, t, layer)) { /* all at once */ } return t; };
+  /** Stops after every level that is worth it; others may pack something meanwhile. */
+  function* levels(way: Way, src: GPUTexture, t: GPUTexture, layer: number): Generator<void, void> {
     const w = src.width, h = src.height;
-    const W = Math.ceil(w / 4), H = Math.ceil(h / 4); if (!sheet || sheet.width < W || sheet.height < H) { const old = sheet; sheet = D.createTexture({ label: 'blocks', size: [Math.max(W, old?.width ?? 128), Math.max(H, old?.height ?? 128)], format: 'rgba32uint', usage: T.target }); old?.destroy(); }
+    const W = Math.ceil(w / 4), H = Math.ceil(h / 4), room = () => { if (!sheet || sheet.width < W || sheet.height < H) { const old = sheet; sheet = D.createTexture({ label: 'blocks', size: [Math.max(W, old?.width ?? 128), Math.max(H, old?.height ?? 128)], format: 'rgba32uint', usage: T.target }); old?.destroy(); } return sheet; };
     for (let i = 0; i < src.mipLevelCount; i++) {
-      const e = D.createCommandEncoder(), p = e.beginRenderPass({ colorAttachments: [{ view: sheet.createView(), loadOp: 'load', storeOp: 'store' }] }); p.setViewport(0, 0, Math.max(1, (w >> i) + 3 >> 2), Math.max(1, (h >> i) + 3 >> 2), 0, 1); way.pass.draw(p, way.pass.bind([src.createView({ baseMipLevel: i, mipLevelCount: 1 })])); p.end(); gl!.blocks(sheet, t, i, layer); g.queue.submit([e.finish()]);
-    } if (sheet.width * sheet.height > 65536) { sheet.destroy(); sheet = null; } return t;                                   // only the maps of the land need a large one
+      if (i && i < 4) yield; const sheet = room(), e = D.createCommandEncoder(), p = e.beginRenderPass({ colorAttachments: [{ view: sheet.createView(), loadOp: 'load', storeOp: 'store' }] }); p.setViewport(0, 0, Math.max(1, (w >> i) + 3 >> 2), Math.max(1, (h >> i) + 3 >> 2), 0, 1); way.pass.draw(p, way.pass.bind([src.createView({ baseMipLevel: i, mipLevelCount: 1 })])); p.end(); gl!.blocks(sheet, t, i, layer); g.queue.submit([e.finish()]);
+    } if (sheet && sheet.width * sheet.height > 65536) { sheet.destroy(); sheet = null; }                                  // only the maps of the land need a large one
   }
   /** What a shader sees of a texture, as bytes. */
   function look(t: GPUTexture, srgb: boolean): Uint8Array {
@@ -64,5 +72,6 @@ function createPacker(g: Gpu): Packer {
   const wayOf = (normals: boolean, srgb: boolean) => { const key = `${normals} ${srgb}`; let way = ways.get(key); if (way === undefined) { try { way = find(normals, srgb); } catch (e) { console.warn('no compression:', String(e)); way = null; } ways.set(key, way); } return way; };
   return Object.assign((src: GPUTexture, normals: boolean, srgb: boolean, label: string) => { const way = wayOf(normals, srgb); return way && alone(way, src, label); }, {
     able: () => !!wayOf(false, true)?.layers, onto(src: GPUTexture, normals: boolean, srgb: boolean, label: string, find: (f: GPUTextureFormat) => Place) { const way = wayOf(normals, srgb); if (!way?.layers) return null; const at = find(way.format); run(way, src, at.tex, at.layer); return at; },
+    async slowly(src: GPUTexture, normals: boolean, srgb: boolean, chores: Chores, find: (f: GPUTextureFormat) => Place) { const way = wayOf(normals, srgb); if (!way?.layers) return null; const at = find(way.format), it = levels(way, src, at.tex, at.layer); do await chores.whole(); while (!it.next().done); return at; },
   });
 }

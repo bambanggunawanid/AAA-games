@@ -1,6 +1,6 @@
 /** Skeletons without a scene graph: sampled clips, blending, forward kinematics and two-bone reaches. Unit scale throughout. */
 import type { Gltf } from './files.ts';
-import { type Mat4, type Quat, type V3, clamp, quat, smooth, v3 } from './math.ts';
+import { type Mat4, type Quat, type V3, clamp, quantiles, quat, smooth, v3, whole } from './math.ts';
 
 export interface Rig {
   n: number; names: string[]; at: Map<string, number>; parent: Int16Array; order: number[];
@@ -132,13 +132,19 @@ export interface Body { bone: Int16Array; at: Float32Array; r: Float32Array; upp
 const PARTS = 9, HEAD = 4, THIGH = 5, CALF = 7;   // 0 1 belly left and right, 2 3 chest, 4 helmet, 5 6 thighs, 7 8 calves
 
 /** Sizes of the body from the drawn mesh itself, loose shirt and helmet included, so that every character brings its own. */
-export function makeBody(src: Gltf, rig: Rig): Body {
+export const makeBody = (src: Gltf, rig: Rig): Body => whole(bodyInPieces(rig, whole(nearBones(src, rig))));
+/** The corners of the second level of detail, sorted by the bone that each hangs on most. */
+export function* nearBones(src: Gltf, rig: Rig): Generator<void, V3[][]> {
   const node = src.nodes.find(n => n.skin >= 0 && n.mesh >= 0 && n.name.endsWith('LOD1')) ?? src.nodes.find(n => n.skin >= 0 && n.mesh >= 0), mesh = src.meshes[node?.mesh ?? 0], near: V3[][] = rig.names.map(() => []);
   for (const p of mesh?.prims ?? []) {
     const P = p.attrs.POSITION, J = p.attrs.JOINTS_0, W = p.attrs.WEIGHTS_0; if (!P || !J || !W) continue;
-    for (let i = 0; i < P.count; i++) { let k = 0; for (let c = 1; c < 4; c++) if (W.data[i * 4 + c] > W.data[i * 4 + k]) k = c; near[J.data[i * 4 + k]]?.push([P.data[i * 3], P.data[i * 3 + 1], P.data[i * 3 + 2]]); }
+    for (let i = 0; i < P.count; i++) { if (i % 1000 === 999) yield; let k = 0; for (let c = 1; c < 4; c++) if (W.data[i * 4 + c] > W.data[i * 4 + k]) k = c; near[J.data[i * 4 + k]]?.push([P.data[i * 3], P.data[i * 3 + 1], P.data[i * 3 + 2]]); }
   }
-  const at = (n: string) => rig.at.get(n) ?? 0, pos = (n: string) => posOf({ p: rig.restP, q: rig.restQ }, at(n)), of = (...n: string[]) => n.flatMap(x => (rig.at.has(x) ? near[at(x)] : [])), rank = (a: number[], f: number, none: number) => (a.length > 5 ? a.sort((x, y) => x - y)[Math.round((a.length - 1) * f)] : none);
+  return near;
+}
+/** The same as makeBody, with a stop now and then. */
+export function* bodyInPieces(rig: Rig, near: readonly V3[][]): Generator<void, Body> {
+  const at = (n: string) => rig.at.get(n) ?? 0, pos = (n: string) => posOf({ p: rig.restP, q: rig.restQ }, at(n)), of = (...n: string[]) => n.flatMap(x => (rig.at.has(x) ? near[at(x)] : [])), rank = quantiles();
   const o: Body = { bone: new Int16Array(PARTS * 2), at: new Float32Array(PARTS * 6), r: new Float32Array(PARTS * 2), upper: 0, fore: [0, 0], hand: 0 };
   const put = (part: number, end: number, bone: string, p: V3, r: number) => { const j = at(bone), k = part * 2 + end; o.bone[k] = j; o.at.set(quat.rot(quat.inv(rig.restQ.subarray(j * 4, j * 4 + 4)), v3.sub(p, pos(bone))), k * 3); o.r[k] = r; };
   /** Thickness around the line a to b, in its first and its second half. */
@@ -148,11 +154,11 @@ export function makeBody(src: Gltf, rig: Rig): Body {
     const u = v3.norm(axis), e = v3.norm(v3.cross([1, 0, 0], u)), xs: number[] = [], es: number[] = []; for (const p of trunk) { const q = v3.sub(p, c); if (Math.abs(v3.dot(q, u)) < 0.05) { xs.push(p[0]); es.push(v3.dot(q, e)); } }
     const lo = rank(es, 0.06, -0.13), hi = rank(es, 0.94, 0.13), r = Math.max(0.06, (hi - lo) / 2), w = clamp((rank(xs, 0.94, 0.16) - rank(xs, 0.06, -0.16)) / 2 - r, 0.005, r); return { r, w, p: v3.mad(c, e, (lo + hi) / 2) };
   };
-  const cut = [section(hip, v3.sub(waist, hip)), section(waist, v3.sub(neck, hip)), section(v3.mix(waist, neck, 0.55), v3.sub(neck, waist))], ride = ['pelvis', 'spine_03', 'spine_03'];
+  yield; const cut = [section(hip, v3.sub(waist, hip)), section(waist, v3.sub(neck, hip)), section(v3.mix(waist, neck, 0.55), v3.sub(neck, waist))], ride = ['pelvis', 'spine_03', 'spine_03']; yield;
   for (let k = 0; k < 4; k++) for (let e = 0; e < 2; e++) { const c = cut[(k >> 1) + e]; put(k, e, ride[(k >> 1) + e], v3.add(c.p, [k & 1 ? -c.w : c.w, 0, 0]), c.r); }
   const skull = of('head'), span = [0, 1, 2].map(i => { const v = skull.map(p => p[i]); return v.length > 5 ? [rank(v, 0.02, 0), rank(v, 0.98, 0)] : [pos('head')[i] + (i === 1 ? 0 : -0.1), pos('head')[i] + (i === 1 ? 0.2 : 0.1)]; }), mid = span.map(s => (s[0] + s[1]) / 2) as V3, r = (span[0][1] - span[0][0] + span[2][1] - span[2][0]) / 4, tall = Math.max(0, (span[1][1] - span[1][0]) / 2 - r);
   put(HEAD, 0, 'head', v3.sub(mid, [0, tall, 0]), r); put(HEAD, 1, 'head', v3.add(mid, [0, tall, 0]), r);
-  ['l', 'r'].forEach((s, i) => { const T = pos(`thigh_${s}`), K = pos(`calf_${s}`), A = pos(`foot_${s}`), t = around(of(`thigh_${s}`), T, K, 0.7, 0.09), c = around(of(`calf_${s}`), K, A, 0.6, 0.065); put(THIGH + i, 0, `thigh_${s}`, T, t[0]); put(THIGH + i, 1, `calf_${s}`, K, (t[1] + c[0]) / 2); put(CALF + i, 0, `calf_${s}`, K, (t[1] + c[0]) / 2); put(CALF + i, 1, `foot_${s}`, A, c[1]); });
+  yield; for (const [i, s] of ['l', 'r'].entries()) { const T = pos(`thigh_${s}`), K = pos(`calf_${s}`), A = pos(`foot_${s}`), t = around(of(`thigh_${s}`), T, K, 0.7, 0.09), c = around(of(`calf_${s}`), K, A, 0.6, 0.065); put(THIGH + i, 0, `thigh_${s}`, T, t[0]); put(THIGH + i, 1, `calf_${s}`, K, (t[1] + c[0]) / 2); put(CALF + i, 0, `calf_${s}`, K, (t[1] + c[0]) / 2); put(CALF + i, 1, `foot_${s}`, A, c[1]); yield; }
   const S = pos('upperarm_l'), E = pos('lowerarm_l'), H = pos('hand_l'), M = rig.at.has('middle_01_l') ? pos('middle_01_l') : v3.mad(H, v3.norm(v3.sub(H, E)), 0.1), u = around(of('upperarm_l'), S, E, 0.5, 0.05);
   o.upper = (u[0] + u[1]) / 2; o.fore = around(of('lowerarm_l'), E, H, 0.8, 0.035); o.hand = Math.max(...around(of('hand_l'), H, M, 0.75, 0.04)); return o;
 }
